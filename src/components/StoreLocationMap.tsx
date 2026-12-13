@@ -1,0 +1,481 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  APIProvider,
+  AdvancedMarker,
+  InfoWindow,
+  Map as GoogleMap,
+  MapMouseEvent,
+  Pin,
+  useAdvancedMarkerRef,
+  useMap,
+} from '@vis.gl/react-google-maps';
+import { Outlet } from '../types/oms';
+
+const GOOGLE_MAPS_API_KEY =
+  (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
+
+const ATTRIBUTION_IDS = ['gmp_mcp_codeassist_v1_aistudio'];
+const DEFAULT_CENTER = { lat: 24.2145649, lng: 83.0364827 };
+
+function getValidCoords(outlet: Outlet): { lat: number; lng: number } | null {
+  const lat = outlet.coordinates?.lat;
+  const lng = outlet.coordinates?.lng;
+  if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
+    return { lat, lng };
+  }
+  return null;
+}
+
+export function buildDirectionsUrl(outlet: Outlet): string {
+  const coords = getValidCoords(outlet);
+  if (coords) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}`;
+  }
+  if (outlet.mapsUrl && outlet.mapsUrl.startsWith('https://')) {
+    return outlet.mapsUrl;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `${outlet.name} ${outlet.address}`
+  )}`;
+}
+
+function MapCameraController({
+  targetCenter,
+  targetZoom,
+}: {
+  targetCenter: { lat: number; lng: number };
+  targetZoom: number;
+}) {
+  const map = useMap();
+  const lat = targetCenter.lat;
+  const lng = targetCenter.lng;
+
+  useEffect(() => {
+    if (!map) return;
+    map.panTo({ lat, lng });
+    map.setZoom(targetZoom);
+  }, [map, lat, lng, targetZoom]);
+
+  return null;
+}
+
+function OutletMarker({
+  outlet,
+  position,
+  isSelected,
+  onSelect,
+  primaryColor,
+  secondaryColor,
+}: {
+  outlet: Outlet;
+  position: { lat: number; lng: number };
+  isSelected: boolean;
+  onSelect: () => void;
+  primaryColor: string;
+  secondaryColor: string;
+}) {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+  const [infoOpen, setInfoOpen] = useState(isSelected);
+
+  useEffect(() => {
+    setInfoOpen(isSelected);
+  }, [isSelected]);
+
+  const handleClick = useCallback(() => {
+    onSelect();
+    setInfoOpen(true);
+  }, [onSelect]);
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={position}
+        onClick={handleClick}
+        title={outlet.name}
+        zIndex={isSelected ? 50 : 10}
+      >
+        <Pin
+          background={isSelected ? secondaryColor : primaryColor}
+          borderColor="#FFFFFF"
+          glyphColor="#FFFFFF"
+          scale={isSelected ? 1.25 : 1.05}
+        />
+      </AdvancedMarker>
+      {infoOpen && marker && (
+        <InfoWindow
+          anchor={marker}
+          maxWidth={270}
+          onCloseClick={() => setInfoOpen(false)}
+        >
+          <div className="p-1 text-left flex flex-col gap-1.5 text-neutral-900">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[10px] font-bold uppercase tracking-wider"
+                style={{ color: secondaryColor }}
+              >
+                {outlet.code}
+              </span>
+              <span className="text-[10px] font-semibold text-emerald-700">
+                {outlet.onlineOrderingOpen ? 'Open Now' : 'Temporarily Paused'}
+              </span>
+            </div>
+            <p className="text-sm font-bold leading-snug" style={{ color: primaryColor }}>
+              {outlet.name}
+            </p>
+            <p className="text-xs text-neutral-700 leading-relaxed">{outlet.address}</p>
+            {outlet.landmark && (
+              <p className="text-[11px] text-neutral-600">Landmark: {outlet.landmark}</p>
+            )}
+            <p className="text-[11px] font-mono text-neutral-600">
+              {outlet.hours} · {outlet.phone}
+            </p>
+            <a
+              href={buildDirectionsUrl(outlet)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-1 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded text-xs font-semibold text-white"
+              style={{ backgroundColor: primaryColor }}
+            >
+              Get Directions in Google Maps →
+            </a>
+          </div>
+        </InfoWindow>
+      )}
+    </>
+  );
+}
+
+interface StoreLocationMapProps {
+  outlets: Outlet[];
+  primaryColor?: string;
+  secondaryColor?: string;
+  surfaceColor?: string;
+  displayFont?: string;
+  borderRadius?: string;
+  iconCls?: string;
+  compact?: boolean;
+  onEditOutlet?: (outlet: Outlet) => void;
+}
+
+export function StoreLocationMap({
+  outlets,
+  primaryColor = '#411902',
+  secondaryColor = '#A5374F',
+  surfaceColor = '#FFFFFF',
+  displayFont = 'Playfair Display',
+  borderRadius = '12px',
+  iconCls = 'material-symbols-outlined',
+  compact = false,
+  onEditOutlet,
+}: StoreLocationMapProps) {
+  const visibleOutlets = useMemo(
+    () => outlets.filter((o) => o.showOnMap !== false),
+    [outlets]
+  );
+
+  const mappedOutlets = useMemo(
+    () =>
+      visibleOutlets
+        .map((outlet) => ({ outlet, coords: getValidCoords(outlet) }))
+        .filter((entry): entry is { outlet: Outlet; coords: { lat: number; lng: number } } =>
+          Boolean(entry.coords)
+        ),
+    [visibleOutlets]
+  );
+
+  const [selectedOutletId, setSelectedOutletId] = useState<string>(
+    mappedOutlets[0]?.outlet.id ?? visibleOutlets[0]?.id ?? ''
+  );
+
+  const activeEntry =
+    mappedOutlets.find((m) => m.outlet.id === selectedOutletId) ?? mappedOutlets[0];
+  const activeOutlet =
+    activeEntry?.outlet ??
+    visibleOutlets.find((o) => o.id === selectedOutletId) ??
+    visibleOutlets[0];
+
+  const center = activeEntry?.coords ?? DEFAULT_CENTER;
+
+  if (visibleOutlets.length === 0) return null;
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+      {/* Interactive Google Map Canvas */}
+      <div
+        className={`lg:col-span-7 border overflow-hidden shadow-sm relative ${
+          compact ? 'h-[320px]' : 'h-[380px] sm:h-[440px]'
+        }`}
+        style={{
+          borderColor: `${primaryColor}24`,
+          borderRadius,
+          backgroundColor: '#F5EFE8',
+        }}
+      >
+        {GOOGLE_MAPS_API_KEY ? (
+          <APIProvider
+            apiKey={GOOGLE_MAPS_API_KEY}
+            libraries={['marker']}
+            language="en"
+            region="IN"
+          >
+            <GoogleMap
+              defaultCenter={center}
+              defaultZoom={16}
+              mapId="DEMO_MAP_ID"
+              gestureHandling="cooperative"
+              streetViewControl={false}
+              mapTypeControl={false}
+              fullscreenControl={true}
+              internalUsageAttributionIds={ATTRIBUTION_IDS}
+              style={{ width: '100%', height: '100%' }}
+            >
+              <MapCameraController targetCenter={center} targetZoom={16} />
+              {mappedOutlets.map(({ outlet, coords }) => (
+                <OutletMarker
+                  key={outlet.id}
+                  outlet={outlet}
+                  position={coords}
+                  isSelected={activeOutlet?.id === outlet.id}
+                  onSelect={() => setSelectedOutletId(outlet.id)}
+                  primaryColor={primaryColor}
+                  secondaryColor={secondaryColor}
+                />
+              ))}
+            </GoogleMap>
+          </APIProvider>
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3">
+            <span
+              className={`${iconCls} text-5xl`}
+              style={{ color: primaryColor }}
+              aria-hidden="true"
+            >
+              location_on
+            </span>
+            <p
+              className="text-lg font-bold"
+              style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
+            >
+              {activeOutlet?.name ?? 'One More Scoop'}
+            </p>
+            <p className="text-xs opacity-75 max-w-md">{activeOutlet?.address}</p>
+            {activeOutlet && (
+              <a
+                href={buildDirectionsUrl(activeOutlet)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 text-xs font-semibold text-white"
+                style={{ backgroundColor: primaryColor, borderRadius }}
+              >
+                Open Store in Google Maps →
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Store Address Directory & Quick Actions */}
+      <div className="lg:col-span-5 flex flex-col gap-3 justify-between">
+        <div className="flex flex-col gap-2.5">
+          {visibleOutlets.map((outlet) => {
+            const coords = getValidCoords(outlet);
+            const selected = activeOutlet?.id === outlet.id;
+            return (
+              <div
+                key={outlet.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedOutletId(outlet.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedOutletId(outlet.id);
+                  }
+                }}
+                className="p-gutter-md border transition-all cursor-pointer flex flex-col gap-2 text-left"
+                style={{
+                  backgroundColor: surfaceColor,
+                  borderColor: selected ? primaryColor : `${primaryColor}22`,
+                  borderRadius,
+                  boxShadow: selected ? `0 6px 20px -10px ${primaryColor}55` : undefined,
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span
+                      className="font-mono text-[11px] font-semibold uppercase tracking-wide block"
+                      style={{ color: secondaryColor }}
+                    >
+                      {outlet.code} · {coords ? 'Pinned on Map' : 'Address Listed'}
+                    </span>
+                    <h4
+                      className="text-base font-bold leading-snug"
+                      style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
+                    >
+                      {outlet.name}
+                    </h4>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                      outlet.onlineOrderingOpen
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}
+                  >
+                    {outlet.onlineOrderingOpen ? 'Open' : 'Paused'}
+                  </span>
+                </div>
+
+                <p className="text-xs opacity-85 leading-relaxed flex items-start gap-1.5">
+                  <span
+                    className={`${iconCls} text-base shrink-0 mt-0.5`}
+                    style={{ color: primaryColor }}
+                    aria-hidden="true"
+                  >
+                    location_on
+                  </span>
+                  <span>
+                    {outlet.address}
+                    {outlet.landmark ? ` (Near ${outlet.landmark})` : ''}
+                  </span>
+                </p>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] opacity-80 font-mono">
+                  <span className="inline-flex items-center gap-1">
+                    <span className={`${iconCls} text-sm`} aria-hidden="true">
+                      schedule
+                    </span>
+                    {outlet.hours}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className={`${iconCls} text-sm`} aria-hidden="true">
+                      call
+                    </span>
+                    {outlet.phone}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-black/10">
+                  <a
+                    href={buildDirectionsUrl(outlet)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white hover:opacity-95"
+                    style={{ backgroundColor: primaryColor, borderRadius }}
+                  >
+                    <span className={`${iconCls} text-sm`} aria-hidden="true">
+                      directions
+                    </span>
+                    <span>Get Directions</span>
+                  </a>
+                  <a
+                    href={`tel:${outlet.phone.replace(/\s+/g, '')}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold border hover:bg-black/[0.03]"
+                    style={{
+                      borderColor: `${primaryColor}35`,
+                      color: primaryColor,
+                      borderRadius,
+                    }}
+                  >
+                    <span className={`${iconCls} text-sm`} aria-hidden="true">
+                      call
+                    </span>
+                    <span>Call Store</span>
+                  </a>
+                  {onEditOutlet && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditOutlet(outlet);
+                      }}
+                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold underline cursor-pointer"
+                      style={{ color: secondaryColor }}
+                    >
+                      Edit Pin
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface AdminCoordinatePickerMapProps {
+  lat: number | null;
+  lng: number | null;
+  onPick: (coords: { lat: number; lng: number }) => void;
+}
+
+export function AdminCoordinatePickerMap({ lat, lng, onPick }: AdminCoordinatePickerMapProps) {
+  const hasCoords =
+    typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng);
+  const center = hasCoords ? { lat, lng } : DEFAULT_CENTER;
+
+  const handleMapClick = useCallback(
+    (ev: MapMouseEvent) => {
+      const clicked = ev.detail?.latLng;
+      if (!clicked) return;
+      onPick({
+        lat: Number(clicked.lat.toFixed(6)),
+        lng: Number(clicked.lng.toFixed(6)),
+      });
+    },
+    [onPick]
+  );
+
+  if (!GOOGLE_MAPS_API_KEY) {
+    return (
+      <div className="rounded-md border border-dashed border-light-outline-variant p-3 text-xs text-light-on-surface-variant bg-light-surface-container-low">
+        Enter Latitude &amp; Longitude below to pin this store on the Landing Page map.
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between text-[11px] text-light-on-surface-variant">
+        <span className="font-label">Click anywhere on the map to place the exact store pin</span>
+        {hasCoords && (
+          <span className="font-mono text-light-primary">
+            {lat.toFixed(5)}, {lng.toFixed(5)}
+          </span>
+        )}
+      </div>
+      <div className="w-full h-[210px] rounded-md overflow-hidden border border-light-outline-variant">
+        <APIProvider
+          apiKey={GOOGLE_MAPS_API_KEY}
+          libraries={['marker']}
+          language="en"
+          region="IN"
+        >
+          <GoogleMap
+            defaultCenter={center}
+            defaultZoom={16}
+            mapId="DEMO_MAP_ID"
+            gestureHandling="greedy"
+            streetViewControl={false}
+            mapTypeControl={false}
+            onClick={handleMapClick}
+            internalUsageAttributionIds={ATTRIBUTION_IDS}
+            style={{ width: '100%', height: '100%' }}
+          >
+            <MapCameraController targetCenter={center} targetZoom={16} />
+            {hasCoords && (
+              <AdvancedMarker position={center} title="Selected Store Pin">
+                <Pin background="#A5374F" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={1.15} />
+              </AdvancedMarker>
+            )}
+          </GoogleMap>
+        </APIProvider>
+      </div>
+    </div>
+  );
+}

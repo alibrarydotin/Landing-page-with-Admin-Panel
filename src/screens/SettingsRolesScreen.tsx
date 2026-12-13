@@ -1,0 +1,2770 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  buildOverlayGradient,
+  CinematicHeroCarousel,
+  HERO_OVERLAY_PRESETS,
+  SlowMoVideoPlayer,
+} from '../components/CinematicHeroCarousel';
+import { AdminUserRole, useAuth } from '../context/AuthContext';
+import { useOms } from '../context/OmsContext';
+import { ALL_MODULE_IDS, THEME_PRESETS } from '../data/extendedSeedData';
+import { STITCH_LOGO_URL } from '../data/seedData';
+import { FIREBASE_PROJECT_ID } from '../firebase';
+import {
+  BodyFontOption,
+  DisplayFontOption,
+  HeroBannerSlide,
+  HeroOverlayPreset,
+  LandingThemeSettings,
+  ModuleId,
+  OrganizedEvent,
+} from '../types/oms';
+import {
+  formatScheduleStamp,
+  getSlideScheduleStatus,
+  processProductImageFile,
+  validateAndProcessEventVideo,
+  validateAndProcessHeroImage,
+} from '../utils/imageUpload';
+import { processAdminAvatarFile } from '../utils/mediaTools';
+
+type SettingsTab = 'theme' | 'roles' | 'pos';
+
+const DISPLAY_FONTS: DisplayFontOption[] = [
+  'Playfair Display',
+  'Fraunces',
+  'Cormorant Garamond',
+  'Outfit',
+  'Bricolage Grotesque',
+];
+
+const BODY_FONTS: BodyFontOption[] = [
+  'Raleway',
+  'Plus Jakarta Sans',
+  'DM Sans',
+  'Manrope',
+  'Lora',
+];
+
+const MODULE_LABELS: Record<ModuleId, string> = {
+  overview: 'Overview Dashboard',
+  orders: 'Orders & Kitchen',
+  products: 'Products & Pricing',
+  pos: 'Billing & POS',
+  'bulk-events': 'Bulk & Events',
+  'top-picks-reviews': 'Top Picks & Reviews',
+  customers: 'Customers & Loyalty',
+  inventory: 'Inventory & Recipes',
+  marketing: 'Marketing & Birthday',
+  reports: 'Analytics, Social & SEO',
+  branches: 'Branches & Zones',
+  'planner-chat': 'Planner & Team Chat',
+  'api-vault': 'API Keys & Licenses Vault',
+  certifications: 'Food Licences & Awards',
+  settings: 'Settings & Roles',
+  'storefront-preview': 'Live Storefront',
+};
+
+export function SettingsRolesScreen() {
+  const {
+    staff,
+    outlets,
+    settings,
+    organizedEvents,
+    rolePermissions,
+    activeRole,
+    setActiveRole,
+    setActiveModule,
+    updateStaffRole,
+    updateStaffAvatar,
+    toggleStaffActive,
+    addStaffMember,
+    deleteStaffMember,
+    updateRolePermissions,
+    addCustomRole,
+    deleteCustomRole,
+    addOrganizedEvent,
+    updateOrganizedEvent,
+    deleteOrganizedEvent,
+    toggleEventPublished,
+    updateSettings,
+    resetDemoData,
+    showToast,
+  } = useOms();
+
+  const {
+    userProfile,
+    isStoreOwner,
+    cloudUsers,
+    staffInvites,
+    recentSessions,
+    inviteStaffEmail,
+    updateCloudUserRole,
+    updateCloudUserPhoto,
+    updateOwnProfilePhoto,
+    removeStaffInvite,
+    syncStoreConfigToCloud,
+  } = useAuth();
+
+  const [tab, setTab] = useState<SettingsTab>('theme');
+  const [cloudInviteName, setCloudInviteName] = useState('');
+  const [cloudInviteEmail, setCloudInviteEmail] = useState('');
+  const [cloudInviteRole, setCloudInviteRole] = useState<
+    'Store Owner' | 'Outlet Manager' | 'Kitchen Lead' | 'POS Cashier'
+  >('Store Owner');
+  const cloudInviteOutlet = outlets[0]?.id ?? 'outlet-01';
+  const [cloudBusy, setCloudBusy] = useState(false);
+
+  // Landing Theme state
+  const [theme, setTheme] = useState<LandingThemeSettings>(settings.theme);
+  const logoFileRef = useRef<HTMLInputElement | null>(null);
+  const heroUploadRef = useRef<HTMLInputElement | null>(null);
+  const heroReplaceRef = useRef<HTMLInputElement | null>(null);
+  const [replacingSlideId, setReplacingSlideId] = useState<string | null>(null);
+  const [isUploadingHero, setIsUploadingHero] = useState(false);
+
+  // Live clock for schedule badge status refresh
+  const [scheduleClock, setScheduleClock] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setScheduleClock(new Date()), 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Event Page Media (Slow-Mo Video Clip + Photo) uploader state
+  const [evtTitle, setEvtTitle] = useState('');
+  const [evtVenue, setEvtVenue] = useState('');
+  const [evtGuestCount, setEvtGuestCount] = useState('150 Guests');
+  const [evtCategoryTag, setEvtCategoryTag] = useState('Wedding');
+  const [evtHighlights, setEvtHighlights] = useState('');
+  const [evtPhotoUrl, setEvtPhotoUrl] = useState<string>('');
+  const [evtPhotoMeta, setEvtPhotoMeta] = useState<string>('');
+  const [evtVideoUrl, setEvtVideoUrl] = useState<string>('');
+  const [evtVideoMeta, setEvtVideoMeta] = useState<string>('');
+  const [evtSlowMoRate, setEvtSlowMoRate] = useState<number>(0.65);
+  const [isUploadingEvtMedia, setIsUploadingEvtMedia] = useState(false);
+  const evtPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const evtVideoInputRef = useRef<HTMLInputElement | null>(null);
+  const existingEvtPhotoRef = useRef<HTMLInputElement | null>(null);
+  const existingEvtVideoRef = useRef<HTMLInputElement | null>(null);
+  const [targetEventIdForMedia, setTargetEventIdForMedia] = useState<string | null>(null);
+
+  // Store & POS state
+  const [gstRate, setGstRate] = useState(String(settings.gstRatePercent));
+  const [kdsMins, setKdsMins] = useState(String(settings.kdsAlertMinutes));
+  const [loyaltyPts, setLoyaltyPts] = useState(String(settings.loyaltyPointsPer100));
+  const [packagingFee, setPackagingFee] = useState(String(settings.packagingFeeInr));
+  const [heroHeadline, setHeroHeadline] = useState(settings.heroHeadline);
+  const [heroBannerActive, setHeroBannerActive] = useState(settings.heroBannerActive);
+  const [footerNote, setFooterNote] = useState(settings.receiptFooter);
+  const [autoPrint, setAutoPrint] = useState(settings.autoPrintPosReceipt);
+
+  // Add Custom Role state
+  const [newRoleName, setNewRoleName] = useState('');
+
+  // Add Staff state
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState('Outlet Manager');
+  const [newStaffOutlet, setNewStaffOutlet] = useState(outlets[0]?.name ?? 'Renukoot Flagship');
+  const [newStaffAvatarUrl, setNewStaffAvatarUrl] = useState<string | undefined>(undefined);
+
+  // Team Member & Cloud User Profile Photo Uploader state
+  const staffAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const newStaffAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const cloudAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [avatarTargetStaffId, setAvatarTargetStaffId] = useState<string | null>(null);
+  const [avatarTargetCloudUid, setAvatarTargetCloudUid] = useState<string | null>(null);
+  const [uploadingAvatarId, setUploadingAvatarId] = useState<string | null>(null);
+
+  const roleNames = Object.keys(rolePermissions);
+
+  const heroSlides: HeroBannerSlide[] = theme.heroSlides ?? [];
+  const overlayPreset: HeroOverlayPreset = theme.heroOverlayPreset ?? 'chocolate-vignette';
+  const overlayOpacity = theme.heroOverlayOpacity ?? 68;
+  const autoplaySeconds = theme.heroAutoplaySeconds ?? 6;
+
+  // Sync hero carousel mutations live to both draft and published Landing Page settings
+  const applyThemeAndSync = (updater: (prev: LandingThemeSettings) => LandingThemeSettings) => {
+    setTheme((prev) => {
+      const next = updater(prev);
+      updateSettings({
+        ...settings,
+        heroHeadline: heroHeadline.trim() || settings.heroHeadline,
+        theme: next,
+      });
+      return next;
+    });
+  };
+
+  const handleSaveTheme = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateSettings({
+      ...settings,
+      heroHeadline: heroHeadline.trim() || settings.heroHeadline,
+      theme,
+    });
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const res = await processProductImageFile(file);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    setTheme((prev) => ({ ...prev, brandLogoUrl: res.dataUrl }));
+    showToast('Uploaded custom logo — click Save Landing Theme to publish');
+  };
+
+  const handleAddHeroSlides = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setIsUploadingHero(true);
+    try {
+      const created: HeroBannerSlide[] = [];
+      for (const file of files) {
+        const processed = await validateAndProcessHeroImage(file);
+        const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        created.push({
+          id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          imageUrl: processed.dataUrl,
+          title: cleanName ? cleanName.slice(0, 64) : 'Artisanal Celebration Banner',
+          subtitle: theme.heroSubheadline,
+          badgeText: 'Featured Showcase',
+          metaInfo: `${processed.format} · ${processed.width}×${processed.height}px · ${processed.sizeKb} KB`,
+          active: true,
+          scheduleEnabled: false,
+        });
+      }
+      applyThemeAndSync((prev) => ({
+        ...prev,
+        heroSlides: [...(prev.heroSlides ?? []), ...created],
+      }));
+      showToast(
+        created.length === 1
+          ? 'Hero carousel image added & live on Landing Page'
+          : `${created.length} hero carousel images added & synced`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to upload hero image');
+    } finally {
+      setIsUploadingHero(false);
+    }
+  };
+
+  const handleReplaceHeroSlideImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !replacingSlideId) return;
+
+    setIsUploadingHero(true);
+    try {
+      const processed = await validateAndProcessHeroImage(file);
+      const targetId = replacingSlideId;
+      applyThemeAndSync((prev) => ({
+        ...prev,
+        heroSlides: (prev.heroSlides ?? []).map((slide) =>
+          slide.id === targetId
+            ? {
+                ...slide,
+                imageUrl: processed.dataUrl,
+                metaInfo: `${processed.format} · ${processed.width}×${processed.height}px · ${processed.sizeKb} KB`,
+              }
+            : slide
+        ),
+      }));
+      showToast('Hero banner image replaced & synced live');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not replace banner image');
+    } finally {
+      setReplacingSlideId(null);
+      setIsUploadingHero(false);
+    }
+  };
+
+  const updateHeroSlide = (slideId: string, patch: Partial<HeroBannerSlide>) => {
+    applyThemeAndSync((prev) => ({
+      ...prev,
+      heroSlides: (prev.heroSlides ?? []).map((s) => (s.id === slideId ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const moveHeroSlide = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= heroSlides.length) return;
+    applyThemeAndSync((prev) => {
+      const list = [...(prev.heroSlides ?? [])];
+      const [item] = list.splice(index, 1);
+      list.splice(target, 0, item);
+      return { ...prev, heroSlides: list };
+    });
+  };
+
+  const deleteHeroSlide = (slideId: string) => {
+    applyThemeAndSync((prev) => ({
+      ...prev,
+      heroSlides: (prev.heroSlides ?? []).filter((s) => s.id !== slideId),
+    }));
+    showToast('Hero carousel slide deleted');
+  };
+
+  const handleNewEventPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingEvtMedia(true);
+    try {
+      const res = await validateAndProcessHeroImage(file);
+      setEvtPhotoUrl(res.dataUrl);
+      setEvtPhotoMeta(`${res.format} · ${res.width}×${res.height}px · ${res.sizeKb} KB`);
+      showToast('Event photo ready — add Slow-Mo Video or click Publish Event Media');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG event photo');
+    } finally {
+      setIsUploadingEvtMedia(false);
+    }
+  };
+
+  const handleNewEventVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingEvtMedia(true);
+    try {
+      const res = await validateAndProcessEventVideo(file);
+      setEvtVideoUrl(res.videoUrl);
+      setEvtVideoMeta(`${res.format} · ${res.sizeMb} MB · ${evtSlowMoRate}× Slow-Mo`);
+      showToast(
+        res.persistedInStorage
+          ? `Slow-mo video clip attached (${res.sizeMb} MB)`
+          : `Slow-mo video clip attached (${res.sizeMb} MB — live session playback)`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid video clip');
+    } finally {
+      setIsUploadingEvtMedia(false);
+    }
+  };
+
+  const handleCreateLandingEventMedia = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!evtTitle.trim()) {
+      showToast('Please enter an Event Title first');
+      return;
+    }
+    if (!evtPhotoUrl && !evtVideoUrl) {
+      showToast('Please upload at least an Event Photo or a Slow-Mo Video Clip');
+      return;
+    }
+    addOrganizedEvent({
+      title: evtTitle.trim(),
+      subtitle: evtVideoUrl
+        ? `Slow-Motion Reel (${evtSlowMoRate}×) · ${evtCategoryTag}`
+        : `${evtCategoryTag} Celebration Showcase`,
+      venue: evtVenue.trim() || 'Renukoot, Sonbhadra',
+      guestCount: evtGuestCount.trim() || '120 Guests',
+      setupHighlights:
+        evtHighlights.trim() || 'Live Artisanal Gelato Cart, Eggless Cakes & Event Decor Setup',
+      image: evtPhotoUrl || '/src/assets/images/event_gelato_cart_1797092463947.jpg',
+      videoUrl: evtVideoUrl || undefined,
+      videoSlowMoRate: evtVideoUrl ? evtSlowMoRate : undefined,
+      videoMeta: evtVideoUrl ? evtVideoMeta : undefined,
+      categoryTag: evtCategoryTag,
+      rating: 5,
+    });
+    setEvtTitle('');
+    setEvtVenue('');
+    setEvtHighlights('');
+    setEvtPhotoUrl('');
+    setEvtPhotoMeta('');
+    setEvtVideoUrl('');
+    setEvtVideoMeta('');
+    showToast('Event Slow-Mo Media published to Landing Page Event Showcase');
+  };
+
+  const handleReplaceExistingEventPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !targetEventIdForMedia) return;
+    const evt = organizedEvents.find((ev) => ev.id === targetEventIdForMedia);
+    if (!evt) return;
+    try {
+      const res = await validateAndProcessHeroImage(file);
+      updateOrganizedEvent({ ...evt, image: res.dataUrl });
+      showToast(`Updated photo for "${evt.title}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+    } finally {
+      setTargetEventIdForMedia(null);
+    }
+  };
+
+  const handleReplaceExistingEventVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !targetEventIdForMedia) return;
+    const evt = organizedEvents.find((ev) => ev.id === targetEventIdForMedia);
+    if (!evt) return;
+    try {
+      const res = await validateAndProcessEventVideo(file);
+      const speed = evt.videoSlowMoRate ?? 0.65;
+      updateOrganizedEvent({
+        ...evt,
+        videoUrl: res.videoUrl,
+        videoSlowMoRate: speed,
+        videoMeta: `${res.format} · ${res.sizeMb} MB · ${speed}× Slow-Mo`,
+      });
+      showToast(`Slow-mo video clip updated for "${evt.title}"`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid video clip');
+    } finally {
+      setTargetEventIdForMedia(null);
+    }
+  };
+
+  const liveSlideCount = heroSlides.filter(
+    (s) => getSlideScheduleStatus(s, scheduleClock) === 'live'
+  ).length;
+  const scheduledSlideCount = heroSlides.filter(
+    (s) => getSlideScheduleStatus(s, scheduleClock) === 'scheduled'
+  ).length;
+  const featuredSlowMoEvent: OrganizedEvent | undefined = organizedEvents.find(
+    (ev) => ev.published && Boolean(ev.videoUrl)
+  );
+
+  const handleSavePosSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateSettings({
+      ...settings,
+      gstRatePercent: Math.max(0, Number(gstRate) || 5),
+      kdsAlertMinutes: Math.max(2, Number(kdsMins) || 8),
+      loyaltyPointsPer100: Math.max(1, Number(loyaltyPts) || 10),
+      packagingFeeInr: Math.max(0, Number(packagingFee) || 30),
+      heroHeadline: heroHeadline.trim(),
+      heroBannerActive,
+      receiptFooter: footerNote.trim(),
+      autoPrintPosReceipt: autoPrint,
+      theme,
+    });
+  };
+
+  const toggleRoleModule = (role: string, modId: ModuleId) => {
+    if (role === 'Store Owner') return;
+    const current = rolePermissions[role] ?? ['overview'];
+    const next = current.includes(modId)
+      ? current.filter((m) => m !== modId)
+      : [...current, modId];
+    updateRolePermissions(role, next);
+  };
+
+  const handleCreateCustomRole = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRoleName.trim()) return;
+    addCustomRole(newRoleName.trim(), ['overview', 'orders', 'products']);
+    setNewRoleName('');
+  };
+
+  const handleAddStaff = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStaffName.trim() || !newStaffEmail.trim()) return;
+    addStaffMember({
+      name: newStaffName.trim(),
+      email: newStaffEmail.trim(),
+      role: newStaffRole,
+      outletName: newStaffOutlet,
+      active: true,
+      ...(newStaffAvatarUrl ? { avatarUrl: newStaffAvatarUrl } : {}),
+    });
+    setNewStaffName('');
+    setNewStaffEmail('');
+    setNewStaffAvatarUrl(undefined);
+  };
+
+  const getInitials = (name: string) =>
+    name
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? '')
+      .join('') || 'TM';
+
+  const resolveStaffPhoto = (member: { email: string; role: string; avatarUrl?: string }) => {
+    if (member.avatarUrl) return member.avatarUrl;
+    const normalized = member.email.trim().toLowerCase();
+    const matchedCloud = cloudUsers.find((u) => u.email.trim().toLowerCase() === normalized);
+    if (matchedCloud?.photoURL) return matchedCloud.photoURL;
+    if (userProfile?.email && userProfile.email.trim().toLowerCase() === normalized) {
+      return userProfile.photoURL;
+    }
+    if (member.role === 'Store Owner' && isStoreOwner && userProfile?.photoURL) {
+      return userProfile.photoURL;
+    }
+    return undefined;
+  };
+
+  const handleStaffPhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !avatarTargetStaffId) return;
+    const target = staff.find((s) => s.id === avatarTargetStaffId);
+    if (!target) return;
+
+    setUploadingAvatarId(target.id);
+    try {
+      const dataUrl = await processAdminAvatarFile(file);
+      updateStaffAvatar(target.id, dataUrl);
+
+      // Sync with matching Firebase Cloud user profile (keeps Sidebar & Team Chat in sync)
+      const normalized = target.email.trim().toLowerCase();
+      const matchedCloud = cloudUsers.find((u) => u.email.trim().toLowerCase() === normalized);
+      if (matchedCloud) {
+        await updateCloudUserPhoto(matchedCloud.uid, dataUrl);
+      } else if (
+        (userProfile?.email && userProfile.email.trim().toLowerCase() === normalized) ||
+        (target.role === 'Store Owner' && isStoreOwner)
+      ) {
+        await updateOwnProfilePhoto(dataUrl);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not upload profile photo');
+    } finally {
+      setUploadingAvatarId(null);
+      setAvatarTargetStaffId(null);
+    }
+  };
+
+  const handleNewStaffPhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await processAdminAvatarFile(file);
+      setNewStaffAvatarUrl(dataUrl);
+      showToast('Staff profile photo ready — click + Add Staff to save');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not process staff photo');
+    }
+  };
+
+  const handleCloudUserPhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !avatarTargetCloudUid) return;
+    const targetAccount = cloudUsers.find((u) => u.uid === avatarTargetCloudUid);
+    if (!targetAccount) return;
+
+    setUploadingAvatarId(targetAccount.uid);
+    try {
+      const dataUrl = await processAdminAvatarFile(file);
+      await updateCloudUserPhoto(targetAccount.uid, dataUrl);
+
+      // Keep matching Team Accounts row in sync as well
+      const normalized = targetAccount.email.trim().toLowerCase();
+      const matchingStaff = staff.find(
+        (s) =>
+          s.email.trim().toLowerCase() === normalized ||
+          (targetAccount.role === 'Store Owner' && s.role === 'Store Owner')
+      );
+      if (matchingStaff) {
+        updateStaffAvatar(matchingStaff.id, dataUrl);
+      } else {
+        showToast(`Updated profile photo for ${targetAccount.displayName}`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update cloud profile photo');
+    } finally {
+      setUploadingAvatarId(null);
+      setAvatarTargetCloudUid(null);
+    }
+  };
+
+  const previewRadius =
+    theme.cornerStyle === 'sharp'
+      ? '4px'
+      : theme.cornerStyle === 'pill'
+        ? '22px'
+        : '12px';
+
+  const previewIconClass =
+    theme.iconStyle === 'rounded'
+      ? 'material-symbols-rounded'
+      : theme.iconStyle === 'filled'
+        ? 'material-symbols-outlined material-symbols-filled'
+        : 'material-symbols-outlined';
+
+  return (
+    <div className="flex flex-col gap-gutter-xl">
+      {/* Top Tabs */}
+      <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-gutter-md">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-light-surface-container-low border border-light-outline-variant/50">
+          {(
+            [
+              { id: 'theme', label: 'Landing Page Theme & Branding', icon: 'palette' },
+              { id: 'roles', label: 'Owner Role & Tool Controls', icon: 'admin_panel_settings' },
+              { id: 'pos', label: 'Store, Tax & POS Rules', icon: 'tune' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap ${
+                tab === t.id
+                  ? 'bg-light-primary text-light-on-primary shadow-sm'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
+              }`}
+            >
+              <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                {t.icon}
+              </span>
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveModule('storefront-preview')}
+          className="inline-flex items-center gap-1.5 px-gutter-lg py-gutter-sm rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-90"
+        >
+          <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+            web
+          </span>
+          <span>Open Live Storefront Preview</span>
+        </button>
+      </div>
+
+      {/* TAB 1: LANDING PAGE THEME, CAROUSEL SCHEDULER, EVENT MEDIA & BRANDING */}
+      {tab === 'theme' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
+          <div className="lg:col-span-7 flex flex-col gap-gutter-xl">
+            {/* MEDIA SIZE & FORMAT GUIDELINES COMMENT CARD */}
+            <section className="rounded-lg bg-info-container/45 border border-info/30 p-gutter-lg flex flex-col gap-2.5">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-md bg-info text-on-info flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                    photo_size_select_large
+                  </span>
+                </div>
+                <div>
+                  <h3 className="font-title text-title-md text-light-on-surface">
+                    Image &amp; Video Size Guidelines (Admin Upload Note)
+                  </h3>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Follow these recommended dimensions so every banner and event reel looks crisp with zero cropping confusion:
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-body-sm">
+                <div className="rounded-md bg-light-surface-container-lowest/90 border border-light-outline-variant/50 px-3 py-2 flex items-start gap-2">
+                  <span className="material-symbols-outlined text-body-md text-light-primary mt-0.5">
+                    view_carousel
+                  </span>
+                  <div>
+                    <p className="font-label text-label-md text-light-on-surface">Hero Carousel Banner</p>
+                    <p className="text-label-sm text-light-on-surface-variant">
+                      <strong>1920 × 820 px</strong> or <strong>1280 × 720 px</strong> (16:9 Landscape) · PNG/JPEG · Max 10 MB
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-md bg-light-surface-container-lowest/90 border border-light-outline-variant/50 px-3 py-2 flex items-start gap-2">
+                  <span className="material-symbols-outlined text-body-md text-light-secondary mt-0.5">
+                    slow_motion_video
+                  </span>
+                  <div>
+                    <p className="font-label text-label-md text-light-on-surface">Event Slow-Mo Video Clip</p>
+                    <p className="text-label-sm text-light-on-surface-variant">
+                      <strong>720p–1080p (16:9)</strong> · MP4 / WebM / MOV · <strong>5–15 sec</strong> · Max 25 MB
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-md bg-light-surface-container-lowest/90 border border-light-outline-variant/50 px-3 py-2 flex items-start gap-2">
+                  <span className="material-symbols-outlined text-body-md text-success mt-0.5">
+                    celebration
+                  </span>
+                  <div>
+                    <p className="font-label text-label-md text-light-on-surface">Event Showcase Photos</p>
+                    <p className="text-label-sm text-light-on-surface-variant">
+                      <strong>1200 × 900 px</strong> (4:3) or <strong>1280 × 720 px</strong> (16:9) · PNG/JPEG · Max 10 MB
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-md bg-light-surface-container-lowest/90 border border-light-outline-variant/50 px-3 py-2 flex items-start gap-2">
+                  <span className="material-symbols-outlined text-body-md text-warning mt-0.5">
+                    verified
+                  </span>
+                  <div>
+                    <p className="font-label text-label-md text-light-on-surface">Brand Logo &amp; Overlay</p>
+                    <p className="text-label-sm text-light-on-surface-variant">
+                      <strong>400 × 400 px</strong> (1:1 Square Transparent PNG) · Luxury overlay auto-enhances any photo
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* CINEMATIC HERO CAROUSEL & AUTO-SCHEDULE MANAGER */}
+            <section className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-lg">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                      burst_mode
+                    </span>
+                  </div>
+                  <div>
+                    <h2 className="font-title text-title-lg text-light-on-surface">
+                      Cinematic Hero Carousel &amp; Auto-Scheduler
+                    </h2>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      Upload multiple hero images that smoothly crossfade with Ken Burns zoom, professional overlay, and automatic Date &amp; Time scheduling.
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <input
+                    ref={heroUploadRef}
+                    type="file"
+                    multiple
+                    accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                    onChange={handleAddHeroSlides}
+                    className="hidden"
+                  />
+                  <input
+                    ref={heroReplaceRef}
+                    type="file"
+                    accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                    onChange={handleReplaceHeroSlideImage}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isUploadingHero}
+                    onClick={() => heroUploadRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container disabled:opacity-60"
+                  >
+                    <span className="material-symbols-outlined text-body-lg">add_photo_alternate</span>
+                    <span>{isUploadingHero ? 'Processing...' : 'Upload Carousel Image(s)'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Professional Overlay & Transition Settings */}
+              <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/50 p-gutter-md flex flex-col gap-gutter-md">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1.5">
+                      Professional Cinematic Overlay Style
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {HERO_OVERLAY_PRESETS.map((preset) => {
+                        const selected = overlayPreset === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              applyThemeAndSync((prev) => ({
+                                ...prev,
+                                heroOverlayPreset: preset.id,
+                              }))
+                            }
+                            className={`text-left px-2.5 py-2 rounded-md border flex items-center gap-2 transition-all ${
+                              selected
+                                ? 'border-light-primary bg-light-surface-container-lowest ring-1 ring-light-primary'
+                                : 'border-light-outline-variant/60 bg-light-surface-bright hover:border-light-primary/60'
+                            }`}
+                          >
+                            <span
+                              className="w-5 h-5 rounded-full shrink-0 border border-black/15"
+                              style={{ background: preset.swatch }}
+                            />
+                            <span className="font-label text-label-sm leading-tight truncate">
+                              {preset.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col justify-between gap-2">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="font-label text-label-sm">Overlay Richness</label>
+                        <span className="font-mono text-label-sm text-light-primary font-semibold">
+                          {overlayOpacity}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={40}
+                        max={88}
+                        value={overlayOpacity}
+                        onChange={(e) =>
+                          applyThemeAndSync((prev) => ({
+                            ...prev,
+                            heroOverlayOpacity: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-light-primary cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-label text-label-sm mb-1">
+                        Auto-Transition Speed
+                      </label>
+                      <div className="grid grid-cols-4 gap-1">
+                        {[4, 6, 8, 10].map((sec) => (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() =>
+                              applyThemeAndSync((prev) => ({
+                                ...prev,
+                                heroAutoplaySeconds: sec,
+                              }))
+                            }
+                            className={`py-1 rounded-sm font-mono text-label-sm border ${
+                              autoplaySeconds === sec
+                                ? 'bg-light-primary text-light-on-primary border-light-primary'
+                                : 'bg-light-surface-container-lowest text-light-on-surface border-light-outline-variant'
+                            }`}
+                          >
+                            {sec}s
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Uploaded Slides Compact Confirmation Cards */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between text-label-sm text-light-on-surface-variant">
+                  <span>
+                    Uploaded Carousel Images ({heroSlides.length}) — small preview confirms live overlay look
+                  </span>
+                  <span className="font-mono">
+                    {liveSlideCount} Live · {scheduledSlideCount} Scheduled
+                  </span>
+                </div>
+
+                {heroSlides.length === 0 && (
+                  <div className="rounded-md border border-dashed border-light-outline-variant p-6 text-center text-body-sm text-light-on-surface-variant">
+                    No carousel images yet. Upload PNG/JPEG banners (1920×820 px recommended) to start the cinematic slideshow.
+                  </div>
+                )}
+
+                {heroSlides.map((slide, idx) => {
+                  const status = getSlideScheduleStatus(slide, scheduleClock);
+                  const statusChip =
+                    status === 'live'
+                      ? 'bg-success-container text-on-success-container'
+                      : status === 'scheduled'
+                        ? 'bg-warning-container text-on-warning-container'
+                        : status === 'expired'
+                          ? 'bg-light-error-container text-light-on-error-container'
+                          : 'bg-light-surface-container-high text-light-on-surface-variant';
+                  const statusLabel =
+                    status === 'live'
+                      ? 'Live Now'
+                      : status === 'scheduled'
+                        ? 'Scheduled'
+                        : status === 'expired'
+                          ? 'Ended'
+                          : 'Paused';
+
+                  return (
+                    <div
+                      key={slide.id}
+                      className="rounded-md border border-light-outline-variant/70 bg-light-surface-bright p-3 flex flex-col gap-3"
+                    >
+                      <div className="flex flex-col sm:flex-row items-start gap-3">
+                        {/* Compact Thumbnail Confirmation WITH Live Professional Overlay */}
+                        <div className="relative w-full sm:w-32 h-20 rounded-md overflow-hidden border border-light-outline-variant/60 shrink-0 bg-black">
+                          <img
+                            src={slide.imageUrl}
+                            alt={slide.title}
+                            className="w-full h-full object-cover"
+                          />
+                          <div
+                            className="absolute inset-0 pointer-events-none"
+                            style={{
+                              background: buildOverlayGradient(
+                                overlayPreset,
+                                overlayOpacity,
+                                theme.primaryColor,
+                                theme.secondaryColor
+                              ),
+                            }}
+                          />
+                          <span className="absolute bottom-1 left-1.5 text-[9px] font-semibold text-white/95 drop-shadow">
+                            #{idx + 1} Confirmed
+                          </span>
+                        </div>
+
+                        {/* Slide Editable Fields & Actions */}
+                        <div className="flex-1 min-w-0 w-full flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusChip}`}>
+                                {statusLabel}
+                              </span>
+                              {slide.metaInfo && (
+                                <span className="font-mono text-[10px] text-light-on-surface-variant">
+                                  {slide.metaInfo}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveHeroSlide(idx, -1)}
+                                title="Move slide earlier"
+                                className="p-1 rounded border border-light-outline-variant/70 bg-light-surface-container-lowest disabled:opacity-35 hover:bg-light-surface-container-low"
+                              >
+                                <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === heroSlides.length - 1}
+                                onClick={() => moveHeroSlide(idx, 1)}
+                                title="Move slide later"
+                                className="p-1 rounded border border-light-outline-variant/70 bg-light-surface-container-lowest disabled:opacity-35 hover:bg-light-surface-container-low"
+                              >
+                                <span className="material-symbols-outlined text-[16px]">arrow_downward</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplacingSlideId(slide.id);
+                                  heroReplaceRef.current?.click();
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm hover:border-light-primary"
+                              >
+                                <span className="material-symbols-outlined text-[14px]">upload</span>
+                                Re-upload
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteHeroSlide(slide.id)}
+                                className="inline-flex items-center gap-0.5 px-2 py-1 rounded border border-light-error/40 text-light-error bg-light-error-container/30 font-label text-label-sm hover:bg-light-error-container/60"
+                              >
+                                <span className="material-symbols-outlined text-[14px]">delete</span>
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={slide.title}
+                              onChange={(e) => updateHeroSlide(slide.id, { title: e.target.value })}
+                              placeholder="Slide Headline"
+                              className="px-2.5 py-1.5 rounded-sm border border-light-outline-variant/80 bg-light-surface-container-lowest font-body text-body-sm"
+                            />
+                            <input
+                              type="text"
+                              value={slide.badgeText ?? ''}
+                              onChange={(e) => updateHeroSlide(slide.id, { badgeText: e.target.value })}
+                              placeholder="Top Badge (e.g. Festive Offer)"
+                              className="px-2.5 py-1.5 rounded-sm border border-light-outline-variant/80 bg-light-surface-container-lowest font-body text-body-sm"
+                            />
+                          </div>
+
+                          {/* Active & Date/Time Auto-Schedule Row */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-light-outline-variant/40">
+                            <div className="flex flex-wrap items-center gap-4">
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer text-label-sm">
+                                <input
+                                  type="checkbox"
+                                  checked={slide.active}
+                                  onChange={(e) =>
+                                    updateHeroSlide(slide.id, { active: e.target.checked })
+                                  }
+                                  className="w-3.5 h-3.5 accent-light-primary"
+                                />
+                                <span>Enabled</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer text-label-sm text-light-primary">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(slide.scheduleEnabled)}
+                                  onChange={(e) =>
+                                    updateHeroSlide(slide.id, {
+                                      scheduleEnabled: e.target.checked,
+                                      scheduleStart:
+                                        e.target.checked && !slide.scheduleStart
+                                          ? new Date(Date.now() + 60 * 60 * 1000)
+                                              .toISOString()
+                                              .slice(0, 16)
+                                          : slide.scheduleStart,
+                                    })
+                                  }
+                                  className="w-3.5 h-3.5 accent-light-primary"
+                                />
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="material-symbols-outlined text-[14px]">
+                                    event_available
+                                  </span>
+                                  Auto-Schedule Date &amp; Time
+                                </span>
+                              </label>
+                            </div>
+                          </div>
+
+                          {slide.scheduleEnabled && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-sm bg-light-surface-container-low p-2 border border-light-outline-variant/50">
+                              <div>
+                                <label className="block text-[10px] font-label text-light-on-surface-variant mb-0.5">
+                                  Auto Go-Live Date &amp; Time
+                                </label>
+                                <input
+                                  type="datetime-local"
+                                  value={slide.scheduleStart ?? ''}
+                                  onChange={(e) =>
+                                    updateHeroSlide(slide.id, { scheduleStart: e.target.value })
+                                  }
+                                  className="w-full px-2 py-1 rounded-sm border border-light-outline-variant bg-light-surface-container-lowest font-mono text-[11px]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-label text-light-on-surface-variant mb-0.5">
+                                  Auto End Date &amp; Time (Optional)
+                                </label>
+                                <input
+                                  type="datetime-local"
+                                  value={slide.scheduleEnd ?? ''}
+                                  onChange={(e) =>
+                                    updateHeroSlide(slide.id, { scheduleEnd: e.target.value })
+                                  }
+                                  className="w-full px-2 py-1 rounded-sm border border-light-outline-variant bg-light-surface-container-lowest font-mono text-[11px]"
+                                />
+                              </div>
+                              <p className="sm:col-span-2 text-[10px] text-light-on-surface-variant">
+                                Auto-switches on Landing Page:{' '}
+                                <strong>{formatScheduleStamp(slide.scheduleStart)}</strong> →{' '}
+                                <strong>{formatScheduleStamp(slide.scheduleEnd)}</strong>
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* LANDING PAGE EVENT MEDIA: SLOW-MOTION VIDEO CLIPS & PHOTOS */}
+            <section className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-lg">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-md bg-light-secondary text-light-on-secondary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                    slow_motion_video
+                  </span>
+                </div>
+                <div>
+                  <h2 className="font-title text-title-lg text-light-on-surface">
+                    Event Page Media — Slow-Motion Video Clips &amp; Photos
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Upload short slow-motion video clips (5–15 sec MP4/WebM) and photos for the Landing Page Event &amp; Catering Gallery.
+                  </p>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleCreateLandingEventMedia}
+                className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 p-gutter-md flex flex-col gap-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={evtTitle}
+                    onChange={(e) => setEvtTitle(e.target.value)}
+                    placeholder="Event Title (e.g. Royal Wedding Live Gelato Cart)"
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm"
+                  />
+                  <input
+                    type="text"
+                    value={evtVenue}
+                    onChange={(e) => setEvtVenue(e.target.value)}
+                    placeholder="Venue (e.g. Hindalco Lawn, Renukoot)"
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm"
+                  />
+                  <select
+                    value={evtCategoryTag}
+                    onChange={(e) => setEvtCategoryTag(e.target.value)}
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm"
+                  >
+                    <option value="Wedding">Wedding &amp; Reception</option>
+                    <option value="Birthday">Birthday Party</option>
+                    <option value="Anniversary">Anniversary Celebration</option>
+                    <option value="Corporate">Corporate Event</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={evtGuestCount}
+                    onChange={(e) => setEvtGuestCount(e.target.value)}
+                    placeholder="Guests (e.g. 250 Guests)"
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={evtHighlights}
+                  onChange={(e) => setEvtHighlights(e.target.value)}
+                  placeholder="Setup Highlights (e.g. Illuminated Gelato Cart, Warm Waffle Bar & Pastel Balloon Arch)"
+                  className="px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm"
+                />
+
+                {/* Dual Upload Buttons: Event Photo + Slow-Mo Video */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-lowest p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-label text-label-sm flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[16px] text-light-primary">
+                          image
+                        </span>
+                        Event Photo (PNG/JPEG)
+                      </span>
+                      <span className="text-[10px] text-light-on-surface-variant">1200×900 px</span>
+                    </div>
+                    <input
+                      ref={evtPhotoInputRef}
+                      type="file"
+                      accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                      onChange={handleNewEventPhotoUpload}
+                      className="hidden"
+                    />
+                    {evtPhotoUrl ? (
+                      <div className="flex items-center gap-2">
+                        <img
+                          src={evtPhotoUrl}
+                          alt="Event confirmation"
+                          className="w-16 h-12 rounded object-cover border border-light-outline-variant"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[10px] font-mono text-success truncate">{evtPhotoMeta}</p>
+                          <div className="flex items-center gap-2 mt-1">
+                            <button
+                              type="button"
+                              onClick={() => evtPhotoInputRef.current?.click()}
+                              className="text-[11px] font-label text-light-primary hover:underline"
+                            >
+                              Re-upload
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEvtPhotoUrl('');
+                                setEvtPhotoMeta('');
+                              }}
+                              className="text-[11px] font-label text-light-error hover:underline"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isUploadingEvtMedia}
+                        onClick={() => evtPhotoInputRef.current?.click()}
+                        className="py-2 px-3 rounded-md border border-dashed border-light-outline-variant text-label-sm font-label hover:border-light-primary flex items-center justify-center gap-1.5"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">add_a_photo</span>
+                        Upload Event Photo
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-lowest p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-label text-label-sm flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[16px] text-light-secondary">
+                          slow_motion_video
+                        </span>
+                        Slow-Mo Video Clip
+                      </span>
+                      <span className="text-[10px] text-light-on-surface-variant">MP4/WebM · ≤25MB</span>
+                    </div>
+                    <input
+                      ref={evtVideoInputRef}
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                      onChange={handleNewEventVideoUpload}
+                      className="hidden"
+                    />
+                    {evtVideoUrl ? (
+                      <div className="flex flex-col gap-1.5">
+                        <SlowMoVideoPlayer
+                          src={evtVideoUrl}
+                          poster={evtPhotoUrl || undefined}
+                          playbackRate={evtSlowMoRate}
+                          className="h-24 w-full rounded"
+                          compact
+                        />
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="font-mono text-success truncate">{evtVideoMeta}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => evtVideoInputRef.current?.click()}
+                              className="font-label text-light-primary hover:underline"
+                            >
+                              Replace
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEvtVideoUrl('');
+                                setEvtVideoMeta('');
+                              }}
+                              className="font-label text-light-error hover:underline"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isUploadingEvtMedia}
+                        onClick={() => evtVideoInputRef.current?.click()}
+                        className="py-2 px-3 rounded-md border border-dashed border-light-secondary/60 text-light-secondary text-label-sm font-label hover:bg-light-secondary-container/25 flex items-center justify-center gap-1.5"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">video_call</span>
+                        Upload Slow-Mo Clip
+                      </button>
+                    )}
+
+                    <div className="flex items-center justify-between gap-1 pt-1">
+                      <span className="text-[10px] text-light-on-surface-variant">Slow-Mo Speed:</span>
+                      <div className="flex items-center gap-1">
+                        {[
+                          { rate: 0.5, label: '0.5×' },
+                          { rate: 0.65, label: '0.65×' },
+                          { rate: 0.75, label: '0.75×' },
+                          { rate: 1.0, label: '1.0×' },
+                        ].map((sp) => (
+                          <button
+                            key={sp.rate}
+                            type="button"
+                            onClick={() => setEvtSlowMoRate(sp.rate)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                              evtSlowMoRate === sp.rate
+                                ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
+                                : 'bg-light-surface-container-low border-light-outline-variant'
+                            }`}
+                          >
+                            {sp.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="py-2 px-4 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-90 flex items-center justify-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-body-lg">publish</span>
+                  Publish Event Photo / Slow-Mo Clip to Landing Page
+                </button>
+              </form>
+
+              {/* Compact Confirmation List of Existing Landing Page Event Media */}
+              <input
+                ref={existingEvtPhotoRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                onChange={handleReplaceExistingEventPhoto}
+                className="hidden"
+              />
+              <input
+                ref={existingEvtVideoRef}
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                onChange={handleReplaceExistingEventVideo}
+                className="hidden"
+              />
+              <div className="flex flex-col gap-2">
+                <p className="font-label text-label-sm text-light-on-surface-variant">
+                  Live Event Page Gallery &amp; Reels ({organizedEvents.length})
+                </p>
+                {organizedEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="rounded-md border border-light-outline-variant/60 bg-light-surface-bright p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="relative w-16 h-12 rounded overflow-hidden shrink-0 border border-light-outline-variant/60 bg-black">
+                        {ev.videoUrl ? (
+                          <video
+                            src={ev.videoUrl}
+                            poster={ev.image}
+                            muted
+                            loop
+                            autoPlay
+                            playsInline
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <img src={ev.image} alt={ev.title} className="w-full h-full object-cover" />
+                        )}
+                        {ev.videoUrl && (
+                          <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[8px] font-mono text-amber-300">
+                            {ev.videoSlowMoRate ?? 0.65}×
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-title text-body-sm text-light-on-surface truncate">
+                          {ev.title}
+                        </p>
+                        <p className="text-[11px] text-light-on-surface-variant truncate">
+                          {ev.venue} · {ev.guestCount}{' '}
+                          {ev.videoUrl ? '· Slow-Mo Video Attached' : '· Photo Only'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleEventPublished(ev.id)}
+                        className={`px-2 py-1 rounded-full text-[10px] font-semibold ${
+                          ev.published
+                            ? 'bg-success-container text-on-success-container'
+                            : 'bg-light-surface-container-high text-light-on-surface-variant'
+                        }`}
+                      >
+                        {ev.published ? 'Live' : 'Hidden'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTargetEventIdForMedia(ev.id);
+                          existingEvtPhotoRef.current?.click();
+                        }}
+                        className="px-2 py-1 rounded border border-light-outline-variant text-[11px] font-label hover:border-light-primary"
+                      >
+                        Re-upload Photo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTargetEventIdForMedia(ev.id);
+                          existingEvtVideoRef.current?.click();
+                        }}
+                        className="px-2 py-1 rounded border border-light-secondary/50 text-light-secondary text-[11px] font-label hover:bg-light-secondary-container/25"
+                      >
+                        {ev.videoUrl ? 'Replace Video' : '+ Slow-Mo Video'}
+                      </button>
+                      {ev.videoUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateOrganizedEvent({
+                              ...ev,
+                              videoUrl: undefined,
+                              videoMeta: undefined,
+                            })
+                          }
+                          className="px-1.5 py-1 rounded text-[11px] font-label text-warning hover:underline"
+                          title="Remove slow-mo video clip"
+                        >
+                          Clear Video
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => deleteOrganizedEvent(ev.id)}
+                        className="p-1 rounded text-light-error hover:bg-light-error-container/40"
+                        title="Delete event"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">delete</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* LANDING PAGE STYLE, COLORS, FONTS & ICONS FORM */}
+            <form
+              onSubmit={handleSaveTheme}
+              className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-lg"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                    palette
+                  </span>
+                </div>
+                <div>
+                  <h2 className="font-title text-title-lg text-light-on-surface">
+                    Landing Page Style, Colors, Fonts &amp; Icons
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Every visual setting syncs directly to the live customer Storefront Landing Page
+                  </p>
+                </div>
+              </div>
+
+              {/* One-Click Presets */}
+              <div>
+                <label className="block font-label text-label-md mb-2">Designer Theme Presets</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                  {THEME_PRESETS.map((preset) => {
+                    const selected = theme.presetName === preset.presetName;
+                    return (
+                      <button
+                        key={preset.presetName}
+                        type="button"
+                        onClick={() =>
+                          setTheme((prev) => ({
+                            ...prev,
+                            ...preset,
+                          }))
+                        }
+                        className={`text-left p-gutter-md rounded-md border transition-all flex items-center justify-between gap-2 ${
+                          selected
+                            ? 'border-light-primary bg-light-surface-container-low ring-1 ring-light-primary'
+                            : 'border-light-outline-variant/60 bg-light-surface-bright hover:border-light-primary/60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="font-title text-title-sm text-light-on-surface truncate">
+                            {preset.presetName}
+                          </p>
+                          <p className="font-body text-label-sm text-light-on-surface-variant truncate">
+                            {preset.displayFont} + {preset.bodyFont}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span
+                            className="w-5 h-5 rounded-full border border-black/10"
+                            style={{ backgroundColor: preset.primaryColor }}
+                          />
+                          <span
+                            className="w-5 h-5 rounded-full border border-black/10"
+                            style={{ backgroundColor: preset.secondaryColor }}
+                          />
+                          <span
+                            className="w-5 h-5 rounded-full border border-black/10"
+                            style={{ backgroundColor: preset.backgroundColor }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Hex Colors */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md">
+                {[
+                  { key: 'primaryColor' as const, label: 'Primary Color' },
+                  { key: 'secondaryColor' as const, label: 'Accent Color' },
+                  { key: 'backgroundColor' as const, label: 'Page Background' },
+                  { key: 'surfaceColor' as const, label: 'Card Surface' },
+                ].map((c) => (
+                  <div key={c.key}>
+                    <label className="block font-label text-label-sm mb-1">{c.label}</label>
+                    <div className="flex items-center gap-2 p-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright">
+                      <input
+                        type="color"
+                        value={theme[c.key]}
+                        onChange={(e) =>
+                          setTheme((prev) => ({
+                            ...prev,
+                            presetName: 'Custom Brand Theme',
+                            [c.key]: e.target.value,
+                          }))
+                        }
+                        className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent"
+                      />
+                      <span className="font-mono text-label-sm uppercase">{theme[c.key]}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Typography & Icon Style */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+                <div>
+                  <label className="block font-label text-label-md mb-1">Display / Heading Font</label>
+                  <select
+                    value={theme.displayFont}
+                    onChange={(e) =>
+                      setTheme((prev) => ({
+                        ...prev,
+                        displayFont: e.target.value as DisplayFontOption,
+                      }))
+                    }
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  >
+                    {DISPLAY_FONTS.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-label-md mb-1">Body &amp; UI Font</label>
+                  <select
+                    value={theme.bodyFont}
+                    onChange={(e) =>
+                      setTheme((prev) => ({
+                        ...prev,
+                        bodyFont: e.target.value as BodyFontOption,
+                      }))
+                    }
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  >
+                    {BODY_FONTS.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+                <div>
+                  <label className="block font-label text-label-md mb-1">Icon Style</label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['outlined', 'rounded', 'filled'] as const).map((style) => (
+                      <button
+                        key={style}
+                        type="button"
+                        onClick={() => setTheme((prev) => ({ ...prev, iconStyle: style }))}
+                        className={`py-gutter-xs rounded-sm font-label text-label-sm border capitalize ${
+                          theme.iconStyle === style
+                            ? 'bg-light-primary text-light-on-primary border-light-primary'
+                            : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant'
+                        }`}
+                      >
+                        {style}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-label text-label-md mb-1">Corner Radius Style</label>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['sharp', 'balanced', 'pill'] as const).map((corner) => (
+                      <button
+                        key={corner}
+                        type="button"
+                        onClick={() => setTheme((prev) => ({ ...prev, cornerStyle: corner }))}
+                        className={`py-gutter-xs rounded-sm font-label text-label-sm border capitalize ${
+                          theme.cornerStyle === corner
+                            ? 'bg-light-primary text-light-on-primary border-light-primary'
+                            : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant'
+                        }`}
+                      >
+                        {corner}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Hero Copy & Logo */}
+              <div className="flex flex-col gap-gutter-sm pt-2 border-t border-light-outline-variant/40">
+                <div>
+                  <label className="block font-label text-label-md mb-1">Default Landing Hero Headline</label>
+                  <input
+                    type="text"
+                    value={heroHeadline}
+                    onChange={(e) => setHeroHeadline(e.target.value)}
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-label-md mb-1">Hero Tagline</label>
+                  <input
+                    type="text"
+                    value={theme.heroTagline}
+                    onChange={(e) =>
+                      setTheme((prev) => ({ ...prev, heroTagline: e.target.value }))
+                    }
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-label-md mb-1">Hero Subheadline</label>
+                  <textarea
+                    rows={2}
+                    value={theme.heroSubheadline}
+                    onChange={(e) =>
+                      setTheme((prev) => ({ ...prev, heroSubheadline: e.target.value }))
+                    }
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={logoFileRef}
+                      type="file"
+                      accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+                      onChange={handleLogoUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => logoFileRef.current?.click()}
+                      className="px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm"
+                    >
+                      {theme.brandLogoUrl ? 'Replace Custom Logo (PNG/JPG)' : 'Upload Brand Logo (PNG/JPG)'}
+                    </button>
+                    {theme.brandLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setTheme((prev) => ({ ...prev, brandLogoUrl: undefined }))}
+                        className="font-label text-label-sm text-light-error hover:underline"
+                      >
+                        Reset Default Logo
+                      </button>
+                    )}
+                  </div>
+
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(theme.applyToAdmin)}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, applyToAdmin: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span className="font-label text-label-sm">Also tint Admin Sidebar</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Landing Page Bottom Footer, Small Brand Logo & Store Map Controls */}
+              <div className="flex flex-col gap-gutter-md pt-4 border-t border-light-outline-variant/50">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                      view_agenda
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="font-title text-title-md text-light-on-surface">
+                      Landing Page Bottom Footer, Small Logo &amp; Map Section
+                    </h3>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      Customize the footer story, small circular brand logo, social links, and store locator map shown at the bottom of the public website
+                    </p>
+                  </div>
+                </div>
+
+                {/* Live Mini-Preview of Small Logo Footer Strip */}
+                <div
+                  className="rounded-md p-gutter-md text-white flex flex-wrap items-center justify-between gap-3 border border-black/15"
+                  style={{ backgroundColor: theme.primaryColor }}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {theme.footerShowSmallLogo !== false && (
+                      <div className="w-10 h-10 rounded-full bg-white p-1.5 shadow-sm ring-2 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                        <img
+                          src={theme.brandLogoUrl || STITCH_LOGO_URL}
+                          alt="Small Footer Logo"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p
+                        className="font-bold text-sm truncate"
+                        style={{ fontFamily: `"${theme.displayFont}", serif` }}
+                      >
+                        One More Scoop
+                      </p>
+                      <p className="text-[11px] text-white/75 truncate max-w-xs">
+                        {theme.footerBadgeText || '100% Pure Veg · Eggless Artisanal Patisserie'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/15 text-white/90">
+                    Footer Small Logo Preview
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-5">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
+                    <input
+                      type="checkbox"
+                      checked={theme.footerShowSmallLogo !== false}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerShowSmallLogo: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Show Small Circular Brand Logo in Footer</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
+                    <input
+                      type="checkbox"
+                      checked={theme.footerShowMapSection !== false}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerShowMapSection: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Show Live Google Map Store Locator Section</span>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block font-label text-label-sm mb-1">Footer Brand Story / Tagline</label>
+                  <textarea
+                    rows={2}
+                    value={theme.footerTagline ?? ''}
+                    onChange={(e) =>
+                      setTheme((prev) => ({ ...prev, footerTagline: e.target.value }))
+                    }
+                    placeholder="Hand-churned 100% pure veg gelato, Belgian waffles & eggless celebration cakes..."
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">Footer Purity / Craft Badge</label>
+                    <input
+                      type="text"
+                      value={theme.footerBadgeText ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerBadgeText: e.target.value }))
+                      }
+                      placeholder="100% Pure Veg · Eggless Artisanal Patisserie"
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">Footer WhatsApp Number</label>
+                    <input
+                      type="text"
+                      value={theme.footerWhatsappNumber ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerWhatsappNumber: e.target.value }))
+                      }
+                      placeholder="+91 8417990890"
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">Contact Email</label>
+                    <input
+                      type="email"
+                      value={theme.footerEmail ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerEmail: e.target.value }))
+                      }
+                      placeholder="hello@onemorescoop.in"
+                      className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">Instagram Link</label>
+                    <input
+                      type="url"
+                      value={theme.footerInstagramUrl ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerInstagramUrl: e.target.value }))
+                      }
+                      placeholder="https://instagram.com/..."
+                      className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">Facebook Link</label>
+                    <input
+                      type="url"
+                      value={theme.footerFacebookUrl ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerFacebookUrl: e.target.value }))
+                      }
+                      placeholder="https://facebook.com/..."
+                      className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
+              >
+                Save &amp; Publish Landing Page Theme &amp; Footer
+              </button>
+            </form>
+          </div>
+
+          {/* LIVE ADMIN CINEMATIC CAROUSEL & THEME PREVIEW */}
+          <aside className="lg:col-span-5 sticky top-20 flex flex-col gap-gutter-md">
+            <div
+              className="border border-light-outline-variant/60 shadow-md overflow-hidden p-gutter-lg flex flex-col gap-gutter-md transition-all"
+              style={{
+                backgroundColor: theme.backgroundColor,
+                borderRadius: previewRadius,
+                fontFamily: `"${theme.bodyFont}", sans-serif`,
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="px-3 py-1 text-label-sm font-semibold inline-flex items-center gap-1.5"
+                  style={{
+                    backgroundColor: `${theme.secondaryColor}1F`,
+                    color: theme.secondaryColor,
+                    borderRadius: previewRadius,
+                  }}
+                >
+                  <span className="material-symbols-outlined text-[14px]">movie_filter</span>
+                  ADMIN LIVE PREVIEW · {theme.presetName}
+                </span>
+                <div className="flex items-center gap-1" style={{ color: theme.primaryColor }}>
+                  <span className={previewIconClass}>icecream</span>
+                  <span className={previewIconClass}>celebration</span>
+                  <span className={previewIconClass}>local_cafe</span>
+                </div>
+              </div>
+
+              {/* Live Cinematic Hero Carousel right inside Admin Dashboard */}
+              <CinematicHeroCarousel
+                theme={theme}
+                headline={heroHeadline}
+                compact
+                borderRadius={previewRadius}
+              >
+                <div className="flex flex-wrap gap-1.5">
+                  <span
+                    className="px-3 py-1 text-[11px] font-semibold bg-white text-light-primary"
+                    style={{ borderRadius: previewRadius, color: theme.primaryColor }}
+                  >
+                    Shop Party Decor
+                  </span>
+                  <span
+                    className="px-3 py-1 text-[11px] font-semibold border border-white/70 text-white"
+                    style={{ borderRadius: previewRadius }}
+                  >
+                    Plan Catering →
+                  </span>
+                </div>
+              </CinematicHeroCarousel>
+
+              {/* Schedule Status Strip */}
+              <div
+                className="p-2.5 border flex items-center justify-between gap-2 text-xs"
+                style={{
+                  backgroundColor: theme.surfaceColor,
+                  borderColor: `${theme.primaryColor}22`,
+                  borderRadius: previewRadius,
+                }}
+              >
+                <span className="flex items-center gap-1.5 font-medium" style={{ color: theme.primaryColor }}>
+                  <span className="material-symbols-outlined text-[16px]">schedule</span>
+                  Auto-Carousel: {liveSlideCount} Live · {scheduledSlideCount} Scheduled
+                </span>
+                <span className="font-mono text-[11px] opacity-75">{autoplaySeconds}s cycle</span>
+              </div>
+
+              {featuredSlowMoEvent?.videoUrl && (
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider opacity-75">
+                    Live Event Slow-Mo Reel Preview
+                  </p>
+                  <SlowMoVideoPlayer
+                    src={featuredSlowMoEvent.videoUrl}
+                    poster={featuredSlowMoEvent.image}
+                    playbackRate={featuredSlowMoEvent.videoSlowMoRate ?? 0.65}
+                    className="h-32 w-full rounded-md"
+                    compact
+                  />
+                </div>
+              )}
+
+              <div
+                className="p-gutter-md border flex items-center justify-between gap-3"
+                style={{
+                  backgroundColor: theme.surfaceColor,
+                  borderColor: `${theme.primaryColor}25`,
+                  borderRadius: previewRadius,
+                }}
+              >
+                <div>
+                  <p
+                    className="font-semibold text-sm"
+                    style={{ fontFamily: `"${theme.displayFont}", serif`, color: theme.primaryColor }}
+                  >
+                    Belgian Dark Truffle + Party Kit
+                  </p>
+                  <p className="text-xs opacity-70">Pure Veg · Eggless · Instant Delivery</p>
+                </div>
+                <span
+                  className="px-4 py-2 text-xs font-semibold text-white shrink-0"
+                  style={{ backgroundColor: theme.primaryColor, borderRadius: previewRadius }}
+                >
+                  Order Now
+                </span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* TAB 2: OWNER ROLE & TOOL ACCESS CONTROL MATRIX */}
+      {tab === 'roles' && (
+        <div className="flex flex-col gap-gutter-xl">
+          {/* Owner Role Preview Switcher */}
+          <section className="rounded-lg bg-light-primary text-light-on-primary p-gutter-xl flex flex-wrap items-center justify-between gap-gutter-md">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-md bg-light-on-primary/15 text-light-on-primary flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  admin_panel_settings
+                </span>
+              </div>
+              <div>
+                <h2 className="font-headline text-headline-md">
+                  Owner Tool-Access Control &amp; Role Preview
+                </h2>
+                <p className="font-body text-body-sm text-light-on-primary-container">
+                  Decide exactly which admin modules each role can access, create custom roles, or preview the dashboard as any role.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="font-label text-label-sm text-light-on-primary-container">
+                Previewing as:
+              </span>
+              <select
+                value={activeRole}
+                onChange={(e) => setActiveRole(e.target.value)}
+                className="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-lowest text-light-primary font-label text-label-md"
+              >
+                {roleNames.map((role) => (
+                  <option key={role} value={role}>
+                    {role}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
+
+          {/* Permissions Matrix */}
+          <section className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-gutter-md">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/50 text-light-primary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                    security
+                  </span>
+                </div>
+                <div>
+                  <h3 className="font-title text-title-lg text-light-on-surface">
+                    Role-to-Tool Permissions Matrix
+                  </h3>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Check or uncheck tools for each role — changes immediately restrict sidebar access
+                  </p>
+                </div>
+              </div>
+              <form onSubmit={handleCreateCustomRole} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newRoleName}
+                  onChange={(e) => setNewRoleName(e.target.value)}
+                  placeholder="New role (e.g. Event Manager)"
+                  className="px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                />
+                <button
+                  type="submit"
+                  className="px-gutter-md py-gutter-xs rounded-md bg-light-primary text-light-on-primary font-label text-label-sm"
+                >
+                  + Add Role
+                </button>
+              </form>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-light-surface-container-low/60 border-b border-light-outline-variant/60">
+                  <tr>
+                    <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant sticky left-0 bg-light-surface-container-low">
+                      Admin Module / Tool
+                    </th>
+                    {roleNames.map((role) => (
+                      <th
+                        key={role}
+                        className="px-gutter-md py-gutter-md font-label text-label-sm text-center text-light-on-surface"
+                      >
+                        <div className="flex flex-col items-center gap-1">
+                          <span className="whitespace-nowrap">{role}</span>
+                          {role !== 'Store Owner' && (
+                            <button
+                              type="button"
+                              onClick={() => deleteCustomRole(role)}
+                              className="text-[11px] text-light-error hover:underline"
+                            >
+                              Delete Role
+                            </button>
+                          )}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-light-outline-variant/40">
+                  {ALL_MODULE_IDS.map((modId) => (
+                    <tr key={modId} className="hover:bg-light-surface-bright">
+                      <td className="px-gutter-lg py-gutter-sm font-label text-label-md text-light-on-surface sticky left-0 bg-light-surface-container-lowest">
+                        {MODULE_LABELS[modId]}
+                      </td>
+                      {roleNames.map((role) => {
+                        const allowed =
+                          role === 'Store Owner' || (rolePermissions[role] ?? []).includes(modId);
+                        return (
+                          <td key={`${role}-${modId}`} className="px-gutter-md py-gutter-sm text-center">
+                            <input
+                              type="checkbox"
+                              checked={allowed}
+                              disabled={role === 'Store Owner'}
+                              onChange={() => toggleRoleModule(role, modId)}
+                              aria-label={`${role} access to ${MODULE_LABELS[modId]}`}
+                              className="w-4 h-4 accent-light-primary cursor-pointer disabled:opacity-60"
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Hidden File Inputs for Team Member & Cloud User Profile Photos */}
+          <input
+            ref={staffAvatarInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={handleStaffPhotoSelected}
+            className="hidden"
+          />
+          <input
+            ref={newStaffAvatarInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={handleNewStaffPhotoSelected}
+            className="hidden"
+          />
+          <input
+            ref={cloudAvatarInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={handleCloudUserPhotoSelected}
+            className="hidden"
+          />
+
+          {/* Team Members CRUD */}
+          <section className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/50 text-light-primary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                    badge
+                  </span>
+                </div>
+                <div>
+                  <h3 className="font-title text-title-lg text-light-on-surface">
+                    Team Accounts &amp; Assigned Roles
+                  </h3>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Click any member&apos;s photo to upload or update their profile image (syncs with Sidebar &amp; Team Chat)
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-light-surface-container-low/50 border-b border-light-outline-variant/50">
+                  <tr>
+                    <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                      Team Member
+                    </th>
+                    <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                      Outlet
+                    </th>
+                    <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                      Role
+                    </th>
+                    <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant text-right">
+                      Access
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-light-outline-variant/40">
+                  {staff.map((member) => {
+                    const resolvedPhoto = resolveStaffPhoto(member);
+                    const isUploading = uploadingAvatarId === member.id;
+                    const avatarTone =
+                      member.role === 'Store Owner'
+                        ? 'bg-light-primary text-light-on-primary'
+                        : member.role === 'Outlet Manager'
+                          ? 'bg-light-secondary text-light-on-secondary'
+                          : member.role === 'Kitchen Lead'
+                            ? 'bg-warning-container text-on-warning-container'
+                            : 'bg-info-container text-on-info-container';
+
+                    return (
+                      <tr key={member.id} className="hover:bg-light-surface-bright">
+                        <td className="px-gutter-lg py-gutter-md">
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              disabled={isUploading}
+                              onClick={() => {
+                                setAvatarTargetStaffId(member.id);
+                                staffAvatarInputRef.current?.click();
+                              }}
+                              title={`Upload or change profile photo for ${member.name}`}
+                              className="relative group w-11 h-11 rounded-full shrink-0 overflow-hidden border border-light-outline-variant/70 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+                            >
+                              {resolvedPhoto ? (
+                                <img
+                                  src={resolvedPhoto}
+                                  alt={member.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div
+                                  className={`w-full h-full flex items-center justify-center font-label text-label-md ${avatarTone}`}
+                                >
+                                  {getInitials(member.name)}
+                                </div>
+                              )}
+                              <span className="absolute inset-0 bg-black/45 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                                <span
+                                  className="material-symbols-outlined text-base"
+                                  aria-hidden="true"
+                                >
+                                  photo_camera
+                                </span>
+                              </span>
+                            </button>
+
+                            <div className="min-w-0">
+                              <p className="font-title text-title-md text-light-on-surface truncate">
+                                {member.name}
+                              </p>
+                              <p className="font-body text-body-sm text-light-on-surface-variant truncate">
+                                {member.email}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-gutter-lg py-gutter-md font-body text-body-sm text-light-on-surface-variant">
+                          {member.outletName}
+                        </td>
+                        <td className="px-gutter-lg py-gutter-md">
+                          <select
+                            value={member.role}
+                            disabled={member.role === 'Store Owner'}
+                            onChange={(e) => updateStaffRole(member.id, e.target.value)}
+                            className="px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-sm disabled:opacity-70"
+                          >
+                            {roleNames.map((r) => (
+                              <option key={r} value={r}>
+                                {r}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-gutter-lg py-gutter-md text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={member.role === 'Store Owner'}
+                              onClick={() => toggleStaffActive(member.id)}
+                              className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm disabled:opacity-50 ${
+                                member.active
+                                  ? 'bg-success-container text-on-success-container'
+                                  : 'bg-light-surface-container text-light-on-surface-variant'
+                              }`}
+                            >
+                              {member.active ? 'Active' : 'Suspended'}
+                            </button>
+                            {member.role !== 'Store Owner' && (
+                              <button
+                                type="button"
+                                onClick={() => deleteStaffMember(member.id)}
+                                className="font-label text-label-sm text-light-error hover:underline"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <form
+              onSubmit={handleAddStaff}
+              className="p-gutter-lg border-t border-light-outline-variant/50 bg-light-surface-container-low/40 flex flex-wrap lg:flex-nowrap items-center gap-2"
+            >
+              <button
+                type="button"
+                onClick={() => newStaffAvatarInputRef.current?.click()}
+                title="Upload profile photo for new staff member"
+                className="w-10 h-10 rounded-full border border-dashed border-light-outline-variant bg-light-surface-bright hover:border-light-primary flex items-center justify-center shrink-0 overflow-hidden cursor-pointer"
+              >
+                {newStaffAvatarUrl ? (
+                  <img
+                    src={newStaffAvatarUrl}
+                    alt="New staff preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span
+                    className="material-symbols-outlined text-lg text-light-on-surface-variant"
+                    aria-hidden="true"
+                  >
+                    add_a_photo
+                  </span>
+                )}
+              </button>
+              <input
+                type="text"
+                required
+                value={newStaffName}
+                onChange={(e) => setNewStaffName(e.target.value)}
+                placeholder="Staff Full Name"
+                className="flex-1 min-w-[160px] px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+              />
+              <input
+                type="email"
+                required
+                value={newStaffEmail}
+                onChange={(e) => setNewStaffEmail(e.target.value)}
+                placeholder="email@onemorescoop.in"
+                className="flex-1 min-w-[180px] px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+              />
+              <select
+                value={newStaffRole}
+                onChange={(e) => setNewStaffRole(e.target.value)}
+                className="px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-sm"
+              >
+                {roleNames
+                  .filter((r) => r !== 'Store Owner')
+                  .map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+              </select>
+              <select
+                value={newStaffOutlet}
+                onChange={(e) => setNewStaffOutlet(e.target.value)}
+                className="px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+              >
+                {outlets.map((o) => (
+                  <option key={o.id} value={o.name}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="px-gutter-md py-gutter-xs rounded-md bg-light-primary text-light-on-primary font-label text-label-sm whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                + Add Staff
+              </button>
+            </form>
+          </section>
+
+          {/* Firebase Cloud Admin Login Authorization & Website Sync */}
+          {isStoreOwner && (
+            <section className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm overflow-hidden">
+              <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                      cloud_done
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="font-title text-title-lg text-light-on-surface">
+                      Firebase Cloud Login &amp; Customer Website Sync
+                    </h3>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      Pre-authorize staff Google emails for Admin Login and publish live storefront config to shared project{' '}
+                      <span className="font-mono text-xs text-light-primary">
+                        {FIREBASE_PROJECT_ID}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={async () => {
+                    setCloudBusy(true);
+                    try {
+                      await syncStoreConfigToCloud({
+                        storeName: settings.upiPayeeName || 'One More Scoop',
+                        tagline:
+                          settings.theme.heroTagline ||
+                          settings.heroHeadline ||
+                          'One More Scoop Renukoot',
+                        primaryColor: settings.theme.primaryColor,
+                        secondaryColor: settings.theme.secondaryColor,
+                        heroOverlayPreset:
+                          settings.theme.heroOverlayPreset ?? 'chocolate-vignette',
+                        heroOverlayOpacity: settings.theme.heroOverlayOpacity ?? 68,
+                        heroAutoplaySeconds: settings.theme.heroAutoplaySeconds ?? 6,
+                        outletCount: outlets.length,
+                      });
+                      showToast('Storefront theme & config synced to Firebase Cloud');
+                    } finally {
+                      setCloudBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-base" aria-hidden="true">
+                    sync
+                  </span>
+                  <span>Sync Storefront to Cloud</span>
+                </button>
+              </div>
+
+              <div className="p-gutter-xl grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl">
+                <div className="lg:col-span-7 flex flex-col gap-gutter-md">
+                  <div>
+                    <p className="font-label text-label-md text-light-on-surface">
+                      Add / Change Store Owner &amp; Staff Google Emails ({staffInvites.length})
+                    </p>
+                    <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                      Add any Gmail ID as <strong>Store Owner</strong> or Staff. Once they sign in with Google, their role applies automatically.
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!cloudInviteName.trim() || !cloudInviteEmail.trim()) return;
+                      setCloudBusy(true);
+                      try {
+                        await inviteStaffEmail({
+                          name: cloudInviteName,
+                          email: cloudInviteEmail,
+                          role: cloudInviteRole,
+                          outletId: cloudInviteOutlet,
+                        });
+                        setCloudInviteName('');
+                        setCloudInviteEmail('');
+                        showToast(`Authorized ${cloudInviteEmail} as ${cloudInviteRole}`);
+                      } finally {
+                        setCloudBusy(false);
+                      }
+                    }}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={cloudInviteName}
+                      onChange={(e) => setCloudInviteName(e.target.value)}
+                      placeholder="Full Name"
+                      className="sm:col-span-3 px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                    <input
+                      type="email"
+                      required
+                      value={cloudInviteEmail}
+                      onChange={(e) => setCloudInviteEmail(e.target.value)}
+                      placeholder="newowner@gmail.com"
+                      className="sm:col-span-4 px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                    <select
+                      value={cloudInviteRole}
+                      onChange={(e) =>
+                        setCloudInviteRole(
+                          e.target.value as
+                            | 'Store Owner'
+                            | 'Outlet Manager'
+                            | 'Kitchen Lead'
+                            | 'POS Cashier'
+                        )
+                      }
+                      className="sm:col-span-3 px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-sm"
+                    >
+                      <option value="Store Owner">Store Owner (Full Access)</option>
+                      <option value="Outlet Manager">Outlet Manager</option>
+                      <option value="Kitchen Lead">Kitchen Lead</option>
+                      <option value="POS Cashier">POS Cashier</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={cloudBusy}
+                      className="sm:col-span-2 px-gutter-md py-gutter-xs rounded-md bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-60 cursor-pointer"
+                    >
+                      Authorize
+                    </button>
+                  </form>
+
+                  {staffInvites.length === 0 ? (
+                    <p className="font-body text-body-sm text-light-on-surface-variant py-2">
+                      No additional Owner or Staff Google invites yet. Add a Gmail ID above to grant Store Owner or Staff login access anytime.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-light-outline-variant/40 border border-light-outline-variant/50 rounded-md">
+                      {staffInvites.map((inv) => (
+                        <div
+                          key={inv.id}
+                          className="px-gutter-md py-gutter-sm flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-label text-label-md text-light-on-surface truncate">
+                              {inv.name} ·{' '}
+                              <span
+                                className={
+                                  inv.role === 'Store Owner'
+                                    ? 'text-light-primary font-bold'
+                                    : 'text-light-secondary'
+                                }
+                              >
+                                {inv.role}
+                              </span>
+                            </p>
+                            <p className="font-mono text-xs text-light-on-surface-variant truncate">
+                              {inv.email}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={cloudBusy}
+                            onClick={async () => {
+                              setCloudBusy(true);
+                              try {
+                                await removeStaffInvite(inv.id);
+                                showToast(`Revoked invite for ${inv.email}`);
+                              } finally {
+                                setCloudBusy(false);
+                              }
+                            }}
+                            className="font-label text-label-sm text-light-error hover:underline shrink-0 cursor-pointer"
+                          >
+                            Revoke
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Registered Cloud Accounts & Live Role / Owner Transfer */}
+                  <div className="pt-3 border-t border-light-outline-variant/50 flex flex-col gap-2">
+                    <p className="font-label text-label-md text-light-on-surface">
+                      Registered Cloud Accounts &amp; Role Control ({cloudUsers.length})
+                    </p>
+                    {cloudUsers.length === 0 ? (
+                      <p className="font-body text-body-sm text-light-on-surface-variant">
+                        Signed-in Google accounts appear here so you can promote a new Store Owner or change/revoke access directly.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-light-outline-variant/40 border border-light-outline-variant/50 rounded-md">
+                        {cloudUsers.map((account) => {
+                          const ownerCount = cloudUsers.filter(
+                            (u) => u.role === 'Store Owner'
+                          ).length;
+                          const isOnlyOwner =
+                            account.role === 'Store Owner' && ownerCount <= 1;
+                          const isSelf = account.uid === userProfile?.uid;
+
+                          return (
+                            <div
+                              key={account.uid}
+                              className="px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-3"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <button
+                                  type="button"
+                                  disabled={uploadingAvatarId === account.uid}
+                                  onClick={() => {
+                                    setAvatarTargetCloudUid(account.uid);
+                                    cloudAvatarInputRef.current?.click();
+                                  }}
+                                  title={`Change profile photo for ${account.displayName}`}
+                                  className="relative group w-9 h-9 rounded-full overflow-hidden border border-light-outline-variant/60 shrink-0 cursor-pointer"
+                                >
+                                  {account.photoURL ? (
+                                    <img
+                                      src={account.photoURL}
+                                      alt={account.displayName}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full bg-light-surface-container text-light-primary flex items-center justify-center font-label text-xs">
+                                      {(account.displayName || account.email || 'U')
+                                        .slice(0, 1)
+                                        .toUpperCase()}
+                                    </div>
+                                  )}
+                                  <span className="absolute inset-0 bg-black/45 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                                      photo_camera
+                                    </span>
+                                  </span>
+                                </button>
+                                <div className="min-w-0">
+                                  <p className="font-label text-label-md text-light-on-surface truncate">
+                                    {account.displayName}
+                                    {isSelf ? ' (You)' : ''}
+                                  </p>
+                                  <p className="font-mono text-[11px] text-light-on-surface-variant truncate">
+                                    {account.email}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <select
+                                aria-label={`Change cloud role for ${account.email}`}
+                                value={account.role}
+                                disabled={cloudBusy}
+                                onChange={async (e) => {
+                                  const nextRole = e.target.value as AdminUserRole;
+                                  if (nextRole === account.role) return;
+                                  if (isOnlyOwner && nextRole === 'Customer') {
+                                    showToast(
+                                      'Promote another account to Store Owner before setting the only owner to Customer.'
+                                    );
+                                    return;
+                                  }
+                                  setCloudBusy(true);
+                                  try {
+                                    await updateCloudUserRole(account.uid, nextRole);
+                                    showToast(`Updated ${account.email} to ${nextRole}`);
+                                  } finally {
+                                    setCloudBusy(false);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-sm cursor-pointer disabled:opacity-60"
+                              >
+                                <option value="Store Owner">Store Owner</option>
+                                <option value="Outlet Manager">Outlet Manager</option>
+                                <option value="Kitchen Lead">Kitchen Lead</option>
+                                <option value="POS Cashier">POS Cashier</option>
+                                <option value="Customer">Customer (No Admin)</option>
+                              </select>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col gap-gutter-sm">
+                  <p className="font-label text-label-md text-light-on-surface">
+                    Recent Admin Sign-In Activity
+                  </p>
+                  {recentSessions.length === 0 ? (
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      Sign-in audit records appear here automatically after each Owner or Staff login.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-light-outline-variant/40 border border-light-outline-variant/50 rounded-md">
+                      {recentSessions.slice(0, 5).map((sess) => (
+                        <li key={sess.id} className="px-gutter-md py-gutter-sm">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-label text-label-sm text-light-on-surface truncate">
+                              {sess.displayName}
+                            </span>
+                            <span className="font-label text-[11px] text-light-secondary shrink-0">
+                              {sess.role}
+                            </span>
+                          </div>
+                          <p className="font-mono text-[11px] text-light-on-surface-variant truncate mt-0.5">
+                            {sess.email} · {sess.signedInAt}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: STORE, TAX & POS CONFIG */}
+      {tab === 'pos' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
+          <form
+            onSubmit={handleSavePosSettings}
+            className="lg:col-span-7 rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-md"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  receipt_long
+                </span>
+              </div>
+              <h2 className="font-title text-title-lg text-light-on-surface">
+                Tax, Packaging &amp; POS Rules
+              </h2>
+            </div>
+
+            <label className="flex items-center gap-gutter-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={heroBannerActive}
+                onChange={(e) => setHeroBannerActive(e.target.checked)}
+                className="w-4 h-4 accent-light-primary"
+              />
+              <span className="font-body text-body-md text-light-on-surface">
+                Show Full-Width Signature Feast Banner on Storefront Landing Page
+              </span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-gutter-md">
+              <div>
+                <label className="block font-label text-label-md mb-1">GST Rate (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={28}
+                  value={gstRate}
+                  onChange={(e) => setGstRate(e.target.value)}
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-md mb-1">Dry-Ice Packaging (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  value={packagingFee}
+                  onChange={(e) => setPackagingFee(e.target.value)}
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-md">
+              <div>
+                <label className="block font-label text-label-md mb-1">KDS SLA Alert (mins)</label>
+                <input
+                  type="number"
+                  min={2}
+                  max={30}
+                  value={kdsMins}
+                  onChange={(e) => setKdsMins(e.target.value)}
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-md mb-1">Scoop Points / ₹100</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={loyaltyPts}
+                  onChange={(e) => setLoyaltyPts(e.target.value)}
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-label text-label-md mb-1">POS Receipt Footer</label>
+              <input
+                type="text"
+                value={footerNote}
+                onChange={(e) => setFooterNote(e.target.value)}
+                className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+            </div>
+
+            <label className="flex items-center gap-gutter-sm cursor-pointer py-1">
+              <input
+                type="checkbox"
+                checked={autoPrint}
+                onChange={(e) => setAutoPrint(e.target.checked)}
+                className="w-4 h-4 accent-light-primary"
+              />
+              <span className="font-body text-body-md text-light-on-surface">
+                Auto-print kitchen ticket on Walk-in POS checkout
+              </span>
+            </label>
+
+            <button
+              type="submit"
+              className="w-full py-gutter-sm px-gutter-lg rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors"
+            >
+              Save Storefront &amp; POS Config
+            </button>
+          </form>
+
+          <section className="lg:col-span-5 rounded-lg bg-light-surface-container-low p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-gutter-md">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-md bg-light-error-container text-light-on-error-container flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                  restart_alt
+                </span>
+              </div>
+              <h3 className="font-title text-title-md text-light-on-surface">
+                Restore Storefront Baseline
+              </h3>
+            </div>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Reset menu items, theme presets, role permissions, catering bookings, and sample metrics back to default baseline.
+            </p>
+            <button
+              type="button"
+              onClick={resetDemoData}
+              className="self-start px-gutter-lg py-gutter-sm rounded-full border border-light-error text-light-error font-label text-label-md hover:bg-light-error-container/40"
+            >
+              Reset All Data
+            </button>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

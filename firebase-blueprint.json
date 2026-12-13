@@ -1,0 +1,455 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated admin, staff, or customer account profile with role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address.",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full display name of the user.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL or compressed data URI.",
+          "maxLength": 120000
+        },
+        "role": {
+          "type": "string",
+          "description": "Assigned role in One More Scoop.",
+          "enum": ["Store Owner", "Outlet Manager", "Kitchen Lead", "POS Cashier", "Customer"]
+        },
+        "outletId": {
+          "type": "string",
+          "description": "Assigned outlet identifier or 'all'.",
+          "maxLength": 64
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "Optional staff invite document ID used during staff onboarding.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account was first registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sign-in."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt", "lastLoginAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Store Owner pre-authorized staff invitation mapping a verified email to a staff role.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Invited staff email address.",
+          "maxLength": 254
+        },
+        "name": {
+          "type": "string",
+          "description": "Staff member display name.",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Authorized admin or staff role.",
+          "enum": ["Store Owner", "Outlet Manager", "Kitchen Lead", "POS Cashier"]
+        },
+        "outletId": {
+          "type": "string",
+          "description": "Assigned outlet identifier.",
+          "maxLength": 64
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the staff authorization is currently active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite was updated."
+        }
+      },
+      "required": ["email", "name", "role", "outletId", "active", "createdAt", "updatedAt"]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Shared storefront theme and operational configuration readable by the Customer Website.",
+      "type": "object",
+      "properties": {
+        "storeName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "primaryColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "secondaryColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "heroOverlayPreset": {
+          "type": "string",
+          "enum": ["chocolate-vignette", "berry-sunset", "midnight-cinema", "champagne-glow"]
+        },
+        "heroOverlayOpacity": {
+          "type": "number"
+        },
+        "heroAutoplaySeconds": {
+          "type": "number"
+        },
+        "outletCount": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["storeName", "tagline", "primaryColor", "secondaryColor", "heroOverlayPreset", "heroOverlayOpacity", "heroAutoplaySeconds", "outletCount", "updatedBy", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Shared menu product item synced between Admin Panel and Customer Website.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "price": {
+          "type": "number"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "dietaryTag": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "category", "price", "available", "dietaryTag", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer or walk-in POS order synced between Customer Website and Kitchen/POS.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "outletId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["Walk-in POS", "WhatsApp", "Website", "Event Catering"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["New", "Preparing", "Ready", "Out for Delivery", "Delivered", "Cancelled"]
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["orderNumber", "customerUid", "customerName", "outletId", "channel", "status", "totalAmount", "itemCount", "createdAt", "updatedAt"]
+    },
+    "CateringInquiry": {
+      "title": "CateringInquiry",
+      "description": "Event catering request submitted from Customer Website or logged by Admin.",
+      "type": "object",
+      "properties": {
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "eventName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "eventType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "eventDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "guestCount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["New", "Quoted", "Confirmed", "Completed", "Cancelled"]
+        },
+        "estimatedBudget": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["customerUid", "eventName", "eventType", "eventDate", "guestCount", "status", "estimatedBudget", "createdAt", "updatedAt"]
+    },
+    "AdminSession": {
+      "title": "AdminSession",
+      "description": "Immutable sign-in audit record for authorized admin and staff members.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Store Owner", "Outlet Manager", "Kitchen Lead", "POS Cashier"]
+        },
+        "signedInAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "signedInAt"]
+    },
+    "WorkspaceModule": {
+      "title": "WorkspaceModule",
+      "description": "Synchronized state slice for each operational module in the OMS Admin dashboard.",
+      "type": "object",
+      "properties": {
+        "moduleKey": { "type": "string", "maxLength": 64 },
+        "payload": { "type": "object" },
+        "revision": { "type": "string", "maxLength": 80 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["moduleKey", "payload", "revision", "updatedBy", "updatedAt"]
+    },
+    "PlannerTask": {
+      "title": "PlannerTask",
+      "description": "Date-based operational schedule item shared across admin and staff.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "category": {
+          "type": "string",
+          "enum": ["Production", "Catering & Events", "Inventory", "Marketing", "Maintenance", "Staff Shift"]
+        },
+        "priority": { "type": "string", "enum": ["High", "Medium", "Low"] },
+        "status": { "type": "string", "enum": ["Planned", "In Progress", "Completed", "Blocked"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "timeSlot": { "type": "string", "maxLength": 40 },
+        "assignee": { "type": "string", "maxLength": 120 },
+        "outletName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "priority", "status", "startDate", "endDate", "assignee", "outletName", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "TeamChatMessage": {
+      "title": "TeamChatMessage",
+      "description": "Persistent real-time chat message and owner directive between admin and staff.",
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "enum": ["all-team", "owner-directives", "kitchen-ops", "pos-counter", "catering-events"]
+        },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderRole": { "type": "string", "maxLength": 60 },
+        "senderPhoto": { "type": "string", "maxLength": 120000 },
+        "targetRecipient": { "type": "string", "maxLength": 120 },
+        "isDirective": { "type": "boolean" },
+        "text": { "type": "string", "maxLength": 2000 },
+        "audioData": { "type": "string", "maxLength": 260000 },
+        "audioDurationSec": { "type": "number" },
+        "acknowledgedBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channel", "senderUid", "senderName", "senderRole", "targetRecipient", "isDirective", "text", "acknowledgedBy", "createdAt"]
+    },
+    "VaultSecurityConfig": {
+      "title": "VaultSecurityConfig",
+      "description": "Owner-only passcode lock configuration (SHA-256 hash) for the API & License Vault.",
+      "type": "object",
+      "properties": {
+        "lockEnabled": { "type": "boolean" },
+        "passcodeHash": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lockEnabled", "passcodeHash", "updatedBy", "updatedAt"]
+    },
+    "IntegrationKeyEntry": {
+      "title": "IntegrationKeyEntry",
+      "description": "Owner-only registry entry for third-party API keys, AI services, payment gateways, HTTPS/SSL, and business licenses.",
+      "type": "object",
+      "properties": {
+        "shortName": { "type": "string", "maxLength": 80 },
+        "category": {
+          "type": "string",
+          "enum": ["AI & LLM Keys", "Payment Gateway", "HTTPS & SSL", "Domain & DNS", "Business License", "Messaging & Social", "Maps & Delivery", "Other API"]
+        },
+        "description": { "type": "string", "maxLength": 500 },
+        "keyReference": { "type": "string", "maxLength": 400 },
+        "envVarName": { "type": "string", "maxLength": 80 },
+        "endpointOrDomain": { "type": "string", "maxLength": 250 },
+        "expiryDate": { "type": "string", "maxLength": 30 },
+        "enabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shortName", "category", "description", "keyReference", "enabled", "updatedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profiles with RBAC role assignments. PII is isolated to self or Store Owner."
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Pre-authorized owner and staff email-to-role invitations managed by the Store Owner."
+    },
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Shared brand theme and storefront configuration synced to the Customer Website."
+    },
+    "/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Shared product catalog readable by storefront visitors and managed by staff."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer and POS orders scoped to the owning customer or authorized staff."
+    },
+    "/cateringInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/CateringInquiry" },
+      "description": "Event catering requests scoped to the requesting customer or authorized staff."
+    },
+    "/adminSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AdminSession" },
+      "description": "Immutable sign-in audit trail for Store Owner and Staff logins."
+    },
+    "/workspaceModules/{moduleKey}": {
+      "schema": { "$ref": "#/entities/WorkspaceModule" },
+      "description": "Real-time automatic Firebase sync documents for all OMS Admin modules."
+    },
+    "/plannerTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/PlannerTask" },
+      "description": "Date-based operations planner schedule items shared in real time across staff."
+    },
+    "/teamMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/TeamChatMessage" },
+      "description": "Persistent real-time internal admin/staff communication and owner directives."
+    },
+    "/vaultSecurity/{docId}": {
+      "schema": { "$ref": "#/entities/VaultSecurityConfig" },
+      "description": "Owner-only passcode lock settings for the third-party API & License Vault."
+    },
+    "/integrationVault/{entryId}": {
+      "schema": { "$ref": "#/entities/IntegrationKeyEntry" },
+      "description": "Owner-only centralized registry of third-party API keys, AI services, payment gateways, HTTPS/SSL certificates, and business licenses."
+    }
+  }
+}

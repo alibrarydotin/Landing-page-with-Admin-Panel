@@ -1,0 +1,689 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { TeamChatPanel } from './TeamChatPanel';
+import { useAuth } from '../context/AuthContext';
+import { useOms } from '../context/OmsContext';
+import { useTeamChat } from '../context/TeamChatContext';
+import { STITCH_LOGO_URL } from '../data/seedData';
+import { ModuleId } from '../types/oms';
+import { formatSecondsClock } from '../utils/mediaTools';
+
+interface NavItem {
+  id: ModuleId;
+  label: string;
+  icon: string;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { id: 'overview', label: 'Overview', icon: 'dashboard' },
+  { id: 'orders', label: 'Orders & Kitchen', icon: 'receipt_long' },
+  { id: 'products', label: 'Products & Pricing', icon: 'icecream' },
+  { id: 'pos', label: 'Billing & POS', icon: 'point_of_sale' },
+  { id: 'bulk-events', label: 'Bulk & Events', icon: 'celebration' },
+  { id: 'top-picks-reviews', label: 'Top Picks & Reviews', icon: 'reviews' },
+  { id: 'customers', label: 'Customers & Loyalty', icon: 'group' },
+  { id: 'inventory', label: 'Inventory & Recipes', icon: 'inventory_2' },
+  { id: 'marketing', label: 'Marketing & Birthday', icon: 'campaign' },
+  { id: 'reports', label: 'Analytics, Social & SEO', icon: 'bar_chart' },
+  { id: 'branches', label: 'Branches & Zones', icon: 'store' },
+  { id: 'planner-chat', label: 'Planner & Team Chat', icon: 'calendar_month' },
+  { id: 'api-vault', label: 'API Keys & Licenses', icon: 'vpn_key' },
+  { id: 'certifications', label: 'Licences & Awards', icon: 'workspace_premium' },
+  { id: 'settings', label: 'Settings, Theme & Roles', icon: 'settings' },
+  { id: 'storefront-preview', label: 'Live Storefront', icon: 'web' },
+];
+
+const MODULE_TITLES: Record<ModuleId, string> = {
+  overview: 'Overview Dashboard',
+  orders: 'Orders & Kitchen Display',
+  products: 'Products & Pricing',
+  pos: 'Billing & Walk-in POS',
+  'bulk-events': 'Catering Studio, Decor Store & Events',
+  'top-picks-reviews': 'Top Picks & Local Reviews',
+  customers: 'Customers & Scoop Club',
+  inventory: 'Raw Materials, Expiry & Shortlist',
+  marketing: 'Marketing & Auto Birthday WhatsApp',
+  reports: 'Analytics, Social Media & SEO Studio',
+  branches: 'Branches & Delivery Zones',
+  'planner-chat': 'Date Planner Chart & Real-Time Team Chat',
+  'api-vault': 'API Keys, Payment Gateways, HTTPS & License Vault',
+  certifications: 'Food Licences, Certifications & Awards (Customer PDF Showcase)',
+  settings: 'Landing Theme, Role Controls & Config',
+  'storefront-preview': 'Live Customer Storefront & Catering Portal',
+};
+
+export function LayoutShell({
+  children,
+  onViewPublicWebsite,
+}: {
+  children: React.ReactNode;
+  onViewPublicWebsite?: () => void;
+}) {
+  const {
+    activeModule,
+    setActiveModule,
+    storefrontSection,
+    openStorefrontSection,
+    storefrontAccount,
+    activeRole,
+    setActiveRole,
+    allowedModulesForActiveRole,
+    rolePermissions,
+    outlets,
+    selectedOutletId,
+    setSelectedOutletId,
+    pendingKitchenCount,
+    pendingBulkCount,
+    lowStockCount,
+    settings,
+    setIsCampaignModalOpen,
+    toastMessage,
+    showToast,
+  } = useOms();
+
+  const {
+    userProfile,
+    isStoreOwner,
+    isPrimaryOwnerAccount,
+    restoreStoreOwnerRole,
+    signOutAdmin,
+    authActionLoading,
+  } = useAuth();
+  const [restoringOwner, setRestoringOwner] = useState(false);
+  const {
+    pendingDirectivesForMe,
+    quickChatOpen,
+    setQuickChatOpen,
+    quickChatChannel,
+    setQuickChatChannel,
+    acknowledgeMessage,
+  } = useTeamChat();
+  const [logoError, setLogoError] = useState(false);
+  const [outletMenuOpen, setOutletMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const adminDisplayName = userProfile?.displayName || 'Prabhat Kumar Jaiswal';
+  const adminInitials = adminDisplayName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('') || 'OM';
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setOutletMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const currentOutletLabel =
+    selectedOutletId === 'all'
+      ? `All Outlets (${outlets.length})`
+      : (() => {
+          const found = outlets.find((o) => o.id === selectedOutletId) ?? outlets[0];
+          return `${found.code}: ${found.name}`;
+        })();
+
+  const handleSelectNav = (id: ModuleId) => {
+    setActiveModule(id);
+    setMobileNavOpen(false);
+  };
+
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    allowedModulesForActiveRole.includes(item.id)
+  );
+
+  const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const sidebarTintStyle = settings.theme.applyToAdmin
+    ? { backgroundColor: settings.theme.primaryColor }
+    : undefined;
+
+  const SidebarContent = (
+    <div className="flex flex-col justify-between h-full">
+      <div className="flex flex-col gap-gutter-xl">
+        {/* Brand Identity */}
+        <div className="flex items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-md min-w-0">
+            <div className="w-16 h-12 rounded-md bg-light-surface-container-lowest p-1 flex items-center justify-center shrink-0 overflow-hidden">
+              {!logoError ? (
+                <img
+                  src={logoSrc}
+                  alt="One More Scoop Official Logo"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoError(true)}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">
+                  <path d="M22 28 L32 45 L42 28 Z" fill="#D7A16B" stroke="#411902" strokeWidth="1.5" />
+                  <circle cx="32" cy="21" r="10" fill="#5C2E14" />
+                  <circle cx="38" cy="15" r="7" fill="#E86A82" />
+                  <circle cx="26" cy="16" r="6.5" fill="#FFF8F0" stroke="#5C2E14" strokeWidth="1" />
+                </svg>
+              )}
+            </div>
+            <div className="min-w-0">
+              <span className="font-title text-title-md text-light-on-primary block truncate">
+                OMS Admin
+              </span>
+              <span className="font-label text-label-sm text-light-on-primary-container block truncate">
+                Renukoot Flagship Sync
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="lg:hidden p-1.5 rounded-md text-light-on-primary-container hover:bg-light-primary-container"
+            aria-label="Close navigation menu"
+          >
+            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              close
+            </span>
+          </button>
+        </div>
+
+        {/* Navigation filtered by Owner Role Permissions */}
+        <nav aria-label="Admin Modules" className="flex flex-col gap-1">
+          {visibleNavItems.map((item) => {
+            const isActive = activeModule === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectNav(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm rounded-md font-label text-label-md transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
+                  isActive
+                    ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
+                    : item.id === 'storefront-preview'
+                      ? 'bg-light-secondary/25 text-light-on-primary hover:bg-light-secondary/40 mt-1'
+                      : 'text-light-on-primary-container hover:bg-light-primary-container'
+                }`}
+              >
+                <span className="flex items-center gap-gutter-md min-w-0">
+                  <span
+                    className={`material-symbols-outlined text-title-md shrink-0 ${
+                      isActive ? 'material-symbols-filled' : ''
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {item.icon}
+                  </span>
+                  <span className="truncate whitespace-nowrap">{item.label}</span>
+                </span>
+                {item.id === 'orders' && (
+                  <span className="px-2 py-0.5 rounded-full bg-light-secondary text-light-on-secondary text-label-sm tabular-nums shrink-0">
+                    {pendingKitchenCount}
+                  </span>
+                )}
+                {item.id === 'bulk-events' && pendingBulkCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container text-label-sm tabular-nums shrink-0">
+                    {pendingBulkCount}
+                  </span>
+                )}
+                {item.id === 'inventory' && lowStockCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-label-sm tabular-nums shrink-0">
+                    {lowStockCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Footer with Authenticated Admin Profile, Role Preview & Sign Out */}
+      <div className="pt-gutter-md mt-gutter-lg border-t border-light-on-primary/15 flex flex-col gap-gutter-sm">
+        <div className="flex items-center gap-gutter-sm">
+          {userProfile?.photoURL ? (
+            <img
+              src={userProfile.photoURL}
+              alt={adminDisplayName}
+              referrerPolicy="no-referrer"
+              className="w-10 h-10 rounded-full object-cover border border-light-on-primary/35 shrink-0"
+            />
+          ) : (
+            <div className="w-10 h-10 rounded-full bg-light-secondary text-light-on-secondary flex items-center justify-center font-label text-label-md shrink-0">
+              {adminInitials}
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1">
+            <p className="font-label text-label-md text-light-on-primary truncate">
+              {adminDisplayName}
+            </p>
+            <p className="font-body text-body-sm text-light-on-primary-container truncate">
+              {activeRole} · {userProfile?.email ? userProfile.email.split('@')[0] : 'Renukoot'}
+            </p>
+          </div>
+        </div>
+
+        {isStoreOwner && (
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="role-preview-select"
+              className="font-label text-[11px] text-light-on-primary-container/80"
+            >
+              Role Access Preview
+            </label>
+            <select
+              id="role-preview-select"
+              value={activeRole}
+              onChange={(e) => setActiveRole(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-md bg-light-primary-container/80 text-light-on-primary border border-light-on-primary/20 font-label text-label-sm focus:outline-none"
+            >
+              {Object.keys(rolePermissions).map((role) => (
+                <option key={role} value={role} className="text-light-on-surface bg-white">
+                  {role}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {isPrimaryOwnerAccount && !isStoreOwner && (
+          <button
+            type="button"
+            disabled={restoringOwner}
+            onClick={async () => {
+              setRestoringOwner(true);
+              try {
+                await restoreStoreOwnerRole();
+                showToast('Switched back to Store Owner role.');
+              } finally {
+                setRestoringOwner(false);
+              }
+            }}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-light-secondary text-light-on-secondary hover:opacity-95 font-label text-label-sm transition-opacity disabled:opacity-60 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-base" aria-hidden="true">
+              admin_panel_settings
+            </span>
+            <span>{restoringOwner ? 'Switching...' : 'Switch Back to Store Owner'}</span>
+          </button>
+        )}
+
+        {onViewPublicWebsite && (
+          <button
+            type="button"
+            onClick={onViewPublicWebsite}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-md bg-light-on-primary/10 hover:bg-light-on-primary/20 text-light-on-primary font-label text-label-sm transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-base" aria-hidden="true">
+              public
+            </span>
+            <span>Open Public Website</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={authActionLoading}
+          onClick={() => void signOutAdmin()}
+          className="w-full mt-1 inline-flex items-center justify-center gap-2 px-3 py-2 rounded-md bg-light-on-primary/10 hover:bg-light-on-primary/20 text-light-on-primary font-label text-label-sm transition-colors disabled:opacity-60 cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-base" aria-hidden="true">
+            logout
+          </span>
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
+
+      {/* Desktop Persistent Sidebar */}
+      <aside
+        style={sidebarTintStyle}
+        className="hidden lg:flex w-64 shrink-0 bg-light-primary text-light-on-primary min-h-screen flex-col justify-between p-gutter-lg sticky top-0 h-screen overflow-y-auto transition-colors"
+      >
+        {SidebarContent}
+      </aside>
+
+      {/* Mobile Slide-Over Sidebar */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-light-on-surface/40 backdrop-blur-[1px]"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside
+            style={sidebarTintStyle}
+            className="relative w-72 max-w-[85vw] bg-light-primary text-light-on-primary min-h-screen flex flex-col justify-between p-gutter-lg z-10 overflow-y-auto shadow-xl"
+          >
+            {SidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Bar */}
+        <header className="bg-light-surface-container-lowest border-b border-light-outline-variant/60 px-gutter-lg lg:px-gutter-xl py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md sticky top-0 z-30">
+          <div className="flex items-center gap-gutter-md min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-2 -ml-1 rounded-md text-light-primary hover:bg-light-surface-container-low"
+              aria-label="Open navigation menu"
+            >
+              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                menu
+              </span>
+            </button>
+            <h1 className="font-headline text-headline-md text-light-on-surface truncate">
+              {MODULE_TITLES[activeModule]}
+            </h1>
+            {isStoreOwner && activeRole !== 'Store Owner' && (
+              <button
+                type="button"
+                onClick={() => setActiveRole('Store Owner')}
+                className="shrink-0 px-gutter-md py-gutter-xs rounded-full bg-info-container text-on-info-container font-label text-label-sm whitespace-nowrap hover:opacity-90 cursor-pointer"
+              >
+                Viewing as {activeRole} · Exit
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-gutter-md">
+            {/* Interactive Outlet Selector */}
+            <div className="relative" ref={dropdownRef}>
+              <button
+                type="button"
+                onClick={() => setOutletMenuOpen((v) => !v)}
+                aria-expanded={outletMenuOpen}
+                aria-haspopup="listbox"
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-outline-variant/60 font-label text-label-md text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change whitespace-nowrap shrink-0"
+              >
+                <span
+                  className="material-symbols-outlined text-body-md text-light-primary"
+                  aria-hidden="true"
+                >
+                  storefront
+                </span>
+                <span>{currentOutletLabel}</span>
+                <span
+                  className="material-symbols-outlined text-body-md text-light-on-surface-variant"
+                  aria-hidden="true"
+                >
+                  expand_more
+                </span>
+              </button>
+
+              {outletMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Select Outlet"
+                  className="absolute right-0 mt-2 w-72 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-lg py-1 z-40"
+                >
+                  {outlets.map((outlet) => {
+                    const selected = selectedOutletId === outlet.id;
+                    return (
+                      <button
+                        key={outlet.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => {
+                          setSelectedOutletId(outlet.id);
+                          setOutletMenuOpen(false);
+                        }}
+                        className={`w-full text-left px-gutter-lg py-gutter-sm flex items-center justify-between gap-2 hover:bg-light-surface-container-low transition-colors ${
+                          selected
+                            ? 'bg-light-surface-container-low text-light-primary font-semibold'
+                            : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="font-label text-label-md text-light-on-surface truncate">
+                            {outlet.code}: {outlet.name}
+                          </p>
+                          <p className="font-body text-body-sm text-light-on-surface-variant truncate">
+                            Mgr: {outlet.manager}
+                          </p>
+                        </div>
+                        {selected && (
+                          <span
+                            className="material-symbols-outlined text-title-md text-light-primary shrink-0"
+                            aria-hidden="true"
+                          >
+                            check
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  <div className="my-1 border-t border-light-outline-variant/40" />
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selectedOutletId === 'all'}
+                    onClick={() => {
+                      setSelectedOutletId('all');
+                      setOutletMenuOpen(false);
+                    }}
+                    className={`w-full text-left px-gutter-lg py-gutter-sm flex items-center justify-between hover:bg-light-surface-container-low transition-colors ${
+                      selectedOutletId === 'all'
+                        ? 'bg-light-surface-container-low text-light-primary font-semibold'
+                        : ''
+                    }`}
+                  >
+                    <span className="font-label text-label-md text-light-on-surface">
+                      All Outlets ({outlets.length} Combined)
+                    </span>
+                    {selectedOutletId === 'all' && (
+                      <span
+                        className="material-symbols-outlined text-title-md text-light-primary"
+                        aria-hidden="true"
+                      >
+                        check
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Quick Access: Live Landing Page & User Account Profile */}
+            {allowedModulesForActiveRole.includes('storefront-preview') && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openStorefrontSection('menu')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-gutter-xs rounded-full border font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeModule === 'storefront-preview' && storefrontSection !== 'account'
+                      ? 'bg-light-secondary text-light-on-secondary border-light-secondary shadow-sm'
+                      : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                    web
+                  </span>
+                  <span>Landing Page</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openStorefrontSection('account')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-gutter-xs rounded-full border font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeModule === 'storefront-preview' && storefrontSection === 'account'
+                      ? 'bg-light-primary text-light-on-primary border-light-primary shadow-sm'
+                      : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
+                  }`}
+                >
+                  {storefrontAccount?.avatarUrl ? (
+                    <img
+                      src={storefrontAccount.avatarUrl}
+                      alt={storefrontAccount.name}
+                      className="w-5 h-5 rounded-full object-cover border border-white/60 shrink-0"
+                    />
+                  ) : (
+                    <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                      account_circle
+                    </span>
+                  )}
+                  <span>
+                    {storefrontAccount
+                      ? `${storefrontAccount.name.split(' ')[0]}'s Profile`
+                      : 'User Profile'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Global Team Chat, Voice Mail & Instructions Quick Button (Active on ALL Pages) */}
+            <button
+              type="button"
+              onClick={() => {
+                setQuickChatChannel(
+                  pendingDirectivesForMe.length > 0 ? 'owner-directives' : 'all-team'
+                );
+                setQuickChatOpen(true);
+              }}
+              className={`relative inline-flex items-center gap-1.5 px-3 py-gutter-xs rounded-full border font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                pendingDirectivesForMe.length > 0
+                  ? 'bg-light-secondary text-light-on-secondary border-light-secondary shadow-sm'
+                  : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
+              }`}
+            >
+              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                {pendingDirectivesForMe.length > 0 ? 'notifications_active' : 'forum'}
+              </span>
+              <span>Team Chat</span>
+              {pendingDirectivesForMe.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-white text-light-secondary font-mono text-[11px] font-bold tabular-nums">
+                  {pendingDirectivesForMe.length}
+                </span>
+              )}
+            </button>
+
+            {/* Primary CTA */}
+            <button
+              type="button"
+              onClick={() => setIsCampaignModalOpen(true)}
+              className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md shadow-sm hover:bg-light-primary-container transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                campaign
+              </span>
+              <span>New Campaign</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Global Pinned Owner Instruction Banner (Shows on EVERY Page until Acknowledged) */}
+        {pendingDirectivesForMe.length > 0 && (
+          <div className="mx-gutter-lg lg:mx-gutter-xl mt-gutter-md rounded-xl bg-[#FFF5F7] border border-light-secondary/45 px-gutter-lg py-gutter-md flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="w-9 h-9 rounded-lg bg-light-secondary text-light-on-secondary flex items-center justify-center shrink-0 mt-0.5">
+                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                  campaign
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-label text-label-sm uppercase tracking-wider text-light-secondary">
+                    Important Owner Instruction ({pendingDirectivesForMe.length} Active)
+                  </span>
+                  <span className="font-mono text-[11px] text-light-on-surface-variant">
+                    From {pendingDirectivesForMe[0].senderName} ·{' '}
+                    {pendingDirectivesForMe[0].createdAtLabel}
+                  </span>
+                </div>
+                <p className="font-body text-body-md text-light-on-surface font-medium mt-0.5">
+                  {pendingDirectivesForMe[0].text}
+                </p>
+                {pendingDirectivesForMe[0].audioData && (
+                  <div className="mt-2 flex items-center gap-2 max-w-md">
+                    <audio
+                      controls
+                      src={pendingDirectivesForMe[0].audioData}
+                      className="h-8 flex-1"
+                    />
+                    {typeof pendingDirectivesForMe[0].audioDurationSec === 'number' && (
+                      <span className="font-mono text-[11px] text-light-secondary">
+                        {formatSecondsClock(pendingDirectivesForMe[0].audioDurationSec)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickChatChannel('owner-directives');
+                  setQuickChatOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-light-secondary/50 bg-white text-light-secondary font-label text-label-sm hover:bg-light-secondary-container/30 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-base">mic</span>
+                <span>Reply / Voice Note</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void acknowledgeMessage(pendingDirectivesForMe[0]);
+                  showToast('Instruction marked as acknowledged');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm hover:opacity-90 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-base">done_all</span>
+                <span>Acknowledge</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Main Screen Viewport */}
+        <main className="flex-1 p-gutter-lg lg:p-gutter-xl flex flex-col gap-gutter-xl">
+          {children}
+        </main>
+      </div>
+
+      {/* Global Slide-Over Quick Team Chat & Voice Mail Drawer */}
+      {quickChatOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+            onClick={() => setQuickChatOpen(false)}
+          />
+          <div className="relative z-10 w-full max-w-md h-full p-2 sm:p-3 flex flex-col">
+            <TeamChatPanel
+              initialChannel={quickChatChannel}
+              heightClass="h-full"
+              onClose={() => setQuickChatOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Live Toast Feedback */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-lg bg-light-inverse-surface text-light-inverse-on-surface shadow-lg font-label text-label-md"
+        >
+          <span
+            className="material-symbols-outlined text-title-md text-light-inverse-primary"
+            aria-hidden="true"
+          >
+            check_circle
+          </span>
+          <span>{toastMessage}</span>
+        </div>
+      )}
+    </div>
+  );
+}

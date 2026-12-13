@@ -1,0 +1,2093 @@
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { useAuth } from './AuthContext';
+import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../firebase';
+import {
+  ALL_WORKSPACE_MODULE_KEYS,
+  fingerprintPayload,
+  sanitizeForFirestore,
+  STAFF_WRITABLE_MODULE_KEYS,
+  type WorkspaceModuleKey,
+} from '../utils/cloudSync';
+import {
+  ALL_MODULE_IDS,
+  INITIAL_BIRTHDAY_CONFIG,
+  INITIAL_BIRTHDAY_LOGS,
+  INITIAL_DECOR_ITEMS,
+  INITIAL_DIETARY_TAGS,
+  INITIAL_HERO_SLIDES,
+  INITIAL_MENU_CATEGORIES,
+  INITIAL_ROLE_PERMISSIONS,
+  INITIAL_SEO_SOCIAL,
+  INITIAL_THEME,
+  INITIAL_TRUST_CREDENTIALS,
+} from '../data/extendedSeedData';
+import {
+  INITIAL_BULK_INQUIRIES,
+  INITIAL_BULK_PACKAGES,
+  INITIAL_CAMPAIGNS,
+  INITIAL_CUSTOMERS,
+  INITIAL_INGREDIENTS,
+  INITIAL_LOVED_COMBOS,
+  INITIAL_MENU_ITEMS,
+  INITIAL_MOST_LOVED,
+  INITIAL_ORDERS,
+  INITIAL_ORGANIZED_EVENTS,
+  INITIAL_OUTLETS,
+  INITIAL_REVIEWS,
+  INITIAL_SERVICE_AREAS,
+  INITIAL_SETTINGS,
+  INITIAL_STAFF,
+} from '../data/seedData';
+import {
+  BirthdayWishConfig,
+  BirthdayWishLog,
+  BulkInquiry,
+  BulkPackage,
+  Campaign,
+  Customer,
+  CustomerReview,
+  EventDecorItem,
+  FulfillmentMode,
+  Ingredient,
+  LovedCombo,
+  LovedProductRank,
+  MenuItem,
+  ModuleId,
+  Order,
+  OrderChannel,
+  OrderItem,
+  OrderStatus,
+  OrganizedEvent,
+  Outlet,
+  SeoSocialConfig,
+  ServiceArea,
+  StaffMember,
+  StorefrontCustomerAccount,
+  StorefrontSection,
+  StoreSettings,
+  TrustCredential,
+} from '../types/oms';
+
+interface PersistedData {
+  outlets: Outlet[];
+  serviceAreas: ServiceArea[];
+  menuCategories: string[];
+  dietaryTags: string[];
+  menuItems: MenuItem[];
+  orders: Order[];
+  ingredients: Ingredient[];
+  customers: Customer[];
+  birthdayConfig: BirthdayWishConfig;
+  birthdayLogs: BirthdayWishLog[];
+  campaigns: Campaign[];
+  bulkPackages: BulkPackage[];
+  bulkInquiries: BulkInquiry[];
+  organizedEvents: OrganizedEvent[];
+  decorItems: EventDecorItem[];
+  mostLoved: LovedProductRank[];
+  lovedCombos: LovedCombo[];
+  reviews: CustomerReview[];
+  staff: StaffMember[];
+  rolePermissions: Record<string, ModuleId[]>;
+  seoSocial: SeoSocialConfig;
+  settings: StoreSettings;
+  trustCredentials: TrustCredential[];
+  storefrontAccount: StorefrontCustomerAccount | null;
+  nextOrderSeq: number;
+}
+
+const STORAGE_KEY = 'oms_admin_state_v3';
+const LEGACY_STORAGE_KEY = 'oms_admin_state_v2';
+
+function buildDefaultData(): PersistedData {
+  return {
+    outlets: INITIAL_OUTLETS,
+    serviceAreas: INITIAL_SERVICE_AREAS,
+    menuCategories: INITIAL_MENU_CATEGORIES,
+    dietaryTags: INITIAL_DIETARY_TAGS,
+    menuItems: INITIAL_MENU_ITEMS,
+    orders: INITIAL_ORDERS,
+    ingredients: INITIAL_INGREDIENTS,
+    customers: INITIAL_CUSTOMERS,
+    birthdayConfig: INITIAL_BIRTHDAY_CONFIG,
+    birthdayLogs: INITIAL_BIRTHDAY_LOGS,
+    campaigns: INITIAL_CAMPAIGNS,
+    bulkPackages: INITIAL_BULK_PACKAGES,
+    bulkInquiries: INITIAL_BULK_INQUIRIES,
+    organizedEvents: INITIAL_ORGANIZED_EVENTS,
+    decorItems: INITIAL_DECOR_ITEMS,
+    mostLoved: INITIAL_MOST_LOVED,
+    lovedCombos: INITIAL_LOVED_COMBOS,
+    reviews: INITIAL_REVIEWS,
+    staff: INITIAL_STAFF,
+    rolePermissions: INITIAL_ROLE_PERMISSIONS,
+    seoSocial: INITIAL_SEO_SOCIAL,
+    settings: INITIAL_SETTINGS,
+    trustCredentials: INITIAL_TRUST_CREDENTIALS,
+    storefrontAccount: null,
+    nextOrderSeq: 4822,
+  };
+}
+
+function loadInitialData(): PersistedData {
+  const defaults = buildDefaultData();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedData>;
+      if (parsed.outlets && parsed.menuItems && parsed.orders) {
+        // Hydrate newly added seed fields cleanly on legacy saved items
+        const seedById = new Map(INITIAL_MENU_ITEMS.map((m) => [m.id, m]));
+        const hydratedMenu = parsed.menuItems.map((m) => {
+          const seedMatch = seedById.get(m.id);
+          return {
+            ...m,
+            image: m.image ?? seedMatch?.image,
+          };
+        });
+
+        const seedIngById = new Map(INITIAL_INGREDIENTS.map((ing) => [ing.id, ing]));
+        const hydratedIngredients = (parsed.ingredients ?? defaults.ingredients).map((ing, idx) => {
+          const seedIng = seedIngById.get(ing.id) ?? INITIAL_INGREDIENTS[idx];
+          return {
+            ...ing,
+            brandName: ing.brandName ?? seedIng?.brandName,
+            imageUrl: ing.imageUrl ?? seedIng?.imageUrl,
+            unitPriceInr: ing.unitPriceInr ?? seedIng?.unitPriceInr,
+            sellerRating: ing.sellerRating ?? seedIng?.sellerRating,
+            vendorQuotes:
+              ing.vendorQuotes && ing.vendorQuotes.length > 0
+                ? ing.vendorQuotes
+                : seedIng?.vendorQuotes,
+            expiryDate: ing.expiryDate || seedIng?.expiryDate || '2027-03-15',
+            storageTemp: ing.storageTemp || seedIng?.storageTemp || 'Dry Pantry',
+          };
+        });
+
+        const hydratedCustomers = (parsed.customers ?? defaults.customers).map((c, idx) => ({
+          ...c,
+          birthday: c.birthday ?? INITIAL_CUSTOMERS[idx]?.birthday,
+          whatsappOptIn: c.whatsappOptIn ?? true,
+        }));
+
+        const hydratedEvents = (parsed.organizedEvents ?? defaults.organizedEvents).map((e, idx) => ({
+          ...e,
+          clientName: e.clientName ?? INITIAL_ORGANIZED_EVENTS[idx]?.clientName,
+          clientFeedback: e.clientFeedback ?? INITIAL_ORGANIZED_EVENTS[idx]?.clientFeedback,
+          rating: e.rating ?? INITIAL_ORGANIZED_EVENTS[idx]?.rating ?? 5,
+        }));
+
+        const parsedTheme = parsed.settings?.theme;
+        const mergedSettings: StoreSettings = {
+          ...defaults.settings,
+          ...(parsed.settings ?? {}),
+          theme: {
+            ...INITIAL_THEME,
+            ...(parsedTheme ?? {}),
+            heroSlides:
+              parsedTheme?.heroSlides && parsedTheme.heroSlides.length > 0
+                ? parsedTheme.heroSlides
+                : INITIAL_HERO_SLIDES,
+            heroAutoplaySeconds: parsedTheme?.heroAutoplaySeconds ?? INITIAL_THEME.heroAutoplaySeconds,
+            heroOverlayPreset: parsedTheme?.heroOverlayPreset ?? INITIAL_THEME.heroOverlayPreset,
+            heroOverlayOpacity: parsedTheme?.heroOverlayOpacity ?? INITIAL_THEME.heroOverlayOpacity,
+          },
+        };
+
+        const mergedRolePerms: Record<string, ModuleId[]> = {
+          ...INITIAL_ROLE_PERMISSIONS,
+          ...(parsed.rolePermissions ?? {}),
+          'Store Owner': ALL_MODULE_IDS,
+        };
+
+        const seedOutletById = new Map(INITIAL_OUTLETS.map((o) => [o.id, o]));
+        const hydratedOutlets = parsed.outlets.map((o) => {
+          const seedO = seedOutletById.get(o.id);
+          return {
+            ...o,
+            coordinates: o.coordinates ?? seedO?.coordinates,
+            mapsUrl: o.mapsUrl ?? seedO?.mapsUrl,
+            showOnMap: o.showOnMap ?? true,
+          };
+        });
+
+        return {
+          outlets: hydratedOutlets,
+          serviceAreas: parsed.serviceAreas ?? defaults.serviceAreas,
+          menuCategories: parsed.menuCategories ?? defaults.menuCategories,
+          dietaryTags: parsed.dietaryTags ?? defaults.dietaryTags,
+          menuItems: hydratedMenu,
+          orders: parsed.orders,
+          ingredients: hydratedIngredients,
+          customers: hydratedCustomers,
+          birthdayConfig: parsed.birthdayConfig ?? defaults.birthdayConfig,
+          birthdayLogs: parsed.birthdayLogs ?? defaults.birthdayLogs,
+          campaigns: parsed.campaigns ?? defaults.campaigns,
+          bulkPackages: parsed.bulkPackages ?? defaults.bulkPackages,
+          bulkInquiries: parsed.bulkInquiries ?? defaults.bulkInquiries,
+          organizedEvents: hydratedEvents,
+          decorItems: parsed.decorItems ?? defaults.decorItems,
+          mostLoved: parsed.mostLoved ?? defaults.mostLoved,
+          lovedCombos: parsed.lovedCombos ?? defaults.lovedCombos,
+          reviews: parsed.reviews ?? defaults.reviews,
+          staff: parsed.staff ?? defaults.staff,
+          rolePermissions: mergedRolePerms,
+          seoSocial: parsed.seoSocial ?? defaults.seoSocial,
+          settings: mergedSettings,
+          trustCredentials:
+            Array.isArray(parsed.trustCredentials) && parsed.trustCredentials.length > 0
+              ? parsed.trustCredentials
+              : defaults.trustCredentials,
+          storefrontAccount: parsed.storefrontAccount ?? null,
+          nextOrderSeq: parsed.nextOrderSeq ?? 4822,
+        };
+      }
+    }
+  } catch {
+    // fallback to defaults
+  }
+  return defaults;
+}
+
+interface OmsContextValue {
+  activeModule: ModuleId;
+  setActiveModule: (module: ModuleId) => void;
+  storefrontSection: StorefrontSection;
+  setStorefrontSection: (section: StorefrontSection) => void;
+  openStorefrontSection: (section: StorefrontSection) => void;
+  activeRole: string;
+  setActiveRole: (role: string) => void;
+  allowedModulesForActiveRole: ModuleId[];
+  selectedOutletId: string;
+  setSelectedOutletId: (id: string) => void;
+  outlets: Outlet[];
+  activeOutlet: Outlet | null;
+  serviceAreas: ServiceArea[];
+  menuCategories: string[];
+  dietaryTags: string[];
+  menuItems: MenuItem[];
+  orders: Order[];
+  ingredients: Ingredient[];
+  customers: Customer[];
+  birthdayConfig: BirthdayWishConfig;
+  birthdayLogs: BirthdayWishLog[];
+  campaigns: Campaign[];
+  bulkPackages: BulkPackage[];
+  bulkInquiries: BulkInquiry[];
+  organizedEvents: OrganizedEvent[];
+  decorItems: EventDecorItem[];
+  mostLoved: LovedProductRank[];
+  lovedCombos: LovedCombo[];
+  reviews: CustomerReview[];
+  staff: StaffMember[];
+  rolePermissions: Record<string, ModuleId[]>;
+  seoSocial: SeoSocialConfig;
+  settings: StoreSettings;
+  trustCredentials: TrustCredential[];
+  storefrontAccount: StorefrontCustomerAccount | null;
+  pendingKitchenCount: number;
+  pendingBulkCount: number;
+  lowStockCount: number;
+  isCampaignModalOpen: boolean;
+  setIsCampaignModalOpen: (open: boolean) => void;
+  selectedOrderId: string | null;
+  setSelectedOrderId: (id: string | null) => void;
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+  advanceOrderStatus: (orderId: string, targetStatus?: OrderStatus) => void;
+  createPosOrder: (payload: {
+    outletId: string;
+    channel: OrderChannel;
+    fulfillment?: FulfillmentMode;
+    customerName: string;
+    customerPhone?: string;
+    items: OrderItem[];
+    total: number;
+    paymentMethod: 'UPI' | 'Card' | 'Cash' | 'Online Paid';
+  }) => Order;
+  addMenuCategory: (cat: string) => void;
+  deleteMenuCategory: (cat: string) => void;
+  addDietaryTag: (tag: string) => void;
+  deleteDietaryTag: (tag: string) => void;
+  toggleMenuItemAvailability: (id: string) => void;
+  toggleMenuItemBestSeller: (id: string) => void;
+  updateMenuItem: (item: MenuItem) => void;
+  updateMenuItemImage: (id: string, image: string | undefined) => void;
+  addMenuItem: (item: Omit<MenuItem, 'id'>) => void;
+  deleteMenuItem: (id: string) => void;
+  restockIngredient: (id: string, addedQty: number) => void;
+  addIngredient: (ing: Omit<Ingredient, 'id'>) => void;
+  updateIngredient: (ing: Ingredient) => void;
+  deleteIngredient: (id: string) => void;
+  createCampaign: (
+    campaign: Omit<Campaign, 'id' | 'sentCount' | 'redemptions' | 'revenueGenerated'>
+  ) => void;
+  updateCampaign: (campaign: Campaign) => void;
+  deleteCampaign: (id: string) => void;
+  toggleCampaignStatus: (id: string) => void;
+  addCustomer: (cust: Omit<Customer, 'id'>) => void;
+  updateCustomer: (cust: Customer) => void;
+  deleteCustomer: (id: string) => void;
+  adjustCustomerPoints: (id: string, delta: number) => void;
+  updateBirthdayConfig: (cfg: BirthdayWishConfig) => void;
+  logBirthdayWish: (entry: Omit<BirthdayWishLog, 'id' | 'sentAt'>) => void;
+  toggleBranchOrdering: (outletId: string) => void;
+  addOutlet: (outlet: Omit<Outlet, 'id' | 'weeklyRevenue' | 'channelSplit' | 'baseSales' | 'baseOrders'>) => void;
+  updateOutlet: (outlet: Outlet) => void;
+  deleteOutlet: (id: string) => void;
+  toggleServiceArea: (areaId: string) => void;
+  addServiceArea: (area: Omit<ServiceArea, 'id'>) => void;
+  deleteServiceArea: (id: string) => void;
+  updateBulkPackagePrice: (id: string, price: number) => void;
+  toggleBulkPackageActive: (id: string) => void;
+  addBulkPackage: (pkg: Omit<BulkPackage, 'id'>) => void;
+  updateBulkPackage: (pkg: BulkPackage) => void;
+  deleteBulkPackage: (id: string) => void;
+  updateBulkInquiryStatus: (id: string, status: BulkInquiry['status'], quote?: number) => void;
+  addBulkInquiry: (inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>) => void;
+  deleteBulkInquiry: (id: string) => void;
+  toggleEventPublished: (id: string) => void;
+  addOrganizedEvent: (evt: Omit<OrganizedEvent, 'id' | 'published'>) => void;
+  updateOrganizedEvent: (evt: OrganizedEvent) => void;
+  deleteOrganizedEvent: (id: string) => void;
+  addDecorItem: (item: Omit<EventDecorItem, 'id'>) => void;
+  updateDecorItem: (item: EventDecorItem) => void;
+  deleteDecorItem: (id: string) => void;
+  toggleDecorItemAvailable: (id: string) => void;
+  updateLovedOrderCount: (itemId: string, ordersThisMonth: number) => void;
+  toggleComboActive: (comboId: string) => void;
+  addLovedCombo: (combo: Omit<LovedCombo, 'id'>) => void;
+  deleteLovedCombo: (id: string) => void;
+  toggleReviewApproved: (reviewId: string) => void;
+  toggleReviewFeatured: (reviewId: string) => void;
+  replyToReview: (reviewId: string, reply: string) => void;
+  addReview: (rev: Omit<CustomerReview, 'id'>) => void;
+  deleteReview: (id: string) => void;
+  updateStaffRole: (staffId: string, role: string) => void;
+  updateStaffAvatar: (staffId: string, avatarUrl: string | undefined) => void;
+  toggleStaffActive: (staffId: string) => void;
+  addStaffMember: (member: Omit<StaffMember, 'id'>) => void;
+  deleteStaffMember: (id: string) => void;
+  updateRolePermissions: (role: string, modules: ModuleId[]) => void;
+  addCustomRole: (roleName: string, modules: ModuleId[]) => void;
+  deleteCustomRole: (roleName: string) => void;
+  updateSeoSocial: (next: SeoSocialConfig) => void;
+  updateSettings: (next: StoreSettings) => void;
+  addTrustCredential: (cred: Omit<TrustCredential, 'id'>) => void;
+  updateTrustCredential: (cred: TrustCredential) => void;
+  deleteTrustCredential: (id: string) => void;
+  toggleTrustCredentialLanding: (id: string) => void;
+  toggleTrustCredentialVerified: (id: string) => void;
+  registerStorefrontAccount: (acc: Omit<StorefrontCustomerAccount, 'id' | 'createdAt'>) => void;
+  updateStorefrontAccount: (patch: Partial<StorefrontCustomerAccount>) => void;
+  previewCustomerAsStorefrontUser: (cust: Customer) => void;
+  logoutStorefrontAccount: () => void;
+  resetDemoData: () => void;
+}
+
+const OmsContext = createContext<OmsContextValue | null>(null);
+
+const STATUS_FLOW: Record<OrderStatus, OrderStatus> = {
+  Queued: 'Preparing',
+  Preparing: 'Ready',
+  Ready: 'Delivering',
+  Delivering: 'Completed',
+  Completed: 'Completed',
+};
+
+export function OmsProvider({ children }: { children: React.ReactNode }) {
+  const { authReady, firebaseUser, isAuthorizedAdmin, isStoreOwner, syncStoreConfigToCloud } =
+    useAuth();
+  const [data, setData] = useState<PersistedData>(loadInitialData);
+  const [activeModule, setActiveModuleState] = useState<ModuleId>('overview');
+  const [storefrontSection, setStorefrontSection] = useState<StorefrontSection>('menu');
+  const [activeRole, setActiveRoleState] = useState<string>('Store Owner');
+  const [selectedOutletId, setSelectedOutletId] = useState<string>('outlet-01');
+  const [isCampaignModalOpen, setIsCampaignModalOpen] = useState(false);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const clientInstanceIdRef = useRef<string>(
+    `cli_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`
+  );
+  const cloudHydratedRef = useRef(false);
+  const skipNextAutoSyncRef = useRef(false);
+  const quotaPausedRef = useRef(false);
+  const lastSyncedHashesRef = useRef<Partial<Record<WorkspaceModuleKey, string>>>({});
+  const lastStoreConfigHashRef = useRef<string>('');
+
+  const buildModulePayloads = (state: PersistedData): Record<WorkspaceModuleKey, Record<string, unknown>> => ({
+    outlets: sanitizeForFirestore({
+      outlets: state.outlets,
+      serviceAreas: state.serviceAreas,
+    }),
+    menu: sanitizeForFirestore({
+      menuCategories: state.menuCategories,
+      dietaryTags: state.dietaryTags,
+      menuItems: state.menuItems,
+      mostLoved: state.mostLoved,
+      lovedCombos: state.lovedCombos,
+    }),
+    orders: sanitizeForFirestore({
+      orders: state.orders,
+      nextOrderSeq: state.nextOrderSeq,
+    }),
+    inventory: sanitizeForFirestore({
+      ingredients: state.ingredients,
+    }),
+    customers: sanitizeForFirestore({
+      customers: state.customers,
+    }),
+    marketing: sanitizeForFirestore({
+      campaigns: state.campaigns,
+      birthdayConfig: state.birthdayConfig,
+      birthdayLogs: state.birthdayLogs,
+    }),
+    catering: sanitizeForFirestore({
+      bulkPackages: state.bulkPackages,
+      bulkInquiries: state.bulkInquiries,
+      organizedEvents: state.organizedEvents,
+      decorItems: state.decorItems,
+    }),
+    reviews: sanitizeForFirestore({
+      reviews: state.reviews,
+    }),
+    staffRoles: sanitizeForFirestore({
+      staff: state.staff,
+      rolePermissions: state.rolePermissions,
+    }),
+    seoSocial: sanitizeForFirestore({
+      seoSocial: state.seoSocial,
+    }),
+    settings: sanitizeForFirestore({
+      settings: state.settings,
+    }),
+  });
+
+  // 1. Live Real-Time Firestore Listener across all workspace modules
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
+      cloudHydratedRef.current = false;
+      return;
+    }
+
+    const q = query(collection(db, 'workspaceModules'), limit(20));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const remoteUpdates: Partial<PersistedData> = {};
+        let hasAnyRemoteChange = false;
+
+        const touchedRemoteKeys: WorkspaceModuleKey[] = [];
+
+        snapshot.docs.forEach((snapDoc) => {
+          const docData = snapDoc.data() as {
+            moduleKey?: WorkspaceModuleKey;
+            payload?: Record<string, unknown>;
+            revision?: string;
+          };
+          const key = (docData.moduleKey || snapDoc.id) as WorkspaceModuleKey;
+          if (!ALL_WORKSPACE_MODULE_KEYS.includes(key) || !docData.payload) return;
+
+          // Skip re-applying our own just-written revision
+          if (docData.revision?.startsWith(`${clientInstanceIdRef.current}:`)) {
+            return;
+          }
+
+          hasAnyRemoteChange = true;
+          touchedRemoteKeys.push(key);
+          const p = docData.payload;
+          switch (key) {
+            case 'outlets':
+              if (Array.isArray(p.outlets)) remoteUpdates.outlets = p.outlets as Outlet[];
+              if (Array.isArray(p.serviceAreas))
+                remoteUpdates.serviceAreas = p.serviceAreas as ServiceArea[];
+              break;
+            case 'menu':
+              if (Array.isArray(p.menuCategories))
+                remoteUpdates.menuCategories = p.menuCategories as string[];
+              if (Array.isArray(p.dietaryTags))
+                remoteUpdates.dietaryTags = p.dietaryTags as string[];
+              if (Array.isArray(p.menuItems))
+                remoteUpdates.menuItems = p.menuItems as MenuItem[];
+              if (Array.isArray(p.mostLoved))
+                remoteUpdates.mostLoved = p.mostLoved as LovedProductRank[];
+              if (Array.isArray(p.lovedCombos))
+                remoteUpdates.lovedCombos = p.lovedCombos as LovedCombo[];
+              break;
+            case 'orders':
+              if (Array.isArray(p.orders)) remoteUpdates.orders = p.orders as Order[];
+              if (typeof p.nextOrderSeq === 'number')
+                remoteUpdates.nextOrderSeq = p.nextOrderSeq;
+              break;
+            case 'inventory':
+              if (Array.isArray(p.ingredients))
+                remoteUpdates.ingredients = p.ingredients as Ingredient[];
+              break;
+            case 'customers':
+              if (Array.isArray(p.customers))
+                remoteUpdates.customers = p.customers as Customer[];
+              break;
+            case 'marketing':
+              if (Array.isArray(p.campaigns))
+                remoteUpdates.campaigns = p.campaigns as Campaign[];
+              if (p.birthdayConfig && typeof p.birthdayConfig === 'object')
+                remoteUpdates.birthdayConfig = p.birthdayConfig as BirthdayWishConfig;
+              if (Array.isArray(p.birthdayLogs))
+                remoteUpdates.birthdayLogs = p.birthdayLogs as BirthdayWishLog[];
+              break;
+            case 'catering':
+              if (Array.isArray(p.bulkPackages))
+                remoteUpdates.bulkPackages = p.bulkPackages as BulkPackage[];
+              if (Array.isArray(p.bulkInquiries))
+                remoteUpdates.bulkInquiries = p.bulkInquiries as BulkInquiry[];
+              if (Array.isArray(p.organizedEvents))
+                remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
+              if (Array.isArray(p.decorItems))
+                remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+              break;
+            case 'reviews':
+              if (Array.isArray(p.reviews))
+                remoteUpdates.reviews = p.reviews as CustomerReview[];
+              break;
+            case 'staffRoles':
+              if (Array.isArray(p.staff)) remoteUpdates.staff = p.staff as StaffMember[];
+              if (p.rolePermissions && typeof p.rolePermissions === 'object') {
+                remoteUpdates.rolePermissions = {
+                  ...INITIAL_ROLE_PERMISSIONS,
+                  ...(p.rolePermissions as Record<string, ModuleId[]>),
+                  'Store Owner': ALL_MODULE_IDS,
+                };
+              }
+              break;
+            case 'seoSocial':
+              if (p.seoSocial && typeof p.seoSocial === 'object')
+                remoteUpdates.seoSocial = p.seoSocial as SeoSocialConfig;
+              break;
+            case 'settings':
+              if (p.settings && typeof p.settings === 'object') {
+                const remoteSettings = p.settings as StoreSettings;
+                remoteUpdates.settings = {
+                  ...INITIAL_SETTINGS,
+                  ...remoteSettings,
+                  theme: {
+                    ...INITIAL_THEME,
+                    ...(remoteSettings.theme ?? {}),
+                    heroSlides:
+                      remoteSettings.theme?.heroSlides &&
+                      remoteSettings.theme.heroSlides.length > 0
+                        ? remoteSettings.theme.heroSlides
+                        : INITIAL_HERO_SLIDES,
+                  },
+                };
+              }
+              break;
+          }
+        });
+
+        setData((prev) => {
+          const isInitialHydration = !cloudHydratedRef.current;
+          const merged: PersistedData = hasAnyRemoteChange
+            ? { ...prev, ...remoteUpdates }
+            : prev;
+          const normalizedPayloads = buildModulePayloads(merged);
+
+          if (isInitialHydration) {
+            // Baseline all module hashes & storeConfig hash on first load so zero writes fire on mount
+            ALL_WORKSPACE_MODULE_KEYS.forEach((k) => {
+              lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
+            });
+            lastStoreConfigHashRef.current = fingerprintPayload({
+              storeName: merged.settings.upiPayeeName || 'One More Scoop',
+              tagline:
+                merged.settings.theme.heroTagline ||
+                merged.settings.heroHeadline ||
+                'One More Scoop Renukoot',
+              primaryColor: merged.settings.theme.primaryColor,
+              secondaryColor: merged.settings.theme.secondaryColor,
+              heroOverlayPreset:
+                merged.settings.theme.heroOverlayPreset ?? 'chocolate-vignette',
+              heroOverlayOpacity: merged.settings.theme.heroOverlayOpacity ?? 68,
+              heroAutoplaySeconds: merged.settings.theme.heroAutoplaySeconds ?? 6,
+              outletCount: merged.outlets.length,
+            });
+            cloudHydratedRef.current = true;
+          } else {
+            // Sync normalized hashes for incoming remote keys to prevent echo write loops
+            touchedRemoteKeys.forEach((k) => {
+              lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
+            });
+          }
+
+          if (hasAnyRemoteChange) {
+            skipNextAutoSyncRef.current = true;
+          }
+          return hasAnyRemoteChange ? merged : prev;
+        });
+      },
+      (error) => {
+        if (isQuotaExceededError(error)) {
+          quotaPausedRef.current = true;
+          return;
+        }
+        handleFirestoreError(error, OperationType.LIST, 'workspaceModules');
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [authReady, firebaseUser, isAuthorizedAdmin]);
+
+  // 1b. Live Real-Time Firestore Listener for Food Licences, Certifications & Awards (/trustCredentials)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAuthorizedAdmin) return;
+
+    const qCreds = query(collection(db, 'trustCredentials'), limit(50));
+    const unsubscribeCreds = onSnapshot(
+      qCreds,
+      (snapshot) => {
+        if (snapshot.empty) return;
+        const remoteCreds: TrustCredential[] = snapshot.docs.map((d) => {
+          const v = d.data() as Record<string, unknown>;
+          return {
+            id: d.id,
+            title: String(v.title ?? ''),
+            category: (v.category as TrustCredential['category']) ?? 'Food Licence',
+            registrationNo: String(v.registrationNo ?? ''),
+            issuingAuthority: String(v.issuingAuthority ?? ''),
+            issueDate: String(v.issueDate ?? ''),
+            validUntil: String(v.validUntil ?? 'Lifetime'),
+            description: String(v.description ?? ''),
+            verified: Boolean(v.verified),
+            showOnLandingPage: Boolean(v.showOnLandingPage),
+            featuredOnHome: typeof v.featuredOnHome === 'boolean' ? v.featuredOnHome : false,
+            pdfDataUrl: typeof v.pdfDataUrl === 'string' && v.pdfDataUrl ? v.pdfDataUrl : undefined,
+            pdfFileName: typeof v.pdfFileName === 'string' && v.pdfFileName ? v.pdfFileName : undefined,
+            pdfSizeKb: typeof v.pdfSizeKb === 'number' ? v.pdfSizeKb : undefined,
+            uploadedAt: typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
+          };
+        });
+        setData((prev) => ({
+          ...prev,
+          trustCredentials: remoteCreds,
+        }));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'trustCredentials');
+      }
+    );
+
+    return () => {
+      unsubscribeCreds();
+    };
+  }, [authReady, firebaseUser, isAuthorizedAdmin]);
+
+  // 1c. Public Read-Only Storefront Hydration (Zero writes, safe for unauthenticated website visitors)
+  useEffect(() => {
+    if (!authReady || isAuthorizedAdmin) return;
+    let active = true;
+
+    const loadPublicStorefrontData = async () => {
+      const publicKeys: WorkspaceModuleKey[] = [
+        'settings',
+        'menu',
+        'outlets',
+        'catering',
+        'reviews',
+      ];
+
+      const remoteUpdates: Partial<PersistedData> = {};
+      let hasAnyUpdate = false;
+
+      await Promise.all(
+        publicKeys.map(async (key) => {
+          try {
+            const snap = await getDoc(doc(db, 'workspaceModules', key));
+            if (!snap.exists()) return;
+            const docData = snap.data() as { payload?: Record<string, unknown> };
+            const p = docData.payload;
+            if (!p) return;
+
+            hasAnyUpdate = true;
+            switch (key) {
+              case 'outlets':
+                if (Array.isArray(p.outlets)) remoteUpdates.outlets = p.outlets as Outlet[];
+                if (Array.isArray(p.serviceAreas))
+                  remoteUpdates.serviceAreas = p.serviceAreas as ServiceArea[];
+                break;
+              case 'menu':
+                if (Array.isArray(p.menuCategories))
+                  remoteUpdates.menuCategories = p.menuCategories as string[];
+                if (Array.isArray(p.dietaryTags))
+                  remoteUpdates.dietaryTags = p.dietaryTags as string[];
+                if (Array.isArray(p.menuItems))
+                  remoteUpdates.menuItems = p.menuItems as MenuItem[];
+                if (Array.isArray(p.mostLoved))
+                  remoteUpdates.mostLoved = p.mostLoved as LovedProductRank[];
+                if (Array.isArray(p.lovedCombos))
+                  remoteUpdates.lovedCombos = p.lovedCombos as LovedCombo[];
+                break;
+              case 'catering':
+                if (Array.isArray(p.bulkPackages))
+                  remoteUpdates.bulkPackages = p.bulkPackages as BulkPackage[];
+                if (Array.isArray(p.organizedEvents))
+                  remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
+                if (Array.isArray(p.decorItems))
+                  remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                break;
+              case 'reviews':
+                if (Array.isArray(p.reviews))
+                  remoteUpdates.reviews = p.reviews as CustomerReview[];
+                break;
+              case 'settings':
+                if (p.settings && typeof p.settings === 'object') {
+                  const remoteSettings = p.settings as StoreSettings;
+                  remoteUpdates.settings = {
+                    ...INITIAL_SETTINGS,
+                    ...remoteSettings,
+                    theme: {
+                      ...INITIAL_THEME,
+                      ...(remoteSettings.theme ?? {}),
+                      heroSlides:
+                        remoteSettings.theme?.heroSlides &&
+                        remoteSettings.theme.heroSlides.length > 0
+                          ? remoteSettings.theme.heroSlides
+                          : INITIAL_HERO_SLIDES,
+                    },
+                  };
+                }
+                break;
+            }
+          } catch {
+            // Gracefully fall back to bundled/local defaults for public visitors
+          }
+        })
+      );
+
+      try {
+        const credsSnap = await getDocs(
+          query(
+            collection(db, 'trustCredentials'),
+            where('showOnLandingPage', '==', true),
+            limit(50)
+          )
+        );
+        if (!credsSnap.empty) {
+          hasAnyUpdate = true;
+          remoteUpdates.trustCredentials = credsSnap.docs.map((d) => {
+            const v = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              title: String(v.title ?? ''),
+              category: (v.category as TrustCredential['category']) ?? 'Food Licence',
+              registrationNo: String(v.registrationNo ?? ''),
+              issuingAuthority: String(v.issuingAuthority ?? ''),
+              issueDate: String(v.issueDate ?? ''),
+              validUntil: String(v.validUntil ?? 'Lifetime'),
+              description: String(v.description ?? ''),
+              verified: Boolean(v.verified),
+              showOnLandingPage: Boolean(v.showOnLandingPage),
+              featuredOnHome: typeof v.featuredOnHome === 'boolean' ? v.featuredOnHome : false,
+              pdfDataUrl:
+                typeof v.pdfDataUrl === 'string' && v.pdfDataUrl ? v.pdfDataUrl : undefined,
+              pdfFileName:
+                typeof v.pdfFileName === 'string' && v.pdfFileName ? v.pdfFileName : undefined,
+              pdfSizeKb: typeof v.pdfSizeKb === 'number' ? v.pdfSizeKb : undefined,
+              uploadedAt:
+                typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
+            };
+          });
+        }
+      } catch {
+        // Fallback to local seed credentials if offline or quota-limited
+      }
+
+      if (active && hasAnyUpdate) {
+        setData((prev) => ({
+          ...prev,
+          ...remoteUpdates,
+        }));
+      }
+    };
+
+    void loadPublicStorefrontData();
+    return () => {
+      active = false;
+    };
+  }, [authReady, isAuthorizedAdmin]);
+
+  // 2. Automatic Debounced Delta Sync to Firebase Firestore on ANY page edit
+  useEffect(() => {
+    try {
+      const serializable: PersistedData = {
+        ...data,
+        organizedEvents: data.organizedEvents.map((ev) =>
+          ev.videoUrl?.startsWith('blob:')
+            ? { ...ev, videoUrl: undefined, videoMeta: undefined }
+            : ev
+        ),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+    } catch {
+      setToastMessage('Browser storage is full — try using a smaller JPEG/PNG image');
+    }
+
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      return;
+    }
+
+    if (
+      !authReady ||
+      !firebaseUser ||
+      !isAuthorizedAdmin ||
+      !cloudHydratedRef.current ||
+      quotaPausedRef.current
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (quotaPausedRef.current) return;
+      const payloads = buildModulePayloads(data);
+      const writableKeys = isStoreOwner
+        ? ALL_WORKSPACE_MODULE_KEYS
+        : STAFF_WRITABLE_MODULE_KEYS;
+
+      writableKeys.forEach((key) => {
+        if (quotaPausedRef.current) return;
+        const payload = payloads[key];
+        const nextHash = fingerprintPayload(payload);
+        if (lastSyncedHashesRef.current[key] === nextHash) return;
+
+        lastSyncedHashesRef.current[key] = nextHash;
+        const revision = `${clientInstanceIdRef.current}:${Date.now()}`;
+        const path = `workspaceModules/${key}`;
+
+        void setDoc(doc(db, 'workspaceModules', key), {
+          moduleKey: key,
+          payload,
+          revision,
+          updatedBy: firebaseUser.uid,
+          updatedAt: serverTimestamp(),
+        }).catch((err) => {
+          if (isQuotaExceededError(err)) {
+            if (!quotaPausedRef.current) {
+              quotaPausedRef.current = true;
+              setToastMessage(
+                'Daily Firestore free write limit reached — cloud sync paused until reset; changes stay saved locally.'
+              );
+            }
+            return;
+          }
+          // Roll back cached hash for transient non-quota errors only
+          delete lastSyncedHashesRef.current[key];
+          console.error(`Auto-sync failed for ${path}:`, err);
+        });
+      });
+
+      // Keep public /storeConfig/main automatically synced for Customer Website
+      if (isStoreOwner && !quotaPausedRef.current) {
+        const cfgPayload = {
+          storeName: data.settings.upiPayeeName || 'One More Scoop',
+          tagline:
+            data.settings.theme.heroTagline ||
+            data.settings.heroHeadline ||
+            'One More Scoop Renukoot',
+          primaryColor: data.settings.theme.primaryColor,
+          secondaryColor: data.settings.theme.secondaryColor,
+          heroOverlayPreset:
+            data.settings.theme.heroOverlayPreset ?? 'chocolate-vignette',
+          heroOverlayOpacity: data.settings.theme.heroOverlayOpacity ?? 68,
+          heroAutoplaySeconds: data.settings.theme.heroAutoplaySeconds ?? 6,
+          outletCount: data.outlets.length,
+        };
+        const cfgHash = fingerprintPayload(cfgPayload);
+        if (lastStoreConfigHashRef.current !== cfgHash) {
+          lastStoreConfigHashRef.current = cfgHash;
+          void syncStoreConfigToCloud(cfgPayload).catch((err) => {
+            if (isQuotaExceededError(err)) {
+              quotaPausedRef.current = true;
+              return;
+            }
+            lastStoreConfigHashRef.current = '';
+          });
+        }
+      }
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+  }, [data, authReady, firebaseUser, isAuthorizedAdmin, isStoreOwner, syncStoreConfigToCloud]);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+  };
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
+
+  const allowedModulesForActiveRole = useMemo<ModuleId[]>(() => {
+    if (activeRole === 'Store Owner') return ALL_MODULE_IDS;
+    const configured = data.rolePermissions[activeRole];
+    return configured && configured.length > 0 ? configured : ['overview'];
+  }, [activeRole, data.rolePermissions]);
+
+  const setActiveModule = (mod: ModuleId) => {
+    if (!allowedModulesForActiveRole.includes(mod)) {
+      showToast(`"${activeRole}" role does not have permission for this module`);
+      return;
+    }
+    setActiveModuleState(mod);
+  };
+
+  const openStorefrontSection = (sec: StorefrontSection) => {
+    if (!allowedModulesForActiveRole.includes('storefront-preview')) {
+      showToast(`"${activeRole}" role does not have permission to view Live Storefront`);
+      return;
+    }
+    setStorefrontSection(sec);
+    setActiveModuleState('storefront-preview');
+  };
+
+  const setActiveRole = (role: string) => {
+    setActiveRoleState(role);
+    const nextAllowed =
+      role === 'Store Owner' ? ALL_MODULE_IDS : (data.rolePermissions[role] ?? ['overview']);
+    if (!nextAllowed.includes(activeModule)) {
+      setActiveModuleState(nextAllowed[0] ?? 'overview');
+    }
+    showToast(`Switched active view to ${role}`);
+  };
+
+  const activeOutlet = useMemo(() => {
+    if (selectedOutletId === 'all') return null;
+    return data.outlets.find((o) => o.id === selectedOutletId) ?? data.outlets[0];
+  }, [data.outlets, selectedOutletId]);
+
+  const pendingKitchenCount = useMemo(() => {
+    const baseQueueOffset = selectedOutletId === 'outlet-01' ? 9 : selectedOutletId === 'all' ? 14 : 4;
+    const activeOrdersInQueue = data.orders.filter(
+      (o) =>
+        (selectedOutletId === 'all' || o.outletId === selectedOutletId) &&
+        (o.status === 'Queued' || o.status === 'Preparing' || o.status === 'Ready')
+    ).length;
+    return baseQueueOffset + activeOrdersInQueue;
+  }, [data.orders, selectedOutletId]);
+
+  const pendingBulkCount = useMemo(
+    () => data.bulkInquiries.filter((b) => b.status === 'New Inquiry' || b.status === 'Quoted').length,
+    [data.bulkInquiries]
+  );
+
+  const lowStockCount = useMemo(
+    () => data.ingredients.filter((i) => i.stockQty < i.reorderLevel).length,
+    [data.ingredients]
+  );
+
+  // Orders & POS
+  const advanceOrderStatus = (orderId: string, targetStatus?: OrderStatus) => {
+    setData((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        o.id === orderId ? { ...o, status: targetStatus ?? STATUS_FLOW[o.status] } : o
+      ),
+    }));
+    showToast(`Order ${orderId} status updated`);
+  };
+
+  const createPosOrder: OmsContextValue['createPosOrder'] = (payload) => {
+    const newId = `#OMS-${data.nextOrderSeq}`;
+    const summary = payload.items
+      .map((it) => (it.qty > 1 ? `${it.name} (${it.qty})` : it.name))
+      .join(', ');
+    const newOrder: Order = {
+      id: newId,
+      outletId: payload.outletId,
+      channel: payload.channel,
+      fulfillment: payload.fulfillment ?? 'pickup',
+      customerName: payload.customerName || 'Walk-in Guest',
+      customerPhone: payload.customerPhone,
+      itemsSummary: summary,
+      items: payload.items,
+      total: payload.total,
+      status: 'Preparing',
+      createdAt: 'Just now',
+      prepMinutesElapsed: 1,
+      paymentMethod: payload.paymentMethod,
+    };
+
+    setData((prev) => ({
+      ...prev,
+      nextOrderSeq: prev.nextOrderSeq + 1,
+      orders: [newOrder, ...prev.orders],
+      outlets: prev.outlets.map((o) => {
+        if (o.id !== payload.outletId) return o;
+        const nextChannelSplit = { ...o.channelSplit };
+        if (payload.channel === 'Android App') nextChannelSplit.app += 1;
+        else if (payload.channel === 'Website') nextChannelSplit.web += 1;
+        else nextChannelSplit.pos += 1;
+        const nextWeekly = o.weeklyRevenue.map((w, idx) =>
+          idx === o.weeklyRevenue.length - 1
+            ? { ...w, revenue: w.revenue + payload.total, orders: w.orders + 1 }
+            : w
+        );
+        return {
+          ...o,
+          baseSales: o.baseSales + payload.total,
+          baseOrders: o.baseOrders + 1,
+          channelSplit: nextChannelSplit,
+          weeklyRevenue: nextWeekly,
+        };
+      }),
+    }));
+    showToast(`Created ${newId} (₹${payload.total.toLocaleString('en-IN')}) & sent to kitchen`);
+    return newOrder;
+  };
+
+  // Menu Categories, Dietary Tags & Items
+  const addMenuCategory = (cat: string) => {
+    const cleaned = cat.trim();
+    if (!cleaned) return;
+    if (data.menuCategories.some((c) => c.toLowerCase() === cleaned.toLowerCase())) {
+      showToast(`Category "${cleaned}" already exists`);
+      return;
+    }
+    setData((prev) => ({ ...prev, menuCategories: [...prev.menuCategories, cleaned] }));
+    showToast(`Added menu category "${cleaned}"`);
+  };
+
+  const deleteMenuCategory = (cat: string) => {
+    if (data.menuCategories.length <= 1) {
+      showToast('At least one category must remain');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      menuCategories: prev.menuCategories.filter((c) => c !== cat),
+    }));
+    showToast(`Removed category "${cat}"`);
+  };
+
+  const addDietaryTag = (tag: string) => {
+    const cleaned = tag.trim();
+    if (!cleaned) return;
+    if (data.dietaryTags.some((t) => t.toLowerCase() === cleaned.toLowerCase())) {
+      showToast(`Dietary tag "${cleaned}" already exists`);
+      return;
+    }
+    setData((prev) => ({ ...prev, dietaryTags: [...prev.dietaryTags, cleaned] }));
+    showToast(`Added dietary tag "${cleaned}"`);
+  };
+
+  const deleteDietaryTag = (tag: string) => {
+    if (data.dietaryTags.length <= 1) {
+      showToast('At least one dietary tag must remain');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      dietaryTags: prev.dietaryTags.filter((t) => t !== tag),
+    }));
+    showToast(`Removed dietary tag "${tag}"`);
+  };
+
+  const toggleMenuItemAvailability = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      menuItems: prev.menuItems.map((m) => (m.id === id ? { ...m, available: !m.available } : m)),
+    }));
+    showToast('Menu availability updated');
+  };
+
+  const toggleMenuItemBestSeller = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      menuItems: prev.menuItems.map((m) => (m.id === id ? { ...m, popular: !m.popular } : m)),
+    }));
+    showToast('Home Page Best Seller spotlight updated');
+  };
+
+  const updateMenuItem = (item: MenuItem) => {
+    setData((prev) => ({
+      ...prev,
+      menuItems: prev.menuItems.map((m) => (m.id === item.id ? item : m)),
+    }));
+    showToast(`Saved changes to ${item.name}`);
+  };
+
+  const updateMenuItemImage = (id: string, image: string | undefined) => {
+    const target = data.menuItems.find((m) => m.id === id);
+    setData((prev) => ({
+      ...prev,
+      menuItems: prev.menuItems.map((m) => (m.id === id ? { ...m, image } : m)),
+    }));
+    if (target) {
+      showToast(image ? `Updated image for ${target.name}` : `Removed image for ${target.name}`);
+    } else {
+      showToast(image ? 'Product image updated' : 'Product image removed');
+    }
+  };
+
+  const addMenuItem = (item: Omit<MenuItem, 'id'>) => {
+    const newItem: MenuItem = {
+      ...item,
+      id: `menu-${Date.now()}`,
+    };
+    setData((prev) => ({
+      ...prev,
+      menuItems: [newItem, ...prev.menuItems],
+    }));
+    showToast(`Added ${item.name} to menu catalog`);
+  };
+
+  const deleteMenuItem = (id: string) => {
+    const target = data.menuItems.find((m) => m.id === id);
+    setData((prev) => ({
+      ...prev,
+      menuItems: prev.menuItems.filter((m) => m.id !== id),
+    }));
+    showToast(target ? `Deleted "${target.name}"` : 'Deleted menu item');
+  };
+
+  // Inventory & Raw Materials
+  const restockIngredient = (id: string, addedQty: number) => {
+    setData((prev) => ({
+      ...prev,
+      ingredients: prev.ingredients.map((ing) =>
+        ing.id === id
+          ? {
+              ...ing,
+              stockQty: Math.max(0, Number((ing.stockQty + addedQty).toFixed(1))),
+              lastRestocked: addedQty >= 0 ? 'Just now' : ing.lastRestocked,
+            }
+          : ing
+      ),
+    }));
+    showToast(addedQty >= 0 ? `Restocked +${addedQty} units` : `Deducted ${Math.abs(addedQty)} units`);
+  };
+
+  const addIngredient = (ing: Omit<Ingredient, 'id'>) => {
+    const created: Ingredient = { ...ing, id: `ing-${Date.now()}` };
+    setData((prev) => ({ ...prev, ingredients: [created, ...prev.ingredients] }));
+    showToast(`Added raw material "${ing.name}"`);
+  };
+
+  const updateIngredient = (ing: Ingredient) => {
+    setData((prev) => ({
+      ...prev,
+      ingredients: prev.ingredients.map((item) => (item.id === ing.id ? ing : item)),
+    }));
+    showToast(`Updated "${ing.name}"`);
+  };
+
+  const deleteIngredient = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      ingredients: prev.ingredients.filter((item) => item.id !== id),
+    }));
+    showToast('Removed raw material from inventory');
+  };
+
+  // Campaigns
+  const createCampaign: OmsContextValue['createCampaign'] = (camp) => {
+    const created: Campaign = {
+      ...camp,
+      id: `camp-${Date.now()}`,
+      sentCount: camp.status === 'Active' ? 420 : 0,
+      redemptions: 0,
+      revenueGenerated: 0,
+    };
+    setData((prev) => ({
+      ...prev,
+      campaigns: [created, ...prev.campaigns],
+    }));
+    showToast(`Campaign "${camp.title}" launched`);
+  };
+
+  const updateCampaign = (campaign: Campaign) => {
+    setData((prev) => ({
+      ...prev,
+      campaigns: prev.campaigns.map((c) => (c.id === campaign.id ? campaign : c)),
+    }));
+    showToast(`Updated campaign "${campaign.title}"`);
+  };
+
+  const deleteCampaign = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      campaigns: prev.campaigns.filter((c) => c.id !== id),
+    }));
+    showToast('Deleted campaign');
+  };
+
+  const toggleCampaignStatus = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      campaigns: prev.campaigns.map((c) =>
+        c.id === id ? { ...c, status: c.status === 'Active' ? 'Paused' : 'Active' } : c
+      ),
+    }));
+    showToast('Campaign status updated');
+  };
+
+  // Customers & Birthday WhatsApp Wishing
+  const addCustomer = (cust: Omit<Customer, 'id'>) => {
+    const created: Customer = { ...cust, id: `cust-${Date.now()}` };
+    setData((prev) => ({ ...prev, customers: [created, ...prev.customers] }));
+    showToast(`Added customer ${cust.name}`);
+  };
+
+  const updateCustomer = (cust: Customer) => {
+    setData((prev) => {
+      const normalized = cust.phone.replace(/[^\d]/g, '');
+      const syncedAccount =
+        prev.storefrontAccount &&
+        prev.storefrontAccount.phone.replace(/[^\d]/g, '') === normalized
+          ? {
+              ...prev.storefrontAccount,
+              name: cust.name,
+              phone: cust.phone,
+              email: cust.email,
+              locality: cust.locality,
+              birthday: cust.birthday ?? prev.storefrontAccount.birthday,
+              avatarUrl: cust.avatarUrl,
+            }
+          : prev.storefrontAccount;
+      return {
+        ...prev,
+        customers: prev.customers.map((c) => (c.id === cust.id ? cust : c)),
+        storefrontAccount: syncedAccount,
+      };
+    });
+    showToast(`Updated ${cust.name}`);
+  };
+
+  const deleteCustomer = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      customers: prev.customers.filter((c) => c.id !== id),
+    }));
+    showToast('Removed customer record');
+  };
+
+  const adjustCustomerPoints = (id: string, delta: number) => {
+    setData((prev) => ({
+      ...prev,
+      customers: prev.customers.map((c) =>
+        c.id === id ? { ...c, points: Math.max(0, c.points + delta) } : c
+      ),
+    }));
+    showToast(
+      delta >= 0 ? `Awarded +${delta} Scoop Points` : `Redeemed ${Math.abs(delta)} Scoop Points`
+    );
+  };
+
+  const updateBirthdayConfig = (cfg: BirthdayWishConfig) => {
+    setData((prev) => ({ ...prev, birthdayConfig: cfg }));
+    showToast('Auto Birthday WhatsApp settings saved');
+  };
+
+  const logBirthdayWish: OmsContextValue['logBirthdayWish'] = (entry) => {
+    const newLog: BirthdayWishLog = {
+      ...entry,
+      id: `bw-${Date.now()}`,
+      sentAt: 'Just now',
+    };
+    const currentYear = new Date().getFullYear();
+    setData((prev) => ({
+      ...prev,
+      birthdayLogs: [newLog, ...prev.birthdayLogs],
+      customers: prev.customers.map((c) =>
+        c.id === entry.customerId ? { ...c, lastBirthdayWishYear: currentYear } : c
+      ),
+    }));
+    showToast(`Birthday wish logged for ${entry.customerName}`);
+  };
+
+  // Branches & Delivery Zones
+  const toggleBranchOrdering = (outletId: string) => {
+    setData((prev) => ({
+      ...prev,
+      outlets: prev.outlets.map((o) =>
+        o.id === outletId ? { ...o, onlineOrderingOpen: !o.onlineOrderingOpen } : o
+      ),
+    }));
+    showToast('Branch online ordering state updated');
+  };
+
+  const addOutlet: OmsContextValue['addOutlet'] = (outlet) => {
+    const created: Outlet = {
+      ...outlet,
+      id: `outlet-${Date.now()}`,
+      baseSales: 0,
+      baseOrders: 0,
+      channelSplit: { app: 0, web: 0, pos: 0 },
+      weeklyRevenue: [
+        { day: 'Mon', revenue: 0, orders: 0 },
+        { day: 'Tue', revenue: 0, orders: 0 },
+        { day: 'Wed', revenue: 0, orders: 0 },
+        { day: 'Thu', revenue: 0, orders: 0 },
+        { day: 'Fri', revenue: 0, orders: 0 },
+        { day: 'Sat', revenue: 0, orders: 0 },
+        { day: 'Sun', revenue: 0, orders: 0 },
+      ],
+    };
+    setData((prev) => ({ ...prev, outlets: [...prev.outlets, created] }));
+    showToast(`Added branch "${outlet.name}"`);
+  };
+
+  const updateOutlet = (outlet: Outlet) => {
+    setData((prev) => ({
+      ...prev,
+      outlets: prev.outlets.map((o) => (o.id === outlet.id ? outlet : o)),
+    }));
+    showToast(`Updated branch "${outlet.name}"`);
+  };
+
+  const deleteOutlet = (id: string) => {
+    if (data.outlets.length <= 1) {
+      showToast('At least one outlet must remain active');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      outlets: prev.outlets.filter((o) => o.id !== id),
+    }));
+    if (selectedOutletId === id) {
+      setSelectedOutletId('all');
+    }
+    showToast('Deleted branch');
+  };
+
+  const toggleServiceArea = (areaId: string) => {
+    setData((prev) => ({
+      ...prev,
+      serviceAreas: prev.serviceAreas.map((a) =>
+        a.id === areaId ? { ...a, active: !a.active } : a
+      ),
+    }));
+    showToast('Delivery zone status updated');
+  };
+
+  const addServiceArea = (area: Omit<ServiceArea, 'id'>) => {
+    const created: ServiceArea = { ...area, id: `area-${Date.now()}` };
+    setData((prev) => ({ ...prev, serviceAreas: [...prev.serviceAreas, created] }));
+    showToast(`Added delivery zone "${area.name}"`);
+  };
+
+  const deleteServiceArea = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      serviceAreas: prev.serviceAreas.filter((a) => a.id !== id),
+    }));
+    showToast('Removed delivery zone');
+  };
+
+  // Bulk, Catering & Events + Decoration Store
+  const updateBulkPackagePrice = (id: string, price: number) => {
+    setData((prev) => ({
+      ...prev,
+      bulkPackages: prev.bulkPackages.map((b) =>
+        b.id === id ? { ...b, startingPrice: Math.max(500, price) } : b
+      ),
+    }));
+    showToast('Bulk package pricing saved');
+  };
+
+  const toggleBulkPackageActive = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      bulkPackages: prev.bulkPackages.map((b) => (b.id === id ? { ...b, active: !b.active } : b)),
+    }));
+    showToast('Bulk package visibility updated');
+  };
+
+  const addBulkPackage = (pkg: Omit<BulkPackage, 'id'>) => {
+    const created: BulkPackage = { ...pkg, id: `pkg-${Date.now()}` };
+    setData((prev) => ({ ...prev, bulkPackages: [created, ...prev.bulkPackages] }));
+    showToast(`Added package "${pkg.title}"`);
+  };
+
+  const updateBulkPackage = (pkg: BulkPackage) => {
+    setData((prev) => ({
+      ...prev,
+      bulkPackages: prev.bulkPackages.map((b) => (b.id === pkg.id ? pkg : b)),
+    }));
+    showToast(`Updated package "${pkg.title}"`);
+  };
+
+  const deleteBulkPackage = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      bulkPackages: prev.bulkPackages.filter((b) => b.id !== id),
+    }));
+    showToast('Removed bulk package');
+  };
+
+  const updateBulkInquiryStatus = (id: string, status: BulkInquiry['status'], quote?: number) => {
+    setData((prev) => ({
+      ...prev,
+      bulkInquiries: prev.bulkInquiries.map((inq) =>
+        inq.id === id
+          ? {
+              ...inq,
+              status,
+              estimatedQuote: quote !== undefined ? quote : inq.estimatedQuote,
+            }
+          : inq
+      ),
+    }));
+    showToast(`Catering inquiry ${id} marked as ${status}`);
+  };
+
+  const addBulkInquiry: OmsContextValue['addBulkInquiry'] = (inquiry) => {
+    const created: BulkInquiry = {
+      ...inquiry,
+      id: `CAT-${Math.floor(905 + Math.random() * 90)}`,
+      status: 'New Inquiry',
+      createdAt: 'Just now',
+    };
+    setData((prev) => ({
+      ...prev,
+      bulkInquiries: [created, ...prev.bulkInquiries],
+    }));
+    showToast(`Logged catering booking ${created.id}`);
+  };
+
+  const deleteBulkInquiry = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      bulkInquiries: prev.bulkInquiries.filter((inq) => inq.id !== id),
+    }));
+    showToast('Deleted catering inquiry');
+  };
+
+  const toggleEventPublished = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      organizedEvents: prev.organizedEvents.map((e) =>
+        e.id === id ? { ...e, published: !e.published } : e
+      ),
+    }));
+    showToast('Events gallery visibility updated');
+  };
+
+  const addOrganizedEvent: OmsContextValue['addOrganizedEvent'] = (evt) => {
+    const created: OrganizedEvent = {
+      ...evt,
+      id: `evt-${Date.now()}`,
+      published: true,
+    };
+    setData((prev) => ({
+      ...prev,
+      organizedEvents: [created, ...prev.organizedEvents],
+    }));
+    showToast(`Added "${evt.title}" to Events Gallery`);
+  };
+
+  const updateOrganizedEvent = (evt: OrganizedEvent) => {
+    setData((prev) => ({
+      ...prev,
+      organizedEvents: prev.organizedEvents.map((e) => (e.id === evt.id ? evt : e)),
+    }));
+    showToast(`Updated event "${evt.title}"`);
+  };
+
+  const deleteOrganizedEvent = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      organizedEvents: prev.organizedEvents.filter((e) => e.id !== id),
+    }));
+    showToast('Removed event from gallery');
+  };
+
+  const addDecorItem = (item: Omit<EventDecorItem, 'id'>) => {
+    const created: EventDecorItem = { ...item, id: `decor-${Date.now()}` };
+    setData((prev) => ({ ...prev, decorItems: [created, ...prev.decorItems] }));
+    showToast(`Added decoration item "${item.name}"`);
+  };
+
+  const updateDecorItem = (item: EventDecorItem) => {
+    setData((prev) => ({
+      ...prev,
+      decorItems: prev.decorItems.map((d) => (d.id === item.id ? item : d)),
+    }));
+    showToast(`Updated "${item.name}"`);
+  };
+
+  const deleteDecorItem = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      decorItems: prev.decorItems.filter((d) => d.id !== id),
+    }));
+    showToast('Removed decoration item');
+  };
+
+  const toggleDecorItemAvailable = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      decorItems: prev.decorItems.map((d) =>
+        d.id === id ? { ...d, available: !d.available } : d
+      ),
+    }));
+    showToast('Decoration item visibility updated');
+  };
+
+  // Top Picks & Reviews
+  const updateLovedOrderCount = (itemId: string, ordersThisMonth: number) => {
+    setData((prev) => ({
+      ...prev,
+      mostLoved: prev.mostLoved.map((m) =>
+        m.itemId === itemId ? { ...m, ordersThisMonth: Math.max(0, ordersThisMonth) } : m
+      ),
+    }));
+    showToast('Top Picks leaderboard stats updated');
+  };
+
+  const toggleComboActive = (comboId: string) => {
+    setData((prev) => ({
+      ...prev,
+      lovedCombos: prev.lovedCombos.map((c) =>
+        c.id === comboId ? { ...c, active: !c.active } : c
+      ),
+    }));
+    showToast('Guest Combo visibility updated');
+  };
+
+  const addLovedCombo = (combo: Omit<LovedCombo, 'id'>) => {
+    const created: LovedCombo = { ...combo, id: `combo-${Date.now()}` };
+    setData((prev) => ({ ...prev, lovedCombos: [created, ...prev.lovedCombos] }));
+    showToast(`Added combo "${combo.title}"`);
+  };
+
+  const deleteLovedCombo = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      lovedCombos: prev.lovedCombos.filter((c) => c.id !== id),
+    }));
+    showToast('Deleted guest combo');
+  };
+
+  const toggleReviewApproved = (reviewId: string) => {
+    setData((prev) => ({
+      ...prev,
+      reviews: prev.reviews.map((r) =>
+        r.id === reviewId ? { ...r, approved: !r.approved } : r
+      ),
+    }));
+    showToast('Review moderation status updated');
+  };
+
+  const toggleReviewFeatured = (reviewId: string) => {
+    setData((prev) => ({
+      ...prev,
+      reviews: prev.reviews.map((r) =>
+        r.id === reviewId ? { ...r, featured: !r.featured } : r
+      ),
+    }));
+    showToast('Featured storefront spotlight updated');
+  };
+
+  const replyToReview = (reviewId: string, reply: string) => {
+    setData((prev) => ({
+      ...prev,
+      reviews: prev.reviews.map((r) =>
+        r.id === reviewId ? { ...r, ownerReply: reply.trim() } : r
+      ),
+    }));
+    showToast('Published owner reply to guest review');
+  };
+
+  const addReview = (rev: Omit<CustomerReview, 'id'>) => {
+    const created: CustomerReview = { ...rev, id: `rev-${Date.now()}` };
+    setData((prev) => ({ ...prev, reviews: [created, ...prev.reviews] }));
+    showToast(`Added customer review from ${rev.customerName}`);
+  };
+
+  const deleteReview = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      reviews: prev.reviews.filter((r) => r.id !== id),
+    }));
+    showToast('Deleted customer review');
+  };
+
+  // Staff, RBAC & Settings
+  const updateStaffRole = (staffId: string, role: string) => {
+    setData((prev) => ({
+      ...prev,
+      staff: prev.staff.map((s) => (s.id === staffId ? { ...s, role } : s)),
+    }));
+    showToast('Staff role permissions updated');
+  };
+
+  const updateStaffAvatar = (staffId: string, avatarUrl: string | undefined) => {
+    const target = data.staff.find((s) => s.id === staffId);
+    setData((prev) => ({
+      ...prev,
+      staff: prev.staff.map((s) => (s.id === staffId ? { ...s, avatarUrl } : s)),
+    }));
+    showToast(
+      avatarUrl
+        ? `Updated profile photo for ${target?.name ?? 'team member'}`
+        : `Removed profile photo for ${target?.name ?? 'team member'}`
+    );
+  };
+
+  const toggleStaffActive = (staffId: string) => {
+    setData((prev) => ({
+      ...prev,
+      staff: prev.staff.map((s) => (s.id === staffId ? { ...s, active: !s.active } : s)),
+    }));
+    showToast('Staff access updated');
+  };
+
+  const addStaffMember = (member: Omit<StaffMember, 'id'>) => {
+    const created: StaffMember = { ...member, id: `staff-${Date.now()}` };
+    setData((prev) => ({ ...prev, staff: [...prev.staff, created] }));
+    showToast(`Added team member ${member.name}`);
+  };
+
+  const deleteStaffMember = (id: string) => {
+    const target = data.staff.find((s) => s.id === id);
+    if (target?.role === 'Store Owner') {
+      showToast('Store Owner account cannot be removed');
+      return;
+    }
+    setData((prev) => ({ ...prev, staff: prev.staff.filter((s) => s.id !== id) }));
+    showToast('Removed team member');
+  };
+
+  const updateRolePermissions = (role: string, modules: ModuleId[]) => {
+    if (role === 'Store Owner') return;
+    const safeModules: ModuleId[] = modules.length > 0 ? modules : ['overview'];
+    setData((prev) => ({
+      ...prev,
+      rolePermissions: {
+        ...prev.rolePermissions,
+        [role]: safeModules,
+      },
+    }));
+    showToast(`Updated tool access for ${role}`);
+  };
+
+  const addCustomRole = (roleName: string, modules: ModuleId[]) => {
+    const cleaned = roleName.trim();
+    if (!cleaned) return;
+    if (data.rolePermissions[cleaned]) {
+      showToast(`Role "${cleaned}" already exists`);
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      rolePermissions: {
+        ...prev.rolePermissions,
+        [cleaned]: modules.length > 0 ? modules : ['overview'],
+      },
+    }));
+    showToast(`Created custom role "${cleaned}"`);
+  };
+
+  const deleteCustomRole = (roleName: string) => {
+    if (roleName === 'Store Owner') return;
+    setData((prev) => {
+      const next = { ...prev.rolePermissions };
+      delete next[roleName];
+      return { ...prev, rolePermissions: next };
+    });
+    if (activeRole === roleName) {
+      setActiveRoleState('Store Owner');
+    }
+    showToast(`Deleted role "${roleName}"`);
+  };
+
+  const updateSeoSocial = (next: SeoSocialConfig) => {
+    setData((prev) => ({ ...prev, seoSocial: next }));
+    showToast('SEO & Social Media configuration saved');
+  };
+
+  const updateSettings = (next: StoreSettings) => {
+    setData((prev) => ({
+      ...prev,
+      settings: next,
+    }));
+    showToast('Store, Theme & POS settings saved');
+  };
+
+  const registerStorefrontAccount: OmsContextValue['registerStorefrontAccount'] = (acc) => {
+    const normalizedPhone = acc.phone.replace(/[^\d]/g, '');
+    const created: StorefrontCustomerAccount = {
+      ...acc,
+      id: `acc-${Date.now()}`,
+      createdAt: 'Just now',
+    };
+    setData((prev) => {
+      const exists = prev.customers.some(
+        (c) => c.phone.replace(/[^\d]/g, '') === normalizedPhone
+      );
+      const nextCustomers = exists
+        ? prev.customers.map((c) =>
+            c.phone.replace(/[^\d]/g, '') === normalizedPhone
+              ? {
+                  ...c,
+                  name: acc.name || c.name,
+                  email: acc.email || c.email,
+                  locality: acc.locality || c.locality,
+                  birthday: acc.birthday || c.birthday,
+                  avatarUrl: acc.avatarUrl ?? c.avatarUrl,
+                }
+              : c
+          )
+        : [
+            {
+              id: `cust-${Date.now()}`,
+              name: acc.name,
+              phone: acc.phone,
+              email: acc.email,
+              locality: acc.locality || 'Renukoot, Sonbhadra',
+              avatarUrl: acc.avatarUrl,
+              birthday: acc.birthday || undefined,
+              whatsappOptIn: true,
+              tier: 'Regular' as const,
+              points: 100,
+              visits: 1,
+              lifetimeSpend: 0,
+              favoriteItem: 'Catering & Celebrations',
+              lastVisit: 'Just now',
+            },
+            ...prev.customers,
+          ];
+      return {
+        ...prev,
+        storefrontAccount: created,
+        customers: nextCustomers,
+      };
+    });
+    showToast(`Welcome ${acc.name}! Account & profile photo synced with Scoop Club (+100 pts)`);
+  };
+
+  const updateStorefrontAccount: OmsContextValue['updateStorefrontAccount'] = (patch) => {
+    setData((prev) => {
+      if (!prev.storefrontAccount) return prev;
+      const updated: StorefrontCustomerAccount = {
+        ...prev.storefrontAccount,
+        ...patch,
+      };
+      const normalizedPhone = updated.phone.replace(/[^\d]/g, '');
+      const nextCustomers = prev.customers.map((c) =>
+        c.phone.replace(/[^\d]/g, '') === normalizedPhone
+          ? {
+              ...c,
+              name: updated.name,
+              email: updated.email,
+              locality: updated.locality,
+              birthday: updated.birthday || c.birthday,
+              avatarUrl: updated.avatarUrl,
+            }
+          : c
+      );
+      return {
+        ...prev,
+        storefrontAccount: updated,
+        customers: nextCustomers,
+      };
+    });
+    showToast('Account profile updated & synced to Admin');
+  };
+
+  const previewCustomerAsStorefrontUser = (cust: Customer) => {
+    const account: StorefrontCustomerAccount = {
+      id: `acc-${cust.id}`,
+      name: cust.name,
+      phone: cust.phone,
+      email: cust.email,
+      birthday: cust.birthday ?? '',
+      locality: cust.locality,
+      avatarUrl: cust.avatarUrl,
+      createdAt: cust.lastVisit || 'Active Member',
+    };
+    setData((prev) => ({
+      ...prev,
+      storefrontAccount: account,
+    }));
+    setStorefrontSection('account');
+    setActiveModuleState('storefront-preview');
+    showToast(`Opened User Account Profile for ${cust.name}`);
+  };
+
+  const logoutStorefrontAccount = () => {
+    setData((prev) => ({ ...prev, storefrontAccount: null }));
+    showToast('Signed out of customer storefront account');
+  };
+
+  const syncCredentialDocToFirestore = (cred: TrustCredential) => {
+    if (!firebaseUser || !isAuthorizedAdmin || quotaPausedRef.current) return;
+    const payload: Record<string, unknown> = {
+      title: cred.title.slice(0, 180),
+      category: cred.category,
+      registrationNo: cred.registrationNo.slice(0, 100),
+      issuingAuthority: cred.issuingAuthority.slice(0, 180),
+      issueDate: cred.issueDate.slice(0, 30),
+      validUntil: cred.validUntil.slice(0, 30),
+      description: cred.description.slice(0, 1000),
+      verified: Boolean(cred.verified),
+      showOnLandingPage: Boolean(cred.showOnLandingPage),
+      featuredOnHome: Boolean(cred.featuredOnHome),
+      updatedBy: firebaseUser.uid,
+      updatedAt: serverTimestamp(),
+    };
+    if (cred.pdfDataUrl && cred.pdfDataUrl.length <= 860000) {
+      payload.pdfDataUrl = cred.pdfDataUrl;
+    }
+    if (cred.pdfFileName) payload.pdfFileName = cred.pdfFileName.slice(0, 180);
+    if (typeof cred.pdfSizeKb === 'number') payload.pdfSizeKb = Math.min(700, Math.max(0, cred.pdfSizeKb));
+    if (cred.uploadedAt) payload.uploadedAt = cred.uploadedAt.slice(0, 40);
+
+    void setDoc(doc(db, 'trustCredentials', cred.id), payload).catch((err) => {
+      if (isQuotaExceededError(err)) {
+        quotaPausedRef.current = true;
+        setToastMessage(
+          'Daily Firestore free write limit reached — saved locally until quota resets.'
+        );
+        return;
+      }
+      console.error('Failed syncing trust credential to Firestore:', err);
+    });
+  };
+
+  const addTrustCredential = (cred: Omit<TrustCredential, 'id'>) => {
+    const id = `cred-${Date.now()}`;
+    const created: TrustCredential = { ...cred, id };
+    setData((prev) => ({
+      ...prev,
+      trustCredentials: [created, ...prev.trustCredentials],
+    }));
+    syncCredentialDocToFirestore(created);
+    showToast(`Added "${created.title}"${created.showOnLandingPage ? ' & published to Landing Page' : ''}`);
+  };
+
+  const updateTrustCredential = (cred: TrustCredential) => {
+    setData((prev) => ({
+      ...prev,
+      trustCredentials: prev.trustCredentials.map((c) => (c.id === cred.id ? cred : c)),
+    }));
+    syncCredentialDocToFirestore(cred);
+    showToast(`Updated "${cred.title}"`);
+  };
+
+  const deleteTrustCredential = (id: string) => {
+    const found = data.trustCredentials.find((c) => c.id === id);
+    setData((prev) => ({
+      ...prev,
+      trustCredentials: prev.trustCredentials.filter((c) => c.id !== id),
+    }));
+    if (firebaseUser && isStoreOwner && !quotaPausedRef.current) {
+      void deleteDoc(doc(db, 'trustCredentials', id)).catch((err) => {
+        if (isQuotaExceededError(err)) {
+          quotaPausedRef.current = true;
+          return;
+        }
+        console.error('Failed deleting trust credential from Firestore:', err);
+      });
+    }
+    if (found) showToast(`Removed "${found.title}"`);
+  };
+
+  const toggleTrustCredentialLanding = (id: string) => {
+    let updatedItem: TrustCredential | null = null;
+    setData((prev) => ({
+      ...prev,
+      trustCredentials: prev.trustCredentials.map((c) => {
+        if (c.id !== id) return c;
+        updatedItem = { ...c, showOnLandingPage: !c.showOnLandingPage };
+        return updatedItem;
+      }),
+    }));
+    if (updatedItem) {
+      syncCredentialDocToFirestore(updatedItem);
+      showToast(
+        (updatedItem as TrustCredential).showOnLandingPage
+          ? `Published "${(updatedItem as TrustCredential).title}" on Customer Landing Page`
+          : `Hidden "${(updatedItem as TrustCredential).title}" from Landing Page`
+      );
+    }
+  };
+
+  const toggleTrustCredentialVerified = (id: string) => {
+    let updatedItem: TrustCredential | null = null;
+    setData((prev) => ({
+      ...prev,
+      trustCredentials: prev.trustCredentials.map((c) => {
+        if (c.id !== id) return c;
+        updatedItem = { ...c, verified: !c.verified };
+        return updatedItem;
+      }),
+    }));
+    if (updatedItem) {
+      syncCredentialDocToFirestore(updatedItem);
+    }
+  };
+
+  const resetDemoData = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    setData(buildDefaultData());
+    setSelectedOutletId('outlet-01');
+    setActiveRoleState('Store Owner');
+    showToast('Demo data restored to storefront baseline');
+  };
+
+  return (
+    <OmsContext.Provider
+      value={{
+        activeModule,
+        setActiveModule,
+        storefrontSection,
+        setStorefrontSection,
+        openStorefrontSection,
+        activeRole,
+        setActiveRole,
+        allowedModulesForActiveRole,
+        selectedOutletId,
+        setSelectedOutletId,
+        outlets: data.outlets,
+        activeOutlet,
+        serviceAreas: data.serviceAreas,
+        menuCategories: data.menuCategories,
+        dietaryTags: data.dietaryTags,
+        menuItems: data.menuItems,
+        orders: data.orders,
+        ingredients: data.ingredients,
+        customers: data.customers,
+        birthdayConfig: data.birthdayConfig,
+        birthdayLogs: data.birthdayLogs,
+        campaigns: data.campaigns,
+        bulkPackages: data.bulkPackages,
+        bulkInquiries: data.bulkInquiries,
+        organizedEvents: data.organizedEvents,
+        decorItems: data.decorItems,
+        mostLoved: data.mostLoved,
+        lovedCombos: data.lovedCombos,
+        reviews: data.reviews,
+        staff: data.staff,
+        rolePermissions: data.rolePermissions,
+        seoSocial: data.seoSocial,
+        settings: data.settings,
+        trustCredentials: data.trustCredentials,
+        storefrontAccount: data.storefrontAccount,
+        pendingKitchenCount,
+        pendingBulkCount,
+        lowStockCount,
+        isCampaignModalOpen,
+        setIsCampaignModalOpen,
+        selectedOrderId,
+        setSelectedOrderId,
+        toastMessage,
+        showToast,
+        advanceOrderStatus,
+        createPosOrder,
+        addMenuCategory,
+        deleteMenuCategory,
+        addDietaryTag,
+        deleteDietaryTag,
+        toggleMenuItemAvailability,
+        toggleMenuItemBestSeller,
+        updateMenuItem,
+        updateMenuItemImage,
+        addMenuItem,
+        deleteMenuItem,
+        restockIngredient,
+        addIngredient,
+        updateIngredient,
+        deleteIngredient,
+        createCampaign,
+        updateCampaign,
+        deleteCampaign,
+        toggleCampaignStatus,
+        addCustomer,
+        updateCustomer,
+        deleteCustomer,
+        adjustCustomerPoints,
+        updateBirthdayConfig,
+        logBirthdayWish,
+        toggleBranchOrdering,
+        addOutlet,
+        updateOutlet,
+        deleteOutlet,
+        toggleServiceArea,
+        addServiceArea,
+        deleteServiceArea,
+        updateBulkPackagePrice,
+        toggleBulkPackageActive,
+        addBulkPackage,
+        updateBulkPackage,
+        deleteBulkPackage,
+        updateBulkInquiryStatus,
+        addBulkInquiry,
+        deleteBulkInquiry,
+        toggleEventPublished,
+        addOrganizedEvent,
+        updateOrganizedEvent,
+        deleteOrganizedEvent,
+        addDecorItem,
+        updateDecorItem,
+        deleteDecorItem,
+        toggleDecorItemAvailable,
+        updateLovedOrderCount,
+        toggleComboActive,
+        addLovedCombo,
+        deleteLovedCombo,
+        toggleReviewApproved,
+        toggleReviewFeatured,
+        replyToReview,
+        addReview,
+        deleteReview,
+        updateStaffRole,
+        updateStaffAvatar,
+        toggleStaffActive,
+        addStaffMember,
+        deleteStaffMember,
+        updateRolePermissions,
+        addCustomRole,
+        deleteCustomRole,
+        updateSeoSocial,
+        updateSettings,
+        addTrustCredential,
+        updateTrustCredential,
+        deleteTrustCredential,
+        toggleTrustCredentialLanding,
+        toggleTrustCredentialVerified,
+        registerStorefrontAccount,
+        updateStorefrontAccount,
+        previewCustomerAsStorefrontUser,
+        logoutStorefrontAccount,
+        resetDemoData,
+      }}
+    >
+      {children}
+    </OmsContext.Provider>
+  );
+}
+
+export function useOms() {
+  const ctx = useContext(OmsContext);
+  if (!ctx) throw new Error('useOms must be used within OmsProvider');
+  return ctx;
+}

@@ -1,0 +1,474 @@
+export type ModuleId =
+  | 'overview'
+  | 'orders'
+  | 'products'
+  | 'pos'
+  | 'bulk-events'
+  | 'top-picks-reviews'
+  | 'customers'
+  | 'inventory'
+  | 'marketing'
+  | 'reports'
+  | 'branches'
+  | 'planner-chat'
+  | 'api-vault'
+  | 'certifications'
+  | 'settings'
+  | 'storefront-preview';
+
+export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';
+
+export type OrderStatus = 'Queued' | 'Preparing' | 'Ready' | 'Delivering' | 'Completed';
+
+export type FulfillmentMode = 'delivery' | 'pickup';
+
+export type MenuCategory = string;
+
+export type DietaryTag = string;
+
+export interface Outlet {
+  id: string;
+  code: string;
+  name: string;
+  address: string;
+  manager: string;
+  phone: string;
+  hours: string;
+  coordinates?: { lat: number; lng: number };
+  mapsUrl?: string;
+  landmark?: string;
+  showOnMap?: boolean;
+  onlineOrderingOpen: boolean;
+  staffOnDuty: number;
+  dailyTarget: number;
+  baseSales: number;
+  baseOrders: number;
+  channelSplit: {
+    app: number;
+    web: number;
+    pos: number;
+  };
+  avgPrepMins: number;
+  weeklyRevenue: { day: string; revenue: number; orders: number }[];
+}
+
+export interface ServiceArea {
+  id: string;
+  name: string;
+  active: boolean;
+  deliveryEtaMins: number;
+}
+
+export interface OrderItem {
+  menuItemId: string;
+  name: string;
+  qty: number;
+  unitPrice: number;
+  notes?: string;
+}
+
+export interface Order {
+  id: string;
+  outletId: string;
+  channel: OrderChannel;
+  fulfillment: FulfillmentMode;
+  customerName: string;
+  customerPhone?: string;
+  address?: string;
+  itemsSummary: string;
+  items: OrderItem[];
+  promoCode?: string;
+  total: number;
+  status: OrderStatus;
+  createdAt: string;
+  prepMinutesElapsed: number;
+  paymentMethod: 'UPI' | 'Card' | 'Cash' | 'Online Paid';
+}
+
+export interface MenuItem {
+  id: string;
+  barcode?: string;
+  name: string;
+  category: MenuCategory;
+  price: number;
+  unitLabel: string;
+  description: string;
+  image?: string;
+  artworkColor?: { from: string; to: string; accent: string; note: string };
+  dietary: DietaryTag[];
+  available: boolean;
+  prepMins: number;
+  popular: boolean;
+  addons?: { name: string; price: number }[];
+}
+
+export interface MaterialSellerQuote {
+  id: string;
+  sellerName: string;
+  sellerPhone?: string;
+  pricePerUnit: number;
+  rating: number; // 1.0 - 5.0
+  lastUpdated: string; // YYYY-MM-DD
+  notes?: string;
+  isPreferred?: boolean;
+}
+
+export interface Ingredient {
+  id: string;
+  name: string;
+  brandName?: string;
+  imageUrl?: string;
+  category: string;
+  stockQty: number;
+  unit: string;
+  reorderLevel: number;
+  supplier: string;
+  unitPriceInr?: number;
+  sellerRating?: number;
+  vendorQuotes?: MaterialSellerQuote[];
+  lastRestocked: string;
+  expiryDate: string; // YYYY-MM-DD
+  batchCode?: string;
+  storageTemp?: 'Frozen (-18°C)' | 'Chilled (4°C)' | 'Dry Pantry';
+  usedIn: string[];
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  locality: string;
+  avatarUrl?: string;
+  birthday?: string; // YYYY-MM-DD
+  whatsappOptIn?: boolean;
+  lastBirthdayWishYear?: number;
+  tier: 'Gold Scoop' | 'Silver Cone' | 'Regular';
+  points: number;
+  visits: number;
+  lifetimeSpend: number;
+  favoriteItem: string;
+  lastVisit: string;
+}
+
+export interface BirthdayWishConfig {
+  enabled: boolean;
+  autoSendTime: string;
+  offerCode: string;
+  offerText: string;
+  quotes: string[];
+}
+
+export interface BirthdayWishLog {
+  id: string;
+  customerId: string;
+  customerName: string;
+  phone: string;
+  quote: string;
+  themeName: string;
+  sentAt: string;
+  mode: 'WhatsApp Auto' | 'WhatsApp Direct';
+}
+
+export interface Campaign {
+  id: string;
+  title: string;
+  channel: 'WhatsApp' | 'App Push' | 'Email & SMS';
+  audience: string;
+  offerCode: string;
+  discountText: string;
+  minSubtotal?: number;
+  categoryScope?: string;
+  status: 'Active' | 'Scheduled' | 'Paused';
+  sentCount: number;
+  redemptions: number;
+  revenueGenerated: number;
+  scheduledDate: string;
+}
+
+export interface BulkPackage {
+  id: string;
+  title: string;
+  audience: string;
+  savingsBadge: string;
+  startingPrice: number;
+  includes: string[];
+  active: boolean;
+}
+
+export interface BulkInquiry {
+  id: string;
+  contactName: string;
+  contactPhone: string;
+  customerEmail?: string;
+  eventType: string;
+  guestTier: string;
+  eventDate: string;
+  eventTime?: string;
+  venue: string;
+  venueType?: 'Home / Terrace' | 'Banquet Hall' | 'Lawn / Outdoor' | 'Office / Campus';
+  menuMix: string[];
+  liveCounters?: string[];
+  decorAddons?: string[];
+  dietaryPrefs?: string[];
+  servingStyle?: 'Live Counter Service' | 'Pre-Packed Luxury Boxes' | 'Table Plated Dessert Bar';
+  cakeTier?: string;
+  staffRequired?: boolean;
+  dryIceBackup?: boolean;
+  notes: string;
+  estimatedQuote: number;
+  status: 'New Inquiry' | 'Quoted' | 'Confirmed' | 'Completed';
+  createdAt: string;
+}
+
+export interface OrganizedEvent {
+  id: string;
+  title: string;
+  subtitle: string;
+  venue: string;
+  guestCount: string;
+  setupHighlights: string;
+  image: string;
+  videoUrl?: string;
+  videoSlowMoRate?: number;
+  videoMeta?: string;
+  galleryImages?: string[];
+  categoryTag: string;
+  clientName?: string;
+  clientFeedback?: string;
+  rating?: number;
+  published: boolean;
+}
+
+export interface EventDecorItem {
+  id: string;
+  name: string;
+  occasion: string;
+  price: number;
+  stockQty: number;
+  unit: string;
+  description: string;
+  image?: string;
+  available: boolean;
+}
+
+export interface LovedProductRank {
+  rank: number;
+  itemId: string;
+  crownTitle: string;
+  ordersThisMonth: number;
+  reorderRate: string;
+  rating: string;
+  whyCustomersLoveIt: string;
+  bestPairNote: string;
+  popularityTag: string;
+}
+
+export interface LovedCombo {
+  id: string;
+  title: string;
+  subtitle: string;
+  itemIds: string[];
+  comboTag: string;
+  active: boolean;
+}
+
+export type ReviewTopic =
+  | 'Ice Cream & Waffles'
+  | 'Pasta & Cold Coffee'
+  | 'Events & Bulk Orders'
+  | 'Cakes & Gifting';
+
+export interface CustomerReview {
+  id: string;
+  customerName: string;
+  locality: string;
+  occasionOrOrder: string;
+  topic: ReviewTopic;
+  rating: 5 | 4 | 3 | 2 | 1;
+  quote: string;
+  visitDate: string;
+  featured: boolean;
+  approved: boolean;
+  ownerReply?: string;
+  source?: 'Storefront' | 'Admin' | 'Google';
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  outletName: string;
+  active: boolean;
+  avatarUrl?: string;
+}
+
+export type DisplayFontOption =
+  | 'Playfair Display'
+  | 'Fraunces'
+  | 'Cormorant Garamond'
+  | 'Outfit'
+  | 'Bricolage Grotesque';
+
+export type BodyFontOption = 'Raleway' | 'Plus Jakarta Sans' | 'DM Sans' | 'Manrope' | 'Lora';
+
+export type HeroOverlayPreset =
+  | 'chocolate-vignette'
+  | 'berry-sunset'
+  | 'midnight-cinema'
+  | 'champagne-glow';
+
+export interface HeroBannerSlide {
+  id: string;
+  imageUrl: string;
+  title: string;
+  subtitle?: string;
+  badgeText?: string;
+  metaInfo?: string;
+  active: boolean;
+  scheduleEnabled?: boolean;
+  scheduleStart?: string; // YYYY-MM-DDTHH:mm
+  scheduleEnd?: string; // YYYY-MM-DDTHH:mm
+}
+
+export interface LandingThemeSettings {
+  presetName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  backgroundColor: string;
+  surfaceColor: string;
+  displayFont: DisplayFontOption;
+  bodyFont: BodyFontOption;
+  iconStyle: 'outlined' | 'rounded' | 'filled';
+  cornerStyle: 'sharp' | 'balanced' | 'pill';
+  heroTagline: string;
+  heroSubheadline: string;
+  brandLogoUrl?: string;
+  applyToAdmin?: boolean;
+  heroSlides?: HeroBannerSlide[];
+  heroAutoplaySeconds?: number;
+  heroOverlayPreset?: HeroOverlayPreset;
+  heroOverlayOpacity?: number;
+  footerTagline?: string;
+  footerBadgeText?: string;
+  footerInstagramUrl?: string;
+  footerFacebookUrl?: string;
+  footerWhatsappNumber?: string;
+  footerEmail?: string;
+  footerShowSmallLogo?: boolean;
+  footerShowMapSection?: boolean;
+}
+
+export interface SeoKeyword {
+  id: string;
+  keyword: string;
+  targetPage: string;
+  currentRank: number;
+  monthlySearches: number;
+  status: 'Ranking Top 3' | 'Climbing' | 'Targeted';
+}
+
+export interface SocialChannel {
+  id: string;
+  platform: 'Instagram' | 'Facebook' | 'YouTube' | 'WhatsApp Channel' | 'Google Business';
+  handle: string;
+  url: string;
+  followers: number;
+  monthlyReach: number;
+  connected: boolean;
+}
+
+export interface SocialPost {
+  id: string;
+  platform: string;
+  title: string;
+  caption: string;
+  scheduledFor: string;
+  status: 'Published' | 'Scheduled' | 'Draft';
+  likes: number;
+  clicks: number;
+  image?: string;
+}
+
+export interface SeoSocialConfig {
+  siteTitle: string;
+  metaDescription: string;
+  canonicalUrl: string;
+  ogImage?: string;
+  sitemapEnabled: boolean;
+  indexingEnabled: boolean;
+  localBusinessSchema: {
+    businessName: string;
+    city: string;
+    phone: string;
+    priceRange: string;
+    openingHours: string;
+  };
+  keywords: SeoKeyword[];
+  socialChannels: SocialChannel[];
+  socialPosts: SocialPost[];
+}
+
+export type PrinterProfile = '80mm-tvs' | '58mm-compact' | 'a4-invoice';
+
+export interface StoreSettings {
+  gstRatePercent: number;
+  kdsAlertMinutes: number;
+  autoPrintPosReceipt: boolean;
+  loyaltyPointsPer100: number;
+  packagingFeeInr: number;
+  heroHeadline: string;
+  heroBannerActive: boolean;
+  receiptFooter: string;
+  gstin?: string;
+  fssaiNo?: string;
+  upiId?: string;
+  upiPayeeName?: string;
+  printerProfile?: PrinterProfile;
+  autoApproveCustomerReviews?: boolean;
+  theme: LandingThemeSettings;
+}
+
+export type StorefrontSection =
+  | 'menu'
+  | 'decor'
+  | 'catering'
+  | 'reviews'
+  | 'certifications'
+  | 'account';
+
+export type TrustCredentialCategory =
+  | 'Food Licence'
+  | 'Quality Certification'
+  | 'Business Registration'
+  | 'Award & Recognition';
+
+export interface TrustCredential {
+  id: string;
+  title: string;
+  category: TrustCredentialCategory;
+  registrationNo: string;
+  issuingAuthority: string;
+  issueDate: string; // YYYY-MM-DD
+  validUntil: string; // YYYY-MM-DD or 'Lifetime'
+  description: string;
+  verified: boolean;
+  showOnLandingPage: boolean;
+  featuredOnHome?: boolean;
+  pdfDataUrl?: string; // data:application/pdf;base64,...
+  pdfFileName?: string;
+  pdfSizeKb?: number;
+  uploadedAt?: string;
+}
+
+export interface StorefrontCustomerAccount {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  birthday: string;
+  locality: string;
+  avatarUrl?: string;
+  createdAt: string;
+}

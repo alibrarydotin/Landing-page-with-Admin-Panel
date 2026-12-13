@@ -1,0 +1,219 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { CampaignModal } from './components/CampaignModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LayoutShell } from './components/LayoutShell';
+import { OrderDetailDrawer } from './components/OrderDetailDrawer';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { OmsProvider, useOms } from './context/OmsContext';
+import { TeamChatProvider } from './context/TeamChatContext';
+import { AdminLoginScreen } from './screens/AdminLoginScreen';
+import { ApiLicenseVaultScreen } from './screens/ApiLicenseVaultScreen';
+import { BranchesScreen } from './screens/BranchesScreen';
+import { BulkEventsScreen } from './screens/BulkEventsScreen';
+import { CertificationsAwardsScreen } from './screens/CertificationsAwardsScreen';
+import { CustomersLoyaltyScreen } from './screens/CustomersLoyaltyScreen';
+import { InventoryRecipesScreen } from './screens/InventoryRecipesScreen';
+import { MarketingScreen } from './screens/MarketingScreen';
+import { OrdersKitchenScreen } from './screens/OrdersKitchenScreen';
+import { OverviewScreen } from './screens/OverviewScreen';
+import { PlannerChatScreen } from './screens/PlannerChatScreen';
+import { PosBillingScreen } from './screens/PosBillingScreen';
+import { ProductsPricingScreen } from './screens/ProductsPricingScreen';
+import { ReportsAnalyticsScreen } from './screens/ReportsAnalyticsScreen';
+import { SettingsRolesScreen } from './screens/SettingsRolesScreen';
+import { StorefrontPreviewScreen } from './screens/StorefrontPreviewScreen';
+import { TopPicksReviewsScreen } from './screens/TopPicksReviewsScreen';
+
+function ActiveScreenRouter() {
+  const { activeModule } = useOms();
+
+  switch (activeModule) {
+    case 'overview':
+      return <OverviewScreen />;
+    case 'orders':
+      return <OrdersKitchenScreen />;
+    case 'products':
+      return <ProductsPricingScreen />;
+    case 'pos':
+      return <PosBillingScreen />;
+    case 'bulk-events':
+      return <BulkEventsScreen />;
+    case 'top-picks-reviews':
+      return <TopPicksReviewsScreen />;
+    case 'customers':
+      return <CustomersLoyaltyScreen />;
+    case 'inventory':
+      return <InventoryRecipesScreen />;
+    case 'marketing':
+      return <MarketingScreen />;
+    case 'reports':
+      return <ReportsAnalyticsScreen />;
+    case 'branches':
+      return <BranchesScreen />;
+    case 'planner-chat':
+      return <PlannerChatScreen />;
+    case 'api-vault':
+      return <ApiLicenseVaultScreen />;
+    case 'certifications':
+      return <CertificationsAwardsScreen />;
+    case 'settings':
+      return <SettingsRolesScreen />;
+    case 'storefront-preview':
+      return <StorefrontPreviewScreen />;
+    default:
+      return <OverviewScreen />;
+  }
+}
+
+function RoleSyncGuard() {
+  const { userProfile, isStoreOwner } = useAuth();
+  const { activeRole, setActiveRole } = useOms();
+  const syncedUidRef = useRef<string | null>(null);
+  const syncedRoleRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!userProfile) return;
+    const isUserOrRoleChanged =
+      syncedUidRef.current !== userProfile.uid ||
+      syncedRoleRef.current !== userProfile.role;
+    if (isUserOrRoleChanged) {
+      syncedUidRef.current = userProfile.uid;
+      syncedRoleRef.current = userProfile.role;
+      if (activeRole !== userProfile.role) {
+        setActiveRole(userProfile.role);
+      }
+      return;
+    }
+    // Non-owners are strictly locked to their verified Firebase role
+    if (!isStoreOwner && activeRole !== userProfile.role) {
+      setActiveRole(userProfile.role);
+    }
+  }, [userProfile, isStoreOwner, activeRole, setActiveRole]);
+
+  return null;
+}
+
+function isAdminHash(hash: string): boolean {
+  const normalized = hash.trim().toLowerCase();
+  return normalized.startsWith('#/oms-console') || normalized.startsWith('#/admin');
+}
+
+function UnifiedAppRouter() {
+  const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    isAdminHash(window.location.hash)
+  );
+
+  const openAdminRoute = () => {
+    if (!isAdminHash(window.location.hash)) {
+      window.location.hash = '#/oms-console';
+    }
+    setIsAdminRoute(true);
+  };
+
+  const openPublicWebsite = () => {
+    if (window.location.hash) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`
+      );
+    }
+    setIsAdminRoute(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setIsAdminRoute(isAdminHash(window.location.hash));
+    };
+    const handleStealthKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        if (isAdminHash(window.location.hash)) {
+          openPublicWebsite();
+        } else {
+          openAdminRoute();
+        }
+      }
+    };
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('keydown', handleStealthKey);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('keydown', handleStealthKey);
+    };
+  }, []);
+
+  // Default Route (/): Clean Public Customer Website with ZERO visible Admin UI
+  if (!isAdminRoute) {
+    return <StorefrontPreviewScreen mode="public" onEnterAdmin={openAdminRoute} />;
+  }
+
+  // Private Admin Route (#/oms-console): Strict Firebase Auth + Role Gate
+  if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
+    return <AdminLoginScreen onBackToWebsite={openPublicWebsite} />;
+  }
+
+  return (
+    <TeamChatProvider>
+      <RoleSyncGuard />
+      <LayoutShell onViewPublicWebsite={openPublicWebsite}>
+        <ActiveScreenRouter />
+      </LayoutShell>
+      <CampaignModal />
+      <OrderDetailDrawer />
+    </TeamChatProvider>
+  );
+}
+
+export default function App() {
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const handleQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    };
+  }, []);
+
+  return (
+    <ErrorBoundary>
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+          <button
+            type="button"
+            onClick={() => setMapsQuotaExceeded(false)}
+            aria-label="Dismiss maps quota notice"
+            className="text-amber-900/70 hover:text-amber-950 font-semibold text-xs underline shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      <AuthProvider>
+        <OmsProvider>
+          <UnifiedAppRouter />
+        </OmsProvider>
+      </AuthProvider>
+    </ErrorBoundary>
+  );
+}

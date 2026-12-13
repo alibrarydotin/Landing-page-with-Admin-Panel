@@ -1,0 +1,1589 @@
+import React, { useRef, useState } from 'react';
+import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
+import { useAuth } from '../context/AuthContext';
+import { useOms } from '../context/OmsContext';
+import { IMG_DECOR_KIT } from '../data/extendedSeedData';
+import { IMG_EVENT_CART } from '../data/seedData';
+import { BulkInquiry, BulkPackage, EventDecorItem, OrganizedEvent } from '../types/oms';
+import {
+  validateAndProcessEventVideo,
+  validateAndProcessProductImage,
+} from '../utils/imageUpload';
+import { downloadBulkEventsA4ReportPdf } from '../utils/pdfReportEngine';
+
+const LIVE_COUNTER_OPTIONS = [
+  'Live Artisanal Gelato Cart',
+  'Fresh Belgian Waffle Station',
+  'Hot Gourmet Pasta Bar',
+  'Chilled Cold Coffee & Frappe Bar',
+  'Dual Chocolate Fountain',
+  'Celebration Cake & Pastry Table',
+];
+
+const DECOR_ADDON_OPTIONS = [
+  'Branded Logo Balloon Arch',
+  'Warm Fairy-Light & Neon Backdrop',
+  'Table Centerpieces & Runners',
+  'Cake Table Floral Styling',
+  'Sparkler & Confetti Entry Pack',
+];
+
+const DIETARY_CATERING_OPTIONS = [
+  '100% Pure Veg',
+  'Eggless Only',
+  'Jain / No-Onion-Garlic Option',
+  'Sugar-Free & Vegan Scoops',
+];
+
+function getOccasionIcon(eventType: string): string {
+  const lower = eventType.toLowerCase();
+  if (lower.includes('birthday')) return 'cake';
+  if (lower.includes('wedding') || lower.includes('anniversary') || lower.includes('engagement')) {
+    return 'favorite';
+  }
+  if (lower.includes('office') || lower.includes('corporate')) return 'business_center';
+  if (lower.includes('baby')) return 'child_friendly';
+  if (lower.includes('house')) return 'home';
+  return 'celebration';
+}
+
+export function BulkEventsScreen() {
+  const { userProfile } = useAuth();
+  const {
+    outlets,
+    selectedOutletId,
+    settings,
+    bulkInquiries,
+    bulkPackages,
+    organizedEvents,
+    decorItems,
+    updateBulkInquiryStatus,
+    addBulkInquiry,
+    deleteBulkInquiry,
+    updateBulkPackagePrice,
+    toggleBulkPackageActive,
+    addBulkPackage,
+    updateBulkPackage,
+    deleteBulkPackage,
+    toggleEventPublished,
+    addOrganizedEvent,
+    updateOrganizedEvent,
+    deleteOrganizedEvent,
+    addDecorItem,
+    updateDecorItem,
+    deleteDecorItem,
+    toggleDecorItemAvailable,
+    showToast,
+  } = useOms();
+
+  const [tab, setTab] = useState<'inquiries' | 'packages' | 'decor' | 'events'>('inquiries');
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  const activeOutlet =
+    selectedOutletId === 'all'
+      ? outlets[0]
+      : outlets.find((o) => o.id === selectedOutletId) ?? outlets[0];
+
+  const handleExportEventsPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const res = await downloadBulkEventsA4ReportPdf({
+        inquiries: bulkInquiries,
+        decorItems,
+        settings,
+        outlet: activeOutlet,
+        preparedBy: userProfile?.displayName || 'Store Admin',
+      });
+      showToast(`Saved Catering & Events A4 PDF: ${res.filename}`);
+    } catch {
+      showToast('Unable to generate Catering & Events A4 PDF right now');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  // Inquiry modal
+  const [showInquiryModal, setShowInquiryModal] = useState(false);
+  const [inqName, setInqName] = useState('');
+  const [inqPhone, setInqPhone] = useState('');
+  const [inqType, setInqType] = useState('Birthday Party');
+  const [inqTier, setInqTier] = useState('50–100 Guests');
+  const [inqDate, setInqDate] = useState('2026-12-26');
+  const [inqTime, setInqTime] = useState('19:00');
+  const [inqVenue, setInqVenue] = useState('');
+  const [inqVenueType, setInqVenueType] = useState<BulkInquiry['venueType']>('Banquet Hall');
+  const [inqServingStyle, setInqServingStyle] =
+    useState<BulkInquiry['servingStyle']>('Live Counter Service');
+  const [inqCounters, setInqCounters] = useState<string[]>([
+    'Live Artisanal Gelato Cart',
+    'Fresh Belgian Waffle Station',
+  ]);
+  const [inqDecorAddons, setInqDecorAddons] = useState<string[]>(['Branded Logo Balloon Arch']);
+  const [inqDietary, setInqDietary] = useState<string[]>(['100% Pure Veg', 'Eggless Only']);
+  const [inqStaff, setInqStaff] = useState(true);
+  const [inqDryIce, setInqDryIce] = useState(true);
+  const [inqQuote, setInqQuote] = useState('14500');
+  const [inqNotes, setInqNotes] = useState('');
+
+  // Package modal
+  const [editingPkg, setEditingPkg] = useState<BulkPackage | null>(null);
+  const [showPkgModal, setShowPkgModal] = useState(false);
+  const [pkgTitle, setPkgTitle] = useState('');
+  const [pkgAudience, setPkgAudience] = useState('');
+  const [pkgBadge, setPkgBadge] = useState('20% Event Savings');
+  const [pkgPrice, setPkgPrice] = useState('5999');
+  const [pkgIncludesText, setPkgIncludesText] = useState('');
+
+  // Decor Store modal
+  const [editingDecor, setEditingDecor] = useState<EventDecorItem | null>(null);
+  const [showDecorModal, setShowDecorModal] = useState(false);
+  const [decorName, setDecorName] = useState('');
+  const [decorOccasion, setDecorOccasion] = useState('Birthday');
+  const [decorPrice, setDecorPrice] = useState('699');
+  const [decorStock, setDecorStock] = useState('20');
+  const [decorUnit, setDecorUnit] = useState('1 Complete Kit');
+  const [decorDesc, setDecorDesc] = useState('');
+  const [decorImage, setDecorImage] = useState<string | undefined>(IMG_DECOR_KIT);
+  const decorFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Event Reel modal
+  const [editingEvent, setEditingEvent] = useState<OrganizedEvent | null>(null);
+  const [showEventModal, setShowEventModal] = useState(false);
+  const [evtTitle, setEvtTitle] = useState('');
+  const [evtSubtitle, setEvtSubtitle] = useState('');
+  const [evtVenue, setEvtVenue] = useState('');
+  const [evtGuests, setEvtGuests] = useState('100 Guests');
+  const [evtTag, setEvtTag] = useState('Birthday Celebration');
+  const [evtHighlights, setEvtHighlights] = useState('6 Gelato Flavours · Branded Balloon Arch');
+  const [evtClientName, setEvtClientName] = useState('');
+  const [evtFeedback, setEvtFeedback] = useState('');
+  const [evtRating, setEvtRating] = useState('5');
+  const [evtImage, setEvtImage] = useState<string>(IMG_EVENT_CART);
+  const [evtVideoUrl, setEvtVideoUrl] = useState<string | undefined>(undefined);
+  const [evtVideoRate, setEvtVideoRate] = useState<number>(0.65);
+  const [evtVideoMeta, setEvtVideoMeta] = useState<string | undefined>(undefined);
+  const evtFileRef = useRef<HTMLInputElement | null>(null);
+  const evtVideoFileRef = useRef<HTMLInputElement | null>(null);
+
+  const NEXT_STATUS: Record<BulkInquiry['status'], BulkInquiry['status'] | null> = {
+    'New Inquiry': 'Quoted',
+    Quoted: 'Confirmed',
+    Confirmed: 'Completed',
+    Completed: null,
+  };
+
+  const toggleItemInList = (
+    val: string,
+    setter: React.Dispatch<React.SetStateAction<string[]>>
+  ) => {
+    setter((prev) => (prev.includes(val) ? prev.filter((x) => x !== val) : [...prev, val]));
+  };
+
+  const handleCreateInquiry = (e: React.FormEvent) => {
+    e.preventDefault();
+    addBulkInquiry({
+      contactName: inqName.trim(),
+      contactPhone: inqPhone.trim(),
+      eventType: inqType,
+      guestTier: inqTier,
+      eventDate: inqDate,
+      eventTime: inqTime,
+      venue: inqVenue.trim() || 'Renukoot',
+      venueType: inqVenueType,
+      servingStyle: inqServingStyle,
+      menuMix: inqCounters.length > 0 ? inqCounters : ['Ice Cream Tubs', 'Celebration Cakes'],
+      liveCounters: inqCounters,
+      decorAddons: inqDecorAddons,
+      dietaryPrefs: inqDietary,
+      staffRequired: inqStaff,
+      dryIceBackup: inqDryIce,
+      notes: inqNotes.trim() || 'Full catering setup requested.',
+      estimatedQuote: Math.max(1000, Number(inqQuote) || 5000),
+    });
+    setInqName('');
+    setInqPhone('');
+    setInqVenue('');
+    setInqNotes('');
+    setShowInquiryModal(false);
+  };
+
+  const openAddPackage = () => {
+    setEditingPkg(null);
+    setPkgTitle('');
+    setPkgAudience('50 – 100 Guests · Family Celebrations');
+    setPkgBadge('20% Catering Savings');
+    setPkgPrice('8999');
+    setPkgIncludesText(
+      '6× 500ml Artisanal Gelato Flavours\nLive Waffle & Brownie Counter\nMatching Pastel Balloon Arch'
+    );
+    setShowPkgModal(true);
+  };
+
+  const openEditPackage = (pkg: BulkPackage) => {
+    setEditingPkg(pkg);
+    setPkgTitle(pkg.title);
+    setPkgAudience(pkg.audience);
+    setPkgBadge(pkg.savingsBadge);
+    setPkgPrice(String(pkg.startingPrice));
+    setPkgIncludesText(pkg.includes.join('\n'));
+    setShowPkgModal(true);
+  };
+
+  const handleSavePackage = (e: React.FormEvent) => {
+    e.preventDefault();
+    const includes = pkgIncludesText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const payload = {
+      title: pkgTitle.trim(),
+      audience: pkgAudience.trim() || 'Custom Event Package',
+      savingsBadge: pkgBadge.trim() || 'Special Rate',
+      startingPrice: Math.max(500, Number(pkgPrice) || 4999),
+      includes: includes.length > 0 ? includes : ['Custom Catering Selection'],
+      active: editingPkg ? editingPkg.active : true,
+    };
+    if (editingPkg) {
+      updateBulkPackage({ ...payload, id: editingPkg.id });
+    } else {
+      addBulkPackage(payload);
+    }
+    setShowPkgModal(false);
+  };
+
+  const openAddDecor = () => {
+    setEditingDecor(null);
+    setDecorName('');
+    setDecorOccasion('Birthday');
+    setDecorPrice('699');
+    setDecorStock('20');
+    setDecorUnit('1 Complete Kit');
+    setDecorDesc('');
+    setDecorImage(IMG_DECOR_KIT);
+    setShowDecorModal(true);
+  };
+
+  const openEditDecor = (d: EventDecorItem) => {
+    setEditingDecor(d);
+    setDecorName(d.name);
+    setDecorOccasion(d.occasion);
+    setDecorPrice(String(d.price));
+    setDecorStock(String(d.stockQty));
+    setDecorUnit(d.unit);
+    setDecorDesc(d.description);
+    setDecorImage(d.image);
+    setShowDecorModal(true);
+  };
+
+  const handleDecorImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const processed = await validateAndProcessProductImage(file);
+      setDecorImage(processed.dataUrl);
+      showToast('Decoration photo ready');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+    }
+  };
+
+  const handleSaveDecor = (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      name: decorName.trim(),
+      occasion: decorOccasion.trim() || 'All Parties',
+      price: Math.max(49, Number(decorPrice) || 499),
+      stockQty: Math.max(0, Number(decorStock) || 10),
+      unit: decorUnit.trim() || '1 Pack',
+      description: decorDesc.trim() || 'Curated event decoration supply ready for instant dispatch.',
+      image: decorImage,
+      available: editingDecor ? editingDecor.available : true,
+    };
+    if (editingDecor) {
+      updateDecorItem({ ...payload, id: editingDecor.id });
+    } else {
+      addDecorItem(payload);
+    }
+    setShowDecorModal(false);
+  };
+
+  const openAddEvent = () => {
+    setEditingEvent(null);
+    setEvtTitle('');
+    setEvtSubtitle('');
+    setEvtVenue('');
+    setEvtGuests('100 Guests');
+    setEvtTag('Birthday Celebration');
+    setEvtHighlights('6 Gelato Flavours · Branded Balloon Arch');
+    setEvtClientName('');
+    setEvtFeedback('');
+    setEvtRating('5');
+    setEvtImage(IMG_EVENT_CART);
+    setEvtVideoUrl(undefined);
+    setEvtVideoRate(0.65);
+    setEvtVideoMeta(undefined);
+    setShowEventModal(true);
+  };
+
+  const openEditEvent = (evt: OrganizedEvent) => {
+    setEditingEvent(evt);
+    setEvtTitle(evt.title);
+    setEvtSubtitle(evt.subtitle);
+    setEvtVenue(evt.venue);
+    setEvtGuests(evt.guestCount);
+    setEvtTag(evt.categoryTag);
+    setEvtHighlights(evt.setupHighlights);
+    setEvtClientName(evt.clientName ?? '');
+    setEvtFeedback(evt.clientFeedback ?? '');
+    setEvtRating(String(evt.rating ?? 5));
+    setEvtImage(evt.image);
+    setEvtVideoUrl(evt.videoUrl);
+    setEvtVideoRate(evt.videoSlowMoRate ?? 0.65);
+    setEvtVideoMeta(evt.videoMeta);
+    setShowEventModal(true);
+  };
+
+  const handleEventImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const processed = await validateAndProcessProductImage(file);
+      setEvtImage(processed.dataUrl);
+      showToast('Event gallery photo updated');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+    }
+  };
+
+  const handleEventVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const processed = await validateAndProcessEventVideo(file);
+      setEvtVideoUrl(processed.videoUrl);
+      setEvtVideoMeta(`${processed.format} · ${processed.sizeMb} MB · ${evtVideoRate}× Slow-Mo`);
+      showToast(`Slow-motion event clip attached (${processed.sizeMb} MB)`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid video file');
+    }
+  };
+
+  const handleSaveEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      title: evtTitle.trim(),
+      subtitle: evtSubtitle.trim() || 'Styled with One More Scoop signage & branded balloons',
+      venue: evtVenue.trim() || 'Renukoot, Sonbhadra',
+      guestCount: evtGuests.trim(),
+      setupHighlights: evtHighlights.trim(),
+      image: evtImage,
+      videoUrl: evtVideoUrl,
+      videoSlowMoRate: evtVideoUrl ? evtVideoRate : undefined,
+      videoMeta: evtVideoUrl ? evtVideoMeta : undefined,
+      categoryTag: evtTag,
+      clientName: evtClientName.trim() || undefined,
+      clientFeedback: evtFeedback.trim() || undefined,
+      rating: Number(evtRating) || 5,
+    };
+    if (editingEvent) {
+      updateOrganizedEvent({ ...payload, id: editingEvent.id, published: editingEvent.published });
+    } else {
+      addOrganizedEvent(payload);
+    }
+    setShowEventModal(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-gutter-xl">
+      {/* Segmented Navigation */}
+      <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-gutter-md">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-light-surface-container-low">
+          <button
+            type="button"
+            onClick={() => setTab('inquiries')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'inquiries'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              event_note
+            </span>
+            <span>Catering Bookings ({bulkInquiries.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('packages')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'packages'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              redeem
+            </span>
+            <span>Catering Packages ({bulkPackages.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('decor')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'decor'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              celebration
+            </span>
+            <span>Event Decor Store ({decorItems.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('events')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'events'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              photo_library
+            </span>
+            <span>Recent Events &amp; Feedback ({organizedEvents.length})</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-gutter-sm">
+          <button
+            type="button"
+            disabled={exportingPdf}
+            onClick={handleExportEventsPdf}
+            className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-full border border-light-primary/40 bg-light-surface-container-low text-light-primary font-label text-label-md hover:bg-light-primary hover:text-light-on-primary transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              picture_as_pdf
+            </span>
+            <span>{exportingPdf ? 'Exporting A4...' : 'Export Events A4 PDF'}</span>
+          </button>
+          {tab === 'inquiries' && (
+            <button
+              type="button"
+              onClick={() => setShowInquiryModal(true)}
+              className="inline-flex items-center gap-1 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                add
+              </span>
+              <span>Log Catering Booking</span>
+            </button>
+          )}
+          {tab === 'packages' && (
+            <button
+              type="button"
+              onClick={openAddPackage}
+              className="inline-flex items-center gap-1 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                add
+              </span>
+              <span>Add Package</span>
+            </button>
+          )}
+          {tab === 'decor' && (
+            <button
+              type="button"
+              onClick={openAddDecor}
+              className="inline-flex items-center gap-1 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                add
+              </span>
+              <span>Add Decoration Item</span>
+            </button>
+          )}
+          {tab === 'events' && (
+            <button
+              type="button"
+              onClick={openAddEvent}
+              className="inline-flex items-center gap-1 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                add
+              </span>
+              <span>Add Event &amp; Feedback</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* TAB 1: CATERING & BULK INQUIRIES INBOX */}
+      {tab === 'inquiries' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">
+          {bulkInquiries.map((inq) => {
+            const nextStatus = NEXT_STATUS[inq.status];
+            return (
+              <article
+                key={inq.id}
+                className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col justify-between gap-gutter-md"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                          {getOccasionIcon(inq.eventType)}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="font-mono text-label-sm text-light-secondary block">
+                          {inq.id} · {inq.eventType} · {inq.createdAt}
+                        </span>
+                        <h3 className="font-title text-title-lg text-light-on-surface mt-0.5 truncate">
+                          {inq.contactName}
+                        </h3>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm shrink-0 ${
+                        inq.status === 'New Inquiry'
+                          ? 'bg-warning-container text-on-warning-container'
+                          : inq.status === 'Quoted'
+                            ? 'bg-info-container text-on-info-container'
+                            : 'bg-success-container text-on-success-container'
+                      }`}
+                    >
+                      {inq.status}
+                    </span>
+                  </div>
+
+                  <p className="font-body text-body-sm text-light-on-surface-variant mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="material-symbols-outlined text-body-md text-light-primary" aria-hidden="true">
+                        location_on
+                      </span>
+                      <span>
+                        {inq.venue}
+                        {inq.venueType ? ` (${inq.venueType})` : ''}
+                      </span>
+                    </span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="material-symbols-outlined text-body-md text-light-secondary" aria-hidden="true">
+                        calendar_month
+                      </span>
+                      <span>
+                        {inq.eventDate}
+                        {inq.eventTime ? ` ${inq.eventTime}` : ''}
+                      </span>
+                    </span>
+                    <span>·</span>
+                    <span>{inq.guestTier} · {inq.contactPhone}</span>
+                  </p>
+
+                  <div className="rounded-md bg-light-surface-container-low p-gutter-md mb-3 flex flex-col gap-1.5">
+                    <p className="font-label text-label-sm text-light-on-surface">
+                      Counters &amp; Menu: {(inq.liveCounters ?? inq.menuMix).join(', ')}
+                    </p>
+                    {inq.decorAddons && inq.decorAddons.length > 0 && (
+                      <p className="font-body text-body-sm text-light-secondary">
+                        Decor Add-ons: {inq.decorAddons.join(', ')}
+                      </p>
+                    )}
+                    {inq.dietaryPrefs && inq.dietaryPrefs.length > 0 && (
+                      <p className="font-body text-body-sm text-success">
+                        Dietary: {inq.dietaryPrefs.join(' · ')}
+                      </p>
+                    )}
+                    {(inq.servingStyle || inq.staffRequired || inq.dryIceBackup) && (
+                      <p className="font-body text-body-sm text-light-on-surface-variant">
+                        {inq.servingStyle ?? 'Live Service'}
+                        {inq.staffRequired ? ' · Uniformed Staff Included' : ''}
+                        {inq.dryIceBackup ? ' · Dry-Ice Backup' : ''}
+                      </p>
+                    )}
+                    <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
+                      {inq.notes}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-gutter-md border-t border-light-outline-variant/40 flex flex-wrap items-center justify-between gap-gutter-md">
+                  <div>
+                    <span className="font-label text-label-sm text-light-on-surface-variant block">
+                      Estimated Quote
+                    </span>
+                    <span className="font-display text-headline-md text-light-primary tabular-nums">
+                      ₹{inq.estimatedQuote.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => deleteBulkInquiry(inq.id)}
+                      className="px-3 py-1.5 rounded-full text-light-error hover:bg-light-error-container/40 font-label text-label-sm cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                    {nextStatus && (
+                      <button
+                        type="button"
+                        onClick={() => updateBulkInquiryStatus(inq.id, nextStatus)}
+                        className="px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors cursor-pointer"
+                      >
+                        Mark {nextStatus}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* TAB 2: BULK & CATERING PACKAGES */}
+      {tab === 'packages' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-gutter-lg items-stretch">
+          {bulkPackages.map((pkg) => (
+            <article
+              key={pkg.id}
+              className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col justify-between gap-gutter-lg"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                        redeem
+                      </span>
+                    </div>
+                    <span className="font-label text-label-sm text-light-secondary">
+                      {pkg.savingsBadge}
+                    </span>
+                  </div>
+                  <span
+                    className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm shrink-0 ${
+                      pkg.active
+                        ? 'bg-success-container text-on-success-container'
+                        : 'bg-light-surface-container text-light-on-surface-variant'
+                    }`}
+                  >
+                    {pkg.active ? 'Published' : 'Hidden'}
+                  </span>
+                </div>
+                <h3 className="font-headline text-headline-md text-light-on-surface">
+                  {pkg.title}
+                </h3>
+                <p className="font-body text-body-sm text-light-on-surface-variant mt-1 mb-4">
+                  {pkg.audience}
+                </p>
+
+                <ul className="flex flex-col gap-2 text-body-sm text-light-on-surface mb-4">
+                  {pkg.includes.map((line) => (
+                    <li key={line} className="flex items-start gap-2">
+                      <span
+                        className="material-symbols-outlined text-body-md text-success shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      >
+                        check_circle
+                      </span>
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="pt-gutter-md border-t border-light-outline-variant/40 flex flex-col gap-gutter-md">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-label text-label-md text-light-on-surface-variant">
+                    Starting Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={500}
+                    step={100}
+                    value={pkg.startingPrice}
+                    onChange={(e) => updateBulkPackagePrice(pkg.id, Number(e.target.value))}
+                    className="w-28 px-gutter-sm py-1 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md text-right tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleBulkPackageActive(pkg.id)}
+                    className="flex-1 py-gutter-xs px-3 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
+                  >
+                    {pkg.active ? 'Hide' : 'Publish'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditPackage(pkg)}
+                    className="py-gutter-xs px-3 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteBulkPackage(pkg.id)}
+                    className="py-gutter-xs px-3 rounded-full text-light-error hover:bg-light-error-container/40 font-label text-label-sm cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {/* TAB 3: EVENT DECORATION SUPPLIES STORE */}
+      {tab === 'decor' && (
+        <div className="flex flex-col gap-gutter-md">
+          <div className="rounded-lg bg-light-surface-container-low p-gutter-lg border border-light-outline-variant/60 flex items-start gap-3">
+            <div className="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                celebration
+              </span>
+            </div>
+            <div>
+              <h2 className="font-title text-title-md text-light-on-surface">
+                Landing Page Party &amp; Celebration Decoration Store
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                Items published here appear directly on your customer Landing Page so guests buying cakes &amp; gelato for Birthdays, Anniversaries, Weddings, or Baby Showers can purchase complete decoration supplies in one order.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg items-stretch">
+            {decorItems.map((item) => (
+              <article
+                key={item.id}
+                className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  <div className="aspect-[4/3] w-full bg-light-surface-container-low relative overflow-hidden">
+                    {item.image ? (
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover ${item.available ? '' : 'opacity-45 grayscale'}`}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-light-surface-variant/60 to-light-surface-container-low text-light-primary p-4 text-center">
+                        <span className="material-symbols-outlined text-display-md mb-2" aria-hidden="true">
+                          celebration
+                        </span>
+                        <span className="font-label text-label-md">{item.occasion} Decor</span>
+                      </div>
+                    )}
+                    <span className="absolute top-3 left-3 px-gutter-md py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-label text-label-sm">
+                      {item.occasion}
+                    </span>
+                  </div>
+
+                  <div className="p-gutter-lg flex flex-col gap-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-title text-title-md text-light-on-surface leading-snug">
+                        {item.name}
+                      </h3>
+                      <span className="font-mono text-title-md text-light-primary tabular-nums shrink-0">
+                        ₹{item.price}
+                      </span>
+                    </div>
+                    <p className="font-label text-label-sm text-light-secondary">
+                      {item.unit} · Stock: {item.stockQty} left
+                    </p>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      {item.description}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="px-gutter-lg py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant/40 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleDecorItemAvailable(item.id)}
+                    className={`px-3 py-1 rounded-full font-label text-label-sm cursor-pointer ${
+                      item.available
+                        ? 'bg-success-container text-on-success-container'
+                        : 'bg-light-error-container text-light-on-error-container'
+                    }`}
+                  >
+                    {item.available ? 'Live on Storefront' : 'Hidden'}
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditDecor(item)}
+                      className="font-label text-label-sm text-light-primary hover:underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteDecorItem(item.id)}
+                      className="font-label text-label-sm text-light-error hover:underline cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: ORGANISED EVENTS GALLERY & VERIFIED CATERING FEEDBACK */}
+      {tab === 'events' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg items-stretch">
+          {organizedEvents.map((evt) => (
+            <article
+              key={evt.id}
+              className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm overflow-hidden flex flex-col justify-between"
+            >
+              <div>
+                <div className="aspect-video w-full bg-light-surface-container-low relative overflow-hidden">
+                  {evt.videoUrl ? (
+                    <SlowMoVideoPlayer
+                      src={evt.videoUrl}
+                      poster={evt.image}
+                      playbackRate={evt.videoSlowMoRate ?? 0.65}
+                      className={`w-full h-full ${evt.published ? '' : 'opacity-45 grayscale'}`}
+                    />
+                  ) : (
+                    <img
+                      src={evt.image}
+                      alt={evt.title}
+                      referrerPolicy="no-referrer"
+                      className={`w-full h-full object-cover ${evt.published ? '' : 'opacity-45 grayscale'}`}
+                    />
+                  )}
+                  <span className="absolute top-3 right-3 px-gutter-md py-gutter-xs rounded-full bg-light-primary/90 backdrop-blur-sm text-light-on-primary font-label text-label-sm z-10">
+                    {evt.categoryTag}
+                  </span>
+                </div>
+                <div className="p-gutter-lg flex flex-col gap-1.5">
+                  <h3 className="font-title text-title-md text-light-on-surface">{evt.title}</h3>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    {evt.subtitle}
+                  </p>
+                  <p className="font-mono text-label-sm text-light-secondary mt-1">
+                    {evt.venue} · {evt.guestCount}
+                  </p>
+                  <p className="font-body text-body-sm text-light-outline">{evt.setupHighlights}</p>
+
+                  {evt.clientFeedback && (
+                    <div className="mt-2 rounded-md bg-light-surface-container-low p-gutter-sm border border-light-outline-variant/40">
+                      <div className="flex items-center justify-between text-label-sm">
+                        <span className="font-label text-light-on-surface">
+                          {evt.clientName || 'Verified Host'}
+                        </span>
+                        <span className="font-mono text-warning">
+                          {'★'.repeat(evt.rating ?? 5)}
+                        </span>
+                      </div>
+                      <p className="font-body text-body-sm text-light-on-surface-variant italic mt-0.5">
+                        &ldquo;{evt.clientFeedback}&rdquo;
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-gutter-lg py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant/40 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleEventPublished(evt.id)}
+                  className={`px-3 py-1 rounded-full font-label text-label-sm cursor-pointer ${
+                    evt.published
+                      ? 'bg-success-container text-on-success-container'
+                      : 'bg-light-surface-container text-light-on-surface-variant'
+                  }`}
+                >
+                  {evt.published ? 'Published' : 'Draft'}
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEditEvent(evt)}
+                    className="font-label text-label-sm text-light-primary hover:underline cursor-pointer"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteOrganizedEvent(evt.id)}
+                    className="font-label text-label-sm text-light-error hover:underline cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {/* LOG COMPLETE CATERING BOOKING MODAL */}
+      {showInquiryModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-light-on-surface/40"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                Log Complete Catering Booking
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowInquiryModal(false)}
+                aria-label="Close"
+                className="cursor-pointer"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <form
+              onSubmit={handleCreateInquiry}
+              className="p-gutter-xl flex flex-col gap-gutter-md overflow-y-auto"
+            >
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <input
+                  type="text"
+                  required
+                  value={inqName}
+                  onChange={(e) => setInqName(e.target.value)}
+                  placeholder="Host / Contact Name"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+                <input
+                  type="tel"
+                  required
+                  value={inqPhone}
+                  onChange={(e) => setInqPhone(e.target.value)}
+                  placeholder="Phone (+91 ...)"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <select
+                  value={inqType}
+                  onChange={(e) => setInqType(e.target.value)}
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                >
+                  <option>Birthday Party</option>
+                  <option>Wedding / Reception</option>
+                  <option>Anniversary Celebration</option>
+                  <option>Engagement / Ring Ceremony</option>
+                  <option>Baby Shower / Naming</option>
+                  <option>Housewarming</option>
+                  <option>Office &amp; Corporate</option>
+                  <option>Carnival &amp; School Fest</option>
+                </select>
+                <select
+                  value={inqTier}
+                  onChange={(e) => setInqTier(e.target.value)}
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                >
+                  <option>15–30 Guests</option>
+                  <option>30–50 Guests</option>
+                  <option>50–100 Guests</option>
+                  <option>100–250 Guests</option>
+                  <option>250+ Grand Event</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-3 gap-gutter-sm">
+                <input
+                  type="date"
+                  value={inqDate}
+                  onChange={(e) => setInqDate(e.target.value)}
+                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                />
+                <input
+                  type="time"
+                  value={inqTime}
+                  onChange={(e) => setInqTime(e.target.value)}
+                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                />
+                <input
+                  type="number"
+                  value={inqQuote}
+                  onChange={(e) => setInqQuote(e.target.value)}
+                  placeholder="Quote ₹"
+                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <input
+                  type="text"
+                  value={inqVenue}
+                  onChange={(e) => setInqVenue(e.target.value)}
+                  placeholder="Venue Address"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+                <select
+                  value={inqVenueType}
+                  onChange={(e) => setInqVenueType(e.target.value as BulkInquiry['venueType'])}
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                >
+                  <option value="Home / Terrace">Home / Terrace</option>
+                  <option value="Banquet Hall">Banquet Hall</option>
+                  <option value="Lawn / Outdoor">Lawn / Outdoor</option>
+                  <option value="Office / Campus">Office / Campus</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1.5">
+                  Live Catering Counters &amp; Food Stations
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {LIVE_COUNTER_OPTIONS.map((opt) => {
+                    const active = inqCounters.includes(opt);
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => toggleItemInList(opt, setInqCounters)}
+                        className={`px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
+                          active
+                            ? 'bg-light-primary text-light-on-primary border-light-primary'
+                            : 'bg-light-surface-bright text-light-on-surface-variant border-light-outline-variant'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1.5">
+                  Decoration &amp; Styling Add-ons
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {DECOR_ADDON_OPTIONS.map((opt) => {
+                    const active = inqDecorAddons.includes(opt);
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => toggleItemInList(opt, setInqDecorAddons)}
+                        className={`px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
+                          active
+                            ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
+                            : 'bg-light-surface-bright text-light-on-surface-variant border-light-outline-variant'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1.5">Dietary Requirements</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {DIETARY_CATERING_OPTIONS.map((opt) => {
+                    const active = inqDietary.includes(opt);
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => toggleItemInList(opt, setInqDietary)}
+                        className={`px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
+                          active
+                            ? 'bg-success-container text-on-success-container border-success/40'
+                            : 'bg-light-surface-bright text-light-on-surface-variant border-light-outline-variant'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm items-center">
+                <select
+                  value={inqServingStyle}
+                  onChange={(e) =>
+                    setInqServingStyle(e.target.value as BulkInquiry['servingStyle'])
+                  }
+                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                >
+                  <option value="Live Counter Service">Live Counter Service</option>
+                  <option value="Pre-Packed Luxury Boxes">Pre-Packed Luxury Boxes</option>
+                  <option value="Table Plated Dessert Bar">Table Plated Dessert Bar</option>
+                </select>
+                <label className="flex items-center gap-1.5 font-body text-body-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inqStaff}
+                    onChange={(e) => setInqStaff(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Uniformed Staff</span>
+                </label>
+                <label className="flex items-center gap-1.5 font-body text-body-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inqDryIce}
+                    onChange={(e) => setInqDryIce(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Dry-Ice Backup</span>
+                </label>
+              </div>
+
+              <textarea
+                rows={2}
+                value={inqNotes}
+                onChange={(e) => setInqNotes(e.target.value)}
+                placeholder="Custom cake inscriptions, flavor notes, venue access instructions..."
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowInquiryModal(false)}
+                  className="px-4 py-2 font-label text-label-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+                >
+                  Save Catering Booking
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT PACKAGE MODAL */}
+      {showPkgModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-light-on-surface/40"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {editingPkg ? 'Edit Catering Package' : 'Add Catering Package'}
+              </h2>
+              <button type="button" onClick={() => setShowPkgModal(false)} className="cursor-pointer">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <form onSubmit={handleSavePackage} className="p-gutter-xl flex flex-col gap-gutter-md">
+              <input
+                type="text"
+                required
+                value={pkgTitle}
+                onChange={(e) => setPkgTitle(e.target.value)}
+                placeholder="Package Title"
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <input
+                type="text"
+                value={pkgAudience}
+                onChange={(e) => setPkgAudience(e.target.value)}
+                placeholder="Audience (e.g. 50–100 Guests · Weddings)"
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <input
+                  type="text"
+                  value={pkgBadge}
+                  onChange={(e) => setPkgBadge(e.target.value)}
+                  placeholder="Savings Badge"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+                <input
+                  type="number"
+                  required
+                  min={500}
+                  value={pkgPrice}
+                  onChange={(e) => setPkgPrice(e.target.value)}
+                  placeholder="Starting Price ₹"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-sm mb-1">
+                  Included Items (one per line)
+                </label>
+                <textarea
+                  rows={4}
+                  value={pkgIncludesText}
+                  onChange={(e) => setPkgIncludesText(e.target.value)}
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowPkgModal(false)} className="px-4 py-2 font-label text-label-md cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer">
+                  Save Package
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT DECORATION ITEM MODAL */}
+      {showDecorModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-light-on-surface/40"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md max-h-[90vh] flex flex-col rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {editingDecor ? 'Edit Decoration Item' : 'Add Party Decoration Supply'}
+              </h2>
+              <button type="button" onClick={() => setShowDecorModal(false)} className="cursor-pointer">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <form onSubmit={handleSaveDecor} className="p-gutter-xl flex flex-col gap-gutter-md overflow-y-auto">
+              <input
+                ref={decorFileRef}
+                type="file"
+                accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                onChange={handleDecorImageUpload}
+                className="hidden"
+              />
+              <div className="flex items-center gap-gutter-md">
+                <div className="w-24 aspect-[4/3] rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-low shrink-0">
+                  {decorImage ? (
+                    <img src={decorImage} alt="Preview" className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-light-outline">
+                      <span className="material-symbols-outlined">celebration</span>
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => decorFileRef.current?.click()}
+                  className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                >
+                  {decorImage ? 'Change PNG / JPEG' : 'Upload PNG / JPEG'}
+                </button>
+              </div>
+              <input
+                type="text"
+                required
+                value={decorName}
+                onChange={(e) => setDecorName(e.target.value)}
+                placeholder="Decoration Kit / Supply Name"
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <select
+                  value={decorOccasion}
+                  onChange={(e) => setDecorOccasion(e.target.value)}
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                >
+                  <option>Birthday</option>
+                  <option>Anniversary</option>
+                  <option>Wedding / Engagement</option>
+                  <option>Baby Shower</option>
+                  <option>All Parties</option>
+                </select>
+                <input
+                  type="text"
+                  value={decorUnit}
+                  onChange={(e) => setDecorUnit(e.target.value)}
+                  placeholder="Unit (e.g. 1 Kit)"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <input
+                  type="number"
+                  required
+                  min={49}
+                  value={decorPrice}
+                  onChange={(e) => setDecorPrice(e.target.value)}
+                  placeholder="Price ₹"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                />
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  value={decorStock}
+                  onChange={(e) => setDecorStock(e.target.value)}
+                  placeholder="Stock Qty"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                />
+              </div>
+              <textarea
+                rows={2}
+                value={decorDesc}
+                onChange={(e) => setDecorDesc(e.target.value)}
+                placeholder="What's inside this decoration kit..."
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowDecorModal(false)} className="px-4 py-2 font-label text-label-md cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer">
+                  Save Decor Item
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT EVENT REEL & CLIENT FEEDBACK MODAL */}
+      {showEventModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-light-on-surface/40"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md max-h-[90vh] flex flex-col rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {editingEvent ? 'Edit Event & Feedback' : 'Add Recent Event & Client Feedback'}
+              </h2>
+              <button type="button" onClick={() => setShowEventModal(false)} aria-label="Close" className="cursor-pointer">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <form onSubmit={handleSaveEvent} className="p-gutter-xl flex flex-col gap-gutter-md overflow-y-auto">
+              <input
+                ref={evtFileRef}
+                type="file"
+                accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                onChange={handleEventImageUpload}
+                className="hidden"
+              />
+              <input
+                ref={evtVideoFileRef}
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                onChange={handleEventVideoUpload}
+                className="hidden"
+              />
+
+              {/* Clear Media Size Guideline Note */}
+              <div className="rounded-md bg-info-container/45 border border-info/30 px-3 py-2 text-[11px] text-light-on-surface flex items-start gap-2">
+                <span className="material-symbols-outlined text-[16px] text-info mt-0.5">info</span>
+                <div>
+                  <strong>Recommended Size:</strong> Event Photo{' '}
+                  <strong>1200×900 px</strong> or <strong>16:9</strong> (PNG/JPEG, max 10 MB) ·
+                  Slow-Motion Video Clip <strong>720p–1080p MP4/WebM</strong> (5–15 sec, max 25 MB).
+                </div>
+              </div>
+
+              <div className="flex items-center gap-gutter-md">
+                <div className="w-28 aspect-video rounded-md overflow-hidden border border-light-outline-variant shrink-0">
+                  <img src={evtImage} alt="Event preview" className="w-full h-full object-cover" />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => evtFileRef.current?.click()}
+                    className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                  >
+                    Re-upload Photo (PNG/JPEG)
+                  </button>
+                  <span className="text-[10px] text-light-on-surface-variant">
+                    Cover photo shown on gallery &amp; video poster
+                  </span>
+                </div>
+              </div>
+
+              {/* Slow-Motion Short Video Clip Uploader */}
+              <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-low p-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-label text-label-sm flex items-center gap-1.5 text-light-on-surface">
+                    <span className="material-symbols-outlined text-[16px] text-light-secondary">
+                      slow_motion_video
+                    </span>
+                    Slow-Motion Event Video Clip (Optional)
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[0.5, 0.65, 0.75, 1.0].map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        onClick={() => setEvtVideoRate(sp)}
+                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] border cursor-pointer ${
+                          evtVideoRate === sp
+                            ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
+                            : 'bg-light-surface-container-lowest border-light-outline-variant'
+                        }`}
+                      >
+                        {sp}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {evtVideoUrl ? (
+                  <div className="flex flex-col gap-1.5">
+                    <SlowMoVideoPlayer
+                      src={evtVideoUrl}
+                      poster={evtImage}
+                      playbackRate={evtVideoRate}
+                      className="h-32 w-full rounded"
+                      compact
+                    />
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-mono text-success truncate">
+                        {evtVideoMeta || 'Slow-motion video attached'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => evtVideoFileRef.current?.click()}
+                          className="font-label text-light-primary hover:underline cursor-pointer"
+                        >
+                          Replace Clip
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEvtVideoUrl(undefined);
+                            setEvtVideoMeta(undefined);
+                          }}
+                          className="font-label text-light-error hover:underline cursor-pointer"
+                        >
+                          Delete Clip
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => evtVideoFileRef.current?.click()}
+                    className="py-2 px-3 rounded-md border border-dashed border-light-secondary/60 text-light-secondary font-label text-label-sm hover:bg-light-secondary-container/25 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">video_call</span>
+                    Upload Short Slow-Mo Video Clip (MP4 / WebM)
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                required
+                value={evtTitle}
+                onChange={(e) => setEvtTitle(e.target.value)}
+                placeholder="Event Title"
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <input
+                type="text"
+                value={evtSubtitle}
+                onChange={(e) => setEvtSubtitle(e.target.value)}
+                placeholder="Subtitle / Setup description"
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <input
+                  type="text"
+                  value={evtVenue}
+                  onChange={(e) => setEvtVenue(e.target.value)}
+                  placeholder="Venue"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+                <input
+                  type="text"
+                  value={evtGuests}
+                  onChange={(e) => setEvtGuests(e.target.value)}
+                  placeholder="Guest Count"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <input
+                  type="text"
+                  value={evtTag}
+                  onChange={(e) => setEvtTag(e.target.value)}
+                  placeholder="Category Tag"
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+                <select
+                  value={evtRating}
+                  onChange={(e) => setEvtRating(e.target.value)}
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                >
+                  <option value="5">★★★★★ (5/5)</option>
+                  <option value="4">★★★★ (4/5)</option>
+                </select>
+              </div>
+              <input
+                type="text"
+                value={evtHighlights}
+                onChange={(e) => setEvtHighlights(e.target.value)}
+                placeholder="Setup Highlights"
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <input
+                type="text"
+                value={evtClientName}
+                onChange={(e) => setEvtClientName(e.target.value)}
+                placeholder="Client / Host Name (for feedback)"
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <textarea
+                rows={2}
+                value={evtFeedback}
+                onChange={(e) => setEvtFeedback(e.target.value)}
+                placeholder="Verified client feedback quote..."
+                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEventModal(false)}
+                  className="px-4 py-2 font-label text-label-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+                >
+                  {editingEvent ? 'Save Changes' : 'Publish to Gallery'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
