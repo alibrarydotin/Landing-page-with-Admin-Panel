@@ -24,7 +24,7 @@ const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
   { route: 'menu', label: 'Menu' },
   { route: 'top-picks', label: 'Top Picks' },
   { route: 'catering', label: 'Catering' },
-  { route: 'food-exhibition', label: 'Food Exhibition' },
+  { route: 'food-exhibition', label: 'Exhibition' },
   { route: 'events', label: 'Events' },
   { route: 'offers', label: 'Offers' },
   { route: 'reviews', label: 'Reviews' },
