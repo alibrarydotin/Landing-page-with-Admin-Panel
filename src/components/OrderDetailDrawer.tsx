@@ -1,152 +1,465 @@
+import { useEffect, useState } from 'react';
 import { useOms } from '../context/OmsContext';
-import { OrderStatus } from '../types/oms';
+import { Customer, Order, OrderStatus } from '../types/oms';
 import { OrderDateTimeBadge } from './OrderDateTimeBadge';
-import { StatusBadge } from './StatusBadge';
 
-const NEXT_LABEL: Record<OrderStatus, string | null> = {
-  Queued: 'Start Preparing',
-  Preparing: 'Mark Ready for Pickup',
-  Ready: 'Dispatch Order',
-  Delivering: 'Mark Completed',
-  Completed: null,
+function normalizePhone10(raw?: string): string {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function findMatchedCustomer(order: Order, customers: Customer[]): Customer | undefined {
+  const orderPhone = normalizePhone10(order.customerPhone);
+  if (orderPhone.length === 10) {
+    const byPhone = customers.find((c) => normalizePhone10(c.phone) === orderPhone);
+    if (byPhone) return byPhone;
+  }
+  const cleanName = order.customerName.trim().toLowerCase();
+  if (cleanName && cleanName !== 'walk-in guest') {
+    return customers.find((c) => c.name.trim().toLowerCase() === cleanName);
+  }
+  return undefined;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'OM';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+const STAGE_THEME: Record<
+  OrderStatus,
+  {
+    headerGrad: string;
+    tagLabel: string;
+    ctaBg: string;
+    stepBg: string;
+    icon: string;
+  }
+> = {
+  Queued: {
+    headerGrad: 'from-[#9F1239] via-[#B41440] to-[#881337]',
+    tagLabel: 'NEW ORDER · WAITING IN QUEUE',
+    ctaBg: 'bg-[#9F1239] hover:bg-[#881337] text-white',
+    stepBg: 'bg-[#BE123C]',
+    icon: 'notifications_active',
+  },
+  Preparing: {
+    headerGrad: 'from-[#92400E] via-[#B45309] to-[#78350F]',
+    tagLabel: 'PREPARING IN KITCHEN',
+    ctaBg: 'bg-[#B45309] hover:bg-[#92400E] text-white',
+    stepBg: 'bg-[#D97706]',
+    icon: 'skillet',
+  },
+  Ready: {
+    headerGrad: 'from-[#065F46] via-[#047857] to-[#064E3B]',
+    tagLabel: 'READY FOR HANDOFF',
+    ctaBg: 'bg-[#047857] hover:bg-[#065F46] text-white',
+    stepBg: 'bg-[#059669]',
+    icon: 'takeout_dining',
+  },
+  Delivering: {
+    headerGrad: 'from-[#1E40AF] via-[#1D4ED8] to-[#1E3A8A]',
+    tagLabel: 'OUT FOR DELIVERY',
+    ctaBg: 'bg-[#1D4ED8] hover:bg-[#1E40AF] text-white',
+    stepBg: 'bg-[#2563EB]',
+    icon: 'local_shipping',
+  },
+  Completed: {
+    headerGrad: 'from-[#2B170E] via-[#21110A] to-[#160B06]',
+    tagLabel: 'ORDER COMPLETED',
+    ctaBg: 'bg-[#411902] hover:bg-[#5C2E14] text-white',
+    stepBg: 'bg-[#166534]',
+    icon: 'task_alt',
+  },
 };
 
-export function OrderDetailDrawer() {
-  const { selectedOrderId, setSelectedOrderId, orders, outlets, advanceOrderStatus } = useOms();
-  if (!selectedOrderId) return null;
+function getNextStepConfig(
+  order: Order
+): { label: string; targetStatus: OrderStatus } | null {
+  switch (order.status) {
+    case 'Queued':
+      return { label: 'Accept & Start Preparing →', targetStatus: 'Preparing' };
+    case 'Preparing':
+      return {
+        label:
+          order.fulfillment === 'delivery'
+            ? 'Mark Ready for Dispatch →'
+            : 'Mark Ready for Pickup →',
+        targetStatus: 'Ready',
+      };
+    case 'Ready':
+      return order.fulfillment === 'delivery'
+        ? { label: 'Dispatch Rider (Out for Delivery) →', targetStatus: 'Delivering' }
+        : { label: 'Hand Over & Mark Completed ✓', targetStatus: 'Completed' };
+    case 'Delivering':
+      return { label: 'Mark Delivered & Complete ✓', targetStatus: 'Completed' };
+    default:
+      return null;
+  }
+}
 
-  const order = orders.find((o) => o.id === selectedOrderId);
-  if (!order) return null;
+export function OrderDetailDrawer() {
+  const {
+    selectedOrderId,
+    setSelectedOrderId,
+    orders,
+    outlets,
+    customers,
+    advanceOrderStatus,
+  } = useOms();
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  const order = selectedOrderId ? orders.find((o) => o.id === selectedOrderId) : undefined;
+  const matchedCustomer = order ? findMatchedCustomer(order, customers) : undefined;
+  const customerAvatarUrl = matchedCustomer?.avatarUrl;
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [selectedOrderId, customerAvatarUrl]);
+
+  useEffect(() => {
+    if (!selectedOrderId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedOrderId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedOrderId, setSelectedOrderId]);
+
+  if (!selectedOrderId || !order) return null;
 
   const outlet = outlets.find((o) => o.id === order.outletId);
-  const nextActionLabel = NEXT_LABEL[order.status];
+  const theme = STAGE_THEME[order.status];
+  const nextStep = getNextStepConfig(order);
+
+  const workflowSteps: Array<{ status: OrderStatus; shortLabel: string }> =
+    order.fulfillment === 'delivery'
+      ? [
+          { status: 'Queued', shortLabel: 'New' },
+          { status: 'Preparing', shortLabel: 'Prep' },
+          { status: 'Ready', shortLabel: 'Ready' },
+          { status: 'Delivering', shortLabel: 'Rider' },
+          { status: 'Completed', shortLabel: 'Done' },
+        ]
+      : [
+          { status: 'Queued', shortLabel: 'New' },
+          { status: 'Preparing', shortLabel: 'Prep' },
+          { status: 'Ready', shortLabel: 'Ready' },
+          { status: 'Completed', shortLabel: 'Done' },
+        ];
+
+  const currentStepIdx = Math.max(
+    0,
+    workflowSteps.findIndex((s) => s.status === order.status)
+  );
+
+  const itemsSubtotal = order.items.reduce((sum, it) => sum + it.qty * it.unitPrice, 0);
+  const totalItemCount = order.items.reduce((sum, it) => sum + it.qty, 0);
+  const loyaltyDiscount = order.loyaltyDiscount ?? 0;
+  const taxAndFees = Math.max(0, order.total - itemsSubtotal + loyaltyDiscount);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-light-on-surface/35 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[#140A05]/55 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="order-drawer-title"
     >
       <div className="fixed inset-0" onClick={() => setSelectedOrderId(null)} />
-      <aside className="relative w-full max-w-md bg-light-surface-container-lowest border-l border-light-outline-variant/60 h-full shadow-2xl flex flex-col justify-between z-10 overflow-y-auto">
-        <div>
-          <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-gutter-sm">
-                <h2 id="order-drawer-title" className="font-mono text-title-lg text-light-on-surface tabular-nums">
-                  {order.id}
-                </h2>
-                <StatusBadge status={order.status} />
-              </div>
-              <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5 flex flex-wrap items-baseline gap-x-1">
-                <span>
-                  {order.channel} · {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Renukoot Flagship Pickup'} ·
+      <aside className="relative w-full max-w-[460px] bg-[#FFFDF9] border-l border-[#D7C2B9]/80 h-full shadow-2xl flex flex-col justify-between z-10 overflow-hidden">
+        {/* STAGE COLOR-CODED HEADER BANNER */}
+        <div
+          className={`relative overflow-hidden bg-gradient-to-br ${theme.headerGrad} text-white px-6 pt-5 pb-5 shrink-0`}
+        >
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-white/45 to-transparent"
+          />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.12em] text-white/90">
+                <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                  {theme.icon}
                 </span>
-                <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
-              </p>
+                <span>{theme.tagLabel}</span>
+              </div>
+              <h2
+                id="order-drawer-title"
+                className="font-mono text-2xl font-bold text-white tabular-nums mt-1 tracking-tight"
+              >
+                {order.id}
+              </h2>
+              <div className="mt-1.5 text-xs text-white/85 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span className="font-medium">{order.channel}</span>
+                <span aria-hidden="true" className="opacity-50">
+                  ·
+                </span>
+                <span>
+                  {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Renukoot Flagship Pickup'}
+                </span>
+              </div>
+              <div className="mt-1 text-xs bg-white/12 rounded-md px-2.5 py-1 inline-flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-xs text-white/85" aria-hidden="true">
+                  schedule
+                </span>
+                <span className="[&_span]:!text-white/95">
+                  <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
+                </span>
+              </div>
             </div>
+
             <button
               type="button"
               onClick={() => setSelectedOrderId(null)}
-              className="p-1.5 rounded-md text-light-on-surface-variant hover:bg-light-surface-container"
+              className="w-9 h-9 rounded-full border border-white/25 bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               aria-label="Close order details"
             >
-              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 close
               </span>
             </button>
           </div>
 
-          <div className="p-gutter-xl flex flex-col gap-gutter-xl">
-            <div className="rounded-md bg-light-surface-container-low p-gutter-lg flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-label text-label-sm text-light-on-surface-variant">Customer</span>
-                {order.promoCode && (
-                  <span className="font-mono text-label-sm px-2 py-0.5 rounded bg-success-container text-on-success-container">
-                    Promo: {order.promoCode}
-                  </span>
-                )}
-              </div>
-              <span className="font-title text-title-md text-light-on-surface">{order.customerName}</span>
-              {order.customerPhone && (
-                <span className="font-mono text-body-sm text-light-on-surface-variant tabular-nums">
-                  {order.customerPhone}
-                </span>
-              )}
-              {order.address && (
-                <span className="font-body text-body-sm text-light-on-surface mt-1">
-                  {order.address}
-                </span>
-              )}
-              <span className="font-body text-body-sm text-light-on-surface-variant mt-1">
-                {outlet ? `${outlet.code}: ${outlet.name}` : 'Renukoot Flagship'}
-              </span>
-            </div>
-
-            <div>
-              <h3 className="font-label text-label-md text-light-on-surface-variant mb-3">
-                Order Items
-              </h3>
-              <div className="divide-y divide-light-outline-variant/40 border border-light-outline-variant/50 rounded-md">
-                {order.items.map((item, idx) => (
-                  <div key={idx} className="px-gutter-lg py-gutter-md flex items-center justify-between gap-2">
-                    <div>
-                      <p className="font-body text-body-md text-light-on-surface">
-                        <span className="font-semibold tabular-nums">{item.qty}×</span> {item.name}
-                      </p>
-                      {item.notes && (
-                        <p className="font-body text-body-sm text-light-on-surface-variant">{item.notes}</p>
-                      )}
-                    </div>
-                    <span className="font-mono text-mono-md text-light-on-surface tabular-nums">
-                      ₹{(item.qty * item.unitPrice).toLocaleString('en-IN')}
+          {/* Interactive 4/5-Stage Kitchen Progress Rail */}
+          <div className="mt-4 pt-3.5 border-t border-white/15">
+            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${workflowSteps.length}, minmax(0, 1fr))` }}>
+              {workflowSteps.map((step, idx) => {
+                const isDone = idx <= currentStepIdx;
+                const isCurrent = idx === currentStepIdx;
+                return (
+                  <button
+                    key={step.status}
+                    type="button"
+                    onClick={() => advanceOrderStatus(order.id, step.status)}
+                    title={`Set status to ${step.status}`}
+                    className="flex flex-col items-start gap-1 text-left group cursor-pointer"
+                  >
+                    <div
+                      className={`w-full h-1.5 rounded-full transition-all ${
+                        isDone ? 'bg-white' : 'bg-white/25 group-hover:bg-white/45'
+                      }`}
+                    />
+                    <span
+                      className={`text-[10.5px] font-label truncate ${
+                        isCurrent
+                          ? 'text-white font-bold'
+                          : isDone
+                            ? 'text-white/85 font-medium'
+                            : 'text-white/55'
+                      }`}
+                    >
+                      {idx + 1}. {step.shortLabel}
                     </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {(order.loyaltyDiscount ?? 0) > 0 && (
-              <div className="rounded-md bg-success-container/35 border border-success/30 px-gutter-lg py-gutter-sm flex items-center justify-between text-body-sm text-success font-semibold">
-                <span>Scoop Points Redeemed ({order.pointsRedeemed ?? 0} pts)</span>
-                <span className="font-mono tabular-nums">
-                  −₹{(order.loyaltyDiscount ?? 0).toLocaleString('en-IN')}
-                </span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-gutter-md border-t border-light-outline-variant/50">
-              <div>
-                <p className="font-label text-label-sm text-light-on-surface-variant">Payment Method</p>
-                <p className="font-body text-body-md text-light-on-surface">{order.paymentMethod}</p>
-              </div>
-              <div className="text-right">
-                <p className="font-label text-label-sm text-light-on-surface-variant">Total Amount</p>
-                <p className="font-display text-headline-md text-light-primary tabular-nums">
-                  ₹{order.total.toLocaleString('en-IN')}
-                </p>
-              </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
 
-        <div className="p-gutter-xl border-t border-light-outline-variant/60 bg-light-surface-container-low flex items-center justify-between gap-gutter-md">
+        {/* SCROLLABLE BODY */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5 bg-[#FAF6F0]/55">
+          {/* CUSTOMER IDENTITY CARD WITH PROFILE PHOTO */}
+          <section className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 p-4 flex flex-col gap-3 shadow-xs">
+            <div className="flex items-start gap-3.5">
+              {customerAvatarUrl && !avatarFailed ? (
+                <img
+                  src={customerAvatarUrl}
+                  alt={order.customerName}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="w-14 h-14 rounded-full object-cover ring-2 ring-[#C98A1A]/40 border-2 border-white shrink-0 bg-[#F9F1E6] shadow-xs"
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#F9EFE3] to-[#EADACA] border border-[#D7C2B9] text-[#411902] font-display font-bold text-base flex items-center justify-center shrink-0">
+                  {getInitials(order.customerName)}
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#85746C]">
+                    Customer Profile
+                  </span>
+                  {matchedCustomer && (
+                    <span className="text-[11px] font-semibold text-[#A5374F]">
+                      {matchedCustomer.tier} Tier
+                    </span>
+                  )}
+                </div>
+                <p className="font-display text-lg font-bold text-[#1D1B17] leading-snug truncate mt-0.5">
+                  {order.customerName}
+                </p>
+                {order.customerPhone && (
+                  <a
+                    href={`tel:${order.customerPhone.replace(/\s+/g, '')}`}
+                    className="inline-flex items-center gap-1 font-mono text-xs font-medium text-[#411902] hover:underline tabular-nums mt-0.5"
+                  >
+                    <span className="material-symbols-outlined text-sm text-[#85746C]" aria-hidden="true">
+                      call
+                    </span>
+                    <span>{order.customerPhone}</span>
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {matchedCustomer && (
+              <div className="grid grid-cols-3 divide-x divide-[#D7C2B9]/50 border-t border-[#D7C2B9]/45 pt-3 text-center">
+                <div className="pr-2">
+                  <p className="font-mono text-sm font-bold text-[#411902] tabular-nums">
+                    {matchedCustomer.points}
+                  </p>
+                  <p className="text-[10.5px] text-[#7A6961]">Scoop Pts</p>
+                </div>
+                <div className="px-2">
+                  <p className="font-mono text-sm font-bold text-[#411902] tabular-nums">
+                    {matchedCustomer.visits}
+                  </p>
+                  <p className="text-[10.5px] text-[#7A6961]">Visits</p>
+                </div>
+                <div className="pl-2">
+                  <p className="font-mono text-sm font-bold text-[#411902] tabular-nums">
+                    ₹{matchedCustomer.lifetimeSpend.toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-[10.5px] text-[#7A6961]">Total Spend</p>
+                </div>
+              </div>
+            )}
+
+            <div className="border-t border-[#D7C2B9]/45 pt-2.5 flex flex-col gap-1 text-xs text-[#52443D]">
+              <div className="flex items-start gap-1.5">
+                <span className="material-symbols-outlined text-sm text-[#85746C] shrink-0 mt-0.5" aria-hidden="true">
+                  storefront
+                </span>
+                <span>{outlet ? `${outlet.code}: ${outlet.name}` : 'Renukoot Flagship'}</span>
+              </div>
+              {order.address && (
+                <div className="flex items-start gap-1.5 text-[#411902] font-medium">
+                  <span className="material-symbols-outlined text-sm text-[#A5374F] shrink-0 mt-0.5" aria-hidden="true">
+                    location_on
+                  </span>
+                  <span>{order.address}</span>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* KITCHEN ORDER ITEMS CHECKLIST */}
+          <section className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <h3 className="font-label font-bold text-[#411902] uppercase tracking-[0.08em]">
+                Kitchen Items ({totalItemCount})
+              </h3>
+              {order.promoCode && (
+                <span className="font-mono text-[11px] font-semibold text-[#1E6B43]">
+                  Promo: {order.promoCode}
+                </span>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 divide-y divide-[#D7C2B9]/45 overflow-hidden">
+              {order.items.map((item, idx) => (
+                <div key={idx} className="px-4 py-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="w-7 h-7 rounded-lg bg-[#FAF4EC] border border-[#D7C2B9]/75 font-mono text-xs font-bold text-[#411902] flex items-center justify-center shrink-0 tabular-nums">
+                      {item.qty}×
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#1D1B17] leading-snug">
+                        {item.name}
+                      </p>
+                      <p className="font-mono text-[11px] text-[#85746C] tabular-nums">
+                        ₹{item.unitPrice.toLocaleString('en-IN')} each
+                      </p>
+                      {item.notes && (
+                        <p className="text-xs text-[#92400E] bg-[#FEF3C7]/70 rounded-md px-2 py-1 mt-1.5 font-medium">
+                          Note: {item.notes}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="font-mono text-sm font-bold text-[#1D1B17] tabular-nums shrink-0 pt-0.5">
+                    ₹{(item.qty * item.unitPrice).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* PAYMENT & FINANCIAL SUMMARY LEDGER */}
+          <section className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 p-4 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-xs text-[#52443D]">
+              <span>Items Subtotal</span>
+              <span className="font-mono font-semibold text-[#1D1B17] tabular-nums">
+                ₹{itemsSubtotal.toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            {taxAndFees > 0 && (
+              <div className="flex items-center justify-between text-xs text-[#52443D]">
+                <span>GST &amp; Packaging</span>
+                <span className="font-mono font-semibold text-[#1D1B17] tabular-nums">
+                  +₹{taxAndFees.toLocaleString('en-IN')}
+                </span>
+              </div>
+            )}
+
+            {loyaltyDiscount > 0 && (
+              <div className="flex items-center justify-between text-xs font-semibold text-[#1E6B43]">
+                <span>Scoop Points Redeemed ({order.pointsRedeemed ?? 0} pts)</span>
+                <span className="font-mono tabular-nums">
+                  −₹{loyaltyDiscount.toLocaleString('en-IN')}
+                </span>
+              </div>
+            )}
+
+            <div className="pt-3 mt-1 border-t border-[#D7C2B9]/55 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-medium text-[#7A6961]">Payment Method</p>
+                <p className="text-sm font-bold text-[#1D1B17] inline-flex items-center gap-1.5 mt-0.5">
+                  <span className="material-symbols-outlined text-base text-[#411902]" aria-hidden="true">
+                    {order.paymentMethod === 'Cash' ? 'payments' : 'account_balance_wallet'}
+                  </span>
+                  <span>{order.paymentMethod}</span>
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[11px] font-medium text-[#7A6961]">Grand Total</p>
+                <p className="font-display text-2xl font-bold text-[#411902] tabular-nums leading-none mt-0.5">
+                  ₹{order.total.toLocaleString('en-IN')}
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* STAGE-MATCHED ACTION FOOTER */}
+        <div className="px-6 py-4 border-t border-[#D7C2B9]/75 bg-[#FFFDF9] flex items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setSelectedOrderId(null)}
-            className="px-gutter-lg py-gutter-sm rounded-full border border-light-outline-variant font-label text-label-md text-light-on-surface hover:bg-light-surface-container"
+            className="px-5 py-2.5 rounded-full border border-[#D7C2B9] hover:bg-[#F6EFE6] font-label text-xs font-semibold text-[#52443D] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             Close
           </button>
-          {nextActionLabel && (
+          {nextStep ? (
             <button
               type="button"
-              onClick={() => advanceOrderStatus(order.id)}
-              className="flex-1 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors"
+              onClick={() => advanceOrderStatus(order.id, nextStep.targetStatus)}
+              className={`flex-1 px-5 py-2.5 rounded-full font-label text-xs font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap ${theme.ctaBg}`}
             >
-              {nextActionLabel}
+              {nextStep.label}
             </button>
+          ) : (
+            <span className="flex-1 text-center text-xs font-semibold text-[#1E6B43] inline-flex items-center justify-center gap-1.5">
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                verified
+              </span>
+              <span>Order Fulfilled &amp; Archived</span>
+            </span>
           )}
         </div>
       </aside>

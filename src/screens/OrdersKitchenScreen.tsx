@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { OrderChannel, OrderStatus } from '../types/oms';
+import { Customer, Order, OrderChannel, OrderStatus } from '../types/oms';
 import { downloadOrdersA4ReportPdf } from '../utils/pdfReportEngine';
 
 const STATUS_TABS: ('All' | OrderStatus)[] = [
@@ -15,12 +15,77 @@ const STATUS_TABS: ('All' | OrderStatus)[] = [
   'Completed',
 ];
 
-const NEXT_ACTION: Record<OrderStatus, string | null> = {
-  Queued: 'Step 2: Scooped & Packed',
-  Preparing: 'Step 3: Out / Ready',
-  Ready: 'Dispatch Order',
-  Delivering: 'Step 4: Delivered / Picked Up',
-  Completed: null,
+const STATUS_PRIORITY: Record<OrderStatus, number> = {
+  Queued: 0,
+  Preparing: 1,
+  Ready: 2,
+  Delivering: 3,
+  Completed: 4,
+};
+
+const STAGE_STYLES: Record<
+  Exclude<OrderStatus, 'Completed'>,
+  {
+    shortTitle: string;
+    headerGrad: string;
+    cardBg: string;
+    cardBorder: string;
+    progressBar: string;
+    ctaClass: string;
+    kpiTint: string;
+    kpiActiveBg: string;
+    laneBg: string;
+    icon: string;
+  }
+> = {
+  Queued: {
+    shortTitle: 'NEW ORDER',
+    headerGrad: 'from-[#9F1239] via-[#B41440] to-[#881337]',
+    cardBg: 'bg-[#FFF9FA]',
+    cardBorder: 'border-[#FDA4AF]',
+    progressBar: 'bg-[#BE123C]',
+    ctaClass: 'bg-[#9F1239] hover:bg-[#881337] text-white',
+    kpiTint: 'bg-[#FFE4E6] text-[#9F1239]',
+    kpiActiveBg: 'bg-[#9F1239] text-white border-[#9F1239]',
+    laneBg: 'bg-[#FFF5F7] border-[#FDA4AF]/70',
+    icon: 'notifications_active',
+  },
+  Preparing: {
+    shortTitle: 'IN KITCHEN',
+    headerGrad: 'from-[#92400E] via-[#B45309] to-[#78350F]',
+    cardBg: 'bg-[#FFFDF7]',
+    cardBorder: 'border-[#FCD34D]',
+    progressBar: 'bg-[#D97706]',
+    ctaClass: 'bg-[#B45309] hover:bg-[#92400E] text-white',
+    kpiTint: 'bg-[#FEF3C7] text-[#92400E]',
+    kpiActiveBg: 'bg-[#B45309] text-white border-[#B45309]',
+    laneBg: 'bg-[#FFFBF2] border-[#FCD34D]/75',
+    icon: 'skillet',
+  },
+  Ready: {
+    shortTitle: 'READY',
+    headerGrad: 'from-[#065F46] via-[#047857] to-[#064E3B]',
+    cardBg: 'bg-[#F7FDFB]',
+    cardBorder: 'border-[#6EE7B7]',
+    progressBar: 'bg-[#059669]',
+    ctaClass: 'bg-[#047857] hover:bg-[#065F46] text-white',
+    kpiTint: 'bg-[#D1FAE5] text-[#065F46]',
+    kpiActiveBg: 'bg-[#047857] text-white border-[#047857]',
+    laneBg: 'bg-[#F2FBF7] border-[#6EE7B7]/75',
+    icon: 'takeout_dining',
+  },
+  Delivering: {
+    shortTitle: 'ON THE WAY',
+    headerGrad: 'from-[#1E40AF] via-[#1D4ED8] to-[#1E3A8A]',
+    cardBg: 'bg-[#F7FAFF]',
+    cardBorder: 'border-[#93C5FD]',
+    progressBar: 'bg-[#2563EB]',
+    ctaClass: 'bg-[#1D4ED8] hover:bg-[#1E40AF] text-white',
+    kpiTint: 'bg-[#DBEAFE] text-[#1E40AF]',
+    kpiActiveBg: 'bg-[#1D4ED8] text-white border-[#1D4ED8]',
+    laneBg: 'bg-[#F3F8FF] border-[#93C5FD]/75',
+    icon: 'local_shipping',
+  },
 };
 
 function getChannelIcon(channel: OrderChannel): string {
@@ -36,11 +101,127 @@ function getChannelIcon(channel: OrderChannel): string {
   }
 }
 
+function normalizePhone10(raw?: string): string {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function findMatchedCustomer(order: Order, customers: Customer[]): Customer | undefined {
+  const orderPhone = normalizePhone10(order.customerPhone);
+  if (orderPhone.length === 10) {
+    const byPhone = customers.find((c) => normalizePhone10(c.phone) === orderPhone);
+    if (byPhone) return byPhone;
+  }
+  const cleanName = order.customerName.trim().toLowerCase();
+  if (cleanName && cleanName !== 'walk-in guest') {
+    return customers.find((c) => c.name.trim().toLowerCase() === cleanName);
+  }
+  return undefined;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'OM';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getNextStepForOrder(
+  order: Order
+): { label: string; targetStatus: OrderStatus } | null {
+  switch (order.status) {
+    case 'Queued':
+      return { label: 'Accept & Start Prep →', targetStatus: 'Preparing' };
+    case 'Preparing':
+      return {
+        label: order.fulfillment === 'delivery' ? 'Mark Ready →' : 'Mark Ready (Pickup) →',
+        targetStatus: 'Ready',
+      };
+    case 'Ready':
+      return order.fulfillment === 'delivery'
+        ? { label: 'Dispatch Rider →', targetStatus: 'Delivering' }
+        : { label: 'Hand Over & Done ✓', targetStatus: 'Completed' };
+    case 'Delivering':
+      return { label: 'Mark Delivered ✓', targetStatus: 'Completed' };
+    default:
+      return null;
+  }
+}
+
+function playKitchenChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + idx * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.3);
+    });
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 800);
+  } catch {
+    // Ignore Web Audio autoplay restrictions until first user interaction
+  }
+}
+
+function CustomerMiniAvatar({
+  name,
+  avatarUrl,
+  size = 'md',
+}: {
+  name: string;
+  avatarUrl?: string;
+  size?: 'sm' | 'md';
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [avatarUrl]);
+
+  const dim = size === 'sm' ? 'w-7 h-7 text-[10px]' : 'w-9 h-9 text-xs';
+
+  if (avatarUrl && !failed) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`${dim} rounded-full object-cover border border-[#D7C2B9] shrink-0 bg-[#F9F1E6]`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`${dim} rounded-full bg-[#F5ECE1] border border-[#D7C2B9] text-[#411902] font-display font-bold flex items-center justify-center shrink-0`}
+    >
+      {getInitials(name)}
+    </div>
+  );
+}
+
 export function OrdersKitchenScreen() {
   const { userProfile } = useAuth();
   const {
     orders,
     outlets,
+    customers,
     selectedOutletId,
     settings,
     advanceOrderStatus,
@@ -52,11 +233,45 @@ export function OrdersKitchenScreen() {
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
   const [channelFilter, setChannelFilter] = useState<'All' | OrderChannel>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [viewMode, setViewMode] = useState<'priority' | 'board'>('priority');
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [justArrivedIds, setJustArrivedIds] = useState<string[]>([]);
+
+  const seenOrderIdsRef = useRef<Set<string> | null>(null);
+
+  // Detect brand-new live orders arriving from Storefront / App / POS and chime + highlight
+  useEffect(() => {
+    const currentIds = new Set(orders.map((o) => o.id));
+    if (seenOrderIdsRef.current === null) {
+      seenOrderIdsRef.current = currentIds;
+      return;
+    }
+    const newlyArrived = orders.filter(
+      (o) => !seenOrderIdsRef.current!.has(o.id) && o.status !== 'Completed'
+    );
+    seenOrderIdsRef.current = currentIds;
+
+    if (newlyArrived.length > 0) {
+      const freshIds = newlyArrived.map((o) => o.id);
+      setJustArrivedIds((prev) => Array.from(new Set([...freshIds, ...prev])));
+      if (soundEnabled) {
+        playKitchenChime();
+      }
+      const timer = window.setTimeout(() => {
+        setJustArrivedIds((prev) => prev.filter((id) => !freshIds.includes(id)));
+      }, 45000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [orders, soundEnabled]);
+
+  const scopedOrders = useMemo(
+    () => orders.filter((o) => selectedOutletId === 'all' || o.outletId === selectedOutletId),
+    [orders, selectedOutletId]
+  );
 
   const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
-      if (selectedOutletId !== 'all' && o.outletId !== selectedOutletId) return false;
+    return scopedOrders.filter((o) => {
       if (statusFilter !== 'All' && o.status !== statusFilter) return false;
       if (channelFilter !== 'All' && o.channel !== channelFilter) return false;
       if (searchQuery.trim()) {
@@ -64,18 +279,14 @@ export function OrdersKitchenScreen() {
         return (
           o.id.toLowerCase().includes(q) ||
           o.customerName.toLowerCase().includes(q) ||
+          (o.customerPhone && o.customerPhone.toLowerCase().includes(q)) ||
           o.itemsSummary.toLowerCase().includes(q) ||
           (o.address && o.address.toLowerCase().includes(q))
         );
       }
       return true;
     });
-  }, [orders, selectedOutletId, statusFilter, channelFilter, searchQuery]);
-
-  const scopedOrders = useMemo(
-    () => orders.filter((o) => selectedOutletId === 'all' || o.outletId === selectedOutletId),
-    [orders, selectedOutletId]
-  );
+  }, [scopedOrders, statusFilter, channelFilter, searchQuery]);
 
   const statusCounts = useMemo(
     () => ({
@@ -83,11 +294,23 @@ export function OrdersKitchenScreen() {
       Preparing: scopedOrders.filter((o) => o.status === 'Preparing').length,
       Ready: scopedOrders.filter((o) => o.status === 'Ready').length,
       Delivering: scopedOrders.filter((o) => o.status === 'Delivering').length,
+      Completed: scopedOrders.filter((o) => o.status === 'Completed').length,
     }),
     [scopedOrders]
   );
 
-  const activeTickets = filteredOrders.filter((o) => o.status !== 'Completed');
+  // Always sort active kitchen tickets by urgency: New/Queued FIRST -> Preparing -> Ready -> Delivering
+  const activeTickets = useMemo(() => {
+    return filteredOrders
+      .filter((o) => o.status !== 'Completed')
+      .slice()
+      .sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
+  }, [filteredOrders]);
+
+  const latestQueuedOrder = useMemo(
+    () => scopedOrders.find((o) => o.status === 'Queued'),
+    [scopedOrders]
+  );
 
   const handleExportOrdersPdf = async () => {
     setExportingPdf(true);
@@ -107,71 +330,330 @@ export function OrdersKitchenScreen() {
     }
   };
 
+  const renderTicketCard = (order: Order, compactMode = false) => {
+    if (order.status === 'Completed') return null;
+    const stage = STAGE_STYLES[order.status];
+    const outlet = outlets.find((o) => o.id === order.outletId);
+    const matchedCustomer = findMatchedCustomer(order, customers);
+    const nextStep = getNextStepForOrder(order);
+    const isFreshArrival = justArrivedIds.includes(order.id);
+    const totalQty = order.items.reduce((sum, it) => sum + it.qty, 0);
+
+    const progressSteps: OrderStatus[] =
+      order.fulfillment === 'delivery'
+        ? ['Queued', 'Preparing', 'Ready', 'Delivering']
+        : ['Queued', 'Preparing', 'Ready'];
+    const currentIdx = Math.max(0, progressSteps.indexOf(order.status));
+
+    return (
+      <article
+        key={order.id}
+        className={`rounded-2xl overflow-hidden border ${stage.cardBorder} ${stage.cardBg} shadow-[0_10px_28px_-20px_rgba(29,27,23,0.35)] hover:shadow-[0_14px_34px_-18px_rgba(29,27,23,0.45)] transition-all flex flex-col justify-between ${
+          isFreshArrival ? 'ring-2 ring-[#BE123C]/55' : ''
+        }`}
+      >
+        <div>
+          {/* COLOR-CODED TOP STAGE HEADER BAND */}
+          <div
+            className={`bg-gradient-to-r ${stage.headerGrad} text-white px-4 py-2.5 flex items-center justify-between gap-2`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="material-symbols-outlined text-base text-white/95 shrink-0" aria-hidden="true">
+                {getChannelIcon(order.channel)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedOrderId(order.id)}
+                className="font-mono text-sm font-bold text-white hover:underline tabular-nums truncate cursor-pointer"
+              >
+                {order.id}
+              </button>
+              {isFreshArrival && (
+                <span className="px-1.5 py-0.5 rounded bg-white text-[#9F1239] font-mono text-[10px] font-extrabold tracking-wide whitespace-nowrap shrink-0">
+                  JUST IN
+                </span>
+              )}
+            </div>
+            <div className="inline-flex items-center gap-1 text-[11px] font-bold tracking-[0.08em] text-white whitespace-nowrap shrink-0">
+              <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                {stage.icon}
+              </span>
+              <span>{stage.shortTitle}</span>
+            </div>
+          </div>
+
+          {/* CARD BODY */}
+          <div className={`${compactMode ? 'p-3.5' : 'p-4'} flex flex-col gap-3`}>
+            {/* Channel + Fulfillment + Live Date/Time Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-[#52443D]">
+              <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                <span className="text-[#1D1B17] font-semibold">{order.channel}</span>
+                <span aria-hidden="true" className="text-[#C9B3A8]">
+                  ·
+                </span>
+                <span
+                  className={
+                    order.fulfillment === 'delivery'
+                      ? 'text-[#1D4ED8] font-semibold'
+                      : 'text-[#52443D]'
+                  }
+                >
+                  {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Counter Pickup'}
+                </span>
+                {selectedOutletId === 'all' && outlet && (
+                  <>
+                    <span aria-hidden="true" className="text-[#C9B3A8]">
+                      ·
+                    </span>
+                    <span className="font-mono text-[11px] text-[#7A6961]">{outlet.code}</span>
+                  </>
+                )}
+              </div>
+              <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
+            </div>
+
+            {/* Customer Row with Real Profile Photo */}
+            <div className="flex items-center justify-between gap-2.5 pt-2 border-t border-black/[0.07]">
+              <button
+                type="button"
+                onClick={() => setSelectedOrderId(order.id)}
+                className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer"
+              >
+                <CustomerMiniAvatar
+                  name={order.customerName}
+                  avatarUrl={matchedCustomer?.avatarUrl}
+                  size="md"
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#1D1B17] group-hover:text-[#411902] truncate">
+                    {order.customerName}
+                  </p>
+                  <p className="font-mono text-[11px] text-[#7A6961] truncate tabular-nums">
+                    {order.customerPhone || (matchedCustomer ? `${matchedCustomer.tier} Tier` : 'Guest Order')}
+                  </p>
+                </div>
+              </button>
+
+              {order.promoCode && (
+                <span className="font-mono text-[11px] font-semibold text-[#1E6B43] shrink-0">
+                  {order.promoCode}
+                </span>
+              )}
+            </div>
+
+            {order.address && (
+              <p className="text-xs text-[#9F1239] bg-white/80 border border-[#FDA4AF]/45 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5 leading-snug">
+                <span className="material-symbols-outlined text-sm shrink-0 mt-0.5" aria-hidden="true">
+                  location_on
+                </span>
+                <span className="line-clamp-2 font-medium">{order.address}</span>
+              </p>
+            )}
+
+            {/* 4-Stage Visual Progress Rail */}
+            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${progressSteps.length}, minmax(0, 1fr))` }}>
+              {progressSteps.map((stepStatus, idx) => (
+                <div key={stepStatus} className="flex flex-col gap-1">
+                  <div
+                    className={`h-1.5 rounded-full ${
+                      idx <= currentIdx ? stage.progressBar : 'bg-black/10'
+                    }`}
+                  />
+                  <span
+                    className={`text-[10px] font-semibold truncate ${
+                      idx === currentIdx
+                        ? 'text-[#1D1B17]'
+                        : idx < currentIdx
+                          ? 'text-[#6B5A52]'
+                          : 'text-[#A89A92]'
+                    }`}
+                  >
+                    {stepStatus === 'Queued'
+                      ? '1. New'
+                      : stepStatus === 'Preparing'
+                        ? '2. Prep'
+                        : stepStatus === 'Ready'
+                          ? '3. Ready'
+                          : '4. Delivery'}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Structured Kitchen Items Checklist */}
+            <ul className="rounded-xl bg-white/90 border border-black/[0.08] divide-y divide-black/[0.06] px-3 py-1">
+              {order.items.map((it, idx) => (
+                <li key={idx} className="py-2 flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <span className="w-6 h-6 rounded-md bg-[#F6EFE6] border border-[#D7C2B9]/80 font-mono text-[11px] font-bold text-[#411902] flex items-center justify-center shrink-0 tabular-nums">
+                      {it.qty}×
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold text-[#1D1B17] leading-snug">
+                        {it.name}
+                      </p>
+                      {it.notes && (
+                        <p className="text-[11px] text-[#92400E] font-medium mt-0.5">
+                          Note: {it.notes}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-semibold text-[#52443D] tabular-nums shrink-0 pt-0.5">
+                    ₹{(it.qty * it.unitPrice).toLocaleString('en-IN')}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+
+        {/* STAGE-MATCHED ACTION FOOTER */}
+        <div className="px-4 py-3 bg-white/95 border-t border-black/[0.08] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <p className="font-mono text-lg font-bold text-[#1D1B17] leading-none tabular-nums">
+              ₹{order.total.toLocaleString('en-IN')}
+            </p>
+            <p className="text-[11px] text-[#7A6961] mt-1 tabular-nums">
+              {totalQty} item{totalQty === 1 ? '' : 's'} · {order.paymentMethod}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSelectedOrderId(order.id)}
+              className="px-3.5 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F6EFE6] font-label text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Details
+            </button>
+            {nextStep && (
+              <button
+                type="button"
+                onClick={() => advanceOrderStatus(order.id, nextStep.targetStatus)}
+                className={`px-4 py-2 rounded-full font-label text-xs font-semibold shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0 ${stage.ctaClass}`}
+              >
+                {nextStep.label}
+              </button>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  };
+
   return (
-    <div className="flex flex-col gap-gutter-xl">
-      {/* Live Queue Status KPI Strip */}
+    <div className="flex flex-col gap-gutter-lg">
+      {/* LIVE NEW-ORDER ATTENTION BAR (Visible whenever New/Queued orders need kitchen start) */}
+      {statusCounts.Queued > 0 && (
+        <div className="rounded-2xl bg-gradient-to-r from-[#9F1239] via-[#B41440] to-[#881337] text-white px-5 py-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-title-lg text-white" aria-hidden="true">
+                notifications_active
+              </span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold leading-snug">
+                {statusCounts.Queued} New Order{statusCounts.Queued === 1 ? '' : 's'} Waiting for Kitchen Start
+              </p>
+              <p className="text-xs text-white/85 truncate">
+                {latestQueuedOrder
+                  ? `Latest: ${latestQueuedOrder.id} · ${latestQueuedOrder.customerName} (₹${latestQueuedOrder.total.toLocaleString('en-IN')}) — Red cards need immediate acceptance`
+                  : 'Red cards indicate fresh incoming orders requiring immediate preparation.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {latestQueuedOrder && (
+              <button
+                type="button"
+                onClick={() => setSelectedOrderId(latestQueuedOrder.id)}
+                className="px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Inspect {latestQueuedOrder.id}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setStatusFilter(statusFilter === 'Queued' ? 'All' : 'Queued')}
+              className="px-4 py-2 rounded-full bg-white text-[#9F1239] hover:bg-[#FFF5F7] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {statusFilter === 'Queued' ? 'Show All Active' : `Focus New Orders (${statusCounts.Queued})`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* COLOR-CODED LIVE QUEUE KPI STRIP */}
       <section aria-label="Kitchen Queue Summary" className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-md">
         {(
           [
             {
-              status: 'Queued' as OrderStatus,
-              label: 'New / Queued',
+              status: 'Queued' as const,
+              label: '1. New / Queued',
+              sub: 'Needs immediate start',
               count: statusCounts.Queued,
-              icon: 'hourglass_top',
-              tint: 'bg-warning-container text-on-warning-container',
             },
             {
-              status: 'Preparing' as OrderStatus,
-              label: 'Scooping & Prep',
+              status: 'Preparing' as const,
+              label: '2. In Kitchen Prep',
+              sub: 'Scooping & packing',
               count: statusCounts.Preparing,
-              icon: 'skillet',
-              tint: 'bg-light-secondary-container text-light-on-secondary-container',
             },
             {
-              status: 'Ready' as OrderStatus,
-              label: 'Ready for Counter',
+              status: 'Ready' as const,
+              label: '3. Ready for Handoff',
+              sub: 'Pickup or rider ready',
               count: statusCounts.Ready,
-              icon: 'takeout_dining',
-              tint: 'bg-success-container text-on-success-container',
             },
             {
-              status: 'Delivering' as OrderStatus,
-              label: 'Out for Delivery',
+              status: 'Delivering' as const,
+              label: '4. Out for Delivery',
+              sub: 'Rider en route',
               count: statusCounts.Delivering,
-              icon: 'local_shipping',
-              tint: 'bg-info-container text-on-info-container',
             },
           ] as const
         ).map((tile) => {
+          const style = STAGE_STYLES[tile.status];
           const isSelected = statusFilter === tile.status;
           return (
             <button
               key={tile.status}
               type="button"
               onClick={() => setStatusFilter(isSelected ? 'All' : tile.status)}
-              className={`text-left rounded-lg p-gutter-lg border shadow-sm transition-colors flex items-start justify-between gap-2 cursor-pointer ${
+              className={`text-left rounded-2xl p-4 border shadow-xs transition-all flex items-start justify-between gap-2 cursor-pointer ${
                 isSelected
-                  ? 'bg-light-primary text-light-on-primary border-light-primary'
-                  : 'bg-light-surface-container-lowest text-light-on-surface border-light-outline-variant/60 hover:bg-light-surface-container-low'
+                  ? style.kpiActiveBg
+                  : `${style.cardBg} ${style.cardBorder} text-[#1D1B17] hover:shadow-sm`
               }`}
             >
-              <div>
+              <div className="min-w-0">
                 <p
-                  className={`font-label text-label-sm ${
-                    isSelected ? 'text-light-on-primary-container' : 'text-light-on-surface-variant'
+                  className={`font-label text-xs font-bold truncate ${
+                    isSelected ? 'text-white/95' : 'text-[#4A3D36]'
                   }`}
                 >
                   {tile.label}
                 </p>
-                <p className="font-display text-headline-md tabular-nums mt-0.5">{tile.count}</p>
+                <p className="font-display text-3xl font-bold tabular-nums mt-1 leading-none">
+                  {tile.count}
+                </p>
+                <p
+                  className={`text-[11px] mt-1.5 truncate ${
+                    isSelected ? 'text-white/80' : 'text-[#7A6961]'
+                  }`}
+                >
+                  {tile.sub}
+                </p>
               </div>
               <div
-                className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 ${
-                  isSelected ? 'bg-light-on-primary/15 text-light-on-primary' : tile.tint
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  isSelected ? 'bg-white/20 text-white' : style.kpiTint
                 }`}
               >
                 <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                  {tile.icon}
+                  {style.icon}
                 </span>
               </div>
             </button>
@@ -179,31 +661,92 @@ export function OrdersKitchenScreen() {
         })}
       </section>
 
-      {/* Top Action & Filter Bar */}
-      <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-gutter-md">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-light-surface-container-low">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setStatusFilter(tab)}
-              className={`px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-                statusFilter === tab
-                  ? 'bg-light-primary text-light-on-primary shadow-sm'
-                  : 'text-light-on-surface-variant hover:text-light-on-surface'
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
+      {/* CONTROL & FILTER TOOLBAR */}
+      <div className="rounded-2xl bg-[#FFFDF9] p-4 border border-[#D7C2B9]/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F5EFE6]">
+          {STATUS_TABS.map((tab) => {
+            const count =
+              tab === 'All'
+                ? scopedOrders.length
+                : statusCounts[tab];
+            const active = statusFilter === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setStatusFilter(tab)}
+                className={`px-3 py-1.5 rounded-lg font-label text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[#411902] text-white shadow-xs'
+                    : 'text-[#52443D] hover:text-[#1D1B17]'
+                }`}
+              >
+                <span>{tab === 'Queued' ? 'New' : tab}</span>
+                <span
+                  className={`ml-1.5 font-mono text-[11px] tabular-nums ${
+                    active ? 'text-[#E6B980]' : 'text-[#8C7A72]'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-gutter-md">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* View Mode Toggle: Priority Grid vs Stage Board */}
+          <div className="flex items-center p-1 rounded-xl bg-[#F5EFE6]">
+            <button
+              type="button"
+              onClick={() => setViewMode('priority')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'priority'
+                  ? 'bg-white text-[#411902] shadow-xs'
+                  : 'text-[#6B5A52] hover:text-[#1D1B17]'
+              }`}
+            >
+              Priority Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('board')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'board'
+                  ? 'bg-white text-[#411902] shadow-xs'
+                  : 'text-[#6B5A52] hover:text-[#1D1B17]'
+              }`}
+            >
+              Stage Board
+            </button>
+          </div>
+
+          {/* Kitchen Bell Sound Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              if (next) playKitchenChime();
+            }}
+            title={soundEnabled ? 'Mute incoming order chime' : 'Enable incoming order chime'}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              soundEnabled
+                ? 'border-[#1E6B43]/35 bg-[#ECFDF5] text-[#1E6B43]'
+                : 'border-[#D7C2B9] bg-white text-[#7A6961]'
+            }`}
+          >
+            <span className="material-symbols-outlined text-base" aria-hidden="true">
+              {soundEnabled ? 'volume_up' : 'volume_off'}
+            </span>
+            <span>{soundEnabled ? 'Bell On' : 'Muted'}</span>
+          </button>
+
           <select
             value={channelFilter}
             onChange={(e) => setChannelFilter(e.target.value as 'All' | OrderChannel)}
             aria-label="Filter by order channel"
-            className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-md text-light-on-surface"
+            className="h-9 px-3 rounded-xl border border-[#D7C2B9] bg-white font-label text-xs font-semibold text-[#1D1B17]"
           >
             <option value="All">All Channels</option>
             <option value="Android App">Android App</option>
@@ -213,7 +756,7 @@ export function OrdersKitchenScreen() {
 
           <div className="relative">
             <span
-              className="material-symbols-outlined text-title-md text-light-outline absolute left-3 top-1/2 -translate-y-1/2"
+              className="material-symbols-outlined text-base text-[#8C7A72] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             >
               search
@@ -222,8 +765,8 @@ export function OrdersKitchenScreen() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search ID, guest, locality..."
-              className="pl-9 pr-3 py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md text-light-on-surface w-56 focus:outline-none focus:ring-2 focus:ring-light-primary"
+              placeholder="Search ID, guest, phone..."
+              className="h-9 pl-9 pr-3 rounded-xl border border-[#D7C2B9] bg-white font-body text-xs text-[#1D1B17] w-48 focus:outline-none focus:border-[#411902]"
             />
           </div>
 
@@ -231,20 +774,20 @@ export function OrdersKitchenScreen() {
             type="button"
             disabled={exportingPdf}
             onClick={handleExportOrdersPdf}
-            className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-full border border-light-primary/40 bg-light-surface-container-low text-light-primary font-label text-label-md hover:bg-light-primary hover:text-light-on-primary transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#411902]/35 bg-[#FAF4EC] text-[#411902] font-label text-xs font-semibold hover:bg-[#411902] hover:text-white transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+            <span className="material-symbols-outlined text-base" aria-hidden="true">
               picture_as_pdf
             </span>
-            <span>{exportingPdf ? 'Exporting A4...' : 'Export Orders A4 PDF'}</span>
+            <span>{exportingPdf ? 'Exporting...' : 'Orders A4 PDF'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveModule('pos')}
-            className="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-4 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white font-label text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+            <span className="material-symbols-outlined text-base" aria-hidden="true">
               add
             </span>
             <span>New POS Order</span>
@@ -252,146 +795,96 @@ export function OrdersKitchenScreen() {
         </div>
       </div>
 
-      {/* Live Kitchen Tickets Grid */}
+      {/* ACTIVE KITCHEN & DISPATCH DISPLAY */}
       {activeTickets.length > 0 && (
-        <section aria-label="Active Kitchen Tickets" className="flex flex-col gap-gutter-md">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                  skillet
-                </span>
-              </div>
-              <h2 className="font-title text-title-lg text-light-on-surface">
-                Active Kitchen &amp; Dispatch Queue ({activeTickets.length})
+        <section aria-label="Active Kitchen Tickets" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-title text-lg font-bold text-[#1D1B17]">
+                Live Kitchen &amp; Dispatch Board ({activeTickets.length} Active)
               </h2>
+              <p className="text-xs text-[#6B5A52]">
+                Color guide: <strong className="text-[#9F1239]">Red = New Order</strong> ·{' '}
+                <strong className="text-[#B45309]">Amber = Preparing</strong> ·{' '}
+                <strong className="text-[#047857]">Green = Ready</strong> ·{' '}
+                <strong className="text-[#1D4ED8]">Blue = Out for Delivery</strong>
+              </p>
             </div>
-            <span className="font-body text-body-sm text-light-on-surface-variant">
-              Synced with storefront 4-stage live order tracker (#tracking)
+            <span className="text-xs text-[#6B5A52]">
+              Auto-syncs live with storefront tracker
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg">
-            {activeTickets.map((order) => {
-              const outlet = outlets.find((o) => o.id === order.outletId);
-              const nextBtn = NEXT_ACTION[order.status];
-              return (
-                <article
-                  key={order.id}
-                  className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col justify-between gap-gutter-md"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-9 h-9 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
-                          <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                            {getChannelIcon(order.channel)}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedOrderId(order.id)}
-                          className="font-mono text-title-md text-light-primary hover:underline tabular-nums truncate cursor-pointer"
-                        >
-                          {order.id}
-                        </button>
-                      </div>
-                      <StatusBadge status={order.status} />
-                    </div>
-                    <p className="font-body text-body-sm text-light-on-surface-variant mb-1 flex flex-wrap items-baseline gap-x-1">
-                      <span>
-                        {order.channel} · {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Renukoot Pickup'} ·
+          {viewMode === 'priority' ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+              {activeTickets.map((order) => renderTicketCard(order, false))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4 items-start">
+              {(['Queued', 'Preparing', 'Ready', 'Delivering'] as const).map((laneStatus) => {
+                const laneOrders = activeTickets.filter((o) => o.status === laneStatus);
+                const style = STAGE_STYLES[laneStatus];
+                const laneTitles: Record<typeof laneStatus, string> = {
+                  Queued: '1. New / Queued',
+                  Preparing: '2. Preparing',
+                  Ready: '3. Ready for Handoff',
+                  Delivering: '4. Out for Delivery',
+                };
+                return (
+                  <div
+                    key={laneStatus}
+                    className={`rounded-2xl border p-3 flex flex-col gap-3 ${style.laneBg}`}
+                  >
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-xs font-bold text-[#1D1B17]">
+                        {laneTitles[laneStatus]}
                       </span>
-                      <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
-                      {selectedOutletId === 'all' && outlet ? <span>· {outlet.code}</span> : null}
-                    </p>
-                    {order.address && (
-                      <p className="font-body text-body-sm text-light-secondary mb-2 flex items-center gap-1 truncate">
-                        <span className="material-symbols-outlined text-body-md shrink-0" aria-hidden="true">
-                          location_on
-                        </span>
-                        <span className="truncate">{order.address}</span>
-                      </p>
+                      <span className={`px-2 py-0.5 rounded-full font-mono text-xs font-bold tabular-nums ${style.kpiTint}`}>
+                        {laneOrders.length}
+                      </span>
+                    </div>
+                    {laneOrders.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-black/15 py-6 px-3 text-center text-xs text-[#7A6961] bg-white/55">
+                        No orders in this stage
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        {laneOrders.map((order) => renderTicketCard(order, true))}
+                      </div>
                     )}
-                    <div className="flex items-center justify-between mb-2">
-                      <p className="font-title text-title-md text-light-on-surface flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-body-lg text-light-on-surface-variant" aria-hidden="true">
-                          person
-                        </span>
-                        <span>{order.customerName}</span>
-                      </p>
-                      {order.promoCode && (
-                        <span className="font-mono text-label-sm px-2 py-0.5 rounded bg-success-container text-on-success-container">
-                          {order.promoCode}
-                        </span>
-                      )}
-                    </div>
-                    <ul className="divide-y divide-light-outline-variant/30 border-t border-b border-light-outline-variant/30 py-1">
-                      {order.items.map((it, idx) => (
-                        <li
-                          key={idx}
-                          className="py-1.5 flex items-center justify-between font-body text-body-md text-light-on-surface"
-                        >
-                          <span>
-                            <strong className="tabular-nums">{it.qty}×</strong> {it.name}
-                          </span>
-                          <span className="font-mono text-body-sm text-light-on-surface-variant tabular-nums">
-                            ₹{(it.qty * it.unitPrice).toLocaleString('en-IN')}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
                   </div>
-
-                  <div className="flex items-center justify-between gap-gutter-md pt-1">
-                    <span className="font-mono text-title-md text-light-on-surface tabular-nums">
-                      ₹{order.total.toLocaleString('en-IN')}
-                    </span>
-                    <div className="flex items-center gap-gutter-sm">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrderId(order.id)}
-                        className="px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container-low"
-                      >
-                        Details
-                      </button>
-                      {nextBtn && (
-                        <button
-                          type="button"
-                          onClick={() => advanceOrderStatus(order.id)}
-                          className="px-gutter-md py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container transition-colors whitespace-nowrap"
-                        >
-                          {nextBtn}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
-      {/* Full Order Ledger Table */}
-      <section aria-label="All Orders Ledger" className="flex flex-col gap-gutter-md">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-              receipt_long
-            </span>
-          </div>
-          <h2 className="font-title text-title-lg text-light-on-surface">
+      {/* FULL ORDER LEDGER TABLE */}
+      <section aria-label="All Orders Ledger" className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-title text-lg font-bold text-[#1D1B17]">
             Order Ledger ({filteredOrders.length})
           </h2>
+          {statusFilter !== 'All' && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('All')}
+              className="text-xs font-semibold text-[#A5374F] hover:underline cursor-pointer"
+            >
+              Show all statuses
+            </button>
+          )}
         </div>
 
         {filteredOrders.length === 0 ? (
-          <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 text-center flex flex-col items-center gap-gutter-md">
-            <span className="material-symbols-outlined text-display-md text-light-outline" aria-hidden="true">
+          <div className="rounded-2xl bg-[#FFFDF9] p-10 border border-[#D7C2B9]/80 text-center flex flex-col items-center gap-3">
+            <span className="material-symbols-outlined text-4xl text-[#8C7A72]" aria-hidden="true">
               receipt_long
             </span>
-            <p className="font-title text-title-md text-light-on-surface">No orders match current filters</p>
+            <p className="font-title text-base font-bold text-[#1D1B17]">
+              No orders match current filters
+            </p>
             <button
               type="button"
               onClick={() => {
@@ -399,80 +892,115 @@ export function OrdersKitchenScreen() {
                 setChannelFilter('All');
                 setSearchQuery('');
               }}
-              className="px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md"
+              className="px-5 py-2 rounded-full bg-[#411902] text-white font-label text-xs font-semibold cursor-pointer"
             >
               Reset Filters
             </button>
           </div>
         ) : (
-          <div className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 overflow-x-auto">
+          <div className="w-full rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead className="bg-light-surface-container-low border-b border-light-outline-variant/60">
+              <thead className="bg-[#F6EFE6] border-b border-[#D7C2B9]/70">
                 <tr>
-                  <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
-                    Order ID
+                  <th className="px-4 py-3 font-label text-xs font-bold text-[#52443D]">
+                    Order ID &amp; Time
                   </th>
-                  <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                  <th className="px-4 py-3 font-label text-xs font-bold text-[#52443D]">
                     Channel &amp; Mode
                   </th>
-                  <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                  <th className="px-4 py-3 font-label text-xs font-bold text-[#52443D]">
                     Customer
                   </th>
-                  <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                  <th className="px-4 py-3 font-label text-xs font-bold text-[#52443D]">
                     Items
                   </th>
-                  <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                  <th className="px-4 py-3 font-label text-xs font-bold text-[#52443D]">
                     Total
                   </th>
-                  <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                  <th className="px-4 py-3 font-label text-xs font-bold text-[#52443D]">
                     Status
                   </th>
-                  <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant text-right">
+                  <th className="px-4 py-3 font-label text-xs font-bold text-[#52443D] text-right">
                     Action
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-light-outline-variant/40">
+              <tbody className="divide-y divide-[#D7C2B9]/45">
                 {filteredOrders.map((order) => {
-                  const nextBtn = NEXT_ACTION[order.status];
+                  const matchedCustomer = findMatchedCustomer(order, customers);
+                  const nextStep = getNextStepForOrder(order);
+                  const stageClass =
+                    order.status === 'Completed'
+                      ? ''
+                      : STAGE_STYLES[order.status].ctaClass;
+
                   return (
                     <tr
                       key={order.id}
                       onClick={() => setSelectedOrderId(order.id)}
-                      className="hover:bg-light-surface-bright transition-colors cursor-pointer"
+                      className={`transition-colors cursor-pointer ${
+                        order.status === 'Queued'
+                          ? 'bg-[#FFF5F7]/70 hover:bg-[#FFE4E6]/50'
+                          : 'hover:bg-[#FAF4EC]/75'
+                      }`}
                     >
-                      <td className="px-gutter-lg py-gutter-md font-mono text-mono-md text-light-on-surface tabular-nums whitespace-nowrap">
-                        {order.id}
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <p className="font-mono text-xs font-bold text-[#411902] tabular-nums">
+                          {order.id}
+                        </p>
+                        <div className="mt-0.5 text-[11px]">
+                          <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
+                        </div>
                       </td>
-                      <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface-variant whitespace-nowrap">
-                        {order.channel} · {order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}
+                      <td className="px-4 py-3 text-xs text-[#52443D] whitespace-nowrap">
+                        <span className="font-semibold text-[#1D1B17]">{order.channel}</span>
+                        <span className="mx-1 text-[#C9B3A8]">·</span>
+                        <span>{order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}</span>
                       </td>
-                      <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface whitespace-nowrap">
-                        {order.customerName}
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <CustomerMiniAvatar
+                            name={order.customerName}
+                            avatarUrl={matchedCustomer?.avatarUrl}
+                            size="sm"
+                          />
+                          <div>
+                            <p className="text-xs font-semibold text-[#1D1B17]">
+                              {order.customerName}
+                            </p>
+                            {order.customerPhone && (
+                              <p className="font-mono text-[11px] text-[#7A6961] tabular-nums">
+                                {order.customerPhone}
+                              </p>
+                            )}
+                          </div>
+                        </div>
                       </td>
-                      <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface-variant">
+                      <td className="px-4 py-3 text-xs text-[#52443D] max-w-[260px] truncate">
                         {order.itemsSummary}
                       </td>
-                      <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3 font-mono text-xs font-bold text-[#1D1B17] tabular-nums whitespace-nowrap">
                         ₹{order.total.toLocaleString('en-IN')}
                       </td>
-                      <td className="px-gutter-lg py-gutter-md whitespace-nowrap">
+                      <td className="px-4 py-3 whitespace-nowrap">
                         <StatusBadge status={order.status} />
                       </td>
                       <td
-                        className="px-gutter-lg py-gutter-md text-right whitespace-nowrap"
+                        className="px-4 py-3 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {nextBtn ? (
+                        {nextStep ? (
                           <button
                             type="button"
-                            onClick={() => advanceOrderStatus(order.id)}
-                            className="px-gutter-md py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container"
+                            onClick={() => advanceOrderStatus(order.id, nextStep.targetStatus)}
+                            className={`px-3.5 py-1.5 rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${stageClass}`}
                           >
-                            {nextBtn}
+                            {nextStep.label}
                           </button>
                         ) : (
-                          <span className="font-label text-label-sm text-light-outline">Archived</span>
+                          <span className="font-label text-xs font-medium text-[#7A6961]">
+                            Archived
+                          </span>
                         )}
                       </td>
                     </tr>
