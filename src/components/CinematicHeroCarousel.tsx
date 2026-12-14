@@ -140,7 +140,7 @@ export function CinematicHeroCarousel({
         compact
           ? 'min-h-[210px] p-4'
           : fullBleed
-            ? 'w-full min-h-[500px] sm:min-h-[540px] lg:min-h-[580px]'
+            ? 'w-full min-h-[470px] sm:min-h-[540px] lg:min-h-[590px]'
             : 'min-h-[340px] sm:min-h-[400px] p-6 sm:p-10'
       }`}
       style={{
@@ -186,7 +186,7 @@ export function CinematicHeroCarousel({
         className="absolute inset-0 z-[1] pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at 85% 20%, rgba(255,248,240,0.12) 0%, transparent 45%), linear-gradient(180deg, rgba(0,0,0,0.18) 0%, transparent 32%, rgba(0,0,0,0.48) 100%)',
+            'linear-gradient(90deg, rgba(26,17,11,0.52) 0%, rgba(26,17,11,0.24) 55%, rgba(26,17,11,0.06) 100%), linear-gradient(0deg, rgba(26,17,11,0.55) 0%, transparent 48%)',
         }}
       />
 
@@ -248,17 +248,19 @@ export function CinematicHeroCarousel({
         <div className={compact ? 'my-3 max-w-full' : 'my-6 sm:my-8 max-w-2xl'}>
           {beforeHeadline && <div className="mb-4">{beforeHeadline}</div>}
           <h1
-            className={`font-bold leading-tight drop-shadow-sm transition-all duration-500 ${
-              compact ? 'text-[17px]' : 'text-2xl sm:text-4xl lg:text-[42px]'
-            }`}
-            style={{ fontFamily: `"${theme.displayFont}", Georgia, serif` }}
+            className="font-bold leading-[1.12] text-white drop-shadow-sm transition-all duration-500"
+            style={{
+              fontFamily: `"${theme.displayFont}", Georgia, serif`,
+              fontSize: compact ? '17px' : 'clamp(2.25rem, 4.4vw, 3.5rem)',
+            }}
           >
             {displayTitle}
           </h1>
           <p
-            className={`text-white/90 drop-shadow-sm ${
-              compact ? 'text-[11px] mt-1.5 line-clamp-2' : 'text-sm sm:text-base mt-3 max-w-xl'
+            className={`drop-shadow-sm ${
+              compact ? 'text-white/90 text-[11px] mt-1.5 line-clamp-2' : 'text-[#FFE6D8] text-sm sm:text-base mt-3 max-w-lg'
             }`}
+            style={{ fontFamily: `"${theme.bodyFont}", Raleway, sans-serif` }}
           >
             {displaySubheadline}
           </p>

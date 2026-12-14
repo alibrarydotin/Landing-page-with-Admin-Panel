@@ -1851,5 +1851,10 @@ export const INITIAL_SETTINGS: StoreSettings = {
   upiId: 'onemorescoop.renukoot@upi',
   upiPayeeName: 'One More Scoop',
   printerProfile: '80mm-tvs',
+  autoOccasionQuoteEnabled: true,
+  customOccasionQuote: '',
+  showOccasionQuoteOnBill: true,
+  showFeedbackQrOnBill: true,
+  feedbackQrUrl: '',
   theme: INITIAL_THEME,
 };

@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { Calendar } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildOverlayGradient,
   CinematicHeroCarousel,
@@ -36,6 +37,11 @@ import {
   validateAndProcessHeroImage,
 } from '../utils/imageUpload';
 import { processAdminAvatarFile } from '../utils/mediaTools';
+import {
+  getCalendarOccasionStatus,
+  OCCASION_QUICK_PRESETS,
+  resolveFeedbackUrl,
+} from '../utils/occasionCalendar';
 
 type SettingsTab = 'theme' | 'roles' | 'pos';
 
@@ -150,6 +156,21 @@ export function SettingsRolesScreen() {
   const [heroBannerActive, setHeroBannerActive] = useState(settings.heroBannerActive);
   const [footerNote, setFooterNote] = useState(settings.receiptFooter);
   const [autoPrint, setAutoPrint] = useState(settings.autoPrintPosReceipt);
+  const [autoOccasionQuote, setAutoOccasionQuote] = useState(
+    settings.autoOccasionQuoteEnabled !== false
+  );
+  const [customOccasionQuote, setCustomOccasionQuote] = useState(
+    settings.customOccasionQuote ?? ''
+  );
+  const [showOccasionQuote, setShowOccasionQuote] = useState(
+    settings.showOccasionQuoteOnBill !== false
+  );
+  const [showFeedbackQr, setShowFeedbackQr] = useState(
+    settings.showFeedbackQrOnBill !== false
+  );
+  const [feedbackQrUrlDraft, setFeedbackQrUrlDraft] = useState(
+    settings.feedbackQrUrl ?? ''
+  );
 
   // Add Custom Role state
   const [newRoleName, setNewRoleName] = useState('');
@@ -215,7 +236,33 @@ export function SettingsRolesScreen() {
     if (settings.autoPrintPosReceipt !== prev.autoPrintPosReceipt) {
       setAutoPrint(settings.autoPrintPosReceipt);
     }
+    if (settings.autoOccasionQuoteEnabled !== prev.autoOccasionQuoteEnabled) {
+      setAutoOccasionQuote(settings.autoOccasionQuoteEnabled !== false);
+    }
+    if (settings.customOccasionQuote !== prev.customOccasionQuote) {
+      setCustomOccasionQuote(settings.customOccasionQuote ?? '');
+    }
+    if (settings.showOccasionQuoteOnBill !== prev.showOccasionQuoteOnBill) {
+      setShowOccasionQuote(settings.showOccasionQuoteOnBill !== false);
+    }
+    if (settings.showFeedbackQrOnBill !== prev.showFeedbackQrOnBill) {
+      setShowFeedbackQr(settings.showFeedbackQrOnBill !== false);
+    }
+    if (settings.feedbackQrUrl !== prev.feedbackQrUrl) {
+      setFeedbackQrUrlDraft(settings.feedbackQrUrl ?? '');
+    }
   }, [settings]);
+
+  const draftOccasionStatus = useMemo(
+    () =>
+      getCalendarOccasionStatus({
+        ...settings,
+        autoOccasionQuoteEnabled: autoOccasionQuote,
+        customOccasionQuote,
+        showOccasionQuoteOnBill: showOccasionQuote,
+      }),
+    [settings, autoOccasionQuote, customOccasionQuote, showOccasionQuote]
+  );
 
   // Sync hero carousel & branding mutations live to both draft and published Landing Page settings
   const applyThemeAndSync = (updater: (prev: LandingThemeSettings) => LandingThemeSettings) => {
@@ -514,6 +561,11 @@ export function SettingsRolesScreen() {
       heroBannerActive,
       receiptFooter: footerNote.trim(),
       autoPrintPosReceipt: autoPrint,
+      autoOccasionQuoteEnabled: autoOccasionQuote,
+      customOccasionQuote: customOccasionQuote.trim(),
+      showOccasionQuoteOnBill: showOccasionQuote,
+      showFeedbackQrOnBill: showFeedbackQr,
+      feedbackQrUrl: feedbackQrUrlDraft.trim(),
       theme,
     });
   };
@@ -2985,6 +3037,169 @@ export function SettingsRolesScreen() {
               />
             </div>
 
+            {/* Feedback Link (WhatsApp) & Auto-Calendar Festive Quote Studio */}
+            <div className="rounded-lg bg-light-surface-container-low border border-light-outline-variant/60 p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-light-secondary shrink-0" />
+                  <div>
+                    <h3 className="font-title text-title-sm text-light-on-surface">
+                      WhatsApp Review Link &amp; Auto-Calendar Festive Quotes
+                    </h3>
+                    <p className="font-body text-[11px] text-light-on-surface-variant">
+                      Printed bills carry a single prominent UPI Pay QR + Code-128 barcode; automatically detects calendar festivals for bottom bill quotes &amp; WhatsApp bills
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Automatic Calendar Detection Notice */}
+              {(draftOccasionStatus.activeOccasion || draftOccasionStatus.upcomingOccasion) && (
+                <div className="rounded-md bg-white border border-light-outline-variant/70 p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    {draftOccasionStatus.activeOccasion ? (
+                      <>
+                        <p className="font-label text-label-sm text-light-primary">
+                          Active Today on Calendar: {draftOccasionStatus.activeOccasion.name}
+                        </p>
+                        <p className="font-body text-[11px] text-light-on-surface-variant truncate">
+                          Suggested Quote: &ldquo;{draftOccasionStatus.activeOccasion.quote}&rdquo;
+                        </p>
+                      </>
+                    ) : draftOccasionStatus.upcomingOccasion ? (
+                      <>
+                        <p className="font-label text-label-sm text-light-secondary">
+                          Upcoming Calendar Alert: {draftOccasionStatus.upcomingOccasion.occasion.name} (
+                          {draftOccasionStatus.upcomingOccasion.dateLabel} ·{' '}
+                          {draftOccasionStatus.upcomingOccasion.daysUntil === 0
+                            ? 'Today'
+                            : `in ${draftOccasionStatus.upcomingOccasion.daysUntil} days`}
+                          )
+                        </p>
+                        <p className="font-body text-[11px] text-light-on-surface-variant truncate">
+                          Suggested Quote: &ldquo;{draftOccasionStatus.upcomingOccasion.occasion.quote}&rdquo;
+                        </p>
+                      </>
+                    ) : null}
+                  </div>
+                  {draftOccasionStatus.upcomingOccasion && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOccasionQuote(true);
+                        setCustomOccasionQuote(
+                          draftOccasionStatus.upcomingOccasion!.occasion.quote
+                        );
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-[11px] hover:bg-light-primary-container whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Apply Quote Now
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-body-sm">
+                  <input
+                    type="checkbox"
+                    checked={showFeedbackQr}
+                    onChange={(e) => setShowFeedbackQr(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Include Guest Review Link on WhatsApp Digital Bills</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-body-sm">
+                  <input
+                    type="checkbox"
+                    checked={showOccasionQuote}
+                    onChange={(e) => setShowOccasionQuote(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Print Occasional / Festive Quote at Bottom of Bills</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-body-sm">
+                  <input
+                    type="checkbox"
+                    checked={autoOccasionQuote}
+                    onChange={(e) => setAutoOccasionQuote(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Auto-Switch Festive Quote by Calendar Dates (Diwali, Holi, Christmas, etc.)</span>
+                </label>
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1">
+                  WhatsApp Review URL (Leave blank for Storefront #reviews)
+                </label>
+                <input
+                  type="url"
+                  value={feedbackQrUrlDraft}
+                  onChange={(e) => setFeedbackQrUrlDraft(e.target.value)}
+                  placeholder={resolveFeedbackUrl(settings)}
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-white font-mono text-xs"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="font-label text-label-sm">
+                    Custom / Override Bill Quote (Optional)
+                  </label>
+                  {customOccasionQuote.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomOccasionQuote('')}
+                      className="text-[11px] font-label text-light-secondary hover:underline cursor-pointer"
+                    >
+                      Clear Override (Use Auto-Calendar)
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={customOccasionQuote}
+                  onChange={(e) => setCustomOccasionQuote(e.target.value)}
+                  placeholder="Leave blank for automatic calendar/seasonal quote, or type e.g. Happy Diwali!"
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-white font-body text-body-sm"
+                />
+
+                {/* Quick Festival Presets */}
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {OCCASION_QUICK_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setShowOccasionQuote(true);
+                        setCustomOccasionQuote(preset.quote);
+                      }}
+                      className={`px-2.5 py-1 rounded-full border font-label text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+                        customOccasionQuote === preset.quote
+                          ? 'bg-light-primary text-light-on-primary border-light-primary'
+                          : 'bg-white text-light-on-surface border-light-outline-variant hover:bg-light-surface-container'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Live Bottom Quote Preview */}
+              <div className="rounded-md bg-white border border-dashed border-black/40 p-2.5 text-center">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-light-on-surface-variant mb-1">
+                  Live Bill Bottom Quote Preview · {draftOccasionStatus.quoteSourceLabel}
+                </p>
+                <p className="font-mono text-xs font-bold text-black">
+                  {draftOccasionStatus.resolvedBillQuote
+                    ? `✦ ${draftOccasionStatus.resolvedBillQuote} ✦`
+                    : '(Occasional quote hidden on bills)'}
+                </p>
+              </div>
+            </div>
+
             <label className="flex items-center gap-gutter-sm cursor-pointer py-1">
               <input
                 type="checkbox"
@@ -2999,7 +3214,7 @@ export function SettingsRolesScreen() {
 
             <button
               type="submit"
-              className="w-full py-gutter-sm px-gutter-lg rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors"
+              className="w-full py-gutter-sm px-gutter-lg rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors cursor-pointer"
             >
               Save Storefront &amp; POS Config
             </button>

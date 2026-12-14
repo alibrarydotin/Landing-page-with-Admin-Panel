@@ -241,6 +241,8 @@ export function CertificationsAwardsScreen() {
       updateTrustCredential({ ...payload, id: editingCred.id });
     } else {
       addTrustCredential(payload);
+      setCategoryFilter('All');
+      setSearch('');
     }
     setModalOpen(false);
   };

@@ -1,7 +1,9 @@
+import { jsPDF } from 'jspdf';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { STITCH_LOGO_URL } from '../data/seedData';
 import { Outlet, PrinterProfile, StoreSettings } from '../types/oms';
+import { getCalendarOccasionStatus } from '../utils/occasionCalendar';
 import { buildUpiPaymentUri, encodeCode128B, generateThermalQrDataUrl } from '../utils/thermalCodes';
 
 export interface ReceiptLineItem {
@@ -28,6 +30,8 @@ export interface ThermalReceiptData {
   gstAmount: number;
   grandTotal: number;
   pointsEarned: number;
+  upiQrDataUrl?: string;
+  feedbackQrDataUrl?: string;
 }
 
 interface ThermalReceiptProps {
@@ -56,6 +60,7 @@ export function Code128Svg({
         className="w-full max-w-full"
         style={{ height: compact ? '34px' : '44px' }}
         preserveAspectRatio="none"
+        shapeRendering="crispEdges"
         role="img"
         aria-label={`Invoice Barcode ${encoded.encodedText}`}
       >
@@ -72,13 +77,1177 @@ export function Code128Svg({
         ))}
       </svg>
       <span
-        className="font-mono tracking-[0.22em] text-black font-semibold mt-0.5"
+        className="font-mono tracking-[0.22em] text-black font-semibold mt-0.5 tabular-nums"
         style={{ fontSize: compact ? '9px' : '10.5px' }}
       >
         *{encoded.encodedText}*
       </span>
     </div>
   );
+}
+
+function ThermalUpiLogo({
+  size = 'md',
+}: {
+  size?: 'sm' | 'md' | 'lg';
+}) {
+  const heightPx = size === 'sm' ? 26 : size === 'lg' ? 40 : 34;
+  return (
+    <div className="flex flex-col items-center justify-center">
+      <svg
+        viewBox="0 0 180 54"
+        style={{ height: `${heightPx}px`, width: 'auto' }}
+        role="img"
+        aria-label="UPI Unified Payments Interface Logo"
+      >
+        {/* Outer clean pill frame for crisp thermal contrast */}
+        <rect
+          x="2"
+          y="2"
+          width="176"
+          height="50"
+          rx="8"
+          fill="#FFFFFF"
+          stroke="#000000"
+          strokeWidth="2.5"
+        />
+        {/* Bold Geometric UPI Wordmark */}
+        <text
+          x="18"
+          y="36"
+          fill="#000000"
+          fontFamily="Arial, Helvetica, sans-serif"
+          fontWeight="900"
+          fontStyle="italic"
+          fontSize="31"
+          letterSpacing="2"
+        >
+          UPI
+        </text>
+        {/* Signature Double Chevron Arrows */}
+        <polygon points="104,11 124,27 104,43 112,27" fill="#000000" />
+        <polygon
+          points="121,11 141,27 121,43 129,27"
+          fill="#FFFFFF"
+          stroke="#000000"
+          strokeWidth="2.5"
+        />
+        {/* Sub-label */}
+        <text
+          x="146"
+          y="24"
+          fill="#000000"
+          fontFamily="Arial, Helvetica, sans-serif"
+          fontWeight="800"
+          fontSize="8.5"
+        >
+          SCAN
+        </text>
+        <text
+          x="146"
+          y="36"
+          fill="#000000"
+          fontFamily="Arial, Helvetica, sans-serif"
+          fontWeight="800"
+          fontSize="8.5"
+        >
+          &amp; PAY
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+function sanitizePdfAscii(raw: string): string {
+  return raw
+    .replace(/₹/g, 'Rs. ')
+    .replace(/[–—]/g, '-')
+    .replace(/·/g, '|')
+    .replace(/•/g, '-')
+    .replace(/♥/g, '<3')
+    .replace(/★/g, '*')
+    .replace(/×/g, 'x')
+    .replace(/[^\x20-\x7E]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const PDF_BRAND = {
+  chocolate: [65, 25, 2] as [number, number, number],
+  berry: [165, 55, 79] as [number, number, number],
+  peach: [254, 182, 147] as [number, number, number],
+  cream: [250, 243, 234] as [number, number, number],
+  blush: [255, 244, 238] as [number, number, number],
+  border: [215, 194, 185] as [number, number, number],
+  ink: [37, 22, 14] as [number, number, number],
+  muted: [108, 86, 72] as [number, number, number],
+  white: [255, 255, 255] as [number, number, number],
+};
+
+let cachedReceiptLogoDataUrl: string | null = null;
+
+function drawReceiptFallbackLogoDataUrl(): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = 240;
+  canvas.height = 240;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(120, 120, 116, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#411902';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(120, 120, 108, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#A5374F';
+  ctx.beginPath();
+  ctx.arc(120, 82, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#E5A95C';
+  ctx.beginPath();
+  ctx.moveTo(92, 110);
+  ctx.lineTo(148, 110);
+  ctx.lineTo(120, 186);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#411902';
+  ctx.font = 'bold 26px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('OMS', 120, 214);
+
+  return canvas.toDataURL('image/png');
+}
+
+async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
+  if (cachedReceiptLogoDataUrl) return cachedReceiptLogoDataUrl;
+  const candidates = [
+    '/assets/aistudio/Circular_One_More_Scoop_Logo_72ecf2f7.png',
+    customLogoUrl,
+    STITCH_LOGO_URL,
+  ].filter(Boolean) as string[];
+
+  for (const url of candidates) {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const img = new Image();
+        if (url.startsWith('http')) {
+          img.crossOrigin = 'anonymous';
+        }
+        const timer = window.setTimeout(() => reject(new Error('timeout')), 3000);
+        img.onload = () => {
+          window.clearTimeout(timer);
+          try {
+            const size = 280;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return reject(new Error('no-ctx'));
+
+            const c = size / 2;
+            const r = size / 2 - 4;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.arc(c, c, r, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(c, c, r - 6, 0, Math.PI * 2);
+            ctx.clip();
+
+            const pad = 12;
+            const scale = Math.min((size - pad * 2) / img.width, (size - pad * 2) / img.height);
+            const dw = img.width * scale;
+            const dh = img.height * scale;
+            ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+            ctx.restore();
+
+            ctx.strokeStyle = '#411902';
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.arc(c, c, r - 2, 0, Math.PI * 2);
+            ctx.stroke();
+
+            resolve(canvas.toDataURL('image/png'));
+          } catch (err) {
+            reject(err);
+          }
+        };
+        img.onerror = () => {
+          window.clearTimeout(timer);
+          reject(new Error('img-error'));
+        };
+        img.src = url;
+      });
+      if (dataUrl) {
+        cachedReceiptLogoDataUrl = dataUrl;
+        return dataUrl;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  cachedReceiptLogoDataUrl = drawReceiptFallbackLogoDataUrl();
+  return cachedReceiptLogoDataUrl;
+}
+
+function drawPdfUpiLogoBadge(
+  doc: jsPDF,
+  centerX: number,
+  topY: number,
+  badgeW: number,
+  badgeH: number,
+  accentColor: [number, number, number] = PDF_BRAND.berry
+) {
+  const badgeX = centerX - badgeW / 2;
+  doc.setDrawColor(...PDF_BRAND.chocolate);
+  doc.setFillColor(...PDF_BRAND.white);
+  doc.setLineWidth(0.5);
+  doc.roundedRect(badgeX, topY, badgeW, badgeH, 1.8, 1.8, 'FD');
+
+  doc.setTextColor(...PDF_BRAND.chocolate);
+  doc.setFont('helvetica', 'boldoblique');
+  doc.setFontSize(badgeH * 1.38);
+  doc.text('UPI', badgeX + badgeW * 0.27, topY + badgeH * 0.72, { align: 'center' });
+
+  const ax = badgeX + badgeW * 0.5;
+  const ayTop = topY + badgeH * 0.22;
+  const ayMid = topY + badgeH * 0.5;
+  const ayBot = topY + badgeH * 0.78;
+  const step = badgeW * 0.095;
+  doc.setFillColor(...PDF_BRAND.chocolate);
+  doc.triangle(ax, ayTop, ax + step, ayMid, ax, ayBot, 'F');
+  doc.setFillColor(...accentColor);
+  doc.triangle(ax + step * 0.85, ayTop, ax + step * 1.85, ayMid, ax + step * 0.85, ayBot, 'F');
+
+  doc.setTextColor(...PDF_BRAND.chocolate);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(badgeH * 0.54);
+  doc.text('PAY', badgeX + badgeW * 0.83, topY + badgeH * 0.65, { align: 'center' });
+}
+
+function drawPdfQuoteBanner(
+  doc: jsPDF,
+  quote: string,
+  margin: number,
+  contentW: number,
+  topY: number,
+  fontSizePt: number,
+  lineHeightMm: number,
+  padX: number,
+  padY: number
+): number {
+  const cleanQuote = sanitizePdfAscii(quote);
+  if (!cleanQuote) return topY;
+
+  // CRITICAL: Always set font & fontSize BEFORE calling splitTextToSize so wrapping matches exact glyph width
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(fontSizePt);
+  const innerW = Math.max(20, contentW - padX * 2);
+  const lines = doc.splitTextToSize(cleanQuote, innerW) as string[];
+  const textBlockH = lines.length * lineHeightMm;
+  const boxH = textBlockH + padY * 2;
+  const centerX = margin + contentW / 2;
+
+  doc.setFillColor(...PDF_BRAND.blush);
+  doc.setDrawColor(...PDF_BRAND.berry);
+  doc.setLineWidth(0.42);
+  doc.roundedRect(margin, topY, contentW, boxH, 2.2, 2.2, 'FD');
+
+  // Subtle decorative side accent bars
+  doc.setFillColor(...PDF_BRAND.berry);
+  doc.roundedRect(margin + 1.2, topY + 1.5, 1.1, boxH - 3, 0.5, 0.5, 'F');
+  doc.roundedRect(margin + contentW - 2.3, topY + 1.5, 1.1, boxH - 3, 0.5, 0.5, 'F');
+
+  doc.setTextColor(...PDF_BRAND.chocolate);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(fontSizePt);
+
+  // Draw centered lines one by one vertically balanced inside box
+  const firstBaselineY = topY + padY + lineHeightMm * 0.74;
+  lines.forEach((ln, idx) => {
+    doc.text(ln, centerX, firstBaselineY + idx * lineHeightMm, { align: 'center' });
+  });
+
+  return topY + boxH;
+}
+
+export async function saveThermalReceiptPdf(params: {
+  receipt: ThermalReceiptData;
+  outlet: Outlet;
+  settings: StoreSettings;
+  printerProfile: PrinterProfile;
+  mode: 'invoice' | 'kot';
+}): Promise<string> {
+  const { receipt, outlet, settings, printerProfile, mode } = params;
+  const is58 = printerProfile === '58mm-compact';
+  const isA4 = printerProfile === 'a4-invoice';
+
+  const upiId = settings.upiId?.trim() || 'onemorescoop.renukoot@upi';
+  const upiPayeeName = settings.upiPayeeName?.trim() || 'One More Scoop';
+  const gstin = settings.gstin?.trim() || '09AAACO1289F1Z5';
+  const fssaiNo = settings.fssaiNo?.trim() || '12724055000482';
+  const { resolvedBillQuote } = getCalendarOccasionStatus(settings);
+
+  const qrPayload =
+    mode === 'kot'
+      ? `OMS-KOT|${receipt.billNo}|${outlet.code}|ITEMS:${receipt.items.reduce((s, i) => s + i.qty, 0)}`
+      : buildUpiPaymentUri({
+          upiId,
+          payeeName: upiPayeeName,
+          amount: receipt.grandTotal,
+          billNo: receipt.billNo,
+        });
+
+  const [upiQr, logoDataUrl] = await Promise.all([
+    generateThermalQrDataUrl(qrPayload, 240),
+    loadReceiptLogoDataUrl(settings.theme.brandLogoUrl),
+  ]);
+
+  const cleanBarcodeId = receipt.billNo.replace(/^#/, '');
+  const encoded = encodeCode128B(cleanBarcodeId);
+  const totalQty = receipt.items.reduce((s, i) => s + i.qty, 0);
+  const taxable = Math.max(0, receipt.subtotal - receipt.discountAmount);
+  const halfGst = (receipt.gstRatePercent / 2).toFixed(1).replace(/\.0$/, '');
+  const cgst = Number((receipt.gstAmount / 2).toFixed(2));
+  const sgst = Number((receipt.gstAmount - cgst).toFixed(2));
+
+  if (isA4) {
+    // =========================================================================
+    // EXECUTIVE A4 LUXURY TAX INVOICE PDF (Boutique Artisanal Patisserie)
+    // =========================================================================
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
+
+    const pageW = 210;
+    const pageH = 297;
+    const margin = 14;
+    const contentW = pageW - margin * 2; // 182mm
+    const centerX = pageW / 2;
+
+    // Subtle cream outer page frame accent bar at very top
+    doc.setFillColor(...PDF_BRAND.chocolate);
+    doc.rect(0, 0, pageW, 3.2, 'F');
+
+    // Hero Brand Header Card
+    const headerY = 10;
+    const headerH = 35;
+    doc.setFillColor(...PDF_BRAND.chocolate);
+    doc.roundedRect(margin, headerY, contentW, headerH, 3.2, 3.2, 'F');
+
+    // Peach bottom accent stripe inside hero header
+    doc.setFillColor(...PDF_BRAND.peach);
+    doc.rect(margin + 3, headerY + headerH - 1.3, contentW - 6, 1.3, 'F');
+
+    // Circular Seal Logo
+    if (logoDataUrl) {
+      doc.addImage(logoDataUrl, 'PNG', margin + 5, headerY + 5.5, 23, 23);
+    }
+
+    // Left Brand Identity
+    const brandTextX = margin + 33;
+    doc.setTextColor(...PDF_BRAND.white);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(17.5);
+    doc.text(sanitizePdfAscii(upiPayeeName).toUpperCase(), brandTextX, headerY + 12.5);
+
+    doc.setTextColor(...PDF_BRAND.peach);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('ARTISANAL GELATO  |  CAFE  |  CELEBRATIONS', brandTextX, headerY + 17.5);
+
+    doc.setTextColor(...PDF_BRAND.cream);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    const outletAddr = sanitizePdfAscii(`${outlet.name} - ${outlet.address}`);
+    const outletWrapped = doc.splitTextToSize(outletAddr, 88) as string[];
+    doc.text(outletWrapped.slice(0, 2), brandTextX, headerY + 22.8);
+    doc.text(sanitizePdfAscii(`Ph: ${outlet.phone}`), brandTextX, headerY + 30.2);
+
+    // Right Document Pill & Compliance
+    const pillW = 54;
+    const pillX = margin + contentW - pillW - 5;
+    doc.setFillColor(...PDF_BRAND.berry);
+    doc.roundedRect(pillX, headerY + 5.5, pillW, 7.5, 2, 2, 'F');
+    doc.setTextColor(...PDF_BRAND.white);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(
+      mode === 'kot' ? 'KITCHEN ORDER TICKET' : 'TAX INVOICE',
+      pillX + pillW / 2,
+      headerY + 10.6,
+      { align: 'center' }
+    );
+
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...PDF_BRAND.white);
+    doc.text(sanitizePdfAscii(receipt.billNo), margin + contentW - 5, headerY + 18.2, {
+      align: 'right',
+    });
+
+    if (mode === 'invoice') {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(...PDF_BRAND.cream);
+      doc.text(sanitizePdfAscii(`GSTIN: ${gstin}`), margin + contentW - 5, headerY + 24, {
+        align: 'right',
+      });
+      doc.text(sanitizePdfAscii(`FSSAI Lic: ${fssaiNo}`), margin + contentW - 5, headerY + 28.8, {
+        align: 'right',
+      });
+    }
+
+    // 2-Column Metadata Cards (Guest Info + Invoice Info)
+    let y = headerY + headerH + 6;
+    const cardGap = 5;
+    const metaCardW = (contentW - cardGap) / 2;
+    const metaCardH = 24;
+
+    // Left Card: Billed To / Guest
+    doc.setFillColor(...PDF_BRAND.cream);
+    doc.setDrawColor(...PDF_BRAND.border);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(margin, y, metaCardW, metaCardH, 2.2, 2.2, 'FD');
+
+    doc.setTextColor(...PDF_BRAND.berry);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text('BILLED TO / GUEST', margin + 4, y + 5.5);
+
+    doc.setTextColor(...PDF_BRAND.ink);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(sanitizePdfAscii(receipt.customerName).slice(0, 34), margin + 4, y + 11.2);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(...PDF_BRAND.muted);
+    doc.text(
+      sanitizePdfAscii(
+        receipt.customerPhone ? `Mobile: ${receipt.customerPhone}` : 'Walk-in Counter Guest'
+      ),
+      margin + 4,
+      y + 16.2
+    );
+    doc.text(sanitizePdfAscii(`Channel: ${receipt.channel}`), margin + 4, y + 20.8);
+
+    // Right Card: Invoice & Counter Info
+    const rightMetaX = margin + metaCardW + cardGap;
+    doc.setFillColor(...PDF_BRAND.cream);
+    doc.roundedRect(rightMetaX, y, metaCardW, metaCardH, 2.2, 2.2, 'FD');
+
+    doc.setTextColor(...PDF_BRAND.berry);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text('INVOICE & PAYMENT SUMMARY', rightMetaX + 4, y + 5.5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(...PDF_BRAND.ink);
+    doc.text(sanitizePdfAscii(`Date: ${receipt.dateTime}`), rightMetaX + 4, y + 11.2);
+    doc.text(
+      sanitizePdfAscii(`Cashier: ${receipt.cashierName}`),
+      rightMetaX + 4,
+      y + 16.2
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.text(
+      sanitizePdfAscii(`Payment Mode: ${receipt.paymentMethod}`),
+      rightMetaX + 4,
+      y + 20.8
+    );
+
+    y += metaCardH + 6;
+
+    // Luxury Itemized Table
+    const drawTableHeader = (headerTopY: number) => {
+      doc.setFillColor(...PDF_BRAND.chocolate);
+      doc.roundedRect(margin, headerTopY, contentW, 8.2, 1.8, 1.8, 'F');
+      doc.setTextColor(...PDF_BRAND.white);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.text('#', margin + 4, headerTopY + 5.5);
+      doc.text('ITEM DESCRIPTION', margin + 12, headerTopY + 5.5);
+      if (mode === 'invoice') {
+        doc.text('QTY', margin + contentW - 50, headerTopY + 5.5, { align: 'right' });
+        doc.text('RATE', margin + contentW - 26, headerTopY + 5.5, { align: 'right' });
+        doc.text('AMOUNT', margin + contentW - 4, headerTopY + 5.5, { align: 'right' });
+      } else {
+        doc.text('QTY', margin + contentW - 4, headerTopY + 5.5, { align: 'right' });
+      }
+      return headerTopY + 9.2;
+    };
+
+    y = drawTableHeader(y);
+
+    const itemColW = mode === 'invoice' ? contentW - 72 : contentW - 28;
+    receipt.items.forEach((item, idx) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      const label = sanitizePdfAscii(
+        item.addonName ? `${item.name} (+${item.addonName})` : item.name
+      );
+      const wrapped = doc.splitTextToSize(label, itemColW) as string[];
+      const rowH = Math.max(9.5, wrapped.length * 4 + 5.5);
+
+      if (y + rowH > pageH - 96) {
+        doc.addPage();
+        y = 14;
+        y = drawTableHeader(y);
+      }
+
+      if (idx % 2 === 1) {
+        doc.setFillColor(...PDF_BRAND.cream);
+        doc.rect(margin, y, contentW, rowH, 'F');
+      }
+      doc.setDrawColor(...PDF_BRAND.border);
+      doc.setLineWidth(0.2);
+      doc.line(margin, y + rowH, margin + contentW, y + rowH);
+
+      doc.setTextColor(...PDF_BRAND.muted);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text(String(idx + 1).padStart(2, '0'), margin + 4, y + 4.8);
+
+      doc.setTextColor(...PDF_BRAND.ink);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.text(wrapped, margin + 12, y + 4.8);
+
+      doc.setTextColor(...PDF_BRAND.muted);
+      doc.setFont('courier', 'normal');
+      doc.setFontSize(7.4);
+      doc.text(sanitizePdfAscii(`SKU: ${item.sku}`), margin + 12, y + wrapped.length * 4 + 3.6);
+
+      if (mode === 'invoice') {
+        doc.setTextColor(...PDF_BRAND.ink);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.text(String(item.qty), margin + contentW - 50, y + 5, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.text(`Rs. ${item.unitPrice}`, margin + contentW - 26, y + 5, { align: 'right' });
+        doc.setFont('helvetica', 'bold');
+        doc.text(
+          `Rs. ${Math.round(item.unitPrice * item.qty).toLocaleString('en-IN')}`,
+          margin + contentW - 4,
+          y + 5,
+          { align: 'right' }
+        );
+      } else {
+        doc.setTextColor(...PDF_BRAND.ink);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.text(`${item.qty} QTY`, margin + contentW - 4, y + 5, { align: 'right' });
+      }
+
+      y += rowH;
+    });
+
+    y += 6;
+    if (y > pageH - 120) {
+      doc.addPage();
+      y = 14;
+    }
+
+    // Bottom 2-Column Suite: Left (UPI Scan & Pay Card + Barcode) | Right (Totals & Tax Card)
+    const bottomLeftW = 86;
+    const bottomRightW = contentW - bottomLeftW - 6;
+    const bottomRightX = margin + bottomLeftW + 6;
+    const suiteTopY = y;
+
+    // Left Card: Single Prominent UPI QR + Larger UPI Logo + Code-128 Barcode
+    const qrCardH = mode === 'invoice' ? 84 : 74;
+    doc.setFillColor(...PDF_BRAND.cream);
+    doc.setDrawColor(...PDF_BRAND.border);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(margin, suiteTopY, bottomLeftW, qrCardH, 2.5, 2.5, 'FD');
+
+    const leftCenterX = margin + bottomLeftW / 2;
+    let ly = suiteTopY + 4;
+
+    if (mode === 'invoice') {
+      drawPdfUpiLogoBadge(doc, leftCenterX, ly, 40, 10.5);
+      ly += 12.5;
+    } else {
+      doc.setTextColor(...PDF_BRAND.chocolate);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text('KOT TRACKING QR', leftCenterX, ly + 4, { align: 'center' });
+      ly += 7;
+    }
+
+    if (upiQr) {
+      const a4QrSize = 35;
+      doc.setFillColor(...PDF_BRAND.white);
+      doc.setDrawColor(...PDF_BRAND.chocolate);
+      doc.setLineWidth(0.45);
+      doc.roundedRect(
+        leftCenterX - a4QrSize / 2 - 1.5,
+        ly - 1.5,
+        a4QrSize + 3,
+        a4QrSize + 3,
+        1.5,
+        1.5,
+        'FD'
+      );
+      doc.addImage(upiQr, 'PNG', leftCenterX - a4QrSize / 2, ly, a4QrSize, a4QrSize);
+      ly += a4QrSize + 4.5;
+    }
+
+    if (mode === 'invoice') {
+      doc.setTextColor(...PDF_BRAND.chocolate);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.text(
+        sanitizePdfAscii(`Scan & Pay Rs. ${receipt.grandTotal} | GPay / PhonePe`),
+        leftCenterX,
+        ly,
+        { align: 'center' }
+      );
+      ly += 3.8;
+      doc.setTextColor(...PDF_BRAND.muted);
+      doc.setFont('courier', 'normal');
+      doc.setFontSize(7.2);
+      doc.text(sanitizePdfAscii(`UPI: ${upiId}`), leftCenterX, ly, { align: 'center' });
+      ly += 4.5;
+    }
+
+    // Code-128 Reference Barcode neatly inside bottom of left card
+    const barcodeW = 64;
+    const barcodeH = 9.5;
+    const barcodeX = leftCenterX - barcodeW / 2;
+    const modMm = barcodeW / encoded.totalModules;
+    doc.setFillColor(...PDF_BRAND.white);
+    doc.rect(barcodeX - 2, ly - 1, barcodeW + 4, barcodeH + 5.5, 'F');
+    doc.setFillColor(0, 0, 0);
+    for (const bar of encoded.bars) {
+      doc.rect(barcodeX + bar.x * modMm, ly, bar.width * modMm, barcodeH, 'F');
+    }
+    doc.setTextColor(...PDF_BRAND.ink);
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.2);
+    doc.text(`*${encoded.encodedText}*`, leftCenterX, ly + barcodeH + 3.2, { align: 'center' });
+
+    // Right Card: Tax & Net Payable Card
+    doc.setFillColor(...PDF_BRAND.white);
+    doc.setDrawColor(...PDF_BRAND.border);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(bottomRightX, suiteTopY, bottomRightW, qrCardH, 2.5, 2.5, 'FD');
+
+    let ry = suiteTopY + 7;
+    const labelX = bottomRightX + 5;
+    const valX = bottomRightX + bottomRightW - 5;
+
+    if (mode === 'invoice') {
+      const summaryRows: Array<{ label: string; value: string; accent?: boolean }> = [
+        {
+          label: `Items (${receipt.items.length}) · Total Qty (${totalQty})`,
+          value: `Rs. ${receipt.subtotal.toFixed(2)}`,
+        },
+        ...(receipt.discountAmount > 0
+          ? [
+              {
+                label: `Promo Discount (${receipt.discountPercent}%)`,
+                value: `-Rs. ${receipt.discountAmount.toFixed(2)}`,
+                accent: true,
+              },
+            ]
+          : []),
+        { label: 'Taxable Value', value: `Rs. ${taxable.toFixed(2)}` },
+        { label: `CGST @ ${halfGst}%`, value: `Rs. ${cgst.toFixed(2)}` },
+        { label: `SGST @ ${halfGst}%`, value: `Rs. ${sgst.toFixed(2)}` },
+      ];
+
+      summaryRows.forEach((row) => {
+        doc.setFont('helvetica', row.accent ? 'bold' : 'normal');
+        doc.setFontSize(8.8);
+        doc.setTextColor(...(row.accent ? PDF_BRAND.berry : PDF_BRAND.muted));
+        doc.text(sanitizePdfAscii(row.label), labelX, ry);
+        doc.setTextColor(...(row.accent ? PDF_BRAND.berry : PDF_BRAND.ink));
+        doc.setFont('helvetica', 'bold');
+        doc.text(row.value, valX, ry, { align: 'right' });
+        ry += 6.2;
+      });
+
+      ry += 2;
+      // Net Payable Highlight Box
+      doc.setFillColor(...PDF_BRAND.chocolate);
+      doc.roundedRect(bottomRightX + 4, ry, bottomRightW - 8, 12.5, 2, 2, 'F');
+      doc.setTextColor(...PDF_BRAND.peach);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.text('NET PAYABLE', bottomRightX + 8, ry + 8);
+      doc.setTextColor(...PDF_BRAND.white);
+      doc.setFontSize(13.5);
+      doc.text(`Rs. ${receipt.grandTotal.toLocaleString('en-IN')}.00`, valX - 4, ry + 8.3, {
+        align: 'right',
+      });
+      ry += 16.5;
+
+      if (receipt.pointsEarned > 0) {
+        doc.setFillColor(...PDF_BRAND.blush);
+        doc.setDrawColor(...PDF_BRAND.berry);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(bottomRightX + 4, ry, bottomRightW - 8, 8.5, 1.8, 1.8, 'FD');
+        doc.setTextColor(...PDF_BRAND.berry);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.text(
+          `* Earned +${receipt.pointsEarned} Scoop Club Loyalty Points!`,
+          bottomRightX + bottomRightW / 2,
+          ry + 5.5,
+          { align: 'center' }
+        );
+      } else {
+        doc.setTextColor(...PDF_BRAND.muted);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.text(
+          sanitizePdfAscii(`Paid via ${receipt.paymentMethod} · Thank you!`),
+          bottomRightX + bottomRightW / 2,
+          ry + 5,
+          { align: 'center' }
+        );
+      }
+    } else {
+      doc.setTextColor(...PDF_BRAND.chocolate);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.text('KITCHEN PREPARATION SUMMARY', bottomRightX + bottomRightW / 2, ry + 8, {
+        align: 'center',
+      });
+      doc.setFontSize(16);
+      doc.setTextColor(...PDF_BRAND.berry);
+      doc.text(`${totalQty} ITEMS TO PREPARE`, bottomRightX + bottomRightW / 2, ry + 20, {
+        align: 'center',
+      });
+    }
+
+    // Bottom Footer & Zero-Overflow Occasional Quote Banner
+    let footerY = suiteTopY + qrCardH + 7;
+    if (mode === 'invoice' && resolvedBillQuote) {
+      footerY = drawPdfQuoteBanner(
+        doc,
+        resolvedBillQuote,
+        margin,
+        contentW,
+        footerY,
+        9.5,
+        4.6,
+        10,
+        3.6
+      );
+      footerY += 5;
+    }
+
+    doc.setDrawColor(...PDF_BRAND.border);
+    doc.setLineWidth(0.3);
+    doc.line(margin, footerY, margin + contentW, footerY);
+    footerY += 4.5;
+
+    doc.setTextColor(...PDF_BRAND.chocolate);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.text(
+      '100% Pure Veg & Eggless Artisanal Kitchen  |  Thank You! Visit One More Scoop Again',
+      centerX,
+      footerY,
+      { align: 'center' }
+    );
+    footerY += 4;
+    doc.setTextColor(...PDF_BRAND.muted);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.4);
+    doc.text(
+      sanitizePdfAscii(
+        `${settings.receiptFooter || 'Handcrafted Daily in Renukoot'}  |  Computer Generated Tax Invoice · E.&O.E.`
+      ),
+      centerX,
+      footerY,
+      { align: 'center' }
+    );
+
+    const cleanFileId = cleanBarcodeId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const filename = `OneMoreScoop-${mode === 'kot' ? 'KOT' : 'Invoice'}-${cleanFileId}.pdf`;
+    doc.save(filename);
+    return filename;
+  }
+
+  // ===========================================================================
+  // CALIBRATED 80mm / 58mm THERMAL ROLL PDF (2-Pass Exact Auto-Height)
+  // ===========================================================================
+  const pageW = is58 ? 58 : 80;
+  const margin = is58 ? 3 : 4;
+  const contentW = pageW - margin * 2;
+  const centerX = pageW / 2;
+  const baseFontSize = is58 ? 6.8 : 7.8;
+  const smallFontSize = is58 ? 5.8 : 6.7;
+
+  const renderThermalPass = (doc: jsPDF): number => {
+    let y = 5.5;
+
+    // Circular Brand Logo
+    if (logoDataUrl) {
+      const logoDia = is58 ? 11 : 14;
+      doc.addImage(logoDataUrl, 'PNG', centerX - logoDia / 2, y, logoDia, logoDia);
+      y += logoDia + 2.5;
+    }
+
+    // Store Header
+    doc.setTextColor(...PDF_BRAND.chocolate);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(is58 ? 10 : 12);
+    doc.text(sanitizePdfAscii(upiPayeeName).toUpperCase(), centerX, y, { align: 'center' });
+    y += is58 ? 3.5 : 4;
+
+    doc.setTextColor(...PDF_BRAND.berry);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFontSize - 0.3);
+    doc.text('ARTISANAL GELATO | CAFE | CELEBRATIONS', centerX, y, { align: 'center' });
+    y += is58 ? 3.2 : 3.6;
+
+    doc.setTextColor(...PDF_BRAND.muted);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(smallFontSize);
+    const outletLines = doc.splitTextToSize(
+      sanitizePdfAscii(`${outlet.name} - ${outlet.address}`),
+      contentW - 2
+    ) as string[];
+    doc.text(outletLines, centerX, y, { align: 'center' });
+    y += outletLines.length * (is58 ? 2.8 : 3.1) + 0.5;
+
+    doc.text(sanitizePdfAscii(`Ph: ${outlet.phone}`), centerX, y, { align: 'center' });
+    y += is58 ? 3 : 3.4;
+
+    if (mode === 'invoice') {
+      doc.text(sanitizePdfAscii(`GSTIN: ${gstin}`), centerX, y, { align: 'center' });
+      y += is58 ? 2.8 : 3.1;
+      doc.text(sanitizePdfAscii(`FSSAI: ${fssaiNo}`), centerX, y, { align: 'center' });
+      y += is58 ? 3.3 : 3.8;
+    }
+
+    // Title Band (Chocolate with white bold title)
+    const bandH = is58 ? 5.2 : 6;
+    doc.setFillColor(...PDF_BRAND.chocolate);
+    doc.roundedRect(margin, y, contentW, bandH, 1.2, 1.2, 'F');
+    doc.setTextColor(...PDF_BRAND.white);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(is58 ? 6.8 : 7.8);
+    doc.text(
+      mode === 'kot' ? 'KITCHEN ORDER TICKET (KOT)' : 'TAX INVOICE | WALK-IN POS',
+      centerX,
+      y + (is58 ? 3.6 : 4.2),
+      { align: 'center' }
+    );
+    y += bandH + 2.5;
+
+    // Soft Cream Metadata Card
+    const metaRows = receipt.customerPhone ? 4 : 3;
+    const metaBoxH = metaRows * (is58 ? 3.1 : 3.5) + 3;
+    doc.setFillColor(...PDF_BRAND.cream);
+    doc.setDrawColor(...PDF_BRAND.border);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(margin, y, contentW, metaBoxH, 1.2, 1.2, 'FD');
+
+    let my = y + 3.2;
+    doc.setTextColor(...PDF_BRAND.ink);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFontSize);
+    doc.text(sanitizePdfAscii(`Bill: ${receipt.billNo}`), margin + 2, my);
+    doc.text(sanitizePdfAscii(`Pay: ${receipt.paymentMethod}`), pageW - margin - 2, my, {
+      align: 'right',
+    });
+    my += is58 ? 3.1 : 3.5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...PDF_BRAND.muted);
+    doc.text(sanitizePdfAscii(`Date: ${receipt.dateTime}`), margin + 2, my);
+    my += is58 ? 3.1 : 3.5;
+
+    doc.setTextColor(...PDF_BRAND.ink);
+    doc.text(sanitizePdfAscii(`Guest: ${receipt.customerName}`).slice(0, is58 ? 22 : 28), margin + 2, my);
+    doc.text(sanitizePdfAscii(`Staff: ${receipt.cashierName}`).slice(0, 14), pageW - margin - 2, my, {
+      align: 'right',
+    });
+    if (receipt.customerPhone) {
+      my += is58 ? 3.1 : 3.5;
+      doc.text(sanitizePdfAscii(`Mob: ${receipt.customerPhone}`), margin + 2, my);
+    }
+    y += metaBoxH + 2.8;
+
+    // Table Header Strip
+    doc.setFillColor(...PDF_BRAND.chocolate);
+    doc.rect(margin, y, contentW, 4.6, 'F');
+    doc.setTextColor(...PDF_BRAND.white);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFontSize - 0.3);
+    doc.text('ITEM', margin + 1.5, y + 3.3);
+    if (mode === 'invoice') {
+      doc.text('QTY', pageW - margin - (is58 ? 16 : 22), y + 3.3, { align: 'right' });
+      doc.text('RATE', pageW - margin - (is58 ? 8 : 11), y + 3.3, { align: 'right' });
+      doc.text('AMT', pageW - margin - 1.5, y + 3.3, { align: 'right' });
+    } else {
+      doc.text('QTY', pageW - margin - 1.5, y + 3.3, { align: 'right' });
+    }
+    y += 6.5;
+
+    const itemMaxW =
+      mode === 'invoice'
+        ? contentW - (is58 ? 21 : 28)
+        : contentW - 14;
+
+    receipt.items.forEach((item, idx) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(smallFontSize);
+      const label = sanitizePdfAscii(
+        item.addonName ? `${item.name} (+${item.addonName})` : item.name
+      );
+      const wrapped = doc.splitTextToSize(label, itemMaxW) as string[];
+      const lineStep = is58 ? 2.8 : 3.1;
+      const rowH = wrapped.length * lineStep + 3.6;
+
+      if (idx % 2 === 1) {
+        doc.setFillColor(...PDF_BRAND.cream);
+        doc.rect(margin, y - 2.3, contentW, rowH, 'F');
+      }
+
+      doc.setTextColor(...PDF_BRAND.ink);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(smallFontSize);
+      doc.text(wrapped, margin + 1.5, y);
+
+      if (mode === 'invoice') {
+        doc.text(String(item.qty), pageW - margin - (is58 ? 16 : 22), y, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.text(String(item.unitPrice), pageW - margin - (is58 ? 8 : 11), y, {
+          align: 'right',
+        });
+        doc.setFont('helvetica', 'bold');
+        doc.text(String(Math.round(item.unitPrice * item.qty)), pageW - margin - 1.5, y, {
+          align: 'right',
+        });
+      } else {
+        doc.text(String(item.qty), pageW - margin - 1.5, y, { align: 'right' });
+      }
+
+      y += wrapped.length * lineStep;
+      doc.setTextColor(...PDF_BRAND.muted);
+      doc.setFont('courier', 'normal');
+      doc.setFontSize(smallFontSize - 0.8);
+      doc.text(sanitizePdfAscii(`SKU: ${item.sku}`), margin + 1.5, y);
+      y += 3.6;
+    });
+
+    doc.setDrawColor(...PDF_BRAND.border);
+    doc.setLineWidth(0.3);
+    doc.line(margin, y, pageW - margin, y);
+    y += 3.4;
+
+    // Totals
+    if (mode === 'invoice') {
+      doc.setTextColor(...PDF_BRAND.ink);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(smallFontSize);
+
+      doc.text(`Items: ${receipt.items.length} | Qty: ${totalQty}`, margin + 1, y);
+      doc.text(`Rs. ${receipt.subtotal.toFixed(2)}`, pageW - margin - 1, y, { align: 'right' });
+      y += is58 ? 3 : 3.3;
+
+      if (receipt.discountAmount > 0) {
+        doc.setTextColor(...PDF_BRAND.berry);
+        doc.text(`Discount (${receipt.discountPercent}%)`, margin + 1, y);
+        doc.text(`-Rs. ${receipt.discountAmount.toFixed(2)}`, pageW - margin - 1, y, {
+          align: 'right',
+        });
+        doc.setTextColor(...PDF_BRAND.ink);
+        y += is58 ? 3 : 3.3;
+      }
+
+      doc.text('Taxable Amount', margin + 1, y);
+      doc.text(`Rs. ${taxable.toFixed(2)}`, pageW - margin - 1, y, { align: 'right' });
+      y += is58 ? 3 : 3.3;
+
+      doc.text(`CGST @ ${halfGst}%`, margin + 1, y);
+      doc.text(`Rs. ${cgst.toFixed(2)}`, pageW - margin - 1, y, { align: 'right' });
+      y += is58 ? 3 : 3.3;
+
+      doc.text(`SGST @ ${halfGst}%`, margin + 1, y);
+      doc.text(`Rs. ${sgst.toFixed(2)}`, pageW - margin - 1, y, { align: 'right' });
+      y += is58 ? 3.5 : 4;
+
+      // Net Payable Accent Strip
+      const netH = is58 ? 6.5 : 7.5;
+      doc.setFillColor(...PDF_BRAND.chocolate);
+      doc.roundedRect(margin, y, contentW, netH, 1.2, 1.2, 'F');
+      doc.setTextColor(...PDF_BRAND.peach);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(baseFontSize + 0.5);
+      doc.text('NET PAYABLE', margin + 2.5, y + (is58 ? 4.4 : 5.1));
+      doc.setTextColor(...PDF_BRAND.white);
+      doc.setFontSize(baseFontSize + 1.5);
+      doc.text(`Rs. ${receipt.grandTotal.toLocaleString('en-IN')}.00`, pageW - margin - 2.5, y + (is58 ? 4.5 : 5.2), {
+        align: 'right',
+      });
+      y += netH + 2.8;
+
+      if (receipt.pointsEarned > 0) {
+        doc.setTextColor(...PDF_BRAND.berry);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(smallFontSize);
+        doc.text(
+          `* Earned +${receipt.pointsEarned} Scoop Club Loyalty Points!`,
+          centerX,
+          y,
+          { align: 'center' }
+        );
+        y += 3.8;
+      }
+    } else {
+      doc.setTextColor(...PDF_BRAND.chocolate);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(baseFontSize);
+      doc.text(`TOTAL ITEMS TO PREPARE: ${totalQty} QTY`, centerX, y, { align: 'center' });
+      y += 4.5;
+    }
+
+    // Single Prominent UPI Payment Card + Larger UPI Logo
+    const qrSize = is58 ? 26 : 33;
+    if (upiQr) {
+      const upiCardTop = y;
+      const upiCardH = (mode === 'invoice' ? (is58 ? 24.5 : 27) : 11.5) + qrSize;
+      doc.setFillColor(...PDF_BRAND.cream);
+      doc.setDrawColor(...PDF_BRAND.border);
+      doc.setLineWidth(0.28);
+      doc.roundedRect(margin, upiCardTop, contentW, upiCardH, 1.5, 1.5, 'FD');
+
+      let cy = upiCardTop + 2.8;
+      if (mode === 'invoice') {
+        drawPdfUpiLogoBadge(doc, centerX, cy, is58 ? 28 : 36, is58 ? 7.8 : 9.4);
+        cy += is58 ? 10 : 11.8;
+      } else {
+        doc.setTextColor(...PDF_BRAND.chocolate);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(smallFontSize);
+        doc.text('KOT TRACKING QR', centerX, cy + 2.5, { align: 'center' });
+        cy += 4.8;
+      }
+
+      doc.setFillColor(...PDF_BRAND.white);
+      doc.setDrawColor(...PDF_BRAND.chocolate);
+      doc.setLineWidth(0.35);
+      doc.rect(centerX - qrSize / 2 - 1, cy - 1, qrSize + 2, qrSize + 2, 'FD');
+      doc.addImage(upiQr, 'PNG', centerX - qrSize / 2, cy, qrSize, qrSize);
+      cy += qrSize + 3.5;
+
+      if (mode === 'invoice') {
+        doc.setTextColor(...PDF_BRAND.chocolate);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(smallFontSize);
+        doc.text(
+          sanitizePdfAscii(`Pay Rs. ${receipt.grandTotal} | GPay / PhonePe / Paytm`),
+          centerX,
+          cy,
+          { align: 'center' }
+        );
+        cy += 3.2;
+        doc.setTextColor(...PDF_BRAND.muted);
+        doc.setFont('courier', 'normal');
+        doc.setFontSize(smallFontSize - 0.7);
+        doc.text(sanitizePdfAscii(`UPI: ${upiId}`), centerX, cy, { align: 'center' });
+      }
+      y = upiCardTop + upiCardH + 3.5;
+    }
+
+    // Code-128B Barcode
+    const barcodeW = Math.min(contentW - 6, is58 ? 44 : 58);
+    const barcodeH = 10;
+    const barcodeX = centerX - barcodeW / 2;
+    const modMm = barcodeW / encoded.totalModules;
+
+    doc.setTextColor(...PDF_BRAND.muted);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(smallFontSize - 0.8);
+    doc.text('INVOICE REFERENCE BARCODE (CODE-128)', centerX, y + 1.5, { align: 'center' });
+    y += 2.8;
+
+    doc.setFillColor(0, 0, 0);
+    for (const bar of encoded.bars) {
+      doc.rect(barcodeX + bar.x * modMm, y, bar.width * modMm, barcodeH, 'F');
+    }
+    y += barcodeH + 3;
+
+    doc.setTextColor(...PDF_BRAND.ink);
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(smallFontSize);
+    doc.text(`*${encoded.encodedText}*`, centerX, y, { align: 'center' });
+    y += 4;
+
+    // Footer Note
+    doc.setTextColor(...PDF_BRAND.muted);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(smallFontSize - 0.4);
+    const footerLines = doc.splitTextToSize(
+      sanitizePdfAscii(settings.receiptFooter || 'Thank You! Visit One More Scoop Again'),
+      contentW - 2
+    ) as string[];
+    doc.text(footerLines, centerX, y, { align: 'center' });
+    y += footerLines.length * (is58 ? 2.7 : 3) + 1.5;
+
+    // Zero-Overflow Occasional Quote Banner
+    if (mode === 'invoice' && resolvedBillQuote) {
+      y = drawPdfQuoteBanner(
+        doc,
+        resolvedBillQuote,
+        margin,
+        contentW,
+        y,
+        is58 ? 5.8 : 6.8,
+        is58 ? 2.9 : 3.3,
+        4.2,
+        2.4
+      );
+    }
+
+    return y;
+  };
+
+  // Pass 1: Measure exact vertical height cleanly
+  const probeDoc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [pageW, 600],
+    compress: true,
+  });
+  const measuredFinalY = renderThermalPass(probeDoc);
+
+  // Pass 2: Render exact-sized thermal PDF roll with zero clipped text and zero wasted tail whitespace
+  const exactHeight = Math.max(120, Math.ceil(measuredFinalY + 6));
+  const finalDoc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [pageW, exactHeight],
+    compress: true,
+  });
+  renderThermalPass(finalDoc);
+
+  const cleanFileId = cleanBarcodeId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const filename = `OneMoreScoop-${mode === 'kot' ? 'KOT' : 'Bill'}-${cleanFileId}.pdf`;
+  finalDoc.save(filename);
+  return filename;
 }
 
 export function ThermalReceipt({
@@ -89,7 +1258,7 @@ export function ThermalReceipt({
   mode = 'invoice',
   isPrintTarget = false,
 }: ThermalReceiptProps) {
-  const [qrUrl, setQrUrl] = useState<string>('');
+  const [qrUrl, setQrUrl] = useState<string>(receipt.upiQrDataUrl ?? '');
   const [logoError, setLogoError] = useState(false);
 
   const is58 = printerProfile === '58mm-compact';
@@ -102,6 +1271,10 @@ export function ThermalReceipt({
   const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
 
   const cleanBarcodeId = receipt.billNo.replace(/^#/, '');
+  const { resolvedBillQuote } = useMemo(
+    () => getCalendarOccasionStatus(settings),
+    [settings]
+  );
 
   useEffect(() => {
     let active = true;
@@ -115,7 +1288,7 @@ export function ThermalReceipt({
             billNo: receipt.billNo,
           });
 
-    generateThermalQrDataUrl(payload, is58 ? 132 : 168)
+    generateThermalQrDataUrl(payload, is58 ? 160 : 210)
       .then((url) => {
         if (active) setQrUrl(url);
       })
@@ -143,7 +1316,9 @@ export function ThermalReceipt({
       ? { width: '100%', maxWidth: '175mm', padding: '8mm 9mm', fontSize: '12.5px', lineHeight: '1.45' }
       : { width: '76mm', maxWidth: '76mm', padding: '3.5mm 3mm', fontSize: '11px', lineHeight: '1.36' };
 
-  const receiptBody = (
+  const qrPixelSize = is58 ? '110px' : isA4 ? '164px' : '138px';
+
+  return (
     <div
       className={`bg-white text-black mx-auto font-mono select-text ${
         isPrintTarget ? '' : 'border border-neutral-300 shadow-md rounded-sm'
@@ -178,7 +1353,7 @@ export function ThermalReceipt({
           className="font-bold tracking-wider uppercase text-black"
           style={{ fontSize: is58 ? '13px' : isA4 ? '20px' : '15.5px' }}
         >
-          ONE MORE SCOOP
+          {upiPayeeName.toUpperCase()}
         </p>
         <p
           className="uppercase tracking-wide font-semibold"
@@ -198,7 +1373,7 @@ export function ThermalReceipt({
 
         {mode === 'invoice' && (
           <div
-            className="w-full mt-1.5 pt-1 border-t border-dotted border-black flex flex-col items-center gap-0.5"
+            className="w-full mt-1.5 pt-1 border-t border-dotted border-black flex flex-col items-center gap-0.5 tabular-nums"
             style={{ fontSize: is58 ? '8px' : '9px' }}
           >
             <span>GSTIN: {gstin}</span>
@@ -233,7 +1408,7 @@ export function ThermalReceipt({
           <span className="font-bold">Staff:</span> {receipt.cashierName}
         </div>
         {receipt.customerPhone && (
-          <div className="col-span-2">
+          <div className="col-span-2 tabular-nums">
             <span className="font-bold">Mobile:</span> {receipt.customerPhone}
           </div>
         )}
@@ -343,32 +1518,50 @@ export function ThermalReceipt({
         </div>
       )}
 
-      {/* QR CODE + BARCODE SECTION */}
-      <div className="mt-2.5 pt-2 border-t border-dashed border-black flex flex-col items-center gap-2.5">
-        {/* UPI PAYMENT / VERIFICATION QR CODE */}
+      {/* SINGLE PROMINENT UPI QR + LARGER UPI LOGO + CODE-128 BARCODE */}
+      <div className="mt-2.5 pt-2.5 border-t border-dashed border-black flex flex-col items-center gap-2.5">
         {qrUrl && (
-          <div className="flex flex-col items-center text-center">
-            <span
-              className="font-bold uppercase tracking-wide mb-1"
-              style={{ fontSize: is58 ? '8.5px' : '9.5px' }}
-            >
-              {mode === 'kot' ? 'KOT Tracking QR' : 'Scan & Pay via UPI (GPay / PhonePe / Paytm)'}
-            </span>
-            <div className="p-1 border border-black bg-white inline-block">
+          <div className="w-full flex flex-col items-center text-center border border-dotted border-black/70 py-2.5 px-2 rounded-xs">
+            {mode === 'invoice' ? (
+              <div className="mb-2 flex flex-col items-center gap-1">
+                <ThermalUpiLogo size={is58 ? 'sm' : isA4 ? 'lg' : 'md'} />
+                <span
+                  className="font-bold uppercase tracking-wider"
+                  style={{ fontSize: is58 ? '8px' : '9px' }}
+                >
+                  Unified Payments Interface · Scan &amp; Pay
+                </span>
+              </div>
+            ) : (
+              <span
+                className="font-bold uppercase tracking-wide mb-1.5"
+                style={{ fontSize: is58 ? '8.5px' : '10px' }}
+              >
+                KOT Tracking QR
+              </span>
+            )}
+
+            <div className="p-1.5 border-2 border-black bg-white inline-block">
               <img
                 src={qrUrl}
                 alt={mode === 'kot' ? 'KOT QR Code' : 'UPI Payment QR Code'}
                 style={{
-                  width: is58 ? '92px' : isA4 ? '130px' : '116px',
-                  height: is58 ? '92px' : isA4 ? '130px' : '116px',
+                  width: qrPixelSize,
+                  height: qrPixelSize,
                   imageRendering: 'pixelated',
                 }}
               />
             </div>
+
             {mode === 'invoice' && (
-              <span className="mt-0.5 font-semibold" style={{ fontSize: is58 ? '8px' : '9px' }}>
-                UPI: {upiId} · Amt: ₹{receipt.grandTotal}
-              </span>
+              <div className="mt-1.5 flex flex-col items-center gap-0.5">
+                <span className="font-bold" style={{ fontSize: is58 ? '9px' : '10.5px' }}>
+                  Pay ₹{receipt.grandTotal} · GPay / PhonePe / Paytm / BHIM
+                </span>
+                <span className="opacity-85" style={{ fontSize: is58 ? '7.5px' : '8.5px' }}>
+                  UPI ID: {upiId}
+                </span>
+              </div>
             )}
           </div>
         )}
@@ -382,27 +1575,33 @@ export function ThermalReceipt({
         </div>
       </div>
 
-      {/* FOOTER */}
+      {/* FOOTER + OCCASIONAL / CALENDAR QUOTE AT BOTTOM */}
       <div
         className="mt-2.5 pt-2 border-t border-dashed border-black text-center flex flex-col gap-0.5"
         style={{ fontSize: is58 ? '8px' : '9px' }}
       >
         <p className="font-bold">100% Pure Veg &amp; Eggless Artisanal Kitchen</p>
         <p className="leading-snug">{settings.receiptFooter}</p>
-        <p className="font-semibold mt-1">Thank You! Visit One More Scoop Again ♥</p>
+        <p className="font-semibold mt-0.5">Thank You! Visit {upiPayeeName} Again ♥</p>
         <p className="opacity-70" style={{ fontSize: '7.5px' }}>
           Computer Generated Tax Invoice · E.&amp;O.E.
         </p>
+
+        {mode === 'invoice' && resolvedBillQuote && (
+          <div
+            className="mt-1.5 py-1.5 px-2 border border-black bg-neutral-100 text-black font-bold leading-snug"
+            style={{ fontSize: is58 ? '8px' : isA4 ? '10.5px' : '9px' }}
+          >
+            ✦ {resolvedBillQuote} ✦
+          </div>
+        )}
       </div>
     </div>
   );
-
-  return receiptBody;
 }
 
 /**
- * Triggers a clean, zero-margin native thermal print (calibrated for TVS RP3160 80mm, 58mm, or A4)
- * using a dedicated print portal so it works reliably inside iframes without popup blockers.
+ * Dedicated Thermal Print Portal rendered into document.body
  */
 export function ThermalPrintPortal({
   receipt,
@@ -442,21 +1641,44 @@ export function ThermalPrintPortal({
   );
 }
 
-export function triggerThermalPrint() {
+/**
+ * Synchronously triggers browser print while preserving click gesture activation.
+ * If running inside a sandboxed preview iframe that ignores window.print(), runs onPrintBlockedFallback()
+ * so a crisp vector PDF bill is downloaded instead of silently failing.
+ */
+export function triggerThermalPrint(onPrintBlockedFallback?: () => void) {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   document.body.classList.remove('printing-barcode-sheet');
   document.body.classList.add('printing-thermal-receipt');
 
+  let afterPrintFired = false;
   const cleanup = () => {
+    afterPrintFired = true;
     document.body.classList.remove('printing-thermal-receipt');
     window.removeEventListener('afterprint', cleanup);
   };
 
   window.addEventListener('afterprint', cleanup);
 
-  // Small delay ensures QR data URL & portal DOM are painted before the print dialog opens
-  setTimeout(() => {
+  const startMs = performance.now();
+  try {
     window.print();
-    setTimeout(cleanup, 1200);
-  }, 120);
+  } catch {
+    cleanup();
+    onPrintBlockedFallback?.();
+    return;
+  }
+  const elapsedMs = performance.now() - startMs;
+
+  const inIframe = window.self !== window.top;
+  if (elapsedMs < 30 && inIframe) {
+    setTimeout(() => {
+      if (!afterPrintFired) {
+        cleanup();
+        onPrintBlockedFallback?.();
+      }
+    }, 150);
+  } else {
+    setTimeout(cleanup, 2000);
+  }
 }

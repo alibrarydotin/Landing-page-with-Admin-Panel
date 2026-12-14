@@ -451,8 +451,85 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const syncInFlightRef = useRef<Promise<void> | null>(null);
   const lastSyncedHashesRef = useRef<Partial<Record<WorkspaceModuleKey, string>>>({});
   const lastStoreConfigHashRef = useRef<string>('');
+  const pendingLocalCredIdsRef = useRef<Set<string>>(new Set());
   const latestDataRef = useRef<PersistedData>(data);
   latestDataRef.current = data;
+
+  const CRED_SEEDED_KEY = 'oms_seeded_baseline_creds_v2';
+  const CRED_DELETED_KEY = 'oms_deleted_cred_ids_v1';
+
+  const getDeletedCredentialIds = (): Set<string> => {
+    try {
+      const raw = localStorage.getItem(CRED_DELETED_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch {
+      return new Set();
+    }
+  };
+
+  const markCredentialDeleted = (id: string) => {
+    try {
+      const next = getDeletedCredentialIds();
+      next.add(id);
+      localStorage.setItem(CRED_DELETED_KEY, JSON.stringify(Array.from(next)));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const syncCredentialDocToFirestore = (cred: TrustCredential) => {
+    if (!firebaseUser || !isAuthorizedAdmin || quotaPausedRef.current) return;
+    const safeIssueDate = cred.issueDate?.trim();
+    const safeValidUntil = cred.validUntil?.trim();
+    const payload: Record<string, unknown> = {
+      title: (cred.title.trim() || 'Official Compliance Certificate').slice(0, 180),
+      category: cred.category,
+      registrationNo: (cred.registrationNo.trim() || 'N/A').slice(0, 100),
+      issuingAuthority: (cred.issuingAuthority.trim() || 'Authorized Authority').slice(0, 180),
+      issueDate: (safeIssueDate && safeIssueDate.length >= 4 ? safeIssueDate : '2026-01-01').slice(0, 30),
+      validUntil: (safeValidUntil && safeValidUntil.length >= 4 ? safeValidUntil : 'Lifetime').slice(0, 30),
+      description: (
+        cred.description.trim() ||
+        'Verified official compliance & customer trust record published by One More Scoop.'
+      ).slice(0, 1000),
+      verified: Boolean(cred.verified),
+      showOnLandingPage: Boolean(cred.showOnLandingPage),
+      featuredOnHome: Boolean(cred.featuredOnHome),
+      updatedBy: firebaseUser.uid,
+      updatedAt: serverTimestamp(),
+    };
+    if (cred.pdfDataUrl && cred.pdfDataUrl.length <= 860000) {
+      payload.pdfDataUrl = cred.pdfDataUrl;
+    }
+    if (cred.pdfFileName) payload.pdfFileName = cred.pdfFileName.slice(0, 180);
+    if (typeof cred.pdfSizeKb === 'number') {
+      payload.pdfSizeKb = Math.min(700, Math.max(0, cred.pdfSizeKb));
+    }
+    if (cred.uploadedAt && cred.uploadedAt.trim().length > 0) {
+      payload.uploadedAt = cred.uploadedAt.slice(0, 40);
+    }
+
+    void setDoc(doc(db, 'trustCredentials', cred.id), payload)
+      .then(() => {
+        pendingLocalCredIdsRef.current.delete(cred.id);
+      })
+      .catch((err) => {
+        if (isQuotaExceededError(err)) {
+          quotaPausedRef.current = true;
+          setToastMessage(
+            'Daily Firestore free write limit reached — saved locally until quota resets.'
+          );
+          return;
+        }
+        console.error('Failed syncing trust credential to Firestore:', err);
+        setToastMessage('Certificate saved locally; cloud sync will retry.');
+      });
+  };
+
+  const syncCredRef = useRef(syncCredentialDocToFirestore);
+  syncCredRef.current = syncCredentialDocToFirestore;
 
   const buildModulePayloads = (state: PersistedData): Record<WorkspaceModuleKey, Record<string, unknown>> => ({
     outlets: sanitizeForFirestore({
@@ -879,13 +956,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAuthorizedAdmin) return;
 
+    const baselineIds = new Set(INITIAL_TRUST_CREDENTIALS.map((c) => c.id));
+    const baselineOrder = new Map(INITIAL_TRUST_CREDENTIALS.map((c, idx) => [c.id, idx]));
+
     const qCreds = query(collection(db, 'trustCredentials'), limit(50));
     const unsubscribeCreds = onSnapshot(
       qCreds,
       (snapshot) => {
-        if (snapshot.empty) return;
         const remoteCreds: TrustCredential[] = snapshot.docs.map((d) => {
           const v = d.data() as Record<string, unknown>;
+          pendingLocalCredIdsRef.current.delete(d.id);
           return {
             id: d.id,
             title: String(v.title ?? ''),
@@ -904,10 +984,79 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
             uploadedAt: typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
           };
         });
-        setData((prev) => ({
-          ...prev,
-          trustCredentials: remoteCreds,
-        }));
+
+        const remoteIds = new Set(remoteCreds.map((c) => c.id));
+        const deletedIds = getDeletedCredentialIds();
+        const hasBaselineInRemote = remoteCreds.some((c) => baselineIds.has(c.id));
+        const alreadySeededLocally = (() => {
+          try {
+            return localStorage.getItem(CRED_SEEDED_KEY) === '1';
+          } catch {
+            return false;
+          }
+        })();
+
+        // One-time baseline migration: if Firestore is empty or only contains newly added custom docs
+        // (from before baseline seeding), restore & persist INITIAL_TRUST_CREDENTIALS without touching deleted ones.
+        const missingBaseline: TrustCredential[] =
+          !hasBaselineInRemote && !alreadySeededLocally
+            ? INITIAL_TRUST_CREDENTIALS.filter(
+                (b) => !remoteIds.has(b.id) && !deletedIds.has(b.id)
+              )
+            : [];
+
+        if (missingBaseline.length > 0) {
+          missingBaseline.forEach((b) => syncCredRef.current(b));
+        }
+        if (hasBaselineInRemote || missingBaseline.length > 0) {
+          try {
+            localStorage.setItem(CRED_SEEDED_KEY, '1');
+          } catch {
+            // ignore
+          }
+        }
+
+        if (snapshot.empty && missingBaseline.length === 0) {
+          return;
+        }
+
+        setData((prev) => {
+          const mergedMap = new Map<string, TrustCredential>();
+          // 1. Remote Firestore docs are authoritative
+          remoteCreds.forEach((c) => {
+            if (!deletedIds.has(c.id)) mergedMap.set(c.id, c);
+          });
+          // 2. Include freshly restored baseline credentials
+          missingBaseline.forEach((b) => {
+            if (!mergedMap.has(b.id)) mergedMap.set(b.id, b);
+          });
+          // 3. Preserve any local pending/unsynced credentials so in-flight writes never vanish
+          prev.trustCredentials.forEach((c) => {
+            if (
+              !mergedMap.has(c.id) &&
+              !deletedIds.has(c.id) &&
+              (pendingLocalCredIdsRef.current.has(c.id) || !baselineIds.has(c.id))
+            ) {
+              mergedMap.set(c.id, c);
+            }
+          });
+
+          const sorted = Array.from(mergedMap.values()).sort((a, b) => {
+            const aIsBase = baselineOrder.has(a.id);
+            const bIsBase = baselineOrder.has(b.id);
+            if (!aIsBase && bIsBase) return -1;
+            if (aIsBase && !bIsBase) return 1;
+            if (aIsBase && bIsBase) {
+              return (baselineOrder.get(a.id) ?? 0) - (baselineOrder.get(b.id) ?? 0);
+            }
+            return b.id.localeCompare(a.id);
+          });
+
+          return {
+            ...prev,
+            trustCredentials: sorted,
+          };
+        });
       },
       (error) => {
         handleFirestoreError(error, OperationType.LIST, 'trustCredentials');
@@ -1023,7 +1172,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         );
         if (!credsSnap.empty) {
           hasAnyUpdate = true;
-          remoteUpdates.trustCredentials = credsSnap.docs.map((d) => {
+          const remoteCreds: TrustCredential[] = credsSnap.docs.map((d) => {
             const v = d.data() as Record<string, unknown>;
             return {
               id: d.id,
@@ -1046,6 +1195,17 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                 typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
             };
           });
+          const baselineIds = new Set(INITIAL_TRUST_CREDENTIALS.map((c) => c.id));
+          const hasBaseline = remoteCreds.some((c) => baselineIds.has(c.id));
+          if (!hasBaseline && remoteCreds.length <= 2) {
+            const remoteIds = new Set(remoteCreds.map((c) => c.id));
+            remoteUpdates.trustCredentials = [
+              ...remoteCreds,
+              ...INITIAL_TRUST_CREDENTIALS.filter((b) => !remoteIds.has(b.id)),
+            ];
+          } else {
+            remoteUpdates.trustCredentials = remoteCreds;
+          }
         }
       } catch {
         // Fallback to local seed credentials if offline or quota-limited
@@ -1078,7 +1238,25 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
     } catch {
-      setToastMessage('Browser storage is full — try using a smaller JPEG/PNG image');
+      // If multiple large PDF base64 blobs fill browser localStorage, strip pdfDataUrl from localStorage cache
+      // (Firestore holds each PDF cleanly in its own 1MB document).
+      try {
+        const compactForStorage: PersistedData = {
+          ...data,
+          organizedEvents: data.organizedEvents.map((ev) =>
+            ev.videoUrl?.startsWith('blob:')
+              ? { ...ev, videoUrl: undefined, videoMeta: undefined }
+              : ev
+          ),
+          trustCredentials: data.trustCredentials.map((c) => ({
+            ...c,
+            pdfDataUrl: undefined,
+          })),
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(compactForStorage));
+      } catch {
+        setToastMessage('Browser storage is full — try using a smaller JPEG/PNG image');
+      }
     }
 
     if (
@@ -2075,44 +2253,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast('Signed out of customer storefront account');
   };
 
-  const syncCredentialDocToFirestore = (cred: TrustCredential) => {
-    if (!firebaseUser || !isAuthorizedAdmin || quotaPausedRef.current) return;
-    const payload: Record<string, unknown> = {
-      title: cred.title.slice(0, 180),
-      category: cred.category,
-      registrationNo: cred.registrationNo.slice(0, 100),
-      issuingAuthority: cred.issuingAuthority.slice(0, 180),
-      issueDate: cred.issueDate.slice(0, 30),
-      validUntil: cred.validUntil.slice(0, 30),
-      description: cred.description.slice(0, 1000),
-      verified: Boolean(cred.verified),
-      showOnLandingPage: Boolean(cred.showOnLandingPage),
-      featuredOnHome: Boolean(cred.featuredOnHome),
-      updatedBy: firebaseUser.uid,
-      updatedAt: serverTimestamp(),
-    };
-    if (cred.pdfDataUrl && cred.pdfDataUrl.length <= 860000) {
-      payload.pdfDataUrl = cred.pdfDataUrl;
-    }
-    if (cred.pdfFileName) payload.pdfFileName = cred.pdfFileName.slice(0, 180);
-    if (typeof cred.pdfSizeKb === 'number') payload.pdfSizeKb = Math.min(700, Math.max(0, cred.pdfSizeKb));
-    if (cred.uploadedAt) payload.uploadedAt = cred.uploadedAt.slice(0, 40);
-
-    void setDoc(doc(db, 'trustCredentials', cred.id), payload).catch((err) => {
-      if (isQuotaExceededError(err)) {
-        quotaPausedRef.current = true;
-        setToastMessage(
-          'Daily Firestore free write limit reached — saved locally until quota resets.'
-        );
-        return;
-      }
-      console.error('Failed syncing trust credential to Firestore:', err);
-    });
-  };
-
   const addTrustCredential = (cred: Omit<TrustCredential, 'id'>) => {
-    const id = `cred-${Date.now()}`;
+    const id = `cred-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const created: TrustCredential = { ...cred, id };
+    pendingLocalCredIdsRef.current.add(id);
     setData((prev) => ({
       ...prev,
       trustCredentials: [created, ...prev.trustCredentials],
@@ -2122,6 +2266,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateTrustCredential = (cred: TrustCredential) => {
+    pendingLocalCredIdsRef.current.add(cred.id);
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.map((c) => (c.id === cred.id ? cred : c)),
@@ -2132,6 +2277,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTrustCredential = (id: string) => {
     const found = data.trustCredentials.find((c) => c.id === id);
+    pendingLocalCredIdsRef.current.delete(id);
+    markCredentialDeleted(id);
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.filter((c) => c.id !== id),
@@ -2150,6 +2297,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTrustCredentialLanding = (id: string) => {
     let updatedItem: TrustCredential | null = null;
+    pendingLocalCredIdsRef.current.add(id);
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.map((c) => {
@@ -2170,6 +2318,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTrustCredentialVerified = (id: string) => {
     let updatedItem: TrustCredential | null = null;
+    pendingLocalCredIdsRef.current.add(id);
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.map((c) => {
@@ -2186,6 +2335,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const resetDemoData = () => {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(LEGACY_STORAGE_KEY);
+    localStorage.removeItem(CRED_SEEDED_KEY);
+    localStorage.removeItem(CRED_DELETED_KEY);
     setData(buildDefaultData());
     setSelectedOutletId('outlet-01');
     setActiveRoleState('Store Owner');

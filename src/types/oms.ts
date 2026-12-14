@@ -514,6 +514,11 @@ export interface StoreSettings {
   upiPayeeName?: string;
   printerProfile?: PrinterProfile;
   autoApproveCustomerReviews?: boolean;
+  autoOccasionQuoteEnabled?: boolean;
+  customOccasionQuote?: string;
+  showOccasionQuoteOnBill?: boolean;
+  showFeedbackQrOnBill?: boolean;
+  feedbackQrUrl?: string;
   theme: LandingThemeSettings;
 }
 

@@ -86,15 +86,16 @@ export function HomeView({
     .slice(0, 4);
 
   const flagshipPill = (
-    <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white text-[#1D1B17] shadow-md">
+    <div className="inline-flex items-center gap-3 px-4 py-2 rounded-full bg-white/95 backdrop-blur-sm border border-[#D7C2B9]/60 text-[#1D1B17] shadow-lg">
       <img
         src={logoSrc}
         alt="One More Scoop"
         referrerPolicy="no-referrer"
-        className="h-5 w-8 rounded object-contain shrink-0"
+        className="h-9 w-12 rounded-md object-contain shrink-0"
       />
-      <MapPin className="w-3.5 h-3.5 text-[#A5374F] shrink-0" />
-      <span className="text-xs font-semibold text-[#411902] whitespace-nowrap">
+      <span className="h-5 w-px bg-[#D7C2B9]/80 shrink-0" aria-hidden="true" />
+      <MapPin className="w-4 h-4 text-[#A5374F] shrink-0" />
+      <span className="font-title text-xs sm:text-[13px] font-semibold text-[#411902] whitespace-nowrap">
         {STORE_LOCATION.shortTag}
       </span>
     </div>
@@ -147,18 +148,24 @@ export function HomeView({
         </CinematicHeroCarousel>
       ) : (
         <section
-          className="w-full py-12 sm:py-16 border-b border-[#D7C2B9]/60"
+          className="w-full py-12 sm:py-16 border-b border-[#D7C2B9]/60 bg-[#1D140E]"
           style={{ backgroundColor: theme.primaryColor }}
         >
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col items-start gap-5 text-white">
             {flagshipPill}
             <h1
-              className="text-3xl sm:text-5xl font-bold leading-tight max-w-2xl"
-              style={{ fontFamily: `"${theme.displayFont}", Georgia, serif` }}
+              className="font-bold leading-[1.12] max-w-2xl text-white drop-shadow-sm"
+              style={{
+                fontFamily: `"${theme.displayFont}", Georgia, serif`,
+                fontSize: 'clamp(2.25rem, 4.4vw, 3.5rem)',
+              }}
             >
               {settings.heroHeadline}
             </h1>
-            <p className="text-sm sm:text-base text-white/85 max-w-xl">
+            <p
+              className="text-sm sm:text-base text-[#FFE6D8] max-w-lg"
+              style={{ fontFamily: `"${theme.bodyFont}", Raleway, sans-serif` }}
+            >
               {theme.heroSubheadline}
             </p>
             {heroCtaButtons}

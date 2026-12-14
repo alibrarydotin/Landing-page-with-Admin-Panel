@@ -1,7 +1,10 @@
+import { Calendar, MessageCircle, Send } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { MenuThumbnail } from '../components/MenuThumbnail';
 import { BarcodeStickerModal } from '../components/BarcodeStickerModal';
 import {
+  saveThermalReceiptPdf,
   ThermalPrintPortal,
   ThermalReceipt,
   ThermalReceiptData,
@@ -9,6 +12,11 @@ import {
 } from '../components/ThermalReceipt';
 import { useOms } from '../context/OmsContext';
 import { MenuCategory, MenuItem, PrinterProfile } from '../types/oms';
+import {
+  buildWhatsAppBillMessage,
+  getCalendarOccasionStatus,
+  normalizeIndianPhoneForWhatsapp,
+} from '../utils/occasionCalendar';
 import {
   buildUpiPaymentUri,
   generateThermalQrDataUrl,
@@ -92,6 +100,7 @@ export function PosBillingScreen() {
   const [barcodeSheetOpen, setBarcodeSheetOpen] = useState(false);
   const [printerConfigOpen, setPrinterConfigOpen] = useState(false);
   const [counterQrUrl, setCounterQrUrl] = useState('');
+  const [modalWhatsappPhone, setModalWhatsappPhone] = useState('');
 
   // Editable billing metadata state
   const [gstinDraft, setGstinDraft] = useState(settings.gstin ?? '09AAACO1289F1Z5');
@@ -122,6 +131,9 @@ export function PosBillingScreen() {
   }, [settings]);
 
   const scanInputRef = useRef<HTMLInputElement | null>(null);
+  const guestPhoneInputRef = useRef<HTMLInputElement | null>(null);
+
+  const occasionStatus = useMemo(() => getCalendarOccasionStatus(settings), [settings]);
 
   const posOutlet = useMemo(
     () =>
@@ -231,10 +243,10 @@ export function PosBillingScreen() {
   const grandTotal = taxable + gstAmount;
   const pointsEarned = Math.floor((grandTotal / 100) * settings.loyaltyPointsPer100);
 
-  // Live Counter UPI QR Code when UPI is selected and cart has items
+  // Live UPI Payment QR (for instant counter display & synchronous print portal hydration)
   useEffect(() => {
     let active = true;
-    if (paymentMethod !== 'UPI' || grandTotal <= 0) {
+    if (grandTotal <= 0) {
       setCounterQrUrl('');
       return;
     }
@@ -254,7 +266,7 @@ export function PosBillingScreen() {
     return () => {
       active = false;
     };
-  }, [paymentMethod, grandTotal, settings.upiId, settings.upiPayeeName]);
+  }, [grandTotal, settings.upiId, settings.upiPayeeName]);
 
   const buildReceiptFromCart = (billNo: string): ThermalReceiptData => ({
     billNo,
@@ -278,6 +290,7 @@ export function PosBillingScreen() {
     gstAmount,
     grandTotal,
     pointsEarned,
+    upiQrDataUrl: counterQrUrl || undefined,
   });
 
   const handleSelectPrinterProfile = (profile: PrinterProfile) => {
@@ -301,18 +314,121 @@ export function PosBillingScreen() {
     setPrinterConfigOpen(false);
   };
 
-  const handlePreviewDraftReceipt = () => {
-    if (cart.length === 0) {
-      showToast('Add items to the bill first to preview the thermal receipt');
+  const handleDownloadReceiptPdf = async (
+    targetReceipt: ThermalReceiptData,
+    mode: 'invoice' | 'kot',
+    prefixMessage?: string
+  ) => {
+    try {
+      const filename = await saveThermalReceiptPdf({
+        receipt: targetReceipt,
+        outlet: posOutlet,
+        settings,
+        printerProfile,
+        mode,
+      });
+      showToast(
+        prefixMessage ? `${prefixMessage} Saved ${filename}` : `Saved ${filename}`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate bill PDF');
+    }
+  };
+
+  const openWhatsAppWithBill = (receipt: ThermalReceiptData, rawPhone: string) => {
+    const normalized = normalizeIndianPhoneForWhatsapp(rawPhone);
+    if (!normalized) {
+      showToast('Enter a valid 10-digit mobile number to send bill on WhatsApp');
+      guestPhoneInputRef.current?.focus();
       return;
     }
+
+    const msg = buildWhatsAppBillMessage({
+      billNo: receipt.billNo,
+      dateTime: receipt.dateTime,
+      customerName: receipt.customerName,
+      paymentMethod: receipt.paymentMethod,
+      items: receipt.items,
+      subtotal: receipt.subtotal,
+      discountPercent: receipt.discountPercent,
+      discountAmount: receipt.discountAmount,
+      gstRatePercent: receipt.gstRatePercent,
+      gstAmount: receipt.gstAmount,
+      grandTotal: receipt.grandTotal,
+      pointsEarned: receipt.pointsEarned,
+      outlet: posOutlet,
+      settings,
+    });
+
+    const href = `https://wa.me/${normalized}?text=${encodeURIComponent(msg)}`;
+    const link = document.createElement('a');
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast(`Opening WhatsApp to send ${receipt.billNo} to +${normalized}`);
+  };
+
+  const handleCopyBillText = async (receipt: ThermalReceiptData) => {
+    const msg = buildWhatsAppBillMessage({
+      billNo: receipt.billNo,
+      dateTime: receipt.dateTime,
+      customerName: receipt.customerName,
+      paymentMethod: receipt.paymentMethod,
+      items: receipt.items,
+      subtotal: receipt.subtotal,
+      discountPercent: receipt.discountPercent,
+      discountAmount: receipt.discountAmount,
+      gstRatePercent: receipt.gstRatePercent,
+      gstAmount: receipt.gstAmount,
+      grandTotal: receipt.grandTotal,
+      pointsEarned: receipt.pointsEarned,
+      outlet: posOutlet,
+      settings,
+    });
+    try {
+      await navigator.clipboard.writeText(msg);
+      showToast('Copied formatted WhatsApp bill text to clipboard');
+    } catch {
+      showToast('Could not copy automatically — use Send on WhatsApp button');
+    }
+  };
+
+  const handleQuickSendFromPanel = () => {
+    const targetReceipt =
+      cart.length > 0
+        ? buildReceiptFromCart('#OMS-DRAFT')
+        : lastCompletedReceipt;
+    if (!targetReceipt) {
+      showToast('Add dishes to the bill first, then enter guest phone to send on WhatsApp');
+      scanInputRef.current?.focus();
+      return;
+    }
+    const phone = customerPhone.trim() || targetReceipt.customerPhone || '';
+    openWhatsAppWithBill(targetReceipt, phone);
+  };
+
+  const handlePreviewDraftReceipt = () => {
+    if (cart.length === 0) {
+      showToast('Add at least 1 dish or scan a barcode first to preview bill');
+      scanInputRef.current?.focus();
+      return;
+    }
+    const draft = buildReceiptFromCart('#OMS-DRAFT');
     setReceiptMode('invoice');
-    setActiveReceipt(buildReceiptFromCart('#OMS-DRAFT'));
+    setActiveReceipt(draft);
+    setModalWhatsappPhone(draft.customerPhone ?? '');
     setReceiptModalOpen(true);
   };
 
   const handleCheckout = (printImmediately: boolean) => {
-    if (cart.length === 0) return;
+    if (cart.length === 0) {
+      showToast('Tap any dish on the left or scan a SKU barcode first to create a bill');
+      scanInputRef.current?.focus();
+      return;
+    }
     const created = createPosOrder({
       outletId: posOutlet.id,
       channel: 'Walk-in POS',
@@ -330,10 +446,21 @@ export function PosBillingScreen() {
     });
 
     const receipt = buildReceiptFromCart(created.id);
-    setActiveReceipt(receipt);
-    setLastCompletedReceipt(receipt);
-    setReceiptMode('invoice');
-    setReceiptModalOpen(true);
+    if (printImmediately) {
+      flushSync(() => {
+        setActiveReceipt(receipt);
+        setLastCompletedReceipt(receipt);
+        setReceiptMode('invoice');
+        setModalWhatsappPhone(receipt.customerPhone ?? '');
+        setReceiptModalOpen(true);
+      });
+    } else {
+      setActiveReceipt(receipt);
+      setLastCompletedReceipt(receipt);
+      setReceiptMode('invoice');
+      setModalWhatsappPhone(receipt.customerPhone ?? '');
+      setReceiptModalOpen(true);
+    }
 
     setCart([]);
     setCustomerName('');
@@ -341,17 +468,28 @@ export function PosBillingScreen() {
     setDiscountPercent(0);
 
     if (printImmediately) {
-      setTimeout(() => {
-        triggerThermalPrint();
-      }, 220);
+      triggerThermalPrint(() => {
+        void handleDownloadReceiptPdf(
+          receipt,
+          'invoice',
+          'Preview restricts system print dialog —'
+        );
+      });
     }
   };
 
   const handlePrintMode = (mode: 'invoice' | 'kot') => {
-    setReceiptMode(mode);
-    setTimeout(() => {
-      triggerThermalPrint();
-    }, 180);
+    if (!activeReceipt) return;
+    flushSync(() => {
+      setReceiptMode(mode);
+    });
+    triggerThermalPrint(() => {
+      void handleDownloadReceiptPdf(
+        activeReceipt,
+        mode,
+        'Preview restricts system print dialog —'
+      );
+    });
   };
 
   return (
@@ -504,6 +642,54 @@ export function PosBillingScreen() {
         )}
       </section>
 
+      {/* Auto-Calendar Occasional Bill Quote Notification Strip */}
+      {(occasionStatus.activeOccasion || occasionStatus.upcomingOccasion) && (
+        <div className="rounded-lg bg-light-surface-container-low border border-light-outline-variant/60 px-gutter-lg py-2.5 flex flex-wrap items-center justify-between gap-2 text-body-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Calendar className="w-4 h-4 text-light-secondary shrink-0" />
+            <div className="min-w-0">
+              {occasionStatus.activeOccasion ? (
+                <p className="font-body text-light-on-surface truncate">
+                  <strong className="font-label text-light-primary">
+                    Calendar Occasion Active ({occasionStatus.activeOccasion.name}):
+                  </strong>{' '}
+                  &ldquo;{occasionStatus.resolvedBillQuote}&rdquo;
+                </p>
+              ) : occasionStatus.upcomingOccasion ? (
+                <p className="font-body text-light-on-surface truncate">
+                  <strong className="font-label text-light-secondary">
+                    Upcoming on Calendar: {occasionStatus.upcomingOccasion.occasion.name} (
+                    {occasionStatus.upcomingOccasion.dateLabel} ·{' '}
+                    {occasionStatus.upcomingOccasion.daysUntil === 0
+                      ? 'Today'
+                      : `in ${occasionStatus.upcomingOccasion.daysUntil} days`}
+                    )
+                  </strong>{' '}
+                  · Bill Quote: &ldquo;{occasionStatus.resolvedBillQuote}&rdquo;
+                </p>
+              ) : null}
+            </div>
+          </div>
+          {occasionStatus.upcomingOccasion &&
+            !occasionStatus.activeOccasion &&
+            settings.customOccasionQuote !== occasionStatus.upcomingOccasion.occasion.quote && (
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({
+                    ...settings,
+                    showOccasionQuoteOnBill: true,
+                    customOccasionQuote: occasionStatus.upcomingOccasion!.occasion.quote,
+                  })
+                }
+                className="px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-[11px] hover:bg-light-primary-container whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Use {occasionStatus.upcomingOccasion.occasion.name} Quote Now
+              </button>
+            )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
         {/* Left: Quick-Tap Menu Pad */}
         <section className="lg:col-span-7 flex flex-col gap-gutter-lg">
@@ -613,21 +799,33 @@ export function PosBillingScreen() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-center">
             <input
               type="text"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder="Guest Name (optional)"
-              className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+              className="sm:col-span-5 px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
             />
-            <input
-              type="tel"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="Phone for Scoop Points"
-              className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
-            />
+            <div className="sm:col-span-7 flex items-center gap-1.5">
+              <input
+                ref={guestPhoneInputRef}
+                type="tel"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="WhatsApp / Scoop Pts No."
+                className="flex-1 min-w-0 px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+              />
+              <button
+                type="button"
+                onClick={handleQuickSendFromPanel}
+                title="Send bill to this WhatsApp number"
+                className="inline-flex items-center gap-1 px-3 py-gutter-sm rounded-md bg-success text-on-success font-label text-label-sm hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>WhatsApp</span>
+              </button>
+            </div>
           </div>
 
           {cart.length === 0 ? (
@@ -813,9 +1011,10 @@ export function PosBillingScreen() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
               <button
                 type="button"
-                disabled={cart.length === 0}
                 onClick={() => handleCheckout(true)}
-                className="inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container disabled:opacity-40 transition-colors cursor-pointer"
+                className={`inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full bg-light-primary text-light-on-primary font-label text-label-md transition-colors cursor-pointer ${
+                  cart.length === 0 ? 'opacity-55 hover:opacity-75' : 'hover:bg-light-primary-container'
+                }`}
               >
                 <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                   print
@@ -824,9 +1023,10 @@ export function PosBillingScreen() {
               </button>
               <button
                 type="button"
-                disabled={cart.length === 0}
                 onClick={() => handleCheckout(false)}
-                className="inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full border border-light-primary text-light-primary font-label text-label-md hover:bg-light-surface-container-low disabled:opacity-40 transition-colors cursor-pointer"
+                className={`inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full border border-light-primary text-light-primary font-label text-label-md transition-colors cursor-pointer ${
+                  cart.length === 0 ? 'opacity-55 hover:opacity-80' : 'hover:bg-light-surface-container-low'
+                }`}
               >
                 <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                   receipt_long
@@ -893,15 +1093,52 @@ export function PosBillingScreen() {
                 />
               </div>
 
-              {/* Right: Printer Controls */}
+              {/* Right: WhatsApp Digital Bill + Printer Controls */}
               <div className="md:col-span-5 flex flex-col gap-gutter-md">
+                {/* 1-Click Send Digital Bill on WhatsApp */}
+                <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-col gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <MessageCircle className="w-4 h-4 text-success shrink-0" />
+                    <p className="font-title text-title-sm text-light-on-surface">
+                      Send Bill on Customer WhatsApp
+                    </p>
+                  </div>
+                  <p className="font-body text-[11px] text-light-on-surface-variant">
+                    Includes itemized bill, GST, Feedback review link &amp; active occasion greeting
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="tel"
+                      value={modalWhatsappPhone}
+                      onChange={(e) => setModalWhatsappPhone(e.target.value)}
+                      placeholder="10-digit WhatsApp No."
+                      className="flex-1 min-w-0 px-3 py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openWhatsAppWithBill(activeReceipt, modalWhatsappPhone)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-success text-on-success font-label text-label-sm hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5 shrink-0" />
+                      <span>Send</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyBillText(activeReceipt)}
+                    className="self-start text-[11px] font-label text-light-primary hover:underline cursor-pointer"
+                  >
+                    Copy formatted bill text to clipboard
+                  </button>
+                </div>
+
                 <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-col gap-gutter-md">
                   <div>
                     <p className="font-title text-title-md text-light-on-surface">
                       Printer Roll &amp; Format
                     </p>
                     <p className="font-body text-body-sm text-light-on-surface-variant">
-                      Select paper size before clicking Print
+                      Select paper size before clicking Print or Save PDF
                     </p>
                   </div>
 
@@ -965,6 +1202,16 @@ export function PosBillingScreen() {
                         print
                       </span>
                       <span>Print Tax Bill ({PRINTER_PROFILES.find((p) => p.id === printerProfile)?.label})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadReceiptPdf(activeReceipt, receiptMode)}
+                      className="w-full py-gutter-sm px-gutter-lg rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-95 inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                        picture_as_pdf
+                      </span>
+                      <span>Save {receiptMode === 'kot' ? 'KOT' : 'Tax Bill'} PDF</span>
                     </button>
                     <button
                       type="button"

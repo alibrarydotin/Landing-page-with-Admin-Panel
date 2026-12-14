@@ -1,8 +1,10 @@
+import { Calendar } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CinematicHeroCarousel } from '../components/CinematicHeroCarousel';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
+import { getCalendarOccasionStatus } from '../utils/occasionCalendar';
 import {
   downloadExecutiveA4ReportPdf,
   downloadInventoryA4ReportPdf,
@@ -20,12 +22,15 @@ export function OverviewScreen() {
     organizedEvents,
     reviews,
     settings,
+    updateSettings,
     pendingKitchenCount,
     pendingBulkCount,
     setActiveModule,
     setSelectedOrderId,
     showToast,
   } = useOms();
+
+  const occasionStatus = useMemo(() => getCalendarOccasionStatus(settings), [settings]);
 
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
   const [exportingExecPdf, setExportingExecPdf] = useState(false);
@@ -207,6 +212,62 @@ export function OverviewScreen() {
           </button>
         </div>
       </section>
+
+      {/* Automatic Calendar Festival & Bill Quote Informer */}
+      {(occasionStatus.activeOccasion || occasionStatus.upcomingOccasion) && (
+        <section className="rounded-lg bg-light-surface-container-low px-gutter-lg py-3 border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-md bg-white text-light-secondary border border-light-outline-variant/60 flex items-center justify-center shrink-0">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              {occasionStatus.activeOccasion ? (
+                <p className="font-title text-title-sm text-light-on-surface truncate">
+                  Calendar Active: {occasionStatus.activeOccasion.name}
+                </p>
+              ) : occasionStatus.upcomingOccasion ? (
+                <p className="font-title text-title-sm text-light-on-surface truncate">
+                  Upcoming Calendar Occasion: {occasionStatus.upcomingOccasion.occasion.name} (
+                  {occasionStatus.upcomingOccasion.dateLabel} ·{' '}
+                  {occasionStatus.upcomingOccasion.daysUntil === 0
+                    ? 'Today'
+                    : `in ${occasionStatus.upcomingOccasion.daysUntil} days`}
+                  )
+                </p>
+              ) : null}
+              <p className="font-body text-label-sm text-light-on-surface-variant truncate">
+                Bill &amp; WhatsApp Footer Quote: &ldquo;{occasionStatus.resolvedBillQuote}&rdquo;
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {occasionStatus.upcomingOccasion &&
+              !occasionStatus.activeOccasion &&
+              settings.customOccasionQuote !== occasionStatus.upcomingOccasion.occasion.quote && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSettings({
+                      ...settings,
+                      showOccasionQuoteOnBill: true,
+                      customOccasionQuote: occasionStatus.upcomingOccasion!.occasion.quote,
+                    })
+                  }
+                  className="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container whitespace-nowrap cursor-pointer"
+                >
+                  Apply Festive Quote on Bills
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={() => setActiveModule('settings')}
+              className="px-3.5 py-1.5 rounded-full border border-light-outline-variant bg-white text-light-on-surface font-label text-label-sm hover:bg-light-surface-container whitespace-nowrap cursor-pointer"
+            >
+              Manage Bill Quotes
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* KPI Metrics Row */}
       <section
