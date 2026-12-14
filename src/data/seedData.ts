@@ -17,6 +17,7 @@ import {
 } from '../types/oms';
 
 import {
+  FLAGSHIP_GOOGLE_MAPS_URL,
   IMG_ARRABBIATA_PASTA,
   IMG_MOCHA_BISCOFF,
   IMG_PISTACHIO_MANGO,
@@ -45,7 +46,7 @@ export const INITIAL_OUTLETS: Outlet[] = [
     phone: '+91 8417990890',
     hours: 'Daily: 10:30 AM – 10:30 PM',
     coordinates: { lat: 24.2145649, lng: 83.0364827 },
-    mapsUrl: 'https://www.google.com/maps/place/One+more+scoop/@24.2145649,83.0364827,17z',
+    mapsUrl: FLAGSHIP_GOOGLE_MAPS_URL,
     onlineOrderingOpen: true,
     staffOnDuty: 9,
     dailyTarget: 24000,

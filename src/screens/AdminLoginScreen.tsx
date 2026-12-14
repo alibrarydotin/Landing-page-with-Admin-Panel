@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import eventCartImg from '../assets/images/event_gelato_cart_1797092463947.jpg';
 import darkTruffleImg from '../assets/images/product_dark_truffle_scoop_1797087065268.jpg';
 import waffleSundaeImg from '../assets/images/product_waffle_brownie_sundae_1797087067336.jpg';
@@ -79,21 +79,37 @@ export function AdminLoginScreen({
 } = {}) {
   const {
     authReady,
+    authProfileLoading,
     firebaseUser,
     userProfile,
     isAuthorizedAdmin,
     isPrimaryOwnerAccount,
+    isEmailVerified,
     authActionLoading,
     authError,
     clearAuthError,
     signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    sendVerificationEmail,
+    refreshVerificationStatus,
+    sendPasswordReset,
     signOutAdmin,
     restoreStoreOwnerRole,
   } = useAuth();
-  const [restoringOwner, setRestoringOwner] = useState(false);
 
+  const [restoringOwner, setRestoringOwner] = useState(false);
   const [sceneIdx, setSceneIdx] = useState(0);
   const [logoError, setLogoError] = useState(false);
+
+  const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'reset'>('signin');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -104,16 +120,87 @@ export function AdminLoginScreen({
 
   const currentScene = EDITORIAL_SCENES[sceneIdx];
 
-  const handleSwitchAccount = async () => {
-    await signOutAdmin();
-    await signInWithGoogle();
+  const switchAuthMode = (nextMode: 'signin' | 'signup' | 'reset') => {
+    setAuthMode(nextMode);
+    setLocalError(null);
+    setLocalNotice(null);
+    clearAuthError();
   };
+
+  const handleSwitchAccount = async () => {
+    setLocalError(null);
+    setLocalNotice(null);
+    await signOutAdmin();
+  };
+
+  const handleEmailSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    setLocalNotice(null);
+    clearAuthError();
+    if (!email.trim() || !password) {
+      setLocalError('Please enter your email and password.');
+      return;
+    }
+    await signInWithEmail(email, password);
+  };
+
+  const handleEmailSignUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    setLocalNotice(null);
+    clearAuthError();
+    if (!fullName.trim()) {
+      setLocalError('Please enter your full name.');
+      return;
+    }
+    if (!email.trim()) {
+      setLocalError('Please enter a valid email address.');
+      return;
+    }
+    if (password.length < 6) {
+      setLocalError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setLocalError('Passwords do not match.');
+      return;
+    }
+    const created = await signUpWithEmail({
+      name: fullName,
+      email,
+      password,
+    });
+    if (created) {
+      setPassword('');
+      setConfirmPassword('');
+      setLocalNotice('Account created! Please verify your email using the link sent to your inbox.');
+    }
+  };
+
+  const handlePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    setLocalNotice(null);
+    clearAuthError();
+    if (!email.trim()) {
+      setLocalError('Please enter the email address for your account.');
+      return;
+    }
+    const ok = await sendPasswordReset(email);
+    if (ok) {
+      setLocalNotice(
+        `Password reset email sent to ${email.trim().toLowerCase()}. Check your inbox and return to Sign In.`
+      );
+    }
+  };
+
+  const displayError = localError || authError;
 
   return (
     <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-[1.15fr_1fr] bg-light-surface text-light-on-surface">
       {/* Left Editorial Brand Showcase */}
       <section className="relative hidden lg:flex flex-col justify-between overflow-hidden bg-[#2B1103] text-[#FFF8F0] p-12 xl:p-14">
-        {/* Background Editorial Photography with Slow Ken Burns */}
         {EDITORIAL_SCENES.map((scene, idx) => (
           <img
             key={scene.eyebrow}
@@ -125,7 +212,6 @@ export function AdminLoginScreen({
           />
         ))}
 
-        {/* Deep Chocolate-Velvet Editorial Scrim */}
         <div
           className="absolute inset-0"
           style={{
@@ -134,7 +220,6 @@ export function AdminLoginScreen({
           }}
         />
 
-        {/* Top Brand Plate */}
         <div className="relative z-10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="w-16 h-12 rounded-lg bg-[#FFF8F0] p-1.5 flex items-center justify-center shadow-sm overflow-hidden shrink-0">
@@ -165,7 +250,6 @@ export function AdminLoginScreen({
           </span>
         </div>
 
-        {/* Lower Editorial Centerpiece */}
         <div className="relative z-10 max-w-xl">
           <p className="font-label text-xs tracking-[0.2em] uppercase text-[#FEB693] mb-3">
             {currentScene.eyebrow}
@@ -177,18 +261,17 @@ export function AdminLoginScreen({
             {currentScene.caption}
           </p>
 
-          {/* Editorial Pillar Hairline Strip */}
           <div className="grid grid-cols-3 gap-6 pt-6 border-t border-[#FFF8F0]/20">
             <div>
-              <p className="font-title text-sm font-semibold text-[#FFF8F0]">POS & Kitchen</p>
+              <p className="font-title text-sm font-semibold text-[#FFF8F0]">POS &amp; Kitchen</p>
               <p className="font-body text-xs text-[#FFE6D8]/70 mt-0.5">
-                Live KOT & 80mm thermal receipts
+                Live KOT &amp; 80mm thermal receipts
               </p>
             </div>
             <div>
-              <p className="font-title text-sm font-semibold text-[#FFF8F0]">Events & Decor</p>
+              <p className="font-title text-sm font-semibold text-[#FFF8F0]">Events &amp; Decor</p>
               <p className="font-body text-xs text-[#FFE6D8]/70 mt-0.5">
-                Catering carts & celebration kits
+                Catering carts &amp; celebration kits
               </p>
             </div>
             <div>
@@ -199,7 +282,6 @@ export function AdminLoginScreen({
             </div>
           </div>
 
-          {/* Subtle Scene Selector */}
           <div className="flex items-center gap-2 mt-8" role="tablist" aria-label="Brand showcase scenes">
             {EDITORIAL_SCENES.map((scene, idx) => (
               <button
@@ -220,9 +302,8 @@ export function AdminLoginScreen({
         </div>
       </section>
 
-      {/* Right Focused Sign-In Workspace */}
+      {/* Right Focused Sign-In & Sign-Up Workspace */}
       <main className="flex flex-col justify-between p-6 sm:p-10 lg:p-14 bg-light-surface">
-        {/* Top Navigation Back to Public Website */}
         {onBackToWebsite && (
           <div className="hidden lg:flex justify-end">
             <button
@@ -238,7 +319,6 @@ export function AdminLoginScreen({
           </div>
         )}
 
-        {/* Mobile Brand Header */}
         <div className="flex lg:hidden items-center justify-between pb-6 border-b border-light-outline-variant/50">
           <div className="flex items-center gap-3">
             <div className="w-12 h-9 rounded-md bg-white border border-light-outline-variant/60 p-1 flex items-center justify-center overflow-hidden">
@@ -277,17 +357,156 @@ export function AdminLoginScreen({
           )}
         </div>
 
-        {/* Center Sign-In Form */}
         <div className="my-auto py-8 w-full max-w-md mx-auto">
-          {!authReady ? (
+          {!authReady || authProfileLoading || (firebaseUser && isEmailVerified && !userProfile && !authError) ? (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-2xl p-8 text-center">
               <div className="w-12 h-12 mx-auto rounded-full border-2 border-light-outline-variant border-t-light-primary animate-spin mb-5" />
               <h2 className="font-headline text-2xl text-light-primary mb-1.5">
                 Opening OMS Console
               </h2>
               <p className="font-body text-body-md text-light-on-surface-variant">
-                Verifying your secure Google session and assigned role...
+                Verifying your secure session and assigned role...
               </p>
+            </div>
+          ) : firebaseUser && isEmailVerified && !userProfile && authError ? (
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-2xl p-8">
+              <div className="inline-flex items-center gap-2 text-light-error font-label text-xs uppercase tracking-widest mb-2">
+                <span className="material-symbols-outlined text-base" aria-hidden="true">
+                  error
+                </span>
+                <span>Profile Verification Interrupted</span>
+              </div>
+              <h2 className="font-headline text-2xl text-light-primary mb-2">
+                Could Not Load Staff Profile
+              </h2>
+              <p className="font-body text-body-md text-light-on-surface-variant leading-relaxed mb-4">
+                Signed in as <strong className="font-mono text-xs">{firebaseUser.email}</strong>, but
+                your role profile could not be verified:
+              </p>
+              <div
+                role="alert"
+                className="mb-5 p-3 rounded-xl bg-light-error-container text-light-on-error-container text-body-sm break-words"
+              >
+                {authError}
+              </div>
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  disabled={authActionLoading}
+                  onClick={() => {
+                    clearAuthError();
+                    void refreshVerificationStatus();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                    refresh
+                  </span>
+                  <span>{authActionLoading ? 'Retrying...' : 'Retry Profile Check'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={authActionLoading}
+                  onClick={handleSwitchAccount}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-light-outline-variant text-light-on-surface font-label text-label-md hover:bg-light-surface-container-low transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                    logout
+                  </span>
+                  <span>Sign Out &amp; Try Another Account</span>
+                </button>
+              </div>
+            </div>
+          ) : firebaseUser && !isEmailVerified ? (
+            <div className="bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-2xl p-8">
+              <div className="inline-flex items-center gap-2 text-light-secondary font-label text-xs uppercase tracking-widest mb-2">
+                <span className="material-symbols-outlined text-base" aria-hidden="true">
+                  mark_email_unread
+                </span>
+                <span>Email Verification Required</span>
+              </div>
+              <h2 className="font-headline text-2xl text-light-primary mb-2">
+                Verify Your Email Address
+              </h2>
+              <p className="font-body text-body-md text-light-on-surface-variant leading-relaxed mb-5">
+                We sent a verification link to{' '}
+                <strong className="font-mono text-xs text-light-primary">
+                  {firebaseUser.email}
+                </strong>
+                . Open your inbox (or spam folder), click the link, then click{' '}
+                <strong className="text-light-on-surface">I&apos;ve Verified — Continue</strong>.
+                Any pre-assigned Owner/Staff role unlocks automatically upon verification.
+              </p>
+
+              {displayError && (
+                <div
+                  role="alert"
+                  className="mb-4 p-3 rounded-xl bg-light-error-container text-light-on-error-container text-body-sm"
+                >
+                  {displayError}
+                </div>
+              )}
+              {localNotice && (
+                <div
+                  role="status"
+                  className="mb-4 p-3 rounded-xl bg-success-container text-on-success-container text-body-sm"
+                >
+                  {localNotice}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-3">
+                <button
+                  type="button"
+                  disabled={authActionLoading}
+                  onClick={async () => {
+                    setLocalError(null);
+                    setLocalNotice(null);
+                    const verified = await refreshVerificationStatus();
+                    if (!verified) {
+                      setLocalError(
+                        'Email is not marked verified yet. Please click the verification link in your inbox, then tap Continue.'
+                      );
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                    verified
+                  </span>
+                  <span>
+                    {authActionLoading ? 'Checking...' : "I've Verified — Continue"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={authActionLoading}
+                  onClick={async () => {
+                    setLocalError(null);
+                    const sent = await sendVerificationEmail();
+                    if (sent) {
+                      setLocalNotice(`Verification email resent to ${firebaseUser.email}.`);
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-light-outline-variant text-light-primary font-label text-label-md hover:bg-light-surface-container-low transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                    forward_to_inbox
+                  </span>
+                  <span>Resend Verification Email</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={authActionLoading}
+                  onClick={handleSwitchAccount}
+                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-light-outline-variant/70 text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container-low transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                    logout
+                  </span>
+                  <span>Sign Out / Use Another Email</span>
+                </button>
+              </div>
             </div>
           ) : firebaseUser && !isAuthorizedAdmin ? (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-2xl p-8">
@@ -301,7 +520,7 @@ export function AdminLoginScreen({
                   />
                 ) : (
                   <div className="w-12 h-12 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center font-title text-lg font-bold shrink-0">
-                    {(firebaseUser.displayName ?? firebaseUser.email ?? 'U')
+                    {(userProfile?.displayName ?? firebaseUser.displayName ?? firebaseUser.email ?? 'U')
                       .slice(0, 1)
                       .toUpperCase()}
                   </div>
@@ -327,16 +546,16 @@ export function AdminLoginScreen({
                   Staff Access Pending
                 </h2>
                 <p className="font-body text-body-md text-light-on-surface-variant leading-relaxed mb-6">
-                  This Google account is currently set as a{' '}
+                  Your account is currently active as a{' '}
                   <strong className="text-light-on-surface">
                     {userProfile?.role ?? 'Customer'}
                   </strong>{' '}
-                  account. Please ask the Store Owner to add{' '}
+                  account. Ask the Store Owner to authorize{' '}
                   <span className="font-mono text-xs text-light-primary">
                     {firebaseUser.email}
                   </span>{' '}
-                  under <strong className="text-light-on-surface">Settings → Staff Access</strong>,
-                  or sign in with an authorized Owner/Staff Google account.
+                  under <strong className="text-light-on-surface">Settings → Team Accounts</strong>,
+                  or continue to the public Scoop Club website.
                 </p>
 
                 <div className="flex flex-col gap-3">
@@ -360,25 +579,28 @@ export function AdminLoginScreen({
                       <span>{restoringOwner ? 'Restoring...' : 'Restore Store Owner Access'}</span>
                     </button>
                   )}
+                  {onBackToWebsite && (
+                    <button
+                      type="button"
+                      onClick={onBackToWebsite}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                        storefront
+                      </span>
+                      <span>Continue to Scoop Club Website</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={authActionLoading}
                     onClick={handleSwitchAccount}
-                    className="w-full inline-flex items-center justify-center gap-3 px-5 py-3 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors disabled:opacity-60 cursor-pointer"
-                  >
-                    <GoogleMark />
-                    <span>Switch Google Account</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={authActionLoading}
-                    onClick={signOutAdmin}
                     className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-light-outline-variant text-light-on-surface font-label text-label-md hover:bg-light-surface-container-low transition-colors disabled:opacity-60 cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-lg" aria-hidden="true">
                       logout
                     </span>
-                    <span>Sign Out</span>
+                    <span>Sign Out &amp; Sign In With Another Account</span>
                   </button>
                 </div>
               </div>
@@ -386,22 +608,68 @@ export function AdminLoginScreen({
           ) : (
             <div>
               <p className="font-label text-xs uppercase tracking-[0.2em] text-light-secondary mb-2">
-                Owner & Staff Sign In
+                {authMode === 'signup'
+                  ? 'New Account Registration'
+                  : authMode === 'reset'
+                    ? 'Account Recovery'
+                    : 'Owner, Staff & Member Sign In'}
               </p>
               <h2 className="font-headline text-3xl sm:text-[34px] leading-tight text-light-primary mb-2">
-                Welcome Back
+                {authMode === 'signup'
+                  ? 'Create Your Account'
+                  : authMode === 'reset'
+                    ? 'Reset Password'
+                    : 'Welcome Back'}
               </h2>
-              <p className="font-body text-body-md text-light-on-surface-variant mb-7">
-                Sign in with your verified Google account to access One More Scoop operations,
-                POS billing, and live storefront controls.
+              <p className="font-body text-body-md text-light-on-surface-variant mb-6">
+                {authMode === 'signup'
+                  ? 'Register with your email or Google. Invited staff emails unlock console permissions automatically.'
+                  : authMode === 'reset'
+                    ? 'Enter your registered email address to receive a password reset link.'
+                    : 'Sign in with Google or your registered email & password. You can sign out and log back in anytime with the same email.'}
               </p>
 
               {/* Main Authentication Surface */}
               <div className="bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-2xl p-6 sm:p-7">
-                {authError && (
+                {authMode !== 'reset' && (
+                  <div
+                    role="tablist"
+                    aria-label="Authentication mode"
+                    className="grid grid-cols-2 gap-1 p-1 mb-5 rounded-xl bg-light-surface-container-low border border-light-outline-variant/50"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={authMode === 'signin'}
+                      onClick={() => switchAuthMode('signin')}
+                      className={`py-2 rounded-lg font-label text-label-md transition-colors cursor-pointer ${
+                        authMode === 'signin'
+                          ? 'bg-light-primary text-light-on-primary shadow-xs'
+                          : 'text-light-on-surface-variant hover:text-light-on-surface'
+                      }`}
+                    >
+                      Sign In
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={authMode === 'signup'}
+                      onClick={() => switchAuthMode('signup')}
+                      className={`py-2 rounded-lg font-label text-label-md transition-colors cursor-pointer ${
+                        authMode === 'signup'
+                          ? 'bg-light-primary text-light-on-primary shadow-xs'
+                          : 'text-light-on-surface-variant hover:text-light-on-surface'
+                      }`}
+                    >
+                      Create Account
+                    </button>
+                  </div>
+                )}
+
+                {displayError && (
                   <div
                     role="alert"
-                    className="mb-5 p-3.5 rounded-xl bg-light-error-container text-light-on-error-container flex items-start justify-between gap-3"
+                    className="mb-4 p-3.5 rounded-xl bg-light-error-container text-light-on-error-container flex items-start justify-between gap-3"
                   >
                     <div className="flex items-start gap-2.5 text-body-sm leading-snug">
                       <span
@@ -410,11 +678,14 @@ export function AdminLoginScreen({
                       >
                         error
                       </span>
-                      <span>{authError}</span>
+                      <span>{displayError}</span>
                     </div>
                     <button
                       type="button"
-                      onClick={clearAuthError}
+                      onClick={() => {
+                        setLocalError(null);
+                        clearAuthError();
+                      }}
                       aria-label="Dismiss error"
                       className="p-0.5 rounded hover:bg-black/5 shrink-0 cursor-pointer"
                     >
@@ -425,37 +696,236 @@ export function AdminLoginScreen({
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  disabled={authActionLoading}
-                  onClick={signInWithGoogle}
-                  className="w-full flex items-center justify-center gap-3 px-5 py-3.5 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors shadow-sm disabled:opacity-65 cursor-pointer"
-                >
-                  {authActionLoading ? (
-                    <>
-                      <span className="w-5 h-5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                      <span>Signing in with Google...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center shrink-0">
-                        <GoogleMark />
+                {localNotice && (
+                  <div
+                    role="status"
+                    className="mb-4 p-3.5 rounded-xl bg-success-container text-on-success-container text-body-sm"
+                  >
+                    {localNotice}
+                  </div>
+                )}
+
+                {authMode !== 'reset' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={authActionLoading}
+                      onClick={() => {
+                        setLocalError(null);
+                        setLocalNotice(null);
+                        void signInWithGoogle();
+                      }}
+                      className="w-full flex items-center justify-center gap-3 px-5 py-3 rounded-xl border border-light-outline-variant bg-white text-light-primary font-label text-label-lg hover:bg-light-surface-container-low transition-colors shadow-xs disabled:opacity-65 cursor-pointer"
+                    >
+                      <GoogleMark />
+                      <span>
+                        {authMode === 'signup'
+                          ? 'Continue with Google'
+                          : 'Sign In with Google'}
                       </span>
-                      <span>Continue with Google</span>
-                    </>
-                  )}
-                </button>
+                    </button>
 
-                <p className="font-body text-body-sm text-light-on-surface-variant text-center mt-3.5">
-                  Your role & outlet permissions are loaded automatically upon sign-in.
-                </p>
+                    <div className="flex items-center gap-3 my-4 text-[11px] uppercase tracking-wider text-light-on-surface-variant">
+                      <span className="flex-1 h-px bg-light-outline-variant/60" />
+                      <span>or with email</span>
+                      <span className="flex-1 h-px bg-light-outline-variant/60" />
+                    </div>
+                  </>
+                )}
 
-                {/* Role Access Matrix */}
-                <div className="mt-6 pt-6 border-t border-light-outline-variant/50">
-                  <p className="font-label text-xs uppercase tracking-[0.14em] text-light-on-surface-variant mb-4">
+                {authMode === 'signin' && (
+                  <form onSubmit={handleEmailSignIn} className="flex flex-col gap-3.5">
+                    <div>
+                      <label htmlFor="admin-signin-email" className="block font-label text-label-sm mb-1">
+                        Email Address
+                      </label>
+                      <input
+                        id="admin-signin-email"
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@onemorescoop.in"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-light-outline-variant bg-light-surface-bright font-body text-body-md focus:outline-none focus:border-light-primary"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label htmlFor="admin-signin-password" className="font-label text-label-sm">
+                          Password
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => switchAuthMode('reset')}
+                          className="font-label text-xs text-light-secondary hover:underline cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="admin-signin-password"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter your password"
+                          className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-light-outline-variant bg-light-surface-bright font-body text-body-md focus:outline-none focus:border-light-primary"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((p) => !p)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                            {showPassword ? 'visibility_off' : 'visibility'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={authActionLoading}
+                      className="w-full mt-1 py-3 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors disabled:opacity-65 cursor-pointer"
+                    >
+                      {authActionLoading ? 'Signing In...' : 'Sign In with Email'}
+                    </button>
+                  </form>
+                )}
+
+                {authMode === 'signup' && (
+                  <form onSubmit={handleEmailSignUp} className="flex flex-col gap-3.5">
+                    <div>
+                      <label htmlFor="admin-signup-name" className="block font-label text-label-sm mb-1">
+                        Full Name *
+                      </label>
+                      <input
+                        id="admin-signup-name"
+                        type="text"
+                        required
+                        autoComplete="name"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g. Rohit Sharma"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-light-outline-variant bg-light-surface-bright font-body text-body-md focus:outline-none focus:border-light-primary"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="admin-signup-email" className="block font-label text-label-sm mb-1">
+                        Email Address *
+                      </label>
+                      <input
+                        id="admin-signup-email"
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="staff@onemorescoop.in"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-light-outline-variant bg-light-surface-bright font-body text-body-md focus:outline-none focus:border-light-primary"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="admin-signup-pass" className="block font-label text-label-sm mb-1">
+                          Password *
+                        </label>
+                        <input
+                          id="admin-signup-pass"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Min 6 chars"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-light-outline-variant bg-light-surface-bright font-body text-body-md focus:outline-none focus:border-light-primary"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="admin-signup-confirm" className="block font-label text-label-sm mb-1">
+                          Confirm *
+                        </label>
+                        <input
+                          id="admin-signup-confirm"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Repeat password"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-light-outline-variant bg-light-surface-bright font-body text-body-md focus:outline-none focus:border-light-primary"
+                        />
+                      </div>
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs text-light-on-surface-variant cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showPassword}
+                        onChange={(e) => setShowPassword(e.target.checked)}
+                        className="accent-light-primary"
+                      />
+                      <span>Show password</span>
+                    </label>
+
+                    <button
+                      type="submit"
+                      disabled={authActionLoading}
+                      className="w-full mt-1 py-3 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors disabled:opacity-65 cursor-pointer"
+                    >
+                      {authActionLoading ? 'Creating Account...' : 'Create Account'}
+                    </button>
+                  </form>
+                )}
+
+                {authMode === 'reset' && (
+                  <form onSubmit={handlePasswordReset} className="flex flex-col gap-3.5">
+                    <div>
+                      <label htmlFor="admin-reset-email" className="block font-label text-label-sm mb-1">
+                        Registered Email Address
+                      </label>
+                      <input
+                        id="admin-reset-email"
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@onemorescoop.in"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-light-outline-variant bg-light-surface-bright font-body text-body-md focus:outline-none focus:border-light-primary"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={authActionLoading}
+                      className="w-full py-3 rounded-xl bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container transition-colors disabled:opacity-65 cursor-pointer"
+                    >
+                      {authActionLoading ? 'Sending...' : 'Send Password Reset Link'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchAuthMode('signin')}
+                      className="w-full py-2 font-label text-label-md text-light-primary hover:underline cursor-pointer"
+                    >
+                      Back to Sign In
+                    </button>
+                  </form>
+                )}
+
+                <div className="mt-6 pt-5 border-t border-light-outline-variant/50">
+                  <p className="font-label text-xs uppercase tracking-[0.14em] text-light-on-surface-variant mb-3.5">
                     Role-Based Access Levels
                   </p>
-                  <ul className="space-y-3">
+                  <ul className="space-y-2.5">
                     {ROLE_GUIDE.map((item) => (
                       <li key={item.title} className="flex items-start gap-3">
                         <span
@@ -481,7 +951,6 @@ export function AdminLoginScreen({
           )}
         </div>
 
-        {/* Minimal Footer */}
         <footer className="pt-6 border-t border-light-outline-variant/40 flex flex-wrap items-center justify-between gap-2 text-body-sm text-light-on-surface-variant">
           <span>© {new Date().getFullYear()} One More Scoop · Renukoot</span>
           <span className="inline-flex items-center gap-1.5 font-label text-label-sm">

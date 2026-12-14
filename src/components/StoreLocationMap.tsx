@@ -1,12 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APIProvider,
+  APILoadingStatus,
   AdvancedMarker,
   InfoWindow,
   Map as GoogleMap,
   MapMouseEvent,
   Pin,
   useAdvancedMarkerRef,
+  useApiLoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
 import { Outlet } from '../types/oms';
@@ -24,6 +26,49 @@ function getValidCoords(outlet: Outlet): { lat: number; lng: number } | null {
     return { lat, lng };
   }
   return null;
+}
+
+export function extractCoordsFromGoogleMapsUrl(rawUrl: string): { lat: number; lng: number } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  // Prefer exact pin coordinates (!3dLAT!4dLNG) present in Google Maps place URLs
+  const pinMatch = trimmed.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/);
+  if (pinMatch) {
+    const lat = Number(pinMatch[1]);
+    const lng = Number(pinMatch[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+  }
+
+  // Fallback to viewport coordinates (@LAT,LNG) or query=LAT,LNG
+  const atMatch = trimmed.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  if (atMatch) {
+    const lat = Number(atMatch[1]);
+    const lng = Number(atMatch[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+  }
+
+  const queryMatch = trimmed.match(/[?&](?:q|query|destination)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  if (queryMatch) {
+    const lat = Number(queryMatch[1]);
+    const lng = Number(queryMatch[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+  }
+
+  return null;
+}
+
+export function buildPlaceUrl(outlet: Outlet): string {
+  if (outlet.mapsUrl && outlet.mapsUrl.startsWith('https://')) {
+    return outlet.mapsUrl;
+  }
+  const coords = getValidCoords(outlet);
+  if (coords) {
+    return `https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lng}`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `${outlet.name} ${outlet.address}`
+  )}`;
 }
 
 export function buildDirectionsUrl(outlet: Outlet): string {
@@ -49,14 +94,31 @@ function MapCameraController({
   const map = useMap();
   const lat = targetCenter.lat;
   const lng = targetCenter.lng;
+  const prevTargetRef = useRef<{ lat: number; lng: number; zoom: number } | null>(null);
 
   useEffect(() => {
     if (!map) return;
-    map.panTo({ lat, lng });
-    map.setZoom(targetZoom);
+    const prev = prevTargetRef.current;
+    if (prev && prev.lat === lat && prev.lng === lng && prev.zoom === targetZoom) {
+      return;
+    }
+    const isInitialSync = prev === null;
+    prevTargetRef.current = { lat, lng, zoom: targetZoom };
+    if (!isInitialSync) {
+      map.panTo({ lat, lng });
+      map.setZoom(targetZoom);
+    }
   }, [map, lat, lng, targetZoom]);
 
   return null;
+}
+
+function MapLoadGuard({ children, fallback }: { children: React.ReactNode; fallback: React.ReactNode }) {
+  const status = useApiLoadingStatus();
+  if (status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE) {
+    return <>{fallback}</>;
+  }
+  return <>{children}</>;
 }
 
 function OutletMarker({
@@ -76,9 +138,15 @@ function OutletMarker({
 }) {
   const [markerRef, marker] = useAdvancedMarkerRef();
   const [infoOpen, setInfoOpen] = useState(isSelected);
+  const wasSelectedRef = useRef(isSelected);
 
   useEffect(() => {
-    setInfoOpen(isSelected);
+    if (isSelected && !wasSelectedRef.current) {
+      setInfoOpen(true);
+    } else if (!isSelected && wasSelectedRef.current) {
+      setInfoOpen(false);
+    }
+    wasSelectedRef.current = isSelected;
   }, [isSelected]);
 
   const handleClick = useCallback(() => {
@@ -105,7 +173,7 @@ function OutletMarker({
       {infoOpen && marker && (
         <InfoWindow
           anchor={marker}
-          maxWidth={270}
+          maxWidth={290}
           onCloseClick={() => setInfoOpen(false)}
         >
           <div className="p-1 text-left flex flex-col gap-1.5 text-neutral-900">
@@ -130,15 +198,26 @@ function OutletMarker({
             <p className="text-[11px] font-mono text-neutral-600">
               {outlet.hours} · {outlet.phone}
             </p>
-            <a
-              href={buildDirectionsUrl(outlet)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-1 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded text-xs font-semibold text-white"
-              style={{ backgroundColor: primaryColor }}
-            >
-              Get Directions in Google Maps →
-            </a>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              <a
+                href={buildPlaceUrl(outlet)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold text-white"
+                style={{ backgroundColor: primaryColor }}
+              >
+                View on Google Maps →
+              </a>
+              <a
+                href={buildDirectionsUrl(outlet)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold border"
+                style={{ borderColor: primaryColor, color: primaryColor }}
+              >
+                Directions
+              </a>
+            </div>
           </div>
         </InfoWindow>
       )}
@@ -199,6 +278,47 @@ export function StoreLocationMap({
 
   if (visibleOutlets.length === 0) return null;
 
+  const fallbackView = (
+    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3">
+      <span
+        className={`${iconCls} text-5xl`}
+        style={{ color: primaryColor }}
+        aria-hidden="true"
+      >
+        location_on
+      </span>
+      <p
+        className="text-lg font-bold"
+        style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
+      >
+        {activeOutlet?.name ?? 'One More Scoop'}
+      </p>
+      <p className="text-xs opacity-75 max-w-md">{activeOutlet?.address}</p>
+      {activeOutlet && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <a
+            href={buildPlaceUrl(activeOutlet)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-4 py-2 text-xs font-semibold text-white"
+            style={{ backgroundColor: primaryColor, borderRadius }}
+          >
+            Open Store in Google Maps →
+          </a>
+          <a
+            href={buildDirectionsUrl(activeOutlet)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-4 py-2 text-xs font-semibold border"
+            style={{ borderColor: `${primaryColor}45`, color: primaryColor, borderRadius }}
+          >
+            Get Directions
+          </a>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
       {/* Interactive Google Map Canvas */}
@@ -219,59 +339,35 @@ export function StoreLocationMap({
             language="en"
             region="IN"
           >
-            <GoogleMap
-              defaultCenter={center}
-              defaultZoom={16}
-              mapId="DEMO_MAP_ID"
-              gestureHandling="cooperative"
-              streetViewControl={false}
-              mapTypeControl={false}
-              fullscreenControl={true}
-              internalUsageAttributionIds={ATTRIBUTION_IDS}
-              style={{ width: '100%', height: '100%' }}
-            >
-              <MapCameraController targetCenter={center} targetZoom={16} />
-              {mappedOutlets.map(({ outlet, coords }) => (
-                <OutletMarker
-                  key={outlet.id}
-                  outlet={outlet}
-                  position={coords}
-                  isSelected={activeOutlet?.id === outlet.id}
-                  onSelect={() => setSelectedOutletId(outlet.id)}
-                  primaryColor={primaryColor}
-                  secondaryColor={secondaryColor}
-                />
-              ))}
-            </GoogleMap>
+            <MapLoadGuard fallback={fallbackView}>
+              <GoogleMap
+                defaultCenter={center}
+                defaultZoom={17}
+                mapId="DEMO_MAP_ID"
+                gestureHandling="cooperative"
+                streetViewControl={false}
+                mapTypeControl={false}
+                fullscreenControl={true}
+                internalUsageAttributionIds={ATTRIBUTION_IDS}
+                style={{ width: '100%', height: '100%' }}
+              >
+                <MapCameraController targetCenter={center} targetZoom={17} />
+                {mappedOutlets.map(({ outlet, coords }) => (
+                  <OutletMarker
+                    key={outlet.id}
+                    outlet={outlet}
+                    position={coords}
+                    isSelected={activeOutlet?.id === outlet.id}
+                    onSelect={() => setSelectedOutletId(outlet.id)}
+                    primaryColor={primaryColor}
+                    secondaryColor={secondaryColor}
+                  />
+                ))}
+              </GoogleMap>
+            </MapLoadGuard>
           </APIProvider>
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3">
-            <span
-              className={`${iconCls} text-5xl`}
-              style={{ color: primaryColor }}
-              aria-hidden="true"
-            >
-              location_on
-            </span>
-            <p
-              className="text-lg font-bold"
-              style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
-            >
-              {activeOutlet?.name ?? 'One More Scoop'}
-            </p>
-            <p className="text-xs opacity-75 max-w-md">{activeOutlet?.address}</p>
-            {activeOutlet && (
-              <a
-                href={buildDirectionsUrl(activeOutlet)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-4 py-2 text-xs font-semibold text-white"
-                style={{ backgroundColor: primaryColor, borderRadius }}
-              >
-                Open Store in Google Maps →
-              </a>
-            )}
-          </div>
+          fallbackView
         )}
       </div>
 
@@ -370,6 +466,25 @@ export function StoreLocationMap({
                     </span>
                     <span>Get Directions</span>
                   </a>
+                  {outlet.mapsUrl && (
+                    <a
+                      href={buildPlaceUrl(outlet)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold border hover:bg-black/[0.03]"
+                      style={{
+                        borderColor: `${primaryColor}35`,
+                        color: primaryColor,
+                        borderRadius,
+                      }}
+                    >
+                      <span className={`${iconCls} text-sm`} aria-hidden="true">
+                        map
+                      </span>
+                      <span>View Listing</span>
+                    </a>
+                  )}
                   <a
                     href={`tel:${outlet.phone.replace(/\s+/g, '')}`}
                     onClick={(e) => e.stopPropagation()}
@@ -424,19 +539,21 @@ export function AdminCoordinatePickerMap({ lat, lng, onPick }: AdminCoordinatePi
       const clicked = ev.detail?.latLng;
       if (!clicked) return;
       onPick({
-        lat: Number(clicked.lat.toFixed(6)),
-        lng: Number(clicked.lng.toFixed(6)),
+        lat: Number(clicked.lat.toFixed(7)),
+        lng: Number(clicked.lng.toFixed(7)),
       });
     },
     [onPick]
   );
 
+  const pickerFallback = (
+    <div className="rounded-md border border-dashed border-light-outline-variant p-3 text-xs text-light-on-surface-variant bg-light-surface-container-low">
+      Enter Latitude &amp; Longitude or paste a Google Maps link below to pin this store on the Landing Page map.
+    </div>
+  );
+
   if (!GOOGLE_MAPS_API_KEY) {
-    return (
-      <div className="rounded-md border border-dashed border-light-outline-variant p-3 text-xs text-light-on-surface-variant bg-light-surface-container-low">
-        Enter Latitude &amp; Longitude below to pin this store on the Landing Page map.
-      </div>
-    );
+    return pickerFallback;
   }
 
   return (
@@ -456,24 +573,26 @@ export function AdminCoordinatePickerMap({ lat, lng, onPick }: AdminCoordinatePi
           language="en"
           region="IN"
         >
-          <GoogleMap
-            defaultCenter={center}
-            defaultZoom={16}
-            mapId="DEMO_MAP_ID"
-            gestureHandling="greedy"
-            streetViewControl={false}
-            mapTypeControl={false}
-            onClick={handleMapClick}
-            internalUsageAttributionIds={ATTRIBUTION_IDS}
-            style={{ width: '100%', height: '100%' }}
-          >
-            <MapCameraController targetCenter={center} targetZoom={16} />
-            {hasCoords && (
-              <AdvancedMarker position={center} title="Selected Store Pin">
-                <Pin background="#A5374F" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={1.15} />
-              </AdvancedMarker>
-            )}
-          </GoogleMap>
+          <MapLoadGuard fallback={pickerFallback}>
+            <GoogleMap
+              defaultCenter={center}
+              defaultZoom={17}
+              mapId="DEMO_MAP_ID"
+              gestureHandling="greedy"
+              streetViewControl={false}
+              mapTypeControl={false}
+              onClick={handleMapClick}
+              internalUsageAttributionIds={ATTRIBUTION_IDS}
+              style={{ width: '100%', height: '100%' }}
+            >
+              <MapCameraController targetCenter={center} targetZoom={17} />
+              {hasCoords && (
+                <AdvancedMarker position={center} title="Selected Store Pin">
+                  <Pin background="#A5374F" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={1.15} />
+                </AdvancedMarker>
+              )}
+            </GoogleMap>
+          </MapLoadGuard>
         </APIProvider>
       </div>
     </div>

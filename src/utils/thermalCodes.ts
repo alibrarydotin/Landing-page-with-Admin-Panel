@@ -52,7 +52,7 @@ export function encodeCode128B(rawText: string): EncodedBarcode {
   codes.push(STOP_CODE);
 
   const bars: BarcodeBar[] = [];
-  const quietZone = 8;
+  const quietZone = 10;
   let cursor = quietZone;
 
   for (const code of codes) {

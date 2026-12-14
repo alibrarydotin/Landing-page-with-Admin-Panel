@@ -1,0 +1,267 @@
+import { Campaign, CustomerReview, MenuItem, Order, OrderStatus } from '../types/oms';
+import {
+  CartItem,
+  CustomerProfile,
+  OrderRecord,
+  ProductVariantOption,
+} from '../types/storefront';
+
+export const LS_CART_KEY = 'oms_cart_v1';
+export const LS_PROMO_KEY = 'oms_promo_v1';
+export const LS_PROFILE_KEY = 'oms_profile_v1';
+export const LS_ORDERS_KEY = 'oms_orders_v1';
+export const LS_FAVORITES_KEY = 'oms_favorites_v1';
+export const LS_REVIEWS_KEY = 'oms_reviews_v1';
+
+export function readStoredJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeStoredJson<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota issues safely
+  }
+}
+
+export function readStoredPromo(): string {
+  try {
+    return (localStorage.getItem(LS_PROMO_KEY) || '').trim().toUpperCase();
+  } catch {
+    return '';
+  }
+}
+
+export function writeStoredPromo(code: string): void {
+  try {
+    const clean = code.trim().toUpperCase();
+    if (!clean) {
+      localStorage.removeItem(LS_PROMO_KEY);
+    } else {
+      localStorage.setItem(LS_PROMO_KEY, clean);
+    }
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+export const DEFAULT_CUSTOMER_PROFILE: CustomerProfile = {
+  name: '',
+  phone: '',
+  email: '',
+  address: '',
+  locality: 'Hindalco Colony',
+  birthday: '',
+  scoopPoints: 180,
+};
+
+export function getMenuVariants(item: MenuItem): ProductVariantOption[] {
+  const cat = item.category.toLowerCase();
+  if (cat.includes('ice')) {
+    return [
+      { label: 'Single Scoop (100ml)', priceDelta: 0 },
+      { label: 'Double Scoop (200ml)', priceDelta: 150 },
+      { label: 'Family Tub (500ml)', priceDelta: 360 },
+    ];
+  }
+  if (cat.includes('coffee')) {
+    return [
+      { label: '300ml Signature Glass', priceDelta: 0 },
+      { label: '450ml Tall Café Bottle', priceDelta: 60 },
+      { label: 'Oat Milk Upgrade (300ml)', priceDelta: 55 },
+    ];
+  }
+  if (cat.includes('pasta')) {
+    return [
+      { label: '300g Classic Bowl', priceDelta: 0 },
+      { label: 'Oven-Baked Mozzarella', priceDelta: 75 },
+      { label: '500g Sharing Bowl', priceDelta: 165 },
+    ];
+  }
+  if (cat.includes('cake')) {
+    const isSlice = item.unitLabel.toLowerCase().includes('slice');
+    if (isSlice) {
+      return [
+        { label: 'Single Pastry Slice', priceDelta: 0 },
+        { label: 'Celebration Box of 2', priceDelta: Math.round(item.price * 0.88) },
+        { label: 'Gift Box of 4', priceDelta: Math.round(item.price * 2.55) },
+      ];
+    }
+    return [
+      { label: '500g Celebration Cake', priceDelta: 0 },
+      { label: '1kg Grand Celebration', priceDelta: Math.round(item.price * 0.85) },
+    ];
+  }
+  if (cat.includes('waffle') || cat.includes('brownie')) {
+    return [
+      { label: 'Single Warm Plate', priceDelta: 0 },
+      { label: 'Double Stack Feast', priceDelta: 145 },
+    ];
+  }
+  return [
+    { label: item.unitLabel || 'Standard', priceDelta: 0 },
+    { label: 'Large Share Pack', priceDelta: 120 },
+  ];
+}
+
+export interface PromoValidationResult {
+  valid: boolean;
+  code: string;
+  discountAmount: number;
+  message: string;
+  campaign?: Campaign;
+}
+
+export function validatePromoForCart(
+  rawCode: string,
+  items: CartItem[],
+  campaigns: Campaign[]
+): PromoValidationResult {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) {
+    return { valid: false, code: '', discountAmount: 0, message: '' };
+  }
+  const subtotal = items.reduce((sum, entry) => sum + entry.unitPrice * entry.qty, 0);
+  const campaign = campaigns.find(
+    (c) => c.offerCode.trim().toUpperCase() === code && c.status === 'Active'
+  );
+
+  if (!campaign) {
+    return {
+      valid: false,
+      code,
+      discountAmount: 0,
+      message: `Promo code "${code}" is not active right now.`,
+    };
+  }
+
+  const minSubtotal = campaign.minSubtotal ?? 0;
+  if (subtotal < minSubtotal) {
+    return {
+      valid: false,
+      code,
+      discountAmount: 0,
+      message: `Add ₹${minSubtotal - subtotal} more to unlock ${code} (min ₹${minSubtotal}).`,
+      campaign,
+    };
+  }
+
+  if (campaign.categoryScope) {
+    const scopeLower = campaign.categoryScope.toLowerCase();
+    const scopedItems = items.filter((entry) =>
+      entry.category.toLowerCase().includes(scopeLower)
+    );
+    if (scopedItems.length === 0) {
+      return {
+        valid: false,
+        code,
+        discountAmount: 0,
+        message: `${code} applies on ${campaign.categoryScope} items.`,
+        campaign,
+      };
+    }
+    const scopedTotal = scopedItems.reduce((s, e) => s + e.unitPrice * e.qty, 0);
+    const pctMatch = campaign.discountText.match(/(\d+)\s*%/);
+    const flatMatch = campaign.discountText.match(/₹\s*(\d+)/);
+    const discountAmount = pctMatch
+      ? Math.round((scopedTotal * Number(pctMatch[1])) / 100)
+      : flatMatch
+        ? Math.min(scopedTotal, Number(flatMatch[1]))
+        : Math.min(scopedTotal, 100);
+    return {
+      valid: true,
+      code,
+      discountAmount,
+      message: `${code} applied — saved ₹${discountAmount} on ${campaign.categoryScope}!`,
+      campaign,
+    };
+  }
+
+  const pctMatch = campaign.discountText.match(/(\d+)\s*%/);
+  const flatMatch = campaign.discountText.match(/₹\s*(\d+)/);
+  const discountAmount = pctMatch
+    ? Math.round((subtotal * Number(pctMatch[1])) / 100)
+    : flatMatch
+      ? Math.min(subtotal, Number(flatMatch[1]))
+      : Math.round(subtotal * 0.15);
+
+  return {
+    valid: true,
+    code,
+    discountAmount,
+    message: `${code} applied — you save ₹${discountAmount}!`,
+    campaign,
+  };
+}
+
+export function mapOmsStatusToStep(status: OrderStatus): 1 | 2 | 3 | 4 {
+  switch (status) {
+    case 'Queued':
+      return 1;
+    case 'Preparing':
+      return 2;
+    case 'Ready':
+    case 'Delivering':
+      return 3;
+    case 'Completed':
+      return 4;
+    default:
+      return 1;
+  }
+}
+
+export function mapOmsOrderToOrderRecord(
+  order: Order,
+  deliveryPackagingFee = 30
+): OrderRecord {
+  const subtotal = order.items.reduce((s, i) => s + i.unitPrice * i.qty, 0) || order.total;
+  const safeDeliveryFee = Math.max(0, deliveryPackagingFee);
+  const packagingFee = order.fulfillment === 'pickup' ? Math.round(safeDeliveryFee / 2) : safeDeliveryFee;
+  const discountAmount = Math.max(0, subtotal + packagingFee - order.total);
+  return {
+    id: order.id.replace(/^#/, ''),
+    createdAt: order.createdAt,
+    statusStep: mapOmsStatusToStep(order.status),
+    fulfillment: order.fulfillment,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone || '+91 8417990890',
+    address: order.address || 'Shop No.2 Hindalco Shopping Mall, Renukoot',
+    items: order.items.map((item, idx) => ({
+      cartItemId: `${order.id}-${item.menuItemId}-${idx}`,
+      menuItemId: item.menuItemId,
+      name: item.name,
+      category: 'Cafe Selection',
+      basePrice: item.unitPrice,
+      selectedVariant: { label: 'Standard', priceDelta: 0 },
+      selectedAddons: [],
+      giftNote: item.notes,
+      qty: item.qty,
+      unitPrice: item.unitPrice,
+      kind: 'menu',
+    })),
+    subtotal,
+    discountAmount,
+    packagingFee,
+    promoCode: order.promoCode,
+    total: order.total,
+    paymentMethod:
+      order.paymentMethod === 'Online Paid' ? 'UPI' : order.paymentMethod,
+  };
+}
+
+export function mergeReviewsWithStorage(
+  contextReviews: CustomerReview[],
+  storedReviews: CustomerReview[]
+): CustomerReview[] {
+  const byId = new Map<string, CustomerReview>();
+  storedReviews.forEach((r) => byId.set(r.id, r));
+  contextReviews.forEach((r) => byId.set(r.id, r));
+  return Array.from(byId.values());
+}

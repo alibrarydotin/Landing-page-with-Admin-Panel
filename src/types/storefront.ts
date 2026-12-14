@@ -1,0 +1,98 @@
+export type StorefrontRoute =
+  | 'home'
+  | 'menu'
+  | 'top-picks'
+  | 'events'
+  | 'offers'
+  | 'reviews'
+  | 'about'
+  | 'contact'
+  | 'tracking'
+  | 'certifications';
+
+export interface ProductVariantOption {
+  label: string;
+  priceDelta: number;
+}
+
+export interface CartAddonSelection {
+  name: string;
+  price: number;
+}
+
+export interface CartItem {
+  cartItemId: string;
+  menuItemId: string;
+  name: string;
+  category: string;
+  image?: string;
+  basePrice: number;
+  selectedVariant: ProductVariantOption;
+  selectedAddons: CartAddonSelection[];
+  giftNote?: string;
+  qty: number;
+  unitPrice: number;
+  kind: 'menu' | 'decor';
+}
+
+export interface CustomerProfile {
+  name: string;
+  phone: string;
+  email: string;
+  address: string;
+  locality: string;
+  birthday?: string;
+  scoopPoints: number;
+  avatarUrl?: string;
+}
+
+export interface OrderRecord {
+  id: string;
+  createdAt: string;
+  statusStep: 1 | 2 | 3 | 4;
+  fulfillment: 'delivery' | 'pickup';
+  pickupSlot?: string;
+  customerName: string;
+  customerPhone: string;
+  address: string;
+  items: CartItem[];
+  subtotal: number;
+  discountAmount: number;
+  packagingFee: number;
+  promoCode?: string;
+  total: number;
+  paymentMethod: 'UPI' | 'Card' | 'Cash';
+}
+
+export interface BulkPrefillState {
+  eventType?: string;
+  guestTier?: string;
+  packageTitle?: string;
+}
+
+export const LOCAL_AREAS = [
+  'Hindalco Colony',
+  'Pipri',
+  'Anpara',
+  'Shaktinagar',
+  'Obra',
+  'Robertsganj',
+  'Singrauli',
+  'Duddhi',
+] as const;
+
+export const HERO_SIGNATURE_FEAST_IMAGE =
+  '/src/assets/images/hero_signature_feast_1797193560650.jpg';
+
+export const STORE_LOCATION = {
+  name: 'One More Scoop — Renukoot Flagship',
+  shortTag: 'Renukoot Flagship · Shop No.2',
+  address: 'Shop No.2 Hindalco Shoping Mall Renukoot Sonbhadra Uttar Pradesh 231217',
+  hours: 'Daily · 10:30 AM – 10:30 PM',
+  phone: '+91 8417990890',
+  email: 'hello@onemorescoop.in',
+  lat: 24.2145649,
+  lng: 83.0364827,
+  mapsUrl:
+    'https://www.google.com/maps/place/One+more+scoop/@24.2145649,83.0364827,17z/data=!3m1!4b1!4m6!3m5!1s0x398edbc7086e28d9:0xfe4d47375d7431a2!8m2!3d24.2145649!4d83.0364827!16s%2Fg%2F11ysctx81q?entry=ttu',
+};

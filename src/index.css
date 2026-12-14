@@ -125,6 +125,126 @@
   will-change: transform;
 }
 
+@keyframes oms-hero-breathe {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1.02);
+  }
+}
+
+.oms-hero-breathe {
+  animation: oms-hero-breathe 11s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes oms-hero-pan {
+  0% {
+    transform: scale(1.08) translate3d(1.6%, 0, 0);
+  }
+  100% {
+    transform: scale(1.08) translate3d(-1.6%, 0, 0);
+  }
+}
+
+.oms-hero-pan {
+  animation: oms-hero-pan 12s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.oms-hero-silk-fade {
+  transform: scale(1.02);
+  transition: transform 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes oms-reveal-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.oms-reveal-fade-up {
+  animation: oms-reveal-fade-up 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes oms-reveal-blur-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: scale(1);
+  }
+}
+
+.oms-reveal-blur-in {
+  animation: oms-reveal-blur-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Professional Card Hover Effects */
+.oms-hover-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.oms-hover-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.35) 48%,
+    transparent 76%
+  );
+  transform: translateX(-130%);
+  transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.oms-hover-shine:hover::after {
+  transform: translateX(130%);
+}
+
+.oms-hover-zoom-tilt:hover {
+  transform: translate3d(0, -4px, 0) scale(1.012);
+}
+
+.oms-hover-glow:hover {
+  box-shadow:
+    0 12px 28px -10px color-mix(in srgb, var(--oms-secondary, #A5374F) 36%, transparent),
+    0 0 0 1.5px color-mix(in srgb, var(--oms-secondary, #A5374F) 45%, transparent);
+}
+
+/* Artisanal Linen / Paper Grain Backdrop Texture */
+.oms-backdrop-grain {
+  position: relative;
+}
+
+.oms-backdrop-grain::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.04;
+  background-image: radial-gradient(var(--oms-primary, #411902) 0.75px, transparent 0.75px);
+  background-size: 14px 14px;
+  z-index: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -153,6 +273,20 @@
   }
 
   body.printing-thermal-receipt .thermal-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.printing-barcode-sheet #root > * {
+    display: none !important;
+  }
+
+  body.printing-barcode-sheet .barcode-print-portal {
     display: block !important;
     position: static !important;
     width: 100% !important;

@@ -1,13 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -17,6 +23,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   auth,
@@ -37,20 +44,28 @@ export type AdminUserRole =
   | 'POS Cashier'
   | 'Customer';
 
+export type CloudStaffRole = 'Store Owner' | 'Outlet Manager' | 'Kitchen Lead' | 'POS Cashier';
+
 export interface CloudUserProfile {
   uid: string;
   email: string;
   displayName: string;
   photoURL?: string;
+  phone?: string;
+  birthday?: string;
+  locality?: string;
   role: AdminUserRole;
+  customRole?: string;
   outletId?: string;
+  emailVerified?: boolean;
 }
 
 export interface StaffInviteRecord {
   id: string;
   email: string;
   name: string;
-  role: 'Store Owner' | 'Outlet Manager' | 'Kitchen Lead' | 'POS Cashier';
+  role: CloudStaffRole;
+  customRole?: string;
   outletId: string;
   active: boolean;
 }
@@ -64,6 +79,13 @@ export interface AdminSessionRecord {
   signedInAt: string;
 }
 
+interface PendingSignupExtras {
+  name?: string;
+  phone?: string;
+  birthday?: string;
+  locality?: string;
+}
+
 const AUTHORIZED_ADMIN_ROLES: AdminUserRole[] = [
   'Store Owner',
   'Outlet Manager',
@@ -71,17 +93,95 @@ const AUTHORIZED_ADMIN_ROLES: AdminUserRole[] = [
   'POS Cashier',
 ];
 
+const PENDING_SIGNUP_PREFIX = 'oms_pending_signup_';
+
+function mapFirebaseAuthError(error: unknown, fallback: string): string {
+  const code = (error as { code?: string })?.code ?? '';
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Switch to Sign In and use your password or Google.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Please check your details or use Forgot Password.';
+    case 'auth/weak-password':
+      return 'Password is too weak. Please enter at least 6 characters.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password login is not enabled yet in Firebase Console (Authentication → Sign-in method → Email/Password).';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a minute and try again.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Please contact the Store Owner.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in popup was closed before completion. Please try again.';
+    case 'auth/popup-blocked':
+      return 'Your browser blocked the Google sign-in popup. Please allow popups for this site and retry.';
+    case 'auth/account-exists-with-different-credential':
+      return 'This email is already registered with a different sign-in method. Please sign in using that method.';
+    case 'auth/requires-recent-login':
+      return 'Please sign out and sign in again to complete this security action.';
+    default:
+      if (error instanceof Error && error.message) {
+        return error.message;
+      }
+      return fallback;
+  }
+}
+
+function readPendingSignupExtras(uid: string): PendingSignupExtras | null {
+  try {
+    const raw = sessionStorage.getItem(`${PENDING_SIGNUP_PREFIX}${uid}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as PendingSignupExtras;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingSignupExtras(uid: string, extras: PendingSignupExtras) {
+  try {
+    sessionStorage.setItem(`${PENDING_SIGNUP_PREFIX}${uid}`, JSON.stringify(extras));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function clearPendingSignupExtras(uid: string) {
+  try {
+    sessionStorage.removeItem(`${PENDING_SIGNUP_PREFIX}${uid}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 interface AuthContextValue {
   authReady: boolean;
+  authProfileLoading: boolean;
   firebaseUser: User | null;
   userProfile: CloudUserProfile | null;
   isAuthorizedAdmin: boolean;
   isStoreOwner: boolean;
   isPrimaryOwnerAccount: boolean;
+  isEmailVerified: boolean;
   authActionLoading: boolean;
   authError: string | null;
   clearAuthError: () => void;
   signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<boolean>;
+  signUpWithEmail: (input: {
+    name: string;
+    email: string;
+    password: string;
+    phone?: string;
+    birthday?: string;
+    locality?: string;
+  }) => Promise<boolean>;
+  sendVerificationEmail: () => Promise<boolean>;
+  refreshVerificationStatus: () => Promise<boolean>;
+  sendPasswordReset: (email: string) => Promise<boolean>;
   signOutAdmin: () => Promise<void>;
   restoreStoreOwnerRole: () => Promise<void>;
   cloudUsers: CloudUserProfile[];
@@ -90,12 +190,21 @@ interface AuthContextValue {
   inviteStaffEmail: (input: {
     email: string;
     name: string;
-    role: 'Store Owner' | 'Outlet Manager' | 'Kitchen Lead' | 'POS Cashier';
+    role: CloudStaffRole;
+    customRole?: string;
     outletId: string;
+    active?: boolean;
   }) => Promise<void>;
-  updateCloudUserRole: (uid: string, role: AdminUserRole) => Promise<void>;
+  updateCloudUserRole: (uid: string, role: AdminUserRole, customRole?: string) => Promise<void>;
   updateCloudUserPhoto: (uid: string, photoDataUrl: string) => Promise<void>;
   updateOwnProfilePhoto: (photoDataUrl: string) => Promise<void>;
+  updateCustomerProfileDetails: (details: {
+    displayName?: string;
+    phone?: string;
+    birthday?: string;
+    locality?: string;
+    photoURL?: string;
+  }) => Promise<void>;
   removeStaffInvite: (inviteId: string) => Promise<void>;
   syncStoreConfigToCloud: (config: {
     storeName: string;
@@ -113,6 +222,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
+  const [authProfileLoading, setAuthProfileLoading] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<CloudUserProfile | null>(null);
   const [authActionLoading, setAuthActionLoading] = useState(false);
@@ -132,13 +242,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           email: String(data.email ?? ''),
           displayName: String(data.displayName ?? ''),
           photoURL: data.photoURL ? String(data.photoURL) : undefined,
+          phone: data.phone ? String(data.phone) : undefined,
+          birthday: data.birthday ? String(data.birthday) : undefined,
+          locality: data.locality ? String(data.locality) : undefined,
           role: (data.role as AdminUserRole) ?? 'Customer',
+          customRole: data.customRole ? String(data.customRole) : undefined,
           outletId: data.outletId ? String(data.outletId) : 'all',
+          emailVerified: true,
         };
       });
       setCloudUsers(users);
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, 'users');
+      if (!isQuotaExceededError(error)) {
+        handleFirestoreError(error, OperationType.LIST, 'users');
+      }
     }
 
     try {
@@ -150,14 +267,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           id: d.id,
           email: String(data.email ?? ''),
           name: String(data.name ?? ''),
-          role: (data.role as StaffInviteRecord['role']) ?? 'POS Cashier',
+          role: (data.role as CloudStaffRole) ?? 'POS Cashier',
+          customRole: data.customRole ? String(data.customRole) : undefined,
           outletId: String(data.outletId ?? 'out_renukoot'),
           active: Boolean(data.active),
         };
       });
       setStaffInvites(invites);
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, 'staffInvites');
+      if (!isQuotaExceededError(error)) {
+        handleFirestoreError(error, OperationType.LIST, 'staffInvites');
+      }
     }
 
     try {
@@ -181,24 +301,69 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setRecentSessions(sessions);
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, 'adminSessions');
+      if (!isQuotaExceededError(error)) {
+        handleFirestoreError(error, OperationType.LIST, 'adminSessions');
+      }
+    }
+  }, []);
+
+  const recordAdminSession = useCallback(async (profile: CloudUserProfile) => {
+    if (!AUTHORIZED_ADMIN_ROLES.includes(profile.role)) return;
+    const sessionFlagKey = `oms_session_logged_${profile.uid}`;
+    try {
+      if (sessionStorage.getItem(sessionFlagKey)) return;
+      sessionStorage.setItem(sessionFlagKey, '1');
+      const sessionId = `sess_${Date.now()}_${profile.uid.slice(0, 8)}`;
+      await setDoc(doc(db, 'adminSessions', sessionId), {
+        uid: profile.uid,
+        email: profile.email,
+        displayName: (profile.displayName || profile.email.split('@')[0] || 'Staff').slice(0, 120),
+        role: profile.role,
+        signedInAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if session audit write hits quota or transient error
     }
   }, []);
 
   const bootstrapUserProfile = useCallback(
     async (user: User): Promise<CloudUserProfile> => {
-      const userPath = `users/${user.uid}`;
-      const userRef = doc(db, 'users', user.uid);
       const normalizedEmail = (user.email ?? '').trim().toLowerCase();
-      const safeName = (user.displayName ?? normalizedEmail.split('@')[0] ?? 'OMS User').slice(0, 120);
+      const pendingExtras = readPendingSignupExtras(user.uid);
+      const fallbackName =
+        user.displayName ||
+        pendingExtras?.name ||
+        normalizedEmail.split('@')[0] ||
+        'OMS User';
+      const safeName = fallbackName.slice(0, 120);
       const safePhoto =
         user.photoURL && user.photoURL.length <= 500 ? user.photoURL : undefined;
-      const isBootstrappedOwner =
-        normalizedEmail === BOOTSTRAPPED_OWNER_EMAIL && user.emailVerified;
 
-      // Helper to check if an active owner-created invite exists for this verified email
-      const checkActiveInvite = async (): Promise<{
-        role: AdminUserRole;
+      // Firestore rules enforce isVerifiedUser() (email_verified == true).
+      // Return a pending unverified profile without hitting Firestore until verified.
+      if (!user.emailVerified) {
+        return {
+          uid: user.uid,
+          email: normalizedEmail,
+          displayName: safeName,
+          photoURL: safePhoto,
+          phone: pendingExtras?.phone,
+          birthday: pendingExtras?.birthday,
+          locality: pendingExtras?.locality,
+          role: 'Customer',
+          outletId: 'out_renukoot',
+          emailVerified: false,
+        };
+      }
+
+      const userPath = `users/${user.uid}`;
+      const userRef = doc(db, 'users', user.uid);
+      const isBootstrappedOwner = normalizedEmail === BOOTSTRAPPED_OWNER_EMAIL;
+
+      const checkInviteRecord = async (): Promise<{
+        active: boolean;
+        role: CloudStaffRole;
+        customRole?: string;
         outletId: string;
         inviteId: string;
       } | null> => {
@@ -208,12 +373,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const inviteSnap = await getDoc(doc(db, 'staffInvites', inviteId));
           if (inviteSnap.exists()) {
             const inviteData = inviteSnap.data();
-            if (
-              inviteData.active === true &&
-              String(inviteData.email ?? '').toLowerCase() === normalizedEmail
-            ) {
+            if (String(inviteData.email ?? '').trim().toLowerCase() === normalizedEmail) {
               return {
-                role: inviteData.role as AdminUserRole,
+                active: inviteData.active === true,
+                role: inviteData.role as CloudStaffRole,
+                customRole: inviteData.customRole ? String(inviteData.customRole) : undefined,
                 outletId: String(inviteData.outletId ?? 'all'),
                 inviteId,
               };
@@ -235,25 +399,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (existingSnap.exists()) {
         const data = existingSnap.data();
         let resolvedRole = (data.role as AdminUserRole) ?? 'Customer';
+        let resolvedCustomRole = data.customRole ? String(data.customRole) : undefined;
         let resolvedOutlet = (data.outletId as string | undefined) ?? 'all';
+        const existingName = data.displayName ? String(data.displayName) : '';
+        const effectiveName = (
+          user.displayName ||
+          existingName ||
+          pendingExtras?.name ||
+          normalizedEmail.split('@')[0] ||
+          'OMS User'
+        ).slice(0, 120);
         const existingPhoto = data.photoURL ? String(data.photoURL) : undefined;
-        // Preserve user's custom uploaded avatar photo across Google re-sign-ins
         const effectivePhoto =
           existingPhoto && existingPhoto.startsWith('data:image/')
             ? existingPhoto
             : safePhoto ?? existingPhoto;
+        const effectivePhone =
+          (data.phone ? String(data.phone) : undefined) || pendingExtras?.phone;
+        const effectiveBirthday =
+          (data.birthday ? String(data.birthday) : undefined) || pendingExtras?.birthday;
+        const effectiveLocality =
+          (data.locality ? String(data.locality) : undefined) || pendingExtras?.locality;
 
-        // Check if the Store Owner added an active invite after this user's first sign-in
-        const activeInvite = !isBootstrappedOwner ? await checkActiveInvite() : null;
-        if (activeInvite && activeInvite.role !== resolvedRole) {
-          resolvedRole = activeInvite.role;
-          resolvedOutlet = activeInvite.outletId;
+        const inviteRecord = !isBootstrappedOwner ? await checkInviteRecord() : null;
+        const activeInvite = inviteRecord?.active ? inviteRecord : null;
+
+        if (
+          isBootstrappedOwner &&
+          (resolvedRole !== 'Store Owner' || resolvedOutlet !== 'all')
+        ) {
+          resolvedRole = 'Store Owner';
+          resolvedCustomRole = undefined;
+          resolvedOutlet = 'all';
           try {
             await updateDoc(userRef, {
-              role: activeInvite.role,
-              outletId: activeInvite.outletId,
-              inviteId: activeInvite.inviteId,
-              displayName: safeName,
+              role: 'Store Owner',
+              outletId: 'all',
+              displayName: effectiveName,
               ...(effectivePhoto ? { photoURL: effectivePhoto } : {}),
               lastLoginAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -261,31 +443,105 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } catch (error) {
             handleFirestoreError(error, OperationType.UPDATE, userPath);
           }
+        } else if (
+          activeInvite &&
+          (activeInvite.role !== resolvedRole ||
+            activeInvite.outletId !== resolvedOutlet ||
+            (activeInvite.customRole ?? undefined) !== resolvedCustomRole ||
+            data.inviteId !== activeInvite.inviteId)
+        ) {
+          resolvedRole = activeInvite.role;
+          resolvedCustomRole = activeInvite.customRole;
+          resolvedOutlet = activeInvite.outletId;
+          try {
+            await updateDoc(userRef, {
+              role: activeInvite.role,
+              outletId: activeInvite.outletId,
+              inviteId: activeInvite.inviteId,
+              customRole: activeInvite.customRole ? activeInvite.customRole : deleteField(),
+              displayName: effectiveName,
+              ...(effectivePhoto ? { photoURL: effectivePhoto } : {}),
+              ...(effectivePhone ? { phone: effectivePhone.slice(0, 30) } : {}),
+              ...(effectiveBirthday ? { birthday: effectiveBirthday.slice(0, 20) } : {}),
+              ...(effectiveLocality ? { locality: effectiveLocality.slice(0, 120) } : {}),
+              lastLoginAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (error) {
+            handleFirestoreError(error, OperationType.UPDATE, userPath);
+          }
+        } else if (
+          !isBootstrappedOwner &&
+          resolvedRole !== 'Customer' &&
+          ((inviteRecord && !inviteRecord.active) || (!inviteRecord && Boolean(data.inviteId)))
+        ) {
+          // Invite was suspended or revoked while signed out: sync back to Customer cleanly
+          resolvedRole = 'Customer';
+          resolvedCustomRole = undefined;
+          resolvedOutlet = 'out_renukoot';
+          try {
+            await updateDoc(userRef, {
+              role: 'Customer',
+              outletId: 'out_renukoot',
+              inviteId: deleteField(),
+              customRole: deleteField(),
+              lastLoginAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (error) {
+            if (!isQuotaExceededError(error)) {
+              handleFirestoreError(error, OperationType.UPDATE, userPath);
+            }
+          }
+        } else if (
+          pendingExtras &&
+          ((pendingExtras.phone && !data.phone) ||
+            (pendingExtras.birthday && !data.birthday) ||
+            (pendingExtras.locality && !data.locality))
+        ) {
+          try {
+            await updateDoc(userRef, {
+              displayName: effectiveName,
+              ...(effectivePhone ? { phone: effectivePhone.slice(0, 30) } : {}),
+              ...(effectiveBirthday ? { birthday: effectiveBirthday.slice(0, 20) } : {}),
+              ...(effectiveLocality ? { locality: effectiveLocality.slice(0, 120) } : {}),
+              lastLoginAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // Non-fatal if pending details update fails
+          }
         }
-        // Avoid routine writes on page load/refresh — only write when an active invite updates role
-        // (Zero-write boot prevents Firestore WriteStream backoff errors if daily write quota is exhausted)
 
+        clearPendingSignupExtras(user.uid);
         return {
           uid: user.uid,
           email: normalizedEmail,
-          displayName: safeName,
+          displayName: effectiveName,
           photoURL: effectivePhoto,
+          phone: effectivePhone,
+          birthday: effectiveBirthday,
+          locality: effectiveLocality,
           role: resolvedRole,
+          customRole: resolvedCustomRole,
           outletId: resolvedOutlet,
+          emailVerified: true,
         };
       }
 
-      // New user profile — determine role safely via Owner email or pre-approved Owner/Staff Invite
+      // First verified sign-in: create /users/{uid} via Owner email or active staff invite
       let role: AdminUserRole = isBootstrappedOwner ? 'Store Owner' : 'Customer';
+      let customRole: string | undefined;
       let outletId = isBootstrappedOwner ? 'all' : 'out_renukoot';
       let matchedInviteId: string | undefined;
 
       if (!isBootstrappedOwner) {
-        const activeInvite = await checkActiveInvite();
-        if (activeInvite) {
-          role = activeInvite.role;
-          outletId = activeInvite.outletId;
-          matchedInviteId = activeInvite.inviteId;
+        const inviteRecord = await checkInviteRecord();
+        if (inviteRecord?.active) {
+          role = inviteRecord.role;
+          customRole = inviteRecord.customRole;
+          outletId = inviteRecord.outletId;
+          matchedInviteId = inviteRecord.inviteId;
         }
       }
 
@@ -300,7 +556,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         lastLoginAt: serverTimestamp(),
       };
       if (safePhoto) payload.photoURL = safePhoto;
+      if (customRole) payload.customRole = customRole.slice(0, 60);
       if (matchedInviteId) payload.inviteId = matchedInviteId;
+      if (pendingExtras?.phone) payload.phone = pendingExtras.phone.slice(0, 30);
+      if (pendingExtras?.birthday) payload.birthday = pendingExtras.birthday.slice(0, 20);
+      if (pendingExtras?.locality) payload.locality = pendingExtras.locality.slice(0, 120);
 
       try {
         await setDoc(userRef, payload);
@@ -308,13 +568,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.CREATE, userPath);
       }
 
+      clearPendingSignupExtras(user.uid);
       return {
         uid: user.uid,
         email: normalizedEmail,
         displayName: safeName,
         photoURL: safePhoto,
+        phone: pendingExtras?.phone,
+        birthday: pendingExtras?.birthday,
+        locality: pendingExtras?.locality,
         role,
+        customRole,
         outletId,
+        emailVerified: true,
       };
     },
     []
@@ -324,34 +590,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!active) return;
-      setFirebaseUser(user);
 
       if (!user) {
+        setFirebaseUser(null);
         setUserProfile(null);
         setCloudUsers([]);
         setStaffInvites([]);
         setRecentSessions([]);
+        setAuthProfileLoading(false);
         setAuthReady(true);
         return;
       }
+
+      setAuthProfileLoading(true);
+      setAuthError(null);
+      setFirebaseUser(user);
 
       try {
         const profile = await bootstrapUserProfile(user);
         if (!active) return;
         setUserProfile(profile);
 
-        if (profile.role === 'Store Owner') {
+        if (profile.emailVerified && AUTHORIZED_ADMIN_ROLES.includes(profile.role)) {
+          void recordAdminSession(profile);
+        }
+
+        if (profile.emailVerified && profile.role === 'Store Owner') {
           await loadOwnerCloudData();
+        } else {
+          setCloudUsers([]);
+          setStaffInvites([]);
+          setRecentSessions([]);
         }
       } catch (err) {
         if (!active) return;
         const msg =
           err instanceof Error
             ? err.message
-            : 'Unable to verify your admin profile. Please try signing in again.';
+            : 'Unable to verify your account profile. Please try signing in again.';
         setAuthError(msg);
       } finally {
-        if (active) setAuthReady(true);
+        if (active) {
+          setAuthProfileLoading(false);
+          setAuthReady(true);
+        }
       }
     });
 
@@ -359,7 +641,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
       unsubscribe();
     };
-  }, [bootstrapUserProfile, loadOwnerCloudData]);
+  }, [bootstrapUserProfile, loadOwnerCloudData, recordAdminSession]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
@@ -367,18 +649,145 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
-      const code = (error as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthError('Sign-in popup was closed before completion. Please try again.');
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError(
-          'Your browser blocked the Google sign-in popup. Please allow popups for this site and retry.'
+      setAuthError(mapFirebaseAuthError(error, 'Google sign-in failed. Please try again.'));
+    } finally {
+      setAuthActionLoading(false);
+    }
+  }, []);
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<boolean> => {
+      setAuthError(null);
+      setAuthActionLoading(true);
+      try {
+        const cred = await signInWithEmailAndPassword(
+          auth,
+          email.trim().toLowerCase(),
+          password
         );
-      } else {
-        setAuthError(
-          error instanceof Error ? error.message : 'Google sign-in failed. Please try again.'
-        );
+        if (!cred.user.emailVerified) {
+          // Ensure fresh token & surface clean verification flow
+          setFirebaseUser(cred.user);
+        }
+        return true;
+      } catch (error) {
+        setAuthError(mapFirebaseAuthError(error, 'Email sign-in failed. Please try again.'));
+        return false;
+      } finally {
+        setAuthActionLoading(false);
       }
+    },
+    []
+  );
+
+  const signUpWithEmail = useCallback(
+    async (input: {
+      name: string;
+      email: string;
+      password: string;
+      phone?: string;
+      birthday?: string;
+      locality?: string;
+    }): Promise<boolean> => {
+      setAuthError(null);
+      setAuthActionLoading(true);
+      try {
+        const normalizedEmail = input.email.trim().toLowerCase();
+        const trimmedName = (input.name.trim() || normalizedEmail.split('@')[0] || 'OMS User').slice(
+          0,
+          120
+        );
+        const cred = await createUserWithEmailAndPassword(
+          auth,
+          normalizedEmail,
+          input.password
+        );
+        writePendingSignupExtras(cred.user.uid, {
+          name: trimmedName,
+          phone: input.phone?.trim() || undefined,
+          birthday: input.birthday?.trim() || undefined,
+          locality: input.locality?.trim() || undefined,
+        });
+        await updateProfile(cred.user, { displayName: trimmedName });
+        try {
+          await sendEmailVerification(cred.user);
+        } catch {
+          // User can click "Resend Verification Email" on the verification card
+        }
+        const profile = await bootstrapUserProfile(cred.user);
+        setFirebaseUser(cred.user);
+        setUserProfile(profile);
+        return true;
+      } catch (error) {
+        setAuthError(
+          mapFirebaseAuthError(error, 'Could not create your account. Please try again.')
+        );
+        return false;
+      } finally {
+        setAuthActionLoading(false);
+      }
+    },
+    [bootstrapUserProfile]
+  );
+
+  const sendVerificationEmail = useCallback(async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    setAuthError(null);
+    setAuthActionLoading(true);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      return true;
+    } catch (error) {
+      setAuthError(
+        mapFirebaseAuthError(error, 'Could not send verification email. Please wait and retry.')
+      );
+      return false;
+    } finally {
+      setAuthActionLoading(false);
+    }
+  }, []);
+
+  const refreshVerificationStatus = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    setAuthError(null);
+    setAuthActionLoading(true);
+    try {
+      await current.reload();
+      await current.getIdToken(true);
+      const updatedUser = auth.currentUser;
+      if (!updatedUser) return false;
+      setFirebaseUser(updatedUser);
+      const profile = await bootstrapUserProfile(updatedUser);
+      setUserProfile(profile);
+      if (profile.emailVerified && AUTHORIZED_ADMIN_ROLES.includes(profile.role)) {
+        void recordAdminSession(profile);
+      }
+      if (profile.emailVerified && profile.role === 'Store Owner') {
+        await loadOwnerCloudData();
+      }
+      return Boolean(updatedUser.emailVerified);
+    } catch (error) {
+      setAuthError(
+        mapFirebaseAuthError(error, 'Could not refresh verification status. Please try again.')
+      );
+      return false;
+    } finally {
+      setAuthActionLoading(false);
+    }
+  }, [bootstrapUserProfile, loadOwnerCloudData, recordAdminSession]);
+
+  const sendPasswordReset = useCallback(async (email: string): Promise<boolean> => {
+    setAuthError(null);
+    setAuthActionLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+      return true;
+    } catch (error) {
+      setAuthError(
+        mapFirebaseAuthError(error, 'Could not send password reset email. Please verify the address.')
+      );
+      return false;
     } finally {
       setAuthActionLoading(false);
     }
@@ -387,6 +796,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOutAdmin = useCallback(async () => {
     setAuthActionLoading(true);
     try {
+      const flushes: Promise<unknown>[] = [];
+      window.dispatchEvent(new CustomEvent('oms-before-signout', { detail: { flushes } }));
+      if (flushes.length > 0) {
+        await Promise.race([
+          Promise.allSettled(flushes),
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      }
       if (firebaseUser) {
         sessionStorage.removeItem(`oms_session_logged_${firebaseUser.uid}`);
       }
@@ -402,46 +819,193 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (input: {
       email: string;
       name: string;
-      role: 'Store Owner' | 'Outlet Manager' | 'Kitchen Lead' | 'POS Cashier';
+      role: CloudStaffRole;
+      customRole?: string;
       outletId: string;
+      active?: boolean;
     }) => {
       const normalizedEmail = input.email.trim().toLowerCase();
+      const trimmedName = (input.name.trim() || normalizedEmail.split('@')[0] || 'Staff Member').slice(
+        0,
+        120
+      );
+      const resolvedOutletId = (
+        input.role === 'Store Owner' ? 'all' : input.outletId || 'out_renukoot'
+      ).slice(0, 64);
+      const cleanedCustomRole =
+        input.customRole && input.customRole.trim() && input.customRole.trim() !== input.role
+          ? input.customRole.trim().slice(0, 60)
+          : undefined;
+      const nextActive = input.active !== false;
       const inviteId = emailToInviteId(normalizedEmail);
       const path = `staffInvites/${inviteId}`;
+      const inviteRef = doc(db, 'staffInvites', inviteId);
+
       try {
-        await setDoc(doc(db, 'staffInvites', inviteId), {
+        const existingSnap = await getDoc(inviteRef);
+        if (existingSnap.exists()) {
+          await updateDoc(inviteRef, {
+            email: normalizedEmail,
+            name: trimmedName,
+            role: input.role,
+            customRole: cleanedCustomRole ? cleanedCustomRole : deleteField(),
+            outletId: resolvedOutletId,
+            active: nextActive,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const invitePayload: Record<string, unknown> = {
+            email: normalizedEmail,
+            name: trimmedName,
+            role: input.role,
+            outletId: resolvedOutletId,
+            active: nextActive,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (cleanedCustomRole) {
+            invitePayload.customRole = cleanedCustomRole;
+          }
+          await setDoc(inviteRef, invitePayload);
+        }
+
+        const nextRecord: StaffInviteRecord = {
+          id: inviteId,
           email: normalizedEmail,
-          name: input.name.trim().slice(0, 120),
+          name: trimmedName,
           role: input.role,
-          outletId: (input.role === 'Store Owner' ? 'all' : input.outletId).slice(0, 64),
-          active: true,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          customRole: cleanedCustomRole,
+          outletId: resolvedOutletId,
+          active: nextActive,
+        };
+
+        setStaffInvites((prev) => {
+          const exists = prev.some((item) => item.id === inviteId);
+          return exists
+            ? prev.map((item) => (item.id === inviteId ? nextRecord : item))
+            : [nextRecord, ...prev];
         });
+
+        // If this email already has a signed-in user doc in /users, update its role immediately too
+        try {
+          const matchedUsersSnap = await getDocs(
+            query(collection(db, 'users'), where('email', '==', normalizedEmail), limit(5))
+          );
+          if (!matchedUsersSnap.empty) {
+            const targetRole: AdminUserRole = nextActive ? input.role : 'Customer';
+            await Promise.all(
+              matchedUsersSnap.docs.map((uDoc) =>
+                updateDoc(doc(db, 'users', uDoc.id), {
+                  role: targetRole,
+                  outletId: nextActive ? resolvedOutletId : 'out_renukoot',
+                  inviteId: nextActive ? inviteId : deleteField(),
+                  customRole: nextActive && cleanedCustomRole ? cleanedCustomRole : deleteField(),
+                  updatedAt: serverTimestamp(),
+                })
+              )
+            );
+            setCloudUsers((prev) =>
+              prev.map((u) =>
+                u.email.trim().toLowerCase() === normalizedEmail
+                  ? {
+                      ...u,
+                      role: targetRole,
+                      customRole: nextActive ? cleanedCustomRole : undefined,
+                      outletId: nextActive ? resolvedOutletId : 'out_renukoot',
+                    }
+                  : u
+              )
+            );
+          }
+        } catch {
+          // Non-fatal if user doc query is skipped; invite remains active for next login
+        }
+
         await loadOwnerCloudData();
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, path);
+        if (isQuotaExceededError(error)) {
+          throw error;
+        }
+        handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
     [loadOwnerCloudData]
   );
 
   const updateCloudUserRole = useCallback(
-    async (uid: string, role: AdminUserRole) => {
+    async (uid: string, role: AdminUserRole, customRole?: string) => {
       const path = `users/${uid}`;
       const nextOutletId = role === 'Store Owner' ? 'all' : 'out_renukoot';
+      const cleanedCustomRole =
+        customRole && customRole.trim() && customRole.trim() !== role
+          ? customRole.trim().slice(0, 60)
+          : undefined;
+
       try {
+        const targetAccount = cloudUsers.find((u) => u.uid === uid);
+        const normalizedEmail = targetAccount?.email.trim().toLowerCase() ?? '';
+        const inviteId = normalizedEmail ? emailToInviteId(normalizedEmail) : '';
+
         await updateDoc(doc(db, 'users', uid), {
           role,
           outletId: nextOutletId,
+          customRole: cleanedCustomRole ? cleanedCustomRole : deleteField(),
+          ...(role !== 'Customer' && inviteId ? { inviteId } : { inviteId: deleteField() }),
           updatedAt: serverTimestamp(),
         });
+
+        // Keep matching staffInvites document synchronized so sign-out -> re-login preserves role
+        if (normalizedEmail && inviteId) {
+          try {
+            const inviteRef = doc(db, 'staffInvites', inviteId);
+            const inviteSnap = await getDoc(inviteRef);
+            if (role === 'Customer') {
+              if (inviteSnap.exists()) {
+                await updateDoc(inviteRef, {
+                  active: false,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+            } else if (inviteSnap.exists()) {
+              await updateDoc(inviteRef, {
+                role,
+                customRole: cleanedCustomRole ? cleanedCustomRole : deleteField(),
+                outletId: nextOutletId,
+                active: true,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              await setDoc(inviteRef, {
+                email: normalizedEmail,
+                name: (targetAccount?.displayName || normalizedEmail.split('@')[0] || 'Staff').slice(
+                  0,
+                  120
+                ),
+                role,
+                ...(cleanedCustomRole ? { customRole: cleanedCustomRole } : {}),
+                outletId: nextOutletId,
+                active: true,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } catch {
+            // Non-fatal; /users/{uid} is already updated
+          }
+        }
+
         setCloudUsers((prev) =>
-          prev.map((u) => (u.uid === uid ? { ...u, role, outletId: nextOutletId } : u))
+          prev.map((u) =>
+            u.uid === uid
+              ? { ...u, role, customRole: cleanedCustomRole, outletId: nextOutletId }
+              : u
+          )
         );
         if (firebaseUser && uid === firebaseUser.uid) {
           setUserProfile((prev) =>
-            prev ? { ...prev, role, outletId: nextOutletId } : prev
+            prev
+              ? { ...prev, role, customRole: cleanedCustomRole, outletId: nextOutletId }
+              : prev
           );
           if (role === 'Store Owner') {
             await loadOwnerCloudData();
@@ -451,7 +1015,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
     },
-    [firebaseUser, loadOwnerCloudData]
+    [cloudUsers, firebaseUser, loadOwnerCloudData]
   );
 
   const restoreStoreOwnerRole = useCallback(async () => {
@@ -490,15 +1054,111 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, updateCloudUserPhoto]
   );
 
-  const removeStaffInvite = useCallback(async (inviteId: string) => {
-    const path = `staffInvites/${inviteId}`;
-    try {
-      await deleteDoc(doc(db, 'staffInvites', inviteId));
-      setStaffInvites((prev) => prev.filter((item) => item.id !== inviteId));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, path);
-    }
-  }, []);
+  const updateCustomerProfileDetails = useCallback(
+    async (details: {
+      displayName?: string;
+      phone?: string;
+      birthday?: string;
+      locality?: string;
+      photoURL?: string;
+    }) => {
+      if (!firebaseUser || !firebaseUser.emailVerified) return;
+      const path = `users/${firebaseUser.uid}`;
+      const patch: Record<string, unknown> = {
+        lastLoginAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (details.displayName !== undefined && details.displayName.trim()) {
+        patch.displayName = details.displayName.trim().slice(0, 120);
+      }
+      if (details.phone !== undefined) {
+        patch.phone = details.phone.trim().slice(0, 30);
+      }
+      if (details.birthday !== undefined) {
+        patch.birthday = details.birthday.trim().slice(0, 20);
+      }
+      if (details.locality !== undefined) {
+        patch.locality = details.locality.trim().slice(0, 120);
+      }
+      if (details.photoURL !== undefined) {
+        patch.photoURL = details.photoURL ? details.photoURL.slice(0, 120000) : deleteField();
+      }
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid), patch);
+        setUserProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(details.displayName?.trim()
+                  ? { displayName: details.displayName.trim().slice(0, 120) }
+                  : {}),
+                ...(details.phone !== undefined ? { phone: details.phone.trim() } : {}),
+                ...(details.birthday !== undefined ? { birthday: details.birthday.trim() } : {}),
+                ...(details.locality !== undefined ? { locality: details.locality.trim() } : {}),
+                ...(details.photoURL !== undefined ? { photoURL: details.photoURL || undefined } : {}),
+              }
+            : prev
+        );
+      } catch (error) {
+        if (!isQuotaExceededError(error)) {
+          handleFirestoreError(error, OperationType.UPDATE, path);
+        }
+      }
+    },
+    [firebaseUser]
+  );
+
+  const removeStaffInvite = useCallback(
+    async (inviteId: string) => {
+      const path = `staffInvites/${inviteId}`;
+      try {
+        const knownInvite = staffInvites.find((inv) => inv.id === inviteId);
+        let targetEmail = knownInvite?.email.trim().toLowerCase() ?? '';
+        if (!targetEmail) {
+          const snap = await getDoc(doc(db, 'staffInvites', inviteId));
+          if (snap.exists()) {
+            targetEmail = String(snap.data().email ?? '').trim().toLowerCase();
+          }
+        }
+
+        await deleteDoc(doc(db, 'staffInvites', inviteId));
+        setStaffInvites((prev) => prev.filter((item) => item.id !== inviteId));
+
+        if (targetEmail && targetEmail !== BOOTSTRAPPED_OWNER_EMAIL) {
+          try {
+            const matchedUsersSnap = await getDocs(
+              query(collection(db, 'users'), where('email', '==', targetEmail), limit(5))
+            );
+            if (!matchedUsersSnap.empty) {
+              await Promise.all(
+                matchedUsersSnap.docs.map((uDoc) =>
+                  updateDoc(doc(db, 'users', uDoc.id), {
+                    role: 'Customer',
+                    outletId: 'out_renukoot',
+                    inviteId: deleteField(),
+                    customRole: deleteField(),
+                    updatedAt: serverTimestamp(),
+                  })
+                )
+              );
+              setCloudUsers((prev) =>
+                prev.map((u) =>
+                  u.email.trim().toLowerCase() === targetEmail
+                    ? { ...u, role: 'Customer', customRole: undefined, outletId: 'out_renukoot' }
+                    : u
+                )
+              );
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [staffInvites]
+  );
 
   const syncStoreConfigToCloud = useCallback(
     async (config: {
@@ -536,9 +1196,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser]
   );
 
+  const isEmailVerified = Boolean(firebaseUser?.emailVerified);
   const isAuthorizedAdmin =
-    Boolean(userProfile) && AUTHORIZED_ADMIN_ROLES.includes(userProfile!.role);
-  const isStoreOwner = userProfile?.role === 'Store Owner';
+    Boolean(userProfile) &&
+    isEmailVerified &&
+    AUTHORIZED_ADMIN_ROLES.includes(userProfile!.role);
+  const isStoreOwner = Boolean(isEmailVerified) && userProfile?.role === 'Store Owner';
   const isPrimaryOwnerAccount =
     Boolean(firebaseUser?.emailVerified) &&
     (firebaseUser?.email ?? '').trim().toLowerCase() === BOOTSTRAPPED_OWNER_EMAIL;
@@ -547,15 +1210,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         authReady,
+        authProfileLoading,
         firebaseUser,
         userProfile,
         isAuthorizedAdmin,
         isStoreOwner,
         isPrimaryOwnerAccount,
+        isEmailVerified,
         authActionLoading,
         authError,
         clearAuthError: () => setAuthError(null),
         signInWithGoogle,
+        signInWithEmail,
+        signUpWithEmail,
+        sendVerificationEmail,
+        refreshVerificationStatus,
+        sendPasswordReset,
         signOutAdmin,
         restoreStoreOwnerRole,
         cloudUsers,
@@ -565,6 +1235,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updateCloudUserRole,
         updateCloudUserPhoto,
         updateOwnProfilePhoto,
+        updateCustomerProfileDetails,
         removeStaffInvite,
         syncStoreConfigToCloud,
       }}

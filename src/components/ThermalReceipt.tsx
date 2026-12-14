@@ -444,6 +444,7 @@ export function ThermalPrintPortal({
 
 export function triggerThermalPrint() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  document.body.classList.remove('printing-barcode-sheet');
   document.body.classList.add('printing-thermal-receipt');
 
   const cleanup = () => {

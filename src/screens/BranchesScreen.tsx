@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
-import { AdminCoordinatePickerMap, StoreLocationMap } from '../components/StoreLocationMap';
+import {
+  AdminCoordinatePickerMap,
+  StoreLocationMap,
+  extractCoordsFromGoogleMapsUrl,
+} from '../components/StoreLocationMap';
 import { useOms } from '../context/OmsContext';
 import { Outlet } from '../types/oms';
 
@@ -531,13 +535,26 @@ export function BranchesScreen() {
                     />
                   </div>
                 </div>
-                <input
-                  type="url"
-                  value={mapsUrl}
-                  onChange={(e) => setMapsUrl(e.target.value)}
-                  placeholder="Google Maps Place URL (auto-generated if left blank)"
-                  className="px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
-                />
+                <div className="flex flex-col gap-1">
+                  <input
+                    type="url"
+                    value={mapsUrl}
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      setMapsUrl(nextUrl);
+                      const extracted = extractCoordsFromGoogleMapsUrl(nextUrl);
+                      if (extracted) {
+                        setLatInput(String(extracted.lat));
+                        setLngInput(String(extracted.lng));
+                      }
+                    }}
+                    placeholder="Paste Google Maps Place URL (auto-fills Latitude & Longitude)"
+                    className="px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
+                  />
+                  <span className="text-[11px] text-light-on-surface-variant">
+                    Tip: Paste any Google Maps place link and the pin coordinates update automatically.
+                  </span>
+                </div>
                 <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-label text-light-on-surface">
                   <input
                     type="checkbox"

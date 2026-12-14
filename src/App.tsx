@@ -72,28 +72,32 @@ function ActiveScreenRouter() {
 
 function RoleSyncGuard() {
   const { userProfile, isStoreOwner } = useAuth();
-  const { activeRole, setActiveRole } = useOms();
+  const { activeRole, setActiveRole, rolePermissions } = useOms();
   const syncedUidRef = useRef<string | null>(null);
   const syncedRoleRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!userProfile) return;
+    const effectiveRole =
+      !isStoreOwner && userProfile.customRole && rolePermissions[userProfile.customRole]
+        ? userProfile.customRole
+        : userProfile.role;
     const isUserOrRoleChanged =
       syncedUidRef.current !== userProfile.uid ||
-      syncedRoleRef.current !== userProfile.role;
+      syncedRoleRef.current !== effectiveRole;
     if (isUserOrRoleChanged) {
       syncedUidRef.current = userProfile.uid;
-      syncedRoleRef.current = userProfile.role;
-      if (activeRole !== userProfile.role) {
-        setActiveRole(userProfile.role);
+      syncedRoleRef.current = effectiveRole;
+      if (activeRole !== effectiveRole) {
+        setActiveRole(effectiveRole, { silent: true });
       }
       return;
     }
-    // Non-owners are strictly locked to their verified Firebase role
-    if (!isStoreOwner && activeRole !== userProfile.role) {
-      setActiveRole(userProfile.role);
+    // Non-owners are strictly locked to their verified Firebase role (or mapped custom role)
+    if (!isStoreOwner && activeRole !== effectiveRole) {
+      setActiveRole(effectiveRole, { silent: true });
     }
-  }, [userProfile, isStoreOwner, activeRole, setActiveRole]);
+  }, [userProfile, isStoreOwner, activeRole, setActiveRole, rolePermissions]);
 
   return null;
 }

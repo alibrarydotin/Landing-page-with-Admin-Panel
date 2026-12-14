@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HeroBannerSlide, HeroOverlayPreset, LandingThemeSettings } from '../types/oms';
 import { formatScheduleStamp, getSlideScheduleStatus } from '../utils/imageUpload';
+import { getHeroImageMotionClass } from '../utils/themeEffects';
 
 export const HERO_OVERLAY_PRESETS: Array<{
   id: HeroOverlayPreset;
@@ -61,7 +62,9 @@ interface CinematicHeroCarouselProps {
   theme: LandingThemeSettings;
   headline: string;
   compact?: boolean;
+  fullBleed?: boolean;
   borderRadius?: string;
+  beforeHeadline?: React.ReactNode;
   children?: React.ReactNode;
 }
 
@@ -69,7 +72,9 @@ export function CinematicHeroCarousel({
   theme,
   headline,
   compact = false,
+  fullBleed = false,
   borderRadius = '24px',
+  beforeHeadline,
   children,
 }: CinematicHeroCarouselProps) {
   const [now, setNow] = useState<Date>(() => new Date());
@@ -131,8 +136,12 @@ export function CinematicHeroCarousel({
 
   return (
     <section
-      className={`relative overflow-hidden text-white shadow-sm select-none ${
-        compact ? 'min-h-[210px] p-4' : 'min-h-[340px] sm:min-h-[400px] p-6 sm:p-10'
+      className={`relative overflow-hidden text-white shadow-sm select-none flex flex-col ${
+        compact
+          ? 'min-h-[210px] p-4'
+          : fullBleed
+            ? 'w-full min-h-[500px] sm:min-h-[540px] lg:min-h-[580px]'
+            : 'min-h-[340px] sm:min-h-[400px] p-6 sm:p-10'
       }`}
       style={{
         borderRadius,
@@ -156,12 +165,14 @@ export function CinematicHeroCarousel({
               isCurrent ? 'opacity-100 z-0' : 'opacity-0 z-0 pointer-events-none'
             }`}
           >
-            <img
-              key={`${slide.id}-${isCurrent ? 'active' : 'idle'}`}
-              src={slide.imageUrl}
-              alt={slide.title || 'One More Scoop Hero Banner'}
-              className={`w-full h-full object-cover ${isCurrent ? 'animate-oms-ken-burns' : ''}`}
-            />
+            {slide.imageUrl ? (
+              <img
+                key={`${slide.id}-${isCurrent ? 'active' : 'idle'}`}
+                src={slide.imageUrl}
+                alt={slide.title || 'One More Scoop Hero Banner'}
+                className={`w-full h-full object-cover ${getHeroImageMotionClass(theme, isCurrent)}`}
+              />
+            ) : null}
           </div>
         );
       })}
@@ -180,7 +191,11 @@ export function CinematicHeroCarousel({
       />
 
       {/* Foreground Editorial Content */}
-      <div className="relative z-10 flex flex-col justify-between h-full">
+      <div
+        className={`relative z-10 flex-1 flex flex-col justify-between ${
+          fullBleed ? 'w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12' : 'h-full'
+        }`}
+      >
         {/* Top Bar: Badge + Live Auto-Schedule Status */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -231,6 +246,7 @@ export function CinematicHeroCarousel({
 
         {/* Center Headline & Subheadline */}
         <div className={compact ? 'my-3 max-w-full' : 'my-6 sm:my-8 max-w-2xl'}>
+          {beforeHeadline && <div className="mb-4">{beforeHeadline}</div>}
           <h1
             className={`font-bold leading-tight drop-shadow-sm transition-all duration-500 ${
               compact ? 'text-[17px]' : 'text-2xl sm:text-4xl lg:text-[42px]'

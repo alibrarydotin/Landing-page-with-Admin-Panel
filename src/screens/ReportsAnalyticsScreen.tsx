@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { SeoKeyword, SocialChannel, SocialPost } from '../types/oms';
@@ -44,6 +44,25 @@ export function ReportsAnalyticsScreen() {
   const [bizPhone, setBizPhone] = useState(seoSocial.localBusinessSchema.phone);
   const [bizPrice, setBizPrice] = useState(seoSocial.localBusinessSchema.priceRange);
   const [bizHours, setBizHours] = useState(seoSocial.localBusinessSchema.openingHours);
+
+  const lastSyncedSeoRef = useRef(seoSocial);
+  useEffect(() => {
+    const prev = lastSyncedSeoRef.current;
+    if (seoSocial === prev) return;
+    lastSyncedSeoRef.current = seoSocial;
+    if (seoSocial.siteTitle !== prev.siteTitle) setSiteTitle(seoSocial.siteTitle);
+    if (seoSocial.metaDescription !== prev.metaDescription) setMetaDesc(seoSocial.metaDescription);
+    if (seoSocial.canonicalUrl !== prev.canonicalUrl) setCanonicalUrl(seoSocial.canonicalUrl);
+    if (seoSocial.sitemapEnabled !== prev.sitemapEnabled) setSitemapEnabled(seoSocial.sitemapEnabled);
+    if (seoSocial.indexingEnabled !== prev.indexingEnabled) setIndexingEnabled(seoSocial.indexingEnabled);
+    if (seoSocial.localBusinessSchema !== prev.localBusinessSchema) {
+      setBizName(seoSocial.localBusinessSchema.businessName);
+      setBizCity(seoSocial.localBusinessSchema.city);
+      setBizPhone(seoSocial.localBusinessSchema.phone);
+      setBizPrice(seoSocial.localBusinessSchema.priceRange);
+      setBizHours(seoSocial.localBusinessSchema.openingHours);
+    }
+  }, [seoSocial]);
 
   // Add Keyword state
   const [newKwText, setNewKwText] = useState('');

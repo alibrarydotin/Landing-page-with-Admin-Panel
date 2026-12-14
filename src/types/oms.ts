@@ -308,16 +308,84 @@ export type DisplayFontOption =
   | 'Playfair Display'
   | 'Fraunces'
   | 'Cormorant Garamond'
+  | 'Bodoni Moda'
   | 'Outfit'
   | 'Bricolage Grotesque';
 
-export type BodyFontOption = 'Raleway' | 'Plus Jakarta Sans' | 'DM Sans' | 'Manrope' | 'Lora';
+export type BodyFontOption =
+  | 'Raleway'
+  | 'Plus Jakarta Sans'
+  | 'DM Sans'
+  | 'Manrope'
+  | 'Lora'
+  | 'Source Serif 4';
 
 export type HeroOverlayPreset =
   | 'chocolate-vignette'
   | 'berry-sunset'
   | 'midnight-cinema'
   | 'champagne-glow';
+
+export type CardElevationEffect =
+  | 'hairline'
+  | 'soft-shadow'
+  | 'frosted-glass'
+  | 'layered-editorial';
+
+export type CardHoverEffect =
+  | 'gentle-lift'
+  | 'zoom-tilt'
+  | 'glow-border'
+  | 'shine-sweep'
+  | 'none';
+
+export type ButtonStyleEffect =
+  | 'solid'
+  | 'gradient-luxe'
+  | 'soft-pill-glow'
+  | 'outline-editorial';
+
+export type BackdropEffect = 'clean' | 'warm-aurora' | 'linen-grain' | 'mesh-silk';
+
+export type HeroMotionEffect =
+  | 'ken-burns'
+  | 'silk-fade'
+  | 'zoom-breathe'
+  | 'parallax-pan';
+
+export type HeaderStyleEffect = 'frosted' | 'solid' | 'floating' | 'brand-tint';
+
+export type ScrollRevealEffect = 'fade-up' | 'blur-in' | 'instant';
+
+export type EffectIntensity = 'subtle' | 'balanced' | 'rich';
+
+export interface SavedThemePreset {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt?: string;
+  isAutoSnapshot?: boolean;
+  primaryColor: string;
+  secondaryColor: string;
+  backgroundColor: string;
+  surfaceColor: string;
+  ctaColor?: string;
+  displayFont: DisplayFontOption;
+  bodyFont: BodyFontOption;
+  iconStyle: 'outlined' | 'rounded' | 'filled';
+  cornerStyle: 'sharp' | 'balanced' | 'pill';
+  customRadiusPx?: number;
+  cardElevation?: CardElevationEffect;
+  cardHoverEffect?: CardHoverEffect;
+  buttonStyle?: ButtonStyleEffect;
+  backdropEffect?: BackdropEffect;
+  heroMotionEffect?: HeroMotionEffect;
+  headerStyle?: HeaderStyleEffect;
+  scrollRevealEffect?: ScrollRevealEffect;
+  effectIntensity?: EffectIntensity;
+  heroOverlayPreset?: HeroOverlayPreset;
+  heroOverlayOpacity?: number;
+}
 
 export interface HeroBannerSlide {
   id: string;
@@ -338,10 +406,21 @@ export interface LandingThemeSettings {
   secondaryColor: string;
   backgroundColor: string;
   surfaceColor: string;
+  ctaColor?: string;
   displayFont: DisplayFontOption;
   bodyFont: BodyFontOption;
   iconStyle: 'outlined' | 'rounded' | 'filled';
   cornerStyle: 'sharp' | 'balanced' | 'pill';
+  customRadiusPx?: number;
+  cardElevation?: CardElevationEffect;
+  cardHoverEffect?: CardHoverEffect;
+  buttonStyle?: ButtonStyleEffect;
+  backdropEffect?: BackdropEffect;
+  heroMotionEffect?: HeroMotionEffect;
+  headerStyle?: HeaderStyleEffect;
+  scrollRevealEffect?: ScrollRevealEffect;
+  effectIntensity?: EffectIntensity;
+  savedThemeHistory?: SavedThemePreset[];
   heroTagline: string;
   heroSubheadline: string;
   brandLogoUrl?: string;
@@ -352,6 +431,14 @@ export interface LandingThemeSettings {
   heroOverlayOpacity?: number;
   footerTagline?: string;
   footerBadgeText?: string;
+  footerAccentColor?: string;
+  footerStoryHeading?: string;
+  footerTopWhatsappLabel?: string;
+  footerTopMapLabel?: string;
+  footerServiceAreasText?: string;
+  footerCopyrightRightText?: string;
+  footerShowTopCtas?: boolean;
+  footerShowFssaiBadge?: boolean;
   footerInstagramUrl?: string;
   footerFacebookUrl?: string;
   footerWhatsappNumber?: string;

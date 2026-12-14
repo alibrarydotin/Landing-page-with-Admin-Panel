@@ -1,122 +1,198 @@
-import React from 'react';
+import {
+  Clock,
+  Globe,
+  Instagram,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Phone,
+  ShieldCheck,
+} from 'lucide-react';
 import { STITCH_LOGO_URL } from '../data/seedData';
 import { Outlet, StoreSettings, StorefrontSection } from '../types/oms';
+import { STORE_LOCATION, StorefrontRoute } from '../types/storefront';
 import { buildDirectionsUrl } from './StoreLocationMap';
 
 interface StorefrontFooterProps {
   settings: StoreSettings;
   outlets: Outlet[];
-  iconCls: string;
-  onNavigateSection: (section: StorefrontSection) => void;
-  onJumpToMap: () => void;
+  iconCls?: string;
+  onNavigateSection?: (section: StorefrontSection) => void;
+  onNavigateRoute?: (route: StorefrontRoute) => void;
+  onJumpToMap?: () => void;
+  onOpenAccount?: () => void;
   onBrandCopyrightTap?: () => void;
 }
 
 export function StorefrontFooter({
   settings,
   outlets,
-  iconCls,
   onNavigateSection,
+  onNavigateRoute,
   onJumpToMap,
+  onOpenAccount,
   onBrandCopyrightTap,
 }: StorefrontFooterProps) {
   const theme = settings.theme;
   const flagship = outlets[0];
-  const whatsappRaw = (theme.footerWhatsappNumber || flagship?.phone || '+91 8417990890').replace(
-    /[^\d]/g,
-    ''
-  );
-  const showSmallLogo = theme.footerShowSmallLogo !== false;
+  const logoSrc = theme.brandLogoUrl || STITCH_LOGO_URL;
 
-  const navigateTop = (section: StorefrontSection) => {
-    onNavigateSection(section);
+  const baseBg = theme.primaryColor || '#4A182B';
+  const accentGold = theme.footerAccentColor || '#D99B52';
+  const mapCtaColor = theme.footerAccentColor || theme.secondaryColor || '#C97A40';
+
+  const whatsappRaw = (theme.footerWhatsappNumber || flagship?.phone || STORE_LOCATION.phone).trim();
+  const whatsappDigits = whatsappRaw.replace(/[^\d]/g, '');
+  const contactEmail = (theme.footerEmail || STORE_LOCATION.email).trim();
+  const instagramUrl = theme.footerInstagramUrl?.trim();
+  const facebookUrl = theme.footerFacebookUrl?.trim();
+
+  const showTopCtas = theme.footerShowTopCtas !== false;
+  const showFssaiBadge = theme.footerShowFssaiBadge !== false;
+  const topWhatsappLabel = (theme.footerTopWhatsappLabel || 'Order on WhatsApp').trim();
+  const topMapLabel = (theme.footerTopMapLabel || 'Find Store on Map').trim();
+  const storyHeading = (theme.footerStoryHeading || 'OUR DESSERT HOUSE').trim();
+  const serviceAreasText = (
+    theme.footerServiceAreasText ||
+    'Serving Renukoot · Hindalco Colony · Pipri · Anpara · Shaktinagar · Obra & Singrauli'
+  ).trim();
+  const rightCopyrightNote = (
+    theme.footerCopyrightRightText || 'Freshly Churned Daily · 100% Pure Vegetarian'
+  ).trim();
+
+  const go = (route: StorefrontRoute, legacySection: StorefrontSection) => {
+    if (onNavigateRoute) {
+      onNavigateRoute(route);
+    } else if (onNavigateSection) {
+      onNavigateSection(legacySection);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleFindMap = () => {
+    if (theme.footerShowMapSection !== false && onJumpToMap) {
+      onJumpToMap();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const targetUrl = flagship ? buildDirectionsUrl(flagship) : STORE_LOCATION.mapsUrl;
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const exploreLinks: Array<{
+    label: string;
+    onClick: () => void;
+  }> = [
+    { label: 'Menu & Desserts', onClick: () => go('menu', 'menu') },
+    { label: 'Party & Event Decor', onClick: () => go('events', 'catering') },
+    { label: 'Event Catering Studio', onClick: () => go('offers', 'catering') },
+    { label: 'Customer Feedback', onClick: () => go('reviews', 'reviews') },
+    { label: 'Licences & Awards', onClick: () => go('certifications', 'certifications') },
+    {
+      label: 'Scoop Club Account',
+      onClick: () => {
+        if (onOpenAccount) {
+          onOpenAccount();
+        } else {
+          go('tracking', 'account');
+        }
+      },
+    },
+  ];
+
+  const directionsHref = flagship ? buildDirectionsUrl(flagship) : STORE_LOCATION.mapsUrl;
+
   return (
     <footer
-      className="mt-auto text-white relative overflow-hidden"
+      className="mt-auto text-white relative z-[1]"
       style={{
-        background: `linear-gradient(180deg, ${theme.primaryColor} 0%, #240D02 100%)`,
+        background: `linear-gradient(180deg, ${baseBg} 0%, color-mix(in srgb, ${baseBg} 80%, #090406) 100%)`,
+        fontFamily: `"${theme.bodyFont}", Raleway, sans-serif`,
       }}
     >
-      {/* Subtle Artisanal Gold Hairline Top Accent */}
+      {/* Top Golden / Brand Accent Border Line */}
       <div
-        className="h-1 w-full"
+        className="h-[3px] w-full"
         style={{
-          background: `linear-gradient(90deg, ${theme.secondaryColor}, #E6B87A, ${theme.secondaryColor})`,
+          background: `linear-gradient(90deg, ${accentGold} 0%, ${theme.secondaryColor || accentGold} 60%, ${accentGold} 100%)`,
         }}
       />
 
-      <div className="max-w-7xl mx-auto px-6 sm:px-gutter-xl pt-12 pb-8 flex flex-col gap-10">
-        {/* Top Editorial Brand Band with Small Circular Logo */}
-        <div className="flex flex-wrap items-center justify-between gap-6 pb-8 border-b border-white/12">
-          <div className="flex items-center gap-3.5 min-w-0">
-            {showSmallLogo && (
-              <div className="w-12 h-12 rounded-full bg-white p-1.5 shadow-md ring-2 ring-amber-200/40 flex items-center justify-center shrink-0 overflow-hidden">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-8 flex flex-col gap-8">
+        {/* ROW 1: Brand Circle Logo + Title & Top Action Buttons */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-8 border-b border-white/12">
+          <div className="flex items-center gap-3.5">
+            {theme.footerShowSmallLogo !== false && (
+              <div className="w-12 h-12 rounded-full bg-white p-1 shrink-0 overflow-hidden shadow-md ring-2 ring-white/20 flex items-center justify-center">
                 <img
-                  src={theme.brandLogoUrl || STITCH_LOGO_URL}
+                  src={logoSrc}
                   alt="One More Scoop"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
+                  className="w-full h-full object-contain rounded-full"
                 />
               </div>
             )}
-            <div className="min-w-0">
+            <div>
               <p
-                className="text-2xl font-bold tracking-tight leading-none"
-                style={{ fontFamily: `"${theme.displayFont}", serif` }}
+                className="text-2xl sm:text-[26px] font-bold tracking-tight leading-none text-white"
+                style={{ fontFamily: `"${theme.displayFont}", Georgia, serif` }}
               >
                 One More Scoop
               </p>
-              <p className="text-xs text-amber-200/90 mt-1 tracking-wide">
+              <p
+                className="text-xs sm:text-[13px] mt-1 font-medium"
+                style={{ color: accentGold }}
+              >
                 {theme.footerBadgeText || '100% Pure Veg · Eggless Artisanal Patisserie'}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <a
-              href={`https://wa.me/${whatsappRaw}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/12 hover:bg-white/20 text-xs font-semibold text-white transition-colors"
-            >
-              <span className={`${iconCls} text-base`} aria-hidden="true">
-                chat
-              </span>
-              <span>Order on WhatsApp</span>
-            </a>
-            <button
-              type="button"
-              onClick={onJumpToMap}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
-              style={{ backgroundColor: theme.secondaryColor }}
-            >
-              <span className={`${iconCls} text-base`} aria-hidden="true">
-                location_on
-              </span>
-              <span>Find Store on Map</span>
-            </button>
-          </div>
+          {showTopCtas && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              {whatsappDigits && topWhatsappLabel && (
+                <a
+                  href={`https://wa.me/${whatsappDigits}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>{topWhatsappLabel}</span>
+                </a>
+              )}
+              {topMapLabel && (
+                <button
+                  type="button"
+                  onClick={handleFindMap}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold text-white shadow-sm hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
+                  style={{ backgroundColor: mapCtaColor }}
+                >
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  <span>{topMapLabel}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* 4-Column Refined Footer Directory */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 items-start">
-          {/* Column 1: Story & Trust */}
-          <div className="lg:col-span-4 flex flex-col gap-3.5">
-            <h4 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-200/85">
-              Our Dessert House
+        {/* ROW 2: 4-Column Structured Footer Content */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 pb-8 border-b border-white/12">
+          {/* Column 1: Story & FSSAI Badge */}
+          <div className="lg:col-span-4 flex flex-col gap-4">
+            <h4
+              className="text-xs font-semibold uppercase tracking-[0.16em]"
+              style={{ color: accentGold }}
+            >
+              {storyHeading}
             </h4>
-            <p className="text-xs sm:text-[13px] text-white/80 leading-relaxed">
+            <p className="text-sm text-white/80 leading-relaxed">
               {theme.footerTagline ||
                 'Hand-churned 100% pure veg gelato, warm Belgian waffles, handcrafted eggless cakes & live event catering crafted daily in Renukoot.'}
             </p>
-            {settings.fssaiNo && (
-              <div className="inline-flex items-center gap-1.5 self-start px-3 py-1 rounded-md bg-white/8 border border-white/15 font-mono text-[11px] text-white/95">
-                <span className={`${iconCls} text-sm text-amber-300`} aria-hidden="true">
-                  verified_user
-                </span>
+            {showFssaiBadge && settings.fssaiNo && (
+              <div className="inline-flex items-center gap-2 self-start px-3.5 py-2 rounded-xl bg-black/20 border border-white/12 font-mono text-xs text-white/90 tabular-nums">
+                <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: accentGold }} />
                 <span>FSSAI Lic: {settings.fssaiNo}</span>
               </div>
             )}
@@ -124,25 +200,19 @@ export function StorefrontFooter({
 
           {/* Column 2: Explore Navigation */}
           <div className="lg:col-span-2 flex flex-col gap-3">
-            <h4 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-200/85">
-              Explore
+            <h4
+              className="text-xs font-semibold uppercase tracking-[0.16em]"
+              style={{ color: accentGold }}
+            >
+              EXPLORE
             </h4>
-            <ul className="flex flex-col gap-2 text-xs text-white/80">
-              {(
-                [
-                  { id: 'menu', label: 'Menu & Desserts' },
-                  { id: 'decor', label: 'Party & Event Decor' },
-                  { id: 'catering', label: 'Event Catering Studio' },
-                  { id: 'reviews', label: 'Customer Feedback' },
-                  { id: 'certifications', label: 'Licences & Awards' },
-                  { id: 'account', label: 'Scoop Club Account' },
-                ] as const
-              ).map((item) => (
-                <li key={item.id}>
+            <ul className="flex flex-col gap-2 text-sm text-white/85">
+              {exploreLinks.map((item) => (
+                <li key={item.label}>
                   <button
                     type="button"
-                    onClick={() => navigateTop(item.id)}
-                    className="hover:text-white hover:translate-x-0.5 transition-all cursor-pointer text-left"
+                    onClick={item.onClick}
+                    className="hover:text-white transition-colors cursor-pointer text-left"
                   >
                     {item.label}
                   </button>
@@ -151,125 +221,121 @@ export function StorefrontFooter({
             </ul>
           </div>
 
-          {/* Column 3: Visit Flagship Store */}
+          {/* Column 3: Visit Our Parlour */}
           <div className="lg:col-span-3 flex flex-col gap-3">
-            <h4 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-200/85">
-              Visit Our Parlour
+            <h4
+              className="text-xs font-semibold uppercase tracking-[0.16em]"
+              style={{ color: accentGold }}
+            >
+              VISIT OUR PARLOUR
             </h4>
-            <div className="flex flex-col gap-2 text-xs text-white/80 leading-relaxed">
+            <div className="flex flex-col gap-2.5 text-sm text-white/85">
               <p className="font-semibold text-white">
-                {flagship?.name ?? 'Renukoot Flagship (Hindalco Mall)'}
+                {flagship?.name ?? STORE_LOCATION.name}
               </p>
-              <p className="flex items-start gap-1.5">
-                <span className={`${iconCls} text-sm text-amber-200 shrink-0 mt-0.5`} aria-hidden="true">
-                  location_on
-                </span>
-                <span>
-                  {flagship?.address ??
-                    'Shop No.2 Hindalco Shoping Mall Renukoot Sonbhadra Uttar Pradesh 231217'}
-                </span>
+              <p className="flex items-start gap-2 text-white/80 leading-relaxed text-[13px]">
+                <MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: accentGold }} />
+                <span>{flagship?.address ?? STORE_LOCATION.address}</span>
               </p>
-              <p className="flex items-center gap-1.5 font-mono text-[11px]">
-                <span className={`${iconCls} text-sm text-amber-200`} aria-hidden="true">
-                  schedule
-                </span>
-                <span>{flagship?.hours ?? 'Daily: 10:30 AM – 10:30 PM'}</span>
+              <p className="flex items-center gap-2 font-mono text-xs text-white/80 tabular-nums">
+                <Clock className="w-4 h-4 shrink-0" style={{ color: accentGold }} />
+                <span>{flagship?.hours ?? STORE_LOCATION.hours}</span>
               </p>
-              <p className="flex items-center gap-1.5 font-mono text-[11px]">
-                <span className={`${iconCls} text-sm text-amber-200`} aria-hidden="true">
-                  call
-                </span>
+              <p className="flex items-center gap-2 font-mono text-xs text-white tabular-nums">
+                <Phone className="w-4 h-4 shrink-0" style={{ color: accentGold }} />
                 <a
-                  href={`tel:${(flagship?.phone ?? '+91 8417990890').replace(/\s+/g, '')}`}
-                  className="hover:text-white underline-offset-2 hover:underline"
+                  href={`tel:${(flagship?.phone ?? STORE_LOCATION.phone).replace(/\s+/g, '')}`}
+                  className="hover:underline"
                 >
-                  {flagship?.phone ?? '+91 8417990890'}
+                  {flagship?.phone ?? STORE_LOCATION.phone}
                 </a>
               </p>
-              {flagship && (
-                <a
-                  href={buildDirectionsUrl(flagship)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-amber-200 hover:text-white font-semibold pt-1"
-                >
-                  <span>Open Directions in Google Maps →</span>
-                </a>
-              )}
+              <a
+                href={directionsHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-semibold hover:underline underline-offset-2 pt-0.5 inline-flex items-center gap-1"
+                style={{ color: accentGold }}
+              >
+                <span>Open Directions in Google Maps →</span>
+              </a>
             </div>
           </div>
 
-          {/* Column 4: Connect & Serving Areas */}
+          {/* Column 4: Connect With Us */}
           <div className="lg:col-span-3 flex flex-col gap-3">
-            <h4 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-200/85">
-              Connect With Us
+            <h4
+              className="text-xs font-semibold uppercase tracking-[0.16em]"
+              style={{ color: accentGold }}
+            >
+              CONNECT WITH US
             </h4>
-            <div className="flex flex-wrap gap-2">
-              {theme.footerInstagramUrl && (
+            <div className="flex flex-wrap items-center gap-2">
+              {instagramUrl && (
                 <a
-                  href={theme.footerInstagramUrl}
+                  href={instagramUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/18 text-xs text-white transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
                 >
-                  <span className={`${iconCls} text-sm`} aria-hidden="true">
-                    photo_camera
-                  </span>
+                  <Instagram className="w-3.5 h-3.5" />
                   <span>Instagram</span>
                 </a>
               )}
-              {theme.footerFacebookUrl && (
+              {facebookUrl && (
                 <a
-                  href={theme.footerFacebookUrl}
+                  href={facebookUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/18 text-xs text-white transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
                 >
-                  <span className={`${iconCls} text-sm`} aria-hidden="true">
-                    public
-                  </span>
+                  <Globe className="w-3.5 h-3.5" />
                   <span>Facebook</span>
                 </a>
               )}
-              <a
-                href={`https://wa.me/${whatsappRaw}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/18 text-xs text-white transition-colors"
-              >
-                <span className={`${iconCls} text-sm`} aria-hidden="true">
-                  chat
-                </span>
-                <span>WhatsApp</span>
-              </a>
+              {whatsappDigits && (
+                <a
+                  href={`https://wa.me/${whatsappDigits}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
+              )}
             </div>
-            {theme.footerEmail && (
+
+            {contactEmail && (
               <a
-                href={`mailto:${theme.footerEmail}`}
-                className="text-xs text-white/80 hover:text-white flex items-center gap-1.5"
+                href={`mailto:${contactEmail}`}
+                className="inline-flex items-center gap-2 text-xs text-white/85 hover:text-white transition-colors pt-1"
               >
-                <span className={`${iconCls} text-sm text-amber-200`} aria-hidden="true">
-                  mail
-                </span>
-                <span>{theme.footerEmail}</span>
+                <Mail className="w-4 h-4 shrink-0" style={{ color: accentGold }} />
+                <span>{contactEmail}</span>
               </a>
             )}
-            <p className="text-[11px] text-white/60 leading-relaxed pt-1">
-              Serving Renukoot · Hindalco Colony · Pipri · Anpara · Shaktinagar · Obra &amp; Singrauli
-            </p>
+
+            {serviceAreasText && (
+              <p className="text-[11px] text-white/60 leading-relaxed pt-1">
+                {serviceAreasText}
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Bottom Legal Strip (Stealth 5-tap trigger preserved, zero visible Admin links) */}
-        <div className="pt-6 border-t border-white/12 flex flex-wrap items-center justify-between gap-3 text-[11px] text-white/65">
+        {/* ROW 3: Bottom Copyright & Freshness Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white/65">
           <button
             type="button"
             onClick={onBrandCopyrightTap}
-            className="text-left text-[11px] text-white/70 select-none bg-transparent border-0 p-0 cursor-default"
+            className="text-left text-white/70 select-none bg-transparent border-0 p-0 cursor-default"
           >
             © {new Date().getFullYear()} One More Scoop · Handcrafted in Renukoot, Sonbhadra
           </button>
-          <span className="text-white/55">Freshly Churned Daily · 100% Pure Vegetarian</span>
+          {rightCopyrightNote && (
+            <span className="text-white/65">{rightCopyrightNote}</span>
+          )}
         </div>
       </div>
     </footer>

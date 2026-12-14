@@ -1,12 +1,12 @@
 {
-  "projectId": "exemplary-bond-0lhpf",
-  "appId": "1:296296316866:web:2a4bc28d10cf209de3e05b",
-  "apiKey": "AIzaSyAQ8KSxD4Y-qxj3etqvdAPlcSYmVDjlWDA",
-  "authDomain": "exemplary-bond-0lhpf.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-omsadminpanel-d951f4f9-da37-44e3-b3d5-50b528fb1322",
-  "storageBucket": "exemplary-bond-0lhpf.firebasestorage.app",
-  "messagingSenderId": "296296316866",
+  "projectId": "luminous-foundry-26t0w",
+  "appId": "1:754413955384:web:c1a7664600dd84a372f9cd",
+  "apiKey": "AIzaSyAdC8O-gidSdG-lhg3Kvnc_1p9qXLSVerw",
+  "authDomain": "luminous-foundry-26t0w.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-landingpagewitha-ad46b1e5-6c81-4dde-b71f-200c52b0e35b",
+  "storageBucket": "luminous-foundry-26t0w.firebasestorage.app",
+  "messagingSenderId": "754413955384",
   "measurementId": "",
-  "oAuthClientId": "296296316866-bb1st96qk7haqo6g6utr537oidu7r404.apps.googleusercontent.com",
+  "oAuthClientId": "754413955384-0cfn85rmolfd6otteho5oh45kb1gi915.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

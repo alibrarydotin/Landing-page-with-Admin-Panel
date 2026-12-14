@@ -17,12 +17,15 @@ import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '.
 import {
   ALL_WORKSPACE_MODULE_KEYS,
   fingerprintPayload,
+  hydrateMediaAssetsFromCloud,
+  offloadMediaAssetsForCloud,
   sanitizeForFirestore,
   STAFF_WRITABLE_MODULE_KEYS,
   type WorkspaceModuleKey,
 } from '../utils/cloudSync';
 import {
   ALL_MODULE_IDS,
+  FLAGSHIP_GOOGLE_MAPS_URL,
   INITIAL_BIRTHDAY_CONFIG,
   INITIAL_BIRTHDAY_LOGS,
   INITIAL_DECOR_ITEMS,
@@ -33,6 +36,7 @@ import {
   INITIAL_SEO_SOCIAL,
   INITIAL_THEME,
   INITIAL_TRUST_CREDENTIALS,
+  LEGACY_FLAGSHIP_GOOGLE_MAPS_URL,
 } from '../data/extendedSeedData';
 import {
   INITIAL_BULK_INQUIRIES,
@@ -213,16 +217,31 @@ function loadInitialData(): PersistedData {
           'Store Owner': ALL_MODULE_IDS,
         };
 
-        const seedOutletById = new Map(INITIAL_OUTLETS.map((o) => [o.id, o]));
         const hydratedOutlets = parsed.outlets.map((o) => {
-          const seedO = seedOutletById.get(o.id);
+          const seedO = INITIAL_OUTLETS.find((s) => s.id === o.id);
+          const nextMapsUrl =
+            o.id === 'outlet-01' && (!o.mapsUrl || o.mapsUrl === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL)
+              ? FLAGSHIP_GOOGLE_MAPS_URL
+              : (o.mapsUrl ?? seedO?.mapsUrl);
           return {
             ...o,
             coordinates: o.coordinates ?? seedO?.coordinates,
-            mapsUrl: o.mapsUrl ?? seedO?.mapsUrl,
+            mapsUrl: nextMapsUrl,
             showOnMap: o.showOnMap ?? true,
           };
         });
+
+        const rawSeoSocial = parsed.seoSocial ?? defaults.seoSocial;
+        const hydratedSeoSocial: SeoSocialConfig = Array.isArray(rawSeoSocial.socialChannels)
+          ? {
+              ...rawSeoSocial,
+              socialChannels: rawSeoSocial.socialChannels.map((ch) =>
+                ch.id === 'soc-gmb' && ch.url === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL
+                  ? { ...ch, url: FLAGSHIP_GOOGLE_MAPS_URL }
+                  : ch
+              ),
+            }
+          : rawSeoSocial;
 
         return {
           outlets: hydratedOutlets,
@@ -245,7 +264,7 @@ function loadInitialData(): PersistedData {
           reviews: parsed.reviews ?? defaults.reviews,
           staff: parsed.staff ?? defaults.staff,
           rolePermissions: mergedRolePerms,
-          seoSocial: parsed.seoSocial ?? defaults.seoSocial,
+          seoSocial: hydratedSeoSocial,
           settings: mergedSettings,
           trustCredentials:
             Array.isArray(parsed.trustCredentials) && parsed.trustCredentials.length > 0
@@ -269,7 +288,7 @@ interface OmsContextValue {
   setStorefrontSection: (section: StorefrontSection) => void;
   openStorefrontSection: (section: StorefrontSection) => void;
   activeRole: string;
-  setActiveRole: (role: string) => void;
+  setActiveRole: (role: string, options?: { silent?: boolean }) => void;
   allowedModulesForActiveRole: ModuleId[];
   selectedOutletId: string;
   setSelectedOutletId: (id: string) => void;
@@ -391,7 +410,10 @@ interface OmsContextValue {
   deleteTrustCredential: (id: string) => void;
   toggleTrustCredentialLanding: (id: string) => void;
   toggleTrustCredentialVerified: (id: string) => void;
-  registerStorefrontAccount: (acc: Omit<StorefrontCustomerAccount, 'id' | 'createdAt'>) => void;
+  registerStorefrontAccount: (
+    acc: Omit<StorefrontCustomerAccount, 'id' | 'createdAt'>,
+    options?: { silent?: boolean }
+  ) => void;
   updateStorefrontAccount: (patch: Partial<StorefrontCustomerAccount>) => void;
   previewCustomerAsStorefrontUser: (cust: Customer) => void;
   logoutStorefrontAccount: () => void;
@@ -424,10 +446,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     `cli_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`
   );
   const cloudHydratedRef = useRef(false);
-  const skipNextAutoSyncRef = useRef(false);
   const quotaPausedRef = useRef(false);
+  const snapshotSeqRef = useRef(0);
+  const syncInFlightRef = useRef<Promise<void> | null>(null);
   const lastSyncedHashesRef = useRef<Partial<Record<WorkspaceModuleKey, string>>>({});
   const lastStoreConfigHashRef = useRef<string>('');
+  const latestDataRef = useRef<PersistedData>(data);
+  latestDataRef.current = data;
 
   const buildModulePayloads = (state: PersistedData): Record<WorkspaceModuleKey, Record<string, unknown>> => ({
     outlets: sanitizeForFirestore({
@@ -477,166 +502,363 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }),
   });
 
+  const syncDirtyModulesNow = async () => {
+    if (
+      !authReady ||
+      !firebaseUser ||
+      !isAuthorizedAdmin ||
+      !cloudHydratedRef.current ||
+      quotaPausedRef.current
+    ) {
+      return;
+    }
+
+    const runSync = async () => {
+      const currentState = latestDataRef.current;
+      const payloads = buildModulePayloads(currentState);
+      const writableKeys = isStoreOwner
+        ? ALL_WORKSPACE_MODULE_KEYS
+        : STAFF_WRITABLE_MODULE_KEYS;
+
+      await Promise.all(
+        writableKeys.map(async (key) => {
+          if (quotaPausedRef.current) return;
+          const payload = payloads[key];
+          const nextHash = fingerprintPayload(payload);
+          if (lastSyncedHashesRef.current[key] === nextHash) return;
+
+          lastSyncedHashesRef.current[key] = nextHash;
+          const revision = `${clientInstanceIdRef.current}:${Date.now()}`;
+          const path = `workspaceModules/${key}`;
+
+          try {
+            const cloudPayload = await offloadMediaAssetsForCloud(payload, firebaseUser.uid);
+            await setDoc(doc(db, 'workspaceModules', key), {
+              moduleKey: key,
+              payload: cloudPayload,
+              revision,
+              updatedBy: firebaseUser.uid,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (err) {
+            if (isQuotaExceededError(err)) {
+              if (!quotaPausedRef.current) {
+                quotaPausedRef.current = true;
+                setToastMessage(
+                  'Daily Firestore free write limit reached — cloud sync paused until reset; changes stay saved locally.'
+                );
+              }
+              return;
+            }
+            delete lastSyncedHashesRef.current[key];
+            console.error(`Auto-sync failed for ${path}:`, err);
+            setToastMessage('Cloud sync failed for recent edit — please check connection');
+          }
+        })
+      );
+
+      // Keep public /storeConfig/main automatically synced for Customer Website
+      if (isStoreOwner && !quotaPausedRef.current) {
+        const cfgPayload = {
+          storeName: currentState.settings.upiPayeeName || 'One More Scoop',
+          tagline:
+            currentState.settings.theme.heroTagline ||
+            currentState.settings.heroHeadline ||
+            'One More Scoop Renukoot',
+          primaryColor: currentState.settings.theme.primaryColor,
+          secondaryColor: currentState.settings.theme.secondaryColor,
+          heroOverlayPreset:
+            currentState.settings.theme.heroOverlayPreset ?? 'chocolate-vignette',
+          heroOverlayOpacity: currentState.settings.theme.heroOverlayOpacity ?? 68,
+          heroAutoplaySeconds: currentState.settings.theme.heroAutoplaySeconds ?? 6,
+          outletCount: currentState.outlets.length,
+        };
+        const cfgHash = fingerprintPayload(cfgPayload);
+        if (lastStoreConfigHashRef.current !== cfgHash) {
+          lastStoreConfigHashRef.current = cfgHash;
+          try {
+            await syncStoreConfigToCloud(cfgPayload);
+          } catch (err) {
+            if (isQuotaExceededError(err)) {
+              quotaPausedRef.current = true;
+              return;
+            }
+            lastStoreConfigHashRef.current = '';
+          }
+        }
+      }
+    };
+
+    const chained = (syncInFlightRef.current ?? Promise.resolve()).then(runSync, runSync);
+    syncInFlightRef.current = chained;
+    try {
+      await chained;
+    } finally {
+      if (syncInFlightRef.current === chained) {
+        syncInFlightRef.current = null;
+      }
+    }
+  };
+
+  const syncDirtyRef = useRef(syncDirtyModulesNow);
+  syncDirtyRef.current = syncDirtyModulesNow;
+
   // 1. Live Real-Time Firestore Listener across all workspace modules
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
       cloudHydratedRef.current = false;
+      lastSyncedHashesRef.current = {};
+      lastStoreConfigHashRef.current = '';
       return;
     }
 
+    let active = true;
     const q = query(collection(db, 'workspaceModules'), limit(20));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const remoteUpdates: Partial<PersistedData> = {};
-        let hasAnyRemoteChange = false;
+        const seq = ++snapshotSeqRef.current;
 
-        const touchedRemoteKeys: WorkspaceModuleKey[] = [];
+        void (async () => {
+          const isInitialSnapshot = !cloudHydratedRef.current;
+          const docsToProcess = isInitialSnapshot
+            ? snapshot.docs
+            : snapshot
+                .docChanges()
+                .filter((change) => change.type === 'added' || change.type === 'modified')
+                .map((change) => change.doc);
 
-        snapshot.docs.forEach((snapDoc) => {
-          const docData = snapDoc.data() as {
-            moduleKey?: WorkspaceModuleKey;
-            payload?: Record<string, unknown>;
-            revision?: string;
-          };
-          const key = (docData.moduleKey || snapDoc.id) as WorkspaceModuleKey;
-          if (!ALL_WORKSPACE_MODULE_KEYS.includes(key) || !docData.payload) return;
-
-          // Skip re-applying our own just-written revision
-          if (docData.revision?.startsWith(`${clientInstanceIdRef.current}:`)) {
-            return;
-          }
-
-          hasAnyRemoteChange = true;
-          touchedRemoteKeys.push(key);
-          const p = docData.payload;
-          switch (key) {
-            case 'outlets':
-              if (Array.isArray(p.outlets)) remoteUpdates.outlets = p.outlets as Outlet[];
-              if (Array.isArray(p.serviceAreas))
-                remoteUpdates.serviceAreas = p.serviceAreas as ServiceArea[];
-              break;
-            case 'menu':
-              if (Array.isArray(p.menuCategories))
-                remoteUpdates.menuCategories = p.menuCategories as string[];
-              if (Array.isArray(p.dietaryTags))
-                remoteUpdates.dietaryTags = p.dietaryTags as string[];
-              if (Array.isArray(p.menuItems))
-                remoteUpdates.menuItems = p.menuItems as MenuItem[];
-              if (Array.isArray(p.mostLoved))
-                remoteUpdates.mostLoved = p.mostLoved as LovedProductRank[];
-              if (Array.isArray(p.lovedCombos))
-                remoteUpdates.lovedCombos = p.lovedCombos as LovedCombo[];
-              break;
-            case 'orders':
-              if (Array.isArray(p.orders)) remoteUpdates.orders = p.orders as Order[];
-              if (typeof p.nextOrderSeq === 'number')
-                remoteUpdates.nextOrderSeq = p.nextOrderSeq;
-              break;
-            case 'inventory':
-              if (Array.isArray(p.ingredients))
-                remoteUpdates.ingredients = p.ingredients as Ingredient[];
-              break;
-            case 'customers':
-              if (Array.isArray(p.customers))
-                remoteUpdates.customers = p.customers as Customer[];
-              break;
-            case 'marketing':
-              if (Array.isArray(p.campaigns))
-                remoteUpdates.campaigns = p.campaigns as Campaign[];
-              if (p.birthdayConfig && typeof p.birthdayConfig === 'object')
-                remoteUpdates.birthdayConfig = p.birthdayConfig as BirthdayWishConfig;
-              if (Array.isArray(p.birthdayLogs))
-                remoteUpdates.birthdayLogs = p.birthdayLogs as BirthdayWishLog[];
-              break;
-            case 'catering':
-              if (Array.isArray(p.bulkPackages))
-                remoteUpdates.bulkPackages = p.bulkPackages as BulkPackage[];
-              if (Array.isArray(p.bulkInquiries))
-                remoteUpdates.bulkInquiries = p.bulkInquiries as BulkInquiry[];
-              if (Array.isArray(p.organizedEvents))
-                remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
-              if (Array.isArray(p.decorItems))
-                remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
-              break;
-            case 'reviews':
-              if (Array.isArray(p.reviews))
-                remoteUpdates.reviews = p.reviews as CustomerReview[];
-              break;
-            case 'staffRoles':
-              if (Array.isArray(p.staff)) remoteUpdates.staff = p.staff as StaffMember[];
-              if (p.rolePermissions && typeof p.rolePermissions === 'object') {
-                remoteUpdates.rolePermissions = {
-                  ...INITIAL_ROLE_PERMISSIONS,
-                  ...(p.rolePermissions as Record<string, ModuleId[]>),
-                  'Store Owner': ALL_MODULE_IDS,
-                };
+          const resolvedDocs = await Promise.all(
+            docsToProcess.map(async (snapDoc) => {
+              const docData = snapDoc.data() as {
+                moduleKey?: WorkspaceModuleKey;
+                payload?: Record<string, unknown>;
+                revision?: string;
+              };
+              const key = (docData.moduleKey || snapDoc.id) as WorkspaceModuleKey;
+              if (!ALL_WORKSPACE_MODULE_KEYS.includes(key) || !docData.payload) return null;
+              if (docData.revision?.startsWith(`${clientInstanceIdRef.current}:`)) {
+                return null;
               }
-              break;
-            case 'seoSocial':
-              if (p.seoSocial && typeof p.seoSocial === 'object')
-                remoteUpdates.seoSocial = p.seoSocial as SeoSocialConfig;
-              break;
-            case 'settings':
-              if (p.settings && typeof p.settings === 'object') {
-                const remoteSettings = p.settings as StoreSettings;
-                remoteUpdates.settings = {
-                  ...INITIAL_SETTINGS,
-                  ...remoteSettings,
-                  theme: {
-                    ...INITIAL_THEME,
-                    ...(remoteSettings.theme ?? {}),
-                    heroSlides:
-                      remoteSettings.theme?.heroSlides &&
-                      remoteSettings.theme.heroSlides.length > 0
+              const hydratedPayload = await hydrateMediaAssetsFromCloud(docData.payload);
+              return { key, payload: hydratedPayload };
+            })
+          );
+
+          if (!active || seq !== snapshotSeqRef.current) return;
+
+          const entries = resolvedDocs.filter(
+            (entry): entry is { key: WorkspaceModuleKey; payload: Record<string, unknown> } =>
+              Boolean(entry)
+          );
+
+          setData((prev) => {
+            const isInitialHydration = !cloudHydratedRef.current;
+            const prevPayloads = buildModulePayloads(prev);
+            const remoteUpdates: Partial<PersistedData> = {};
+            const touchedRemoteKeys: WorkspaceModuleKey[] = [];
+            let hasAnyRemoteChange = false;
+
+            entries.forEach(({ key, payload: p }) => {
+              // Never overwrite a module that has pending local edits waiting to sync
+              if (!isInitialHydration) {
+                const syncedHash = lastSyncedHashesRef.current[key];
+                if (syncedHash && fingerprintPayload(prevPayloads[key]) !== syncedHash) {
+                  return;
+                }
+              }
+
+              hasAnyRemoteChange = true;
+              touchedRemoteKeys.push(key);
+              switch (key) {
+              case 'outlets':
+                if (Array.isArray(p.outlets)) {
+                  remoteUpdates.outlets = (p.outlets as Outlet[]).map((o) => {
+                    const seedO = INITIAL_OUTLETS.find((s) => s.id === o.id);
+                    const nextMapsUrl =
+                      o.id === 'outlet-01' && (!o.mapsUrl || o.mapsUrl === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL)
+                        ? FLAGSHIP_GOOGLE_MAPS_URL
+                        : (o.mapsUrl ?? seedO?.mapsUrl);
+                    return {
+                      ...o,
+                      coordinates: o.coordinates ?? seedO?.coordinates,
+                      mapsUrl: nextMapsUrl,
+                      showOnMap: o.showOnMap ?? true,
+                    };
+                  });
+                }
+                if (Array.isArray(p.serviceAreas))
+                  remoteUpdates.serviceAreas = p.serviceAreas as ServiceArea[];
+                break;
+              case 'menu':
+                if (Array.isArray(p.menuCategories))
+                  remoteUpdates.menuCategories = p.menuCategories as string[];
+                if (Array.isArray(p.dietaryTags))
+                  remoteUpdates.dietaryTags = p.dietaryTags as string[];
+                if (Array.isArray(p.menuItems))
+                  remoteUpdates.menuItems = p.menuItems as MenuItem[];
+                if (Array.isArray(p.mostLoved))
+                  remoteUpdates.mostLoved = p.mostLoved as LovedProductRank[];
+                if (Array.isArray(p.lovedCombos))
+                  remoteUpdates.lovedCombos = p.lovedCombos as LovedCombo[];
+                break;
+              case 'orders':
+                if (Array.isArray(p.orders)) remoteUpdates.orders = p.orders as Order[];
+                if (typeof p.nextOrderSeq === 'number')
+                  remoteUpdates.nextOrderSeq = p.nextOrderSeq;
+                break;
+              case 'inventory':
+                if (Array.isArray(p.ingredients))
+                  remoteUpdates.ingredients = p.ingredients as Ingredient[];
+                break;
+              case 'customers':
+                if (Array.isArray(p.customers))
+                  remoteUpdates.customers = p.customers as Customer[];
+                break;
+              case 'marketing':
+                if (Array.isArray(p.campaigns))
+                  remoteUpdates.campaigns = p.campaigns as Campaign[];
+                if (p.birthdayConfig && typeof p.birthdayConfig === 'object')
+                  remoteUpdates.birthdayConfig = p.birthdayConfig as BirthdayWishConfig;
+                if (Array.isArray(p.birthdayLogs))
+                  remoteUpdates.birthdayLogs = p.birthdayLogs as BirthdayWishLog[];
+                break;
+              case 'catering':
+                if (Array.isArray(p.bulkPackages))
+                  remoteUpdates.bulkPackages = p.bulkPackages as BulkPackage[];
+                if (Array.isArray(p.bulkInquiries))
+                  remoteUpdates.bulkInquiries = p.bulkInquiries as BulkInquiry[];
+                if (Array.isArray(p.organizedEvents))
+                  remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
+                if (Array.isArray(p.decorItems))
+                  remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                break;
+              case 'reviews':
+                if (Array.isArray(p.reviews))
+                  remoteUpdates.reviews = p.reviews as CustomerReview[];
+                break;
+              case 'staffRoles':
+                if (Array.isArray(p.staff)) remoteUpdates.staff = p.staff as StaffMember[];
+                if (p.rolePermissions && typeof p.rolePermissions === 'object') {
+                  remoteUpdates.rolePermissions = {
+                    ...INITIAL_ROLE_PERMISSIONS,
+                    ...(p.rolePermissions as Record<string, ModuleId[]>),
+                    'Store Owner': ALL_MODULE_IDS,
+                  };
+                }
+                break;
+              case 'seoSocial':
+                if (p.seoSocial && typeof p.seoSocial === 'object') {
+                  const rawSeo = p.seoSocial as SeoSocialConfig;
+                  remoteUpdates.seoSocial = Array.isArray(rawSeo.socialChannels)
+                    ? {
+                        ...rawSeo,
+                        socialChannels: rawSeo.socialChannels.map((ch) =>
+                          ch.id === 'soc-gmb' && ch.url === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL
+                            ? { ...ch, url: FLAGSHIP_GOOGLE_MAPS_URL }
+                            : ch
+                        ),
+                      }
+                    : rawSeo;
+                }
+                break;
+              case 'settings':
+                if (p.settings && typeof p.settings === 'object') {
+                  const remoteSettings = p.settings as StoreSettings;
+                  remoteUpdates.settings = {
+                    ...INITIAL_SETTINGS,
+                    ...remoteSettings,
+                    theme: {
+                      ...INITIAL_THEME,
+                      ...(remoteSettings.theme ?? {}),
+                      heroSlides: Array.isArray(remoteSettings.theme?.heroSlides)
                         ? remoteSettings.theme.heroSlides
                         : INITIAL_HERO_SLIDES,
-                  },
-                };
+                    },
+                  };
+                }
+                break;
               }
-              break;
-          }
-        });
-
-        setData((prev) => {
-          const isInitialHydration = !cloudHydratedRef.current;
-          const merged: PersistedData = hasAnyRemoteChange
-            ? { ...prev, ...remoteUpdates }
-            : prev;
-          const normalizedPayloads = buildModulePayloads(merged);
-
-          if (isInitialHydration) {
-            // Baseline all module hashes & storeConfig hash on first load so zero writes fire on mount
-            ALL_WORKSPACE_MODULE_KEYS.forEach((k) => {
-              lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
             });
-            lastStoreConfigHashRef.current = fingerprintPayload({
-              storeName: merged.settings.upiPayeeName || 'One More Scoop',
-              tagline:
-                merged.settings.theme.heroTagline ||
-                merged.settings.heroHeadline ||
-                'One More Scoop Renukoot',
-              primaryColor: merged.settings.theme.primaryColor,
-              secondaryColor: merged.settings.theme.secondaryColor,
-              heroOverlayPreset:
-                merged.settings.theme.heroOverlayPreset ?? 'chocolate-vignette',
-              heroOverlayOpacity: merged.settings.theme.heroOverlayOpacity ?? 68,
-              heroAutoplaySeconds: merged.settings.theme.heroAutoplaySeconds ?? 6,
-              outletCount: merged.outlets.length,
-            });
-            cloudHydratedRef.current = true;
-          } else {
-            // Sync normalized hashes for incoming remote keys to prevent echo write loops
-            touchedRemoteKeys.forEach((k) => {
-              lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
-            });
-          }
 
-          if (hasAnyRemoteChange) {
-            skipNextAutoSyncRef.current = true;
-          }
-          return hasAnyRemoteChange ? merged : prev;
-        });
+            // Recover any previously-blanked hero or menu images from local prev/seed state
+            let recoveredSettingsImage = false;
+            if (remoteUpdates.settings?.theme?.heroSlides) {
+              const prevSlidesById = new Map(
+                (prev.settings.theme.heroSlides ?? []).map((s) => [s.id, s.imageUrl])
+              );
+              const seedSlidesById = new Map(
+                INITIAL_HERO_SLIDES.map((s) => [s.id, s.imageUrl])
+              );
+              remoteUpdates.settings = {
+                ...remoteUpdates.settings,
+                theme: {
+                  ...remoteUpdates.settings.theme,
+                  heroSlides: remoteUpdates.settings.theme.heroSlides.map((s) => {
+                    if (s.imageUrl && s.imageUrl.trim().length > 0) return s;
+                    const fallbackImg = prevSlidesById.get(s.id) || seedSlidesById.get(s.id) || '';
+                    if (fallbackImg) {
+                      recoveredSettingsImage = true;
+                      return { ...s, imageUrl: fallbackImg };
+                    }
+                    return s;
+                  }),
+                },
+              };
+            }
+
+            let recoveredMenuImage = false;
+            if (remoteUpdates.menuItems) {
+              const prevMenuById = new Map(prev.menuItems.map((m) => [m.id, m.image]));
+              const seedMenuById = new Map(INITIAL_MENU_ITEMS.map((m) => [m.id, m.image]));
+              remoteUpdates.menuItems = remoteUpdates.menuItems.map((m) => {
+                if (m.image && m.image.trim().length > 0) return m;
+                const fallbackImg = prevMenuById.get(m.id) || seedMenuById.get(m.id);
+                if (fallbackImg) {
+                  recoveredMenuImage = true;
+                  return { ...m, image: fallbackImg };
+                }
+                return m;
+              });
+            }
+
+            const merged: PersistedData = hasAnyRemoteChange
+              ? { ...prev, ...remoteUpdates }
+              : prev;
+            const normalizedPayloads = buildModulePayloads(merged);
+
+            if (isInitialHydration) {
+              ALL_WORKSPACE_MODULE_KEYS.forEach((k) => {
+                if (k === 'settings' && recoveredSettingsImage) return;
+                if (k === 'menu' && recoveredMenuImage) return;
+                lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
+              });
+              lastStoreConfigHashRef.current = fingerprintPayload({
+                storeName: merged.settings.upiPayeeName || 'One More Scoop',
+                tagline:
+                  merged.settings.theme.heroTagline ||
+                  merged.settings.heroHeadline ||
+                  'One More Scoop Renukoot',
+                primaryColor: merged.settings.theme.primaryColor,
+                secondaryColor: merged.settings.theme.secondaryColor,
+                heroOverlayPreset:
+                  merged.settings.theme.heroOverlayPreset ?? 'chocolate-vignette',
+                heroOverlayOpacity: merged.settings.theme.heroOverlayOpacity ?? 68,
+                heroAutoplaySeconds: merged.settings.theme.heroAutoplaySeconds ?? 6,
+                outletCount: merged.outlets.length,
+              });
+              cloudHydratedRef.current = true;
+            } else {
+              touchedRemoteKeys.forEach((k) => {
+                if (k === 'settings' && recoveredSettingsImage) return;
+                if (k === 'menu' && recoveredMenuImage) return;
+                lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
+              });
+            }
+
+            return hasAnyRemoteChange ? merged : prev;
+          });
+        })();
       },
       (error) => {
         if (isQuotaExceededError(error)) {
@@ -648,6 +870,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     );
 
     return () => {
+      active = false;
       unsubscribe();
     };
   }, [authReady, firebaseUser, isAuthorizedAdmin]);
@@ -719,13 +942,27 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
             const snap = await getDoc(doc(db, 'workspaceModules', key));
             if (!snap.exists()) return;
             const docData = snap.data() as { payload?: Record<string, unknown> };
-            const p = docData.payload;
-            if (!p) return;
+            if (!docData.payload) return;
+            const p = await hydrateMediaAssetsFromCloud(docData.payload);
 
             hasAnyUpdate = true;
             switch (key) {
               case 'outlets':
-                if (Array.isArray(p.outlets)) remoteUpdates.outlets = p.outlets as Outlet[];
+                if (Array.isArray(p.outlets)) {
+                  remoteUpdates.outlets = (p.outlets as Outlet[]).map((o) => {
+                    const seedO = INITIAL_OUTLETS.find((s) => s.id === o.id);
+                    const nextMapsUrl =
+                      o.id === 'outlet-01' && (!o.mapsUrl || o.mapsUrl === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL)
+                        ? FLAGSHIP_GOOGLE_MAPS_URL
+                        : (o.mapsUrl ?? seedO?.mapsUrl);
+                    return {
+                      ...o,
+                      coordinates: o.coordinates ?? seedO?.coordinates,
+                      mapsUrl: nextMapsUrl,
+                      showOnMap: o.showOnMap ?? true,
+                    };
+                  });
+                }
                 if (Array.isArray(p.serviceAreas))
                   remoteUpdates.serviceAreas = p.serviceAreas as ServiceArea[];
                 break;
@@ -762,11 +999,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                     theme: {
                       ...INITIAL_THEME,
                       ...(remoteSettings.theme ?? {}),
-                      heroSlides:
-                        remoteSettings.theme?.heroSlides &&
-                        remoteSettings.theme.heroSlides.length > 0
-                          ? remoteSettings.theme.heroSlides
-                          : INITIAL_HERO_SLIDES,
+                      heroSlides: Array.isArray(remoteSettings.theme?.heroSlides)
+                        ? remoteSettings.theme.heroSlides
+                        : INITIAL_HERO_SLIDES,
                     },
                   };
                 }
@@ -846,11 +1081,6 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       setToastMessage('Browser storage is full — try using a smaller JPEG/PNG image');
     }
 
-    if (skipNextAutoSyncRef.current) {
-      skipNextAutoSyncRef.current = false;
-      return;
-    }
-
     if (
       !authReady ||
       !firebaseUser ||
@@ -862,76 +1092,38 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }
 
     const timer = window.setTimeout(() => {
-      if (quotaPausedRef.current) return;
-      const payloads = buildModulePayloads(data);
-      const writableKeys = isStoreOwner
-        ? ALL_WORKSPACE_MODULE_KEYS
-        : STAFF_WRITABLE_MODULE_KEYS;
-
-      writableKeys.forEach((key) => {
-        if (quotaPausedRef.current) return;
-        const payload = payloads[key];
-        const nextHash = fingerprintPayload(payload);
-        if (lastSyncedHashesRef.current[key] === nextHash) return;
-
-        lastSyncedHashesRef.current[key] = nextHash;
-        const revision = `${clientInstanceIdRef.current}:${Date.now()}`;
-        const path = `workspaceModules/${key}`;
-
-        void setDoc(doc(db, 'workspaceModules', key), {
-          moduleKey: key,
-          payload,
-          revision,
-          updatedBy: firebaseUser.uid,
-          updatedAt: serverTimestamp(),
-        }).catch((err) => {
-          if (isQuotaExceededError(err)) {
-            if (!quotaPausedRef.current) {
-              quotaPausedRef.current = true;
-              setToastMessage(
-                'Daily Firestore free write limit reached — cloud sync paused until reset; changes stay saved locally.'
-              );
-            }
-            return;
-          }
-          // Roll back cached hash for transient non-quota errors only
-          delete lastSyncedHashesRef.current[key];
-          console.error(`Auto-sync failed for ${path}:`, err);
-        });
-      });
-
-      // Keep public /storeConfig/main automatically synced for Customer Website
-      if (isStoreOwner && !quotaPausedRef.current) {
-        const cfgPayload = {
-          storeName: data.settings.upiPayeeName || 'One More Scoop',
-          tagline:
-            data.settings.theme.heroTagline ||
-            data.settings.heroHeadline ||
-            'One More Scoop Renukoot',
-          primaryColor: data.settings.theme.primaryColor,
-          secondaryColor: data.settings.theme.secondaryColor,
-          heroOverlayPreset:
-            data.settings.theme.heroOverlayPreset ?? 'chocolate-vignette',
-          heroOverlayOpacity: data.settings.theme.heroOverlayOpacity ?? 68,
-          heroAutoplaySeconds: data.settings.theme.heroAutoplaySeconds ?? 6,
-          outletCount: data.outlets.length,
-        };
-        const cfgHash = fingerprintPayload(cfgPayload);
-        if (lastStoreConfigHashRef.current !== cfgHash) {
-          lastStoreConfigHashRef.current = cfgHash;
-          void syncStoreConfigToCloud(cfgPayload).catch((err) => {
-            if (isQuotaExceededError(err)) {
-              quotaPausedRef.current = true;
-              return;
-            }
-            lastStoreConfigHashRef.current = '';
-          });
-        }
-      }
-    }, 2500);
+      void syncDirtyRef.current();
+    }, 450);
 
     return () => window.clearTimeout(timer);
-  }, [data, authReady, firebaseUser, isAuthorizedAdmin, isStoreOwner, syncStoreConfigToCloud]);
+  }, [data, authReady, firebaseUser, isAuthorizedAdmin]);
+
+  // 2b. Flush pending changes immediately on Sign Out, tab hide, or page unload
+  useEffect(() => {
+    const handleBeforeSignOut = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ flushes?: Promise<unknown>[] }>;
+      if (customEv.detail?.flushes) {
+        customEv.detail.flushes.push(syncDirtyRef.current());
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void syncDirtyRef.current();
+      }
+    };
+    const handlePageHide = () => {
+      void syncDirtyRef.current();
+    };
+
+    window.addEventListener('oms-before-signout', handleBeforeSignOut);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('oms-before-signout', handleBeforeSignOut);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -966,14 +1158,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     setActiveModuleState('storefront-preview');
   };
 
-  const setActiveRole = (role: string) => {
+  const setActiveRole = (role: string, options?: { silent?: boolean }) => {
     setActiveRoleState(role);
     const nextAllowed =
       role === 'Store Owner' ? ALL_MODULE_IDS : (data.rolePermissions[role] ?? ['overview']);
     if (!nextAllowed.includes(activeModule)) {
       setActiveModuleState(nextAllowed[0] ?? 'overview');
     }
-    showToast(`Switched active view to ${role}`);
+    if (!options?.silent) {
+      showToast(`Switched active view to ${role}`);
+    }
   };
 
   const activeOutlet = useMemo(() => {
@@ -1660,9 +1854,38 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addStaffMember = (member: Omit<StaffMember, 'id'>) => {
-    const created: StaffMember = { ...member, id: `staff-${Date.now()}` };
-    setData((prev) => ({ ...prev, staff: [...prev.staff, created] }));
-    showToast(`Added team member ${member.name}`);
+    const normalizedEmail = member.email.trim().toLowerCase();
+    let updatedExisting = false;
+    setData((prev) => {
+      const existing = prev.staff.find(
+        (s) => s.email.trim().toLowerCase() === normalizedEmail
+      );
+      if (existing) {
+        updatedExisting = true;
+        return {
+          ...prev,
+          staff: prev.staff.map((s) =>
+            s.id === existing.id
+              ? {
+                  ...s,
+                  name: member.name || s.name,
+                  role: member.role,
+                  outletName: member.outletName || s.outletName,
+                  active: member.active,
+                  avatarUrl: member.avatarUrl ?? s.avatarUrl,
+                }
+              : s
+          ),
+        };
+      }
+      const created: StaffMember = { ...member, id: `staff-${Date.now()}` };
+      return { ...prev, staff: [...prev.staff, created] };
+    });
+    showToast(
+      updatedExisting
+        ? `Updated team member ${member.name}`
+        : `Added team member ${member.name}`
+    );
   };
 
   const deleteStaffMember = (id: string) => {
@@ -1731,24 +1954,33 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast('Store, Theme & POS settings saved');
   };
 
-  const registerStorefrontAccount: OmsContextValue['registerStorefrontAccount'] = (acc) => {
+  const registerStorefrontAccount: OmsContextValue['registerStorefrontAccount'] = (
+    acc,
+    options
+  ) => {
     const normalizedPhone = acc.phone.replace(/[^\d]/g, '');
+    const normalizedEmail = (acc.email || '').trim().toLowerCase();
     const created: StorefrontCustomerAccount = {
       ...acc,
+      email: normalizedEmail || acc.email,
       id: `acc-${Date.now()}`,
       createdAt: 'Just now',
     };
     setData((prev) => {
-      const exists = prev.customers.some(
-        (c) => c.phone.replace(/[^\d]/g, '') === normalizedPhone
+      const matchedCustomer = prev.customers.find(
+        (c) =>
+          (normalizedEmail && c.email.trim().toLowerCase() === normalizedEmail) ||
+          (normalizedPhone.length >= 6 && c.phone.replace(/[^\d]/g, '') === normalizedPhone)
       );
-      const nextCustomers = exists
+      const nextCustomers = matchedCustomer
         ? prev.customers.map((c) =>
-            c.phone.replace(/[^\d]/g, '') === normalizedPhone
+            c.id === matchedCustomer.id
               ? {
                   ...c,
                   name: acc.name || c.name,
-                  email: acc.email || c.email,
+                  phone:
+                    acc.phone && acc.phone !== 'Not added yet' ? acc.phone : c.phone,
+                  email: normalizedEmail || c.email,
                   locality: acc.locality || c.locality,
                   birthday: acc.birthday || c.birthday,
                   avatarUrl: acc.avatarUrl ?? c.avatarUrl,
@@ -1760,7 +1992,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               id: `cust-${Date.now()}`,
               name: acc.name,
               phone: acc.phone,
-              email: acc.email,
+              email: normalizedEmail || acc.email,
               locality: acc.locality || 'Renukoot, Sonbhadra',
               avatarUrl: acc.avatarUrl,
               birthday: acc.birthday || undefined,
@@ -1780,7 +2012,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         customers: nextCustomers,
       };
     });
-    showToast(`Welcome ${acc.name}! Account & profile photo synced with Scoop Club (+100 pts)`);
+    if (!options?.silent) {
+      showToast(`Welcome ${acc.name}! Account & profile photo synced with Scoop Club (+100 pts)`);
+    }
   };
 
   const updateStorefrontAccount: OmsContextValue['updateStorefrontAccount'] = (patch) => {
@@ -1791,12 +2025,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         ...patch,
       };
       const normalizedPhone = updated.phone.replace(/[^\d]/g, '');
+      const normalizedEmail = (updated.email || '').trim().toLowerCase();
       const nextCustomers = prev.customers.map((c) =>
-        c.phone.replace(/[^\d]/g, '') === normalizedPhone
+        (normalizedEmail && c.email.trim().toLowerCase() === normalizedEmail) ||
+        (normalizedPhone.length >= 6 && c.phone.replace(/[^\d]/g, '') === normalizedPhone)
           ? {
               ...c,
               name: updated.name,
-              email: updated.email,
+              phone:
+                updated.phone && updated.phone !== 'Not added yet' ? updated.phone : c.phone,
+              email: normalizedEmail || c.email,
               locality: updated.locality,
               birthday: updated.birthday || c.birthday,
               avatarUrl: updated.avatarUrl,

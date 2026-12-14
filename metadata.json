@@ -1,6 +1,6 @@
 {
   "name": "One More Scoop — Admin Dashboard",
   "description": "Multi-outlet business control, live kitchen queue, walk-in POS, inventory, and marketing console for One More Scoop.",
-  "requestFramePermissions": ["microphone"],
+  "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

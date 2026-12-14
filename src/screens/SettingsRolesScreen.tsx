@@ -5,20 +5,29 @@ import {
   HERO_OVERLAY_PRESETS,
   SlowMoVideoPlayer,
 } from '../components/CinematicHeroCarousel';
+import { ThemeColorHistoryStudio } from '../components/ThemeColorHistoryStudio';
 import { AdminUserRole, useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { ALL_MODULE_IDS, THEME_PRESETS } from '../data/extendedSeedData';
+import { ALL_MODULE_IDS } from '../data/extendedSeedData';
 import { STITCH_LOGO_URL } from '../data/seedData';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import {
-  BodyFontOption,
-  DisplayFontOption,
   HeroBannerSlide,
   HeroOverlayPreset,
   LandingThemeSettings,
   ModuleId,
   OrganizedEvent,
 } from '../types/oms';
+import {
+  createThemeSnapshotEntry,
+  getBackdropClass,
+  getBackdropInlineStyle,
+  getButtonInlineStyle,
+  getCardEffectClasses,
+  getCardInlineStyle,
+  getCardRadiusPx,
+  isSameThemeVisualSignature,
+} from '../utils/themeEffects';
 import {
   formatScheduleStamp,
   getSlideScheduleStatus,
@@ -29,22 +38,6 @@ import {
 import { processAdminAvatarFile } from '../utils/mediaTools';
 
 type SettingsTab = 'theme' | 'roles' | 'pos';
-
-const DISPLAY_FONTS: DisplayFontOption[] = [
-  'Playfair Display',
-  'Fraunces',
-  'Cormorant Garamond',
-  'Outfit',
-  'Bricolage Grotesque',
-];
-
-const BODY_FONTS: BodyFontOption[] = [
-  'Raleway',
-  'Plus Jakarta Sans',
-  'DM Sans',
-  'Manrope',
-  'Lora',
-];
 
 const MODULE_LABELS: Record<ModuleId, string> = {
   overview: 'Overview Dashboard',
@@ -183,25 +176,98 @@ export function SettingsRolesScreen() {
   const overlayOpacity = theme.heroOverlayOpacity ?? 68;
   const autoplaySeconds = theme.heroAutoplaySeconds ?? 6;
 
-  // Sync hero carousel mutations live to both draft and published Landing Page settings
+  // Keep refs in sync so async cloud hydration & consecutive edits never use stale closures
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const lastSyncedSettingsRef = useRef(settings);
+
+  useEffect(() => {
+    const prev = lastSyncedSettingsRef.current;
+    if (settings === prev) return;
+    lastSyncedSettingsRef.current = settings;
+    if (settings.theme !== prev.theme) {
+      setTheme(settings.theme);
+      themeRef.current = settings.theme;
+    }
+    if (settings.gstRatePercent !== prev.gstRatePercent) {
+      setGstRate(String(settings.gstRatePercent));
+    }
+    if (settings.kdsAlertMinutes !== prev.kdsAlertMinutes) {
+      setKdsMins(String(settings.kdsAlertMinutes));
+    }
+    if (settings.loyaltyPointsPer100 !== prev.loyaltyPointsPer100) {
+      setLoyaltyPts(String(settings.loyaltyPointsPer100));
+    }
+    if (settings.packagingFeeInr !== prev.packagingFeeInr) {
+      setPackagingFee(String(settings.packagingFeeInr));
+    }
+    if (settings.heroHeadline !== prev.heroHeadline) {
+      setHeroHeadline(settings.heroHeadline);
+    }
+    if (settings.heroBannerActive !== prev.heroBannerActive) {
+      setHeroBannerActive(settings.heroBannerActive);
+    }
+    if (settings.receiptFooter !== prev.receiptFooter) {
+      setFooterNote(settings.receiptFooter);
+    }
+    if (settings.autoPrintPosReceipt !== prev.autoPrintPosReceipt) {
+      setAutoPrint(settings.autoPrintPosReceipt);
+    }
+  }, [settings]);
+
+  // Sync hero carousel & branding mutations live to both draft and published Landing Page settings
   const applyThemeAndSync = (updater: (prev: LandingThemeSettings) => LandingThemeSettings) => {
-    setTheme((prev) => {
-      const next = updater(prev);
-      updateSettings({
-        ...settings,
-        heroHeadline: heroHeadline.trim() || settings.heroHeadline,
-        theme: next,
-      });
-      return next;
-    });
+    const nextTheme = updater(themeRef.current);
+    themeRef.current = nextTheme;
+    setTheme(nextTheme);
+    const latestSettings = settingsRef.current;
+    const nextSettings = {
+      ...latestSettings,
+      heroHeadline: heroHeadline.trim() || latestSettings.heroHeadline,
+      theme: nextTheme,
+    };
+    settingsRef.current = nextSettings;
+    updateSettings(nextSettings);
   };
 
   const handleSaveTheme = (e: React.FormEvent) => {
     e.preventDefault();
+    const latestSettings = settingsRef.current;
+    const currentTheme = themeRef.current;
+    const existingHistory = currentTheme.savedThemeHistory ?? [];
+    const latestSaved = existingHistory[0];
+    const shouldSnapshot =
+      !latestSaved || !isSameThemeVisualSignature(currentTheme, latestSaved);
+
+    const nextTheme: LandingThemeSettings = shouldSnapshot
+      ? {
+          ...currentTheme,
+          savedThemeHistory: [
+            createThemeSnapshotEntry(
+              currentTheme,
+              currentTheme.presetName &&
+                currentTheme.presetName !== 'Custom Studio Theme'
+                ? currentTheme.presetName
+                : `Published ${new Date().toLocaleTimeString('en-IN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}`,
+              { isAutoSnapshot: true }
+            ),
+            ...existingHistory,
+          ].slice(0, 28),
+        }
+      : currentTheme;
+
+    themeRef.current = nextTheme;
+    setTheme(nextTheme);
+
     updateSettings({
-      ...settings,
-      heroHeadline: heroHeadline.trim() || settings.heroHeadline,
-      theme,
+      ...latestSettings,
+      heroHeadline: heroHeadline.trim() || latestSettings.heroHeadline,
+      theme: nextTheme,
     });
   };
 
@@ -214,8 +280,8 @@ export function SettingsRolesScreen() {
       showToast(res.error);
       return;
     }
-    setTheme((prev) => ({ ...prev, brandLogoUrl: res.dataUrl }));
-    showToast('Uploaded custom logo — click Save Landing Theme to publish');
+    applyThemeAndSync((prev) => ({ ...prev, brandLogoUrl: res.dataUrl }));
+    showToast('Uploaded custom logo & synced live');
   };
 
   const handleAddHeroSlides = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -468,20 +534,77 @@ export function SettingsRolesScreen() {
     setNewRoleName('');
   };
 
-  const handleAddStaff = (e: React.FormEvent) => {
+  const CLOUD_LOGIN_ROLES = [
+    'Store Owner',
+    'Outlet Manager',
+    'Kitchen Lead',
+    'POS Cashier',
+  ] as const;
+
+  const isCloudLoginRole = (
+    role: string
+  ): role is 'Store Owner' | 'Outlet Manager' | 'Kitchen Lead' | 'POS Cashier' =>
+    (CLOUD_LOGIN_ROLES as readonly string[]).includes(role);
+
+  const formatCloudActionError = (err: unknown, fallback: string) => {
+    if (err instanceof Error) {
+      try {
+        const parsed = JSON.parse(err.message) as { error?: string };
+        if (parsed?.error) return parsed.error;
+      } catch {
+        // Plain error message
+      }
+      return err.message || fallback;
+    }
+    return fallback;
+  };
+
+  const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStaffName.trim() || !newStaffEmail.trim()) return;
+    const trimmedName = newStaffName.trim();
+    const trimmedEmail = newStaffEmail.trim().toLowerCase();
+    if (!trimmedName || !trimmedEmail) return;
+
+    const matchedOutlet = outlets.find((o) => o.name === newStaffOutlet) ?? outlets[0];
+    const outletId = matchedOutlet?.id ?? 'outlet-01';
+
     addStaffMember({
-      name: newStaffName.trim(),
-      email: newStaffEmail.trim(),
+      name: trimmedName,
+      email: trimmedEmail,
       role: newStaffRole,
-      outletName: newStaffOutlet,
+      outletName: matchedOutlet?.name ?? newStaffOutlet,
       active: true,
       ...(newStaffAvatarUrl ? { avatarUrl: newStaffAvatarUrl } : {}),
     });
+
     setNewStaffName('');
     setNewStaffEmail('');
     setNewStaffAvatarUrl(undefined);
+
+    if (isStoreOwner) {
+      const baseCloudRole = isCloudLoginRole(newStaffRole) ? newStaffRole : 'Outlet Manager';
+      const customRoleLabel = isCloudLoginRole(newStaffRole) ? undefined : newStaffRole;
+      setCloudBusy(true);
+      try {
+        await inviteStaffEmail({
+          name: trimmedName,
+          email: trimmedEmail,
+          role: baseCloudRole,
+          customRole: customRoleLabel,
+          outletId,
+          active: true,
+        });
+        showToast(
+          `Added & authorized ${trimmedName} (${newStaffRole}) — can sign in via Google or Email/Password`
+        );
+      } catch (err) {
+        showToast(
+          `Saved to Team Accounts, but cloud login invite failed: ${formatCloudActionError(err, 'Permission or network error')}`
+        );
+      } finally {
+        setCloudBusy(false);
+      }
+    }
   };
 
   const getInitials = (name: string) =>
@@ -582,12 +705,7 @@ export function SettingsRolesScreen() {
     }
   };
 
-  const previewRadius =
-    theme.cornerStyle === 'sharp'
-      ? '4px'
-      : theme.cornerStyle === 'pill'
-        ? '22px'
-        : '12px';
+  const previewRadius = `${getCardRadiusPx(theme)}px`;
 
   const previewIconClass =
     theme.iconStyle === 'rounded'
@@ -889,11 +1007,22 @@ export function SettingsRolesScreen() {
                       <div className="flex flex-col sm:flex-row items-start gap-3">
                         {/* Compact Thumbnail Confirmation WITH Live Professional Overlay */}
                         <div className="relative w-full sm:w-32 h-20 rounded-md overflow-hidden border border-light-outline-variant/60 shrink-0 bg-black">
-                          <img
-                            src={slide.imageUrl}
-                            alt={slide.title}
-                            className="w-full h-full object-cover"
-                          />
+                          {slide.imageUrl ? (
+                            <img
+                              src={slide.imageUrl}
+                              alt={slide.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center bg-light-surface-container-high text-light-on-surface-variant px-2 text-center">
+                              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                                image_not_supported
+                              </span>
+                              <span className="text-[9px] font-medium leading-tight">
+                                Re-upload image
+                              </span>
+                            </div>
+                          )}
                           <div
                             className="absolute inset-0 pointer-events-none"
                             style={{
@@ -1427,167 +1556,12 @@ export function SettingsRolesScreen() {
                 </div>
               </div>
 
-              {/* One-Click Presets */}
-              <div>
-                <label className="block font-label text-label-md mb-2">Designer Theme Presets</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-                  {THEME_PRESETS.map((preset) => {
-                    const selected = theme.presetName === preset.presetName;
-                    return (
-                      <button
-                        key={preset.presetName}
-                        type="button"
-                        onClick={() =>
-                          setTheme((prev) => ({
-                            ...prev,
-                            ...preset,
-                          }))
-                        }
-                        className={`text-left p-gutter-md rounded-md border transition-all flex items-center justify-between gap-2 ${
-                          selected
-                            ? 'border-light-primary bg-light-surface-container-low ring-1 ring-light-primary'
-                            : 'border-light-outline-variant/60 bg-light-surface-bright hover:border-light-primary/60'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="font-title text-title-sm text-light-on-surface truncate">
-                            {preset.presetName}
-                          </p>
-                          <p className="font-body text-label-sm text-light-on-surface-variant truncate">
-                            {preset.displayFont} + {preset.bodyFont}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span
-                            className="w-5 h-5 rounded-full border border-black/10"
-                            style={{ backgroundColor: preset.primaryColor }}
-                          />
-                          <span
-                            className="w-5 h-5 rounded-full border border-black/10"
-                            style={{ backgroundColor: preset.secondaryColor }}
-                          />
-                          <span
-                            className="w-5 h-5 rounded-full border border-black/10"
-                            style={{ backgroundColor: preset.backgroundColor }}
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Custom Hex Colors */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-gutter-md">
-                {[
-                  { key: 'primaryColor' as const, label: 'Primary Color' },
-                  { key: 'secondaryColor' as const, label: 'Accent Color' },
-                  { key: 'backgroundColor' as const, label: 'Page Background' },
-                  { key: 'surfaceColor' as const, label: 'Card Surface' },
-                ].map((c) => (
-                  <div key={c.key}>
-                    <label className="block font-label text-label-sm mb-1">{c.label}</label>
-                    <div className="flex items-center gap-2 p-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright">
-                      <input
-                        type="color"
-                        value={theme[c.key]}
-                        onChange={(e) =>
-                          setTheme((prev) => ({
-                            ...prev,
-                            presetName: 'Custom Brand Theme',
-                            [c.key]: e.target.value,
-                          }))
-                        }
-                        className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent"
-                      />
-                      <span className="font-mono text-label-sm uppercase">{theme[c.key]}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Typography & Icon Style */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-                <div>
-                  <label className="block font-label text-label-md mb-1">Display / Heading Font</label>
-                  <select
-                    value={theme.displayFont}
-                    onChange={(e) =>
-                      setTheme((prev) => ({
-                        ...prev,
-                        displayFont: e.target.value as DisplayFontOption,
-                      }))
-                    }
-                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
-                  >
-                    {DISPLAY_FONTS.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-label text-label-md mb-1">Body &amp; UI Font</label>
-                  <select
-                    value={theme.bodyFont}
-                    onChange={(e) =>
-                      setTheme((prev) => ({
-                        ...prev,
-                        bodyFont: e.target.value as BodyFontOption,
-                      }))
-                    }
-                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
-                  >
-                    {BODY_FONTS.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-                <div>
-                  <label className="block font-label text-label-md mb-1">Icon Style</label>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(['outlined', 'rounded', 'filled'] as const).map((style) => (
-                      <button
-                        key={style}
-                        type="button"
-                        onClick={() => setTheme((prev) => ({ ...prev, iconStyle: style }))}
-                        className={`py-gutter-xs rounded-sm font-label text-label-sm border capitalize ${
-                          theme.iconStyle === style
-                            ? 'bg-light-primary text-light-on-primary border-light-primary'
-                            : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant'
-                        }`}
-                      >
-                        {style}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="block font-label text-label-md mb-1">Corner Radius Style</label>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(['sharp', 'balanced', 'pill'] as const).map((corner) => (
-                      <button
-                        key={corner}
-                        type="button"
-                        onClick={() => setTheme((prev) => ({ ...prev, cornerStyle: corner }))}
-                        className={`py-gutter-xs rounded-sm font-label text-label-sm border capitalize ${
-                          theme.cornerStyle === corner
-                            ? 'bg-light-primary text-light-on-primary border-light-primary'
-                            : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant'
-                        }`}
-                      >
-                        {corner}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              <ThemeColorHistoryStudio
+                theme={theme}
+                onChangeDraft={(updater) => setTheme(updater)}
+                onSyncLive={applyThemeAndSync}
+                onToast={showToast}
+              />
 
               {/* Hero Copy & Logo */}
               <div className="flex flex-col gap-gutter-sm pt-2 border-t border-light-outline-variant/40">
@@ -1641,7 +1615,10 @@ export function SettingsRolesScreen() {
                     {theme.brandLogoUrl && (
                       <button
                         type="button"
-                        onClick={() => setTheme((prev) => ({ ...prev, brandLogoUrl: undefined }))}
+                        onClick={() => {
+                          applyThemeAndSync((prev) => ({ ...prev, brandLogoUrl: undefined }));
+                          showToast('Reset to default logo & synced live');
+                        }}
                         className="font-label text-label-sm text-light-error hover:underline"
                       >
                         Reset Default Logo
@@ -1676,45 +1653,76 @@ export function SettingsRolesScreen() {
                       Landing Page Bottom Footer, Small Logo &amp; Map Section
                     </h3>
                     <p className="font-body text-body-sm text-light-on-surface-variant">
-                      Customize the footer story, small circular brand logo, social links, and store locator map shown at the bottom of the public website
+                      Customize the footer story, small brand logo, social links, and store locator map shown at the bottom of the public website
                     </p>
                   </div>
                 </div>
 
-                {/* Live Mini-Preview of Small Logo Footer Strip */}
+                {/* Live Mini-Preview of Bottom Footer Header Strip */}
                 <div
-                  className="rounded-md p-gutter-md text-white flex flex-wrap items-center justify-between gap-3 border border-black/15"
-                  style={{ backgroundColor: theme.primaryColor }}
+                  className="rounded-md overflow-hidden border border-black/15 shadow-sm"
+                  style={{
+                    background: `linear-gradient(180deg, ${theme.primaryColor || '#4A182B'} 0%, color-mix(in srgb, ${theme.primaryColor || '#4A182B'} 80%, #090406) 100%)`,
+                  }}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {theme.footerShowSmallLogo !== false && (
-                      <div className="w-10 h-10 rounded-full bg-white p-1.5 shadow-sm ring-2 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
-                        <img
-                          src={theme.brandLogoUrl || STITCH_LOGO_URL}
-                          alt="Small Footer Logo"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-contain"
-                        />
+                  <div
+                    className="h-[3px] w-full"
+                    style={{
+                      background: `linear-gradient(90deg, ${theme.footerAccentColor || '#D99B52'} 0%, ${theme.secondaryColor || theme.footerAccentColor || '#D99B52'} 60%, ${theme.footerAccentColor || '#D99B52'} 100%)`,
+                    }}
+                  />
+                  <div className="p-gutter-md text-white flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {theme.footerShowSmallLogo !== false && (
+                        <div className="w-12 h-12 rounded-full bg-white p-1 shadow-sm ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                          <img
+                            src={theme.brandLogoUrl || STITCH_LOGO_URL}
+                            alt="Small Footer Logo"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain rounded-full"
+                          />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p
+                          className="font-bold text-base truncate leading-tight"
+                          style={{ fontFamily: `"${theme.displayFont}", serif` }}
+                        >
+                          One More Scoop
+                        </p>
+                        <p
+                          className="text-[11px] font-medium truncate max-w-xs mt-0.5"
+                          style={{ color: theme.footerAccentColor || '#D99B52' }}
+                        >
+                          {theme.footerBadgeText || '100% Pure Veg · Eggless Artisanal Patisserie'}
+                        </p>
                       </div>
-                    )}
-                    <div className="min-w-0">
-                      <p
-                        className="font-bold text-sm truncate"
-                        style={{ fontFamily: `"${theme.displayFont}", serif` }}
-                      >
-                        One More Scoop
-                      </p>
-                      <p className="text-[11px] text-white/75 truncate max-w-xs">
-                        {theme.footerBadgeText || '100% Pure Veg · Eggless Artisanal Patisserie'}
-                      </p>
                     </div>
+
+                    {theme.footerShowTopCtas !== false ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-white whitespace-nowrap">
+                          {theme.footerTopWhatsappLabel || 'Order on WhatsApp'}
+                        </span>
+                        <span
+                          className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full text-white whitespace-nowrap shadow-xs"
+                          style={{
+                            backgroundColor:
+                              theme.footerAccentColor || theme.secondaryColor || '#C97A40',
+                          }}
+                        >
+                          {theme.footerTopMapLabel || 'Find Store on Map'}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-[10px] font-mono uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/15 text-white/90">
+                        Top Buttons Hidden
+                      </span>
+                    )}
                   </div>
-                  <span className="text-[10px] font-mono uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/15 text-white/90">
-                    Footer Small Logo Preview
-                  </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
                     <input
                       type="checkbox"
@@ -1724,7 +1732,7 @@ export function SettingsRolesScreen() {
                       }
                       className="w-4 h-4 accent-light-primary"
                     />
-                    <span>Show Small Circular Brand Logo in Footer</span>
+                    <span>Show Small Brand Logo in Footer</span>
                   </label>
                   <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
                     <input
@@ -1737,6 +1745,70 @@ export function SettingsRolesScreen() {
                     />
                     <span>Show Live Google Map Store Locator Section</span>
                   </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
+                    <input
+                      type="checkbox"
+                      checked={theme.footerShowTopCtas !== false}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerShowTopCtas: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Show Top Action Buttons (WhatsApp &amp; Map)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
+                    <input
+                      type="checkbox"
+                      checked={theme.footerShowFssaiBadge !== false}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerShowFssaiBadge: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Show FSSAI Licence Badge</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Footer Accent / Gold Highlight Color
+                    </label>
+                    <div className="flex items-center gap-2 px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright">
+                      <input
+                        type="color"
+                        value={theme.footerAccentColor || '#D99B52'}
+                        onChange={(e) =>
+                          setTheme((prev) => ({ ...prev, footerAccentColor: e.target.value }))
+                        }
+                        className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0 shrink-0"
+                        title="Pick Footer Accent / Gold Color"
+                      />
+                      <input
+                        type="text"
+                        value={theme.footerAccentColor ?? '#D99B52'}
+                        onChange={(e) =>
+                          setTheme((prev) => ({ ...prev, footerAccentColor: e.target.value }))
+                        }
+                        placeholder="#D99B52"
+                        className="w-full bg-transparent font-mono text-xs uppercase focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Footer Story Column Heading
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.footerStoryHeading ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerStoryHeading: e.target.value }))
+                      }
+                      placeholder="OUR DESSERT HOUSE"
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-body-sm uppercase tracking-wider"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1779,6 +1851,37 @@ export function SettingsRolesScreen() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Top WhatsApp Button Text
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.footerTopWhatsappLabel ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerTopWhatsappLabel: e.target.value }))
+                      }
+                      placeholder="Order on WhatsApp"
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Top Map Button Text
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.footerTopMapLabel ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerTopMapLabel: e.target.value }))
+                      }
+                      placeholder="Find Store on Map"
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
                   <div>
                     <label className="block font-label text-label-sm mb-1">Contact Email</label>
@@ -1817,6 +1920,37 @@ export function SettingsRolesScreen() {
                     />
                   </div>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Serving Areas Text
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.footerServiceAreasText ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerServiceAreasText: e.target.value }))
+                      }
+                      placeholder="Serving Renukoot · Hindalco Colony · Pipri · Anpara · Shaktinagar · Obra & Singrauli"
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Footer Right Purity Note
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.footerCopyrightRightText ?? ''}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerCopyrightRightText: e.target.value }))
+                      }
+                      placeholder="Freshly Churned Daily · 100% Pure Vegetarian"
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                </div>
               </div>
 
               <button
@@ -1831,9 +1965,9 @@ export function SettingsRolesScreen() {
           {/* LIVE ADMIN CINEMATIC CAROUSEL & THEME PREVIEW */}
           <aside className="lg:col-span-5 sticky top-20 flex flex-col gap-gutter-md">
             <div
-              className="border border-light-outline-variant/60 shadow-md overflow-hidden p-gutter-lg flex flex-col gap-gutter-md transition-all"
+              className={`border border-light-outline-variant/60 shadow-md overflow-hidden p-gutter-lg flex flex-col gap-gutter-md transition-all ${getBackdropClass(theme)}`}
               style={{
-                backgroundColor: theme.backgroundColor,
+                ...getBackdropInlineStyle(theme),
                 borderRadius: previewRadius,
                 fontFamily: `"${theme.bodyFont}", sans-serif`,
               }}
@@ -1866,34 +2000,32 @@ export function SettingsRolesScreen() {
               >
                 <div className="flex flex-wrap gap-1.5">
                   <span
-                    className="px-3 py-1 text-[11px] font-semibold bg-white text-light-primary"
-                    style={{ borderRadius: previewRadius, color: theme.primaryColor }}
+                    className="px-3 py-1 text-[11px] font-semibold"
+                    style={getButtonInlineStyle(theme, 'cta')}
                   >
-                    Shop Party Decor
+                    Order Online →
                   </span>
                   <span
                     className="px-3 py-1 text-[11px] font-semibold border border-white/70 text-white"
                     style={{ borderRadius: previewRadius }}
                   >
-                    Plan Catering →
+                    Most Loved Picks
                   </span>
                 </div>
               </CinematicHeroCarousel>
 
-              {/* Schedule Status Strip */}
+              {/* Effects Summary & Schedule Status Strip */}
               <div
-                className="p-2.5 border flex items-center justify-between gap-2 text-xs"
-                style={{
-                  backgroundColor: theme.surfaceColor,
-                  borderColor: `${theme.primaryColor}22`,
-                  borderRadius: previewRadius,
-                }}
+                className={`p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${getCardEffectClasses(theme)}`}
+                style={getCardInlineStyle(theme)}
               >
                 <span className="flex items-center gap-1.5 font-medium" style={{ color: theme.primaryColor }}>
                   <span className="material-symbols-outlined text-[16px]">schedule</span>
                   Auto-Carousel: {liveSlideCount} Live · {scheduledSlideCount} Scheduled
                 </span>
-                <span className="font-mono text-[11px] opacity-75">{autoplaySeconds}s cycle</span>
+                <span className="font-mono text-[10px] opacity-75">
+                  {theme.cardHoverEffect ?? 'gentle-lift'} · {theme.buttonStyle ?? 'solid'} · {autoplaySeconds}s
+                </span>
               </div>
 
               {featuredSlowMoEvent?.videoUrl && (
@@ -1912,12 +2044,8 @@ export function SettingsRolesScreen() {
               )}
 
               <div
-                className="p-gutter-md border flex items-center justify-between gap-3"
-                style={{
-                  backgroundColor: theme.surfaceColor,
-                  borderColor: `${theme.primaryColor}25`,
-                  borderRadius: previewRadius,
-                }}
+                className={`p-gutter-md flex items-center justify-between gap-3 cursor-pointer ${getCardEffectClasses(theme)}`}
+                style={getCardInlineStyle(theme)}
               >
                 <div>
                   <p
@@ -1926,11 +2054,11 @@ export function SettingsRolesScreen() {
                   >
                     Belgian Dark Truffle + Party Kit
                   </p>
-                  <p className="text-xs opacity-70">Pure Veg · Eggless · Instant Delivery</p>
+                  <p className="text-xs opacity-70">Pure Veg · Eggless · Hover to preview effect</p>
                 </div>
                 <span
-                  className="px-4 py-2 text-xs font-semibold text-white shrink-0"
-                  style={{ backgroundColor: theme.primaryColor, borderRadius: previewRadius }}
+                  className="px-4 py-2 text-xs font-semibold shrink-0 transition-transform hover:scale-[1.03]"
+                  style={getButtonInlineStyle(theme, 'primary')}
                 >
                   Order Now
                 </span>
@@ -2183,9 +2311,42 @@ export function SettingsRolesScreen() {
                             </button>
 
                             <div className="min-w-0">
-                              <p className="font-title text-title-md text-light-on-surface truncate">
-                                {member.name}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-title text-title-md text-light-on-surface truncate">
+                                  {member.name}
+                                </p>
+                                {(() => {
+                                  const normEmail = member.email.trim().toLowerCase();
+                                  const matchedCloud = cloudUsers.find(
+                                    (u) => u.email.trim().toLowerCase() === normEmail
+                                  );
+                                  const matchedInvite = staffInvites.find(
+                                    (inv) => inv.email.trim().toLowerCase() === normEmail
+                                  );
+                                  if (!member.active) {
+                                    return (
+                                      <span className="text-[11px] font-label text-light-error">
+                                        Suspended
+                                      </span>
+                                    );
+                                  }
+                                  if (matchedCloud && matchedCloud.role !== 'Customer') {
+                                    return (
+                                      <span className="text-[11px] font-label text-success">
+                                        Cloud Active
+                                      </span>
+                                    );
+                                  }
+                                  if (matchedInvite?.active) {
+                                    return (
+                                      <span className="text-[11px] font-label text-light-secondary">
+                                        Invited · Ready for Sign-In
+                                      </span>
+                                    );
+                                  }
+                                  return null;
+                                })()}
+                              </div>
                               <p className="font-body text-body-sm text-light-on-surface-variant truncate">
                                 {member.email}
                               </p>
@@ -2199,7 +2360,34 @@ export function SettingsRolesScreen() {
                           <select
                             value={member.role}
                             disabled={member.role === 'Store Owner'}
-                            onChange={(e) => updateStaffRole(member.id, e.target.value)}
+                            onChange={async (e) => {
+                              const nextRole = e.target.value;
+                              updateStaffRole(member.id, nextRole);
+                              if (isStoreOwner) {
+                                const matchedOutlet =
+                                  outlets.find((o) => o.name === member.outletName) ?? outlets[0];
+                                const baseCloudRole = isCloudLoginRole(nextRole)
+                                  ? nextRole
+                                  : 'Outlet Manager';
+                                const customRoleLabel = isCloudLoginRole(nextRole)
+                                  ? undefined
+                                  : nextRole;
+                                try {
+                                  await inviteStaffEmail({
+                                    name: member.name,
+                                    email: member.email,
+                                    role: baseCloudRole,
+                                    customRole: customRoleLabel,
+                                    outletId: matchedOutlet?.id ?? 'outlet-01',
+                                    active: member.active,
+                                  });
+                                } catch (err) {
+                                  showToast(
+                                    formatCloudActionError(err, 'Could not sync role to cloud login')
+                                  );
+                                }
+                              }
+                            }}
                             className="px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-sm disabled:opacity-70"
                           >
                             {roleNames.map((r) => (
@@ -2214,7 +2402,37 @@ export function SettingsRolesScreen() {
                             <button
                               type="button"
                               disabled={member.role === 'Store Owner'}
-                              onClick={() => toggleStaffActive(member.id)}
+                              onClick={async () => {
+                                const nextActive = !member.active;
+                                toggleStaffActive(member.id);
+                                if (isStoreOwner) {
+                                  const matchedOutlet =
+                                    outlets.find((o) => o.name === member.outletName) ?? outlets[0];
+                                  const baseCloudRole = isCloudLoginRole(member.role)
+                                    ? member.role
+                                    : 'Outlet Manager';
+                                  const customRoleLabel = isCloudLoginRole(member.role)
+                                    ? undefined
+                                    : member.role;
+                                  try {
+                                    await inviteStaffEmail({
+                                      name: member.name,
+                                      email: member.email,
+                                      role: baseCloudRole,
+                                      customRole: customRoleLabel,
+                                      outletId: matchedOutlet?.id ?? 'outlet-01',
+                                      active: nextActive,
+                                    });
+                                  } catch (err) {
+                                    showToast(
+                                      formatCloudActionError(
+                                        err,
+                                        'Could not sync status to cloud login'
+                                      )
+                                    );
+                                  }
+                                }
+                              }}
                               className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm disabled:opacity-50 ${
                                 member.active
                                   ? 'bg-success-container text-on-success-container'
@@ -2226,7 +2444,22 @@ export function SettingsRolesScreen() {
                             {member.role !== 'Store Owner' && (
                               <button
                                 type="button"
-                                onClick={() => deleteStaffMember(member.id)}
+                                onClick={async () => {
+                                  const normalized = member.email.trim().toLowerCase();
+                                  deleteStaffMember(member.id);
+                                  if (isStoreOwner) {
+                                    const matchingInvite = staffInvites.find(
+                                      (inv) => inv.email.trim().toLowerCase() === normalized
+                                    );
+                                    if (matchingInvite) {
+                                      try {
+                                        await removeStaffInvite(matchingInvite.id);
+                                      } catch {
+                                        // Non-fatal if already removed
+                                      }
+                                    }
+                                  }
+                                }}
                                 className="font-label text-label-sm text-light-error hover:underline"
                               >
                                 Remove
@@ -2330,7 +2563,7 @@ export function SettingsRolesScreen() {
                       Firebase Cloud Login &amp; Customer Website Sync
                     </h3>
                     <p className="font-body text-body-sm text-light-on-surface-variant">
-                      Pre-authorize staff Google emails for Admin Login and publish live storefront config to shared project{' '}
+                      Pre-authorize staff emails for Admin Login (Google or Email/Password) and publish storefront config to{' '}
                       <span className="font-mono text-xs text-light-primary">
                         {FIREBASE_PROJECT_ID}
                       </span>
@@ -2375,27 +2608,46 @@ export function SettingsRolesScreen() {
                 <div className="lg:col-span-7 flex flex-col gap-gutter-md">
                   <div>
                     <p className="font-label text-label-md text-light-on-surface">
-                      Add / Change Store Owner &amp; Staff Google Emails ({staffInvites.length})
+                      Authorize Store Owner &amp; Staff Emails ({staffInvites.length})
                     </p>
                     <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-                      Add any Gmail ID as <strong>Store Owner</strong> or Staff. Once they sign in with Google, their role applies automatically.
+                      Add any email as <strong>Store Owner</strong> or Staff. They can sign in with Google or create/sign into an Email &amp; Password account with that email, and re-login anytime after signing out.
                     </p>
                   </div>
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
-                      if (!cloudInviteName.trim() || !cloudInviteEmail.trim()) return;
+                      const trimmedName = cloudInviteName.trim();
+                      const trimmedEmail = cloudInviteEmail.trim().toLowerCase();
+                      if (!trimmedName || !trimmedEmail) return;
                       setCloudBusy(true);
                       try {
                         await inviteStaffEmail({
-                          name: cloudInviteName,
-                          email: cloudInviteEmail,
+                          name: trimmedName,
+                          email: trimmedEmail,
                           role: cloudInviteRole,
                           outletId: cloudInviteOutlet,
+                          active: true,
+                        });
+                        const matchedOutlet =
+                          outlets.find((o) => o.id === cloudInviteOutlet) ?? outlets[0];
+                        addStaffMember({
+                          name: trimmedName,
+                          email: trimmedEmail,
+                          role: cloudInviteRole,
+                          outletName:
+                            cloudInviteRole === 'Store Owner'
+                              ? 'All Outlets'
+                              : (matchedOutlet?.name ?? 'Renukoot Flagship'),
+                          active: true,
                         });
                         setCloudInviteName('');
                         setCloudInviteEmail('');
-                        showToast(`Authorized ${cloudInviteEmail} as ${cloudInviteRole}`);
+                        showToast(`Authorized & saved ${trimmedName} as ${cloudInviteRole}`);
+                      } catch (err) {
+                        showToast(
+                          formatCloudActionError(err, 'Failed to save user authorization')
+                        );
                       } finally {
                         setCloudBusy(false);
                       }
@@ -2481,6 +2733,10 @@ export function SettingsRolesScreen() {
                               try {
                                 await removeStaffInvite(inv.id);
                                 showToast(`Revoked invite for ${inv.email}`);
+                              } catch (err) {
+                                showToast(
+                                  formatCloudActionError(err, `Failed to revoke invite for ${inv.email}`)
+                                );
                               } finally {
                                 setCloudBusy(false);
                               }
@@ -2576,6 +2832,14 @@ export function SettingsRolesScreen() {
                                   setCloudBusy(true);
                                   try {
                                     await updateCloudUserRole(account.uid, nextRole);
+                                    const matchedStaff = staff.find(
+                                      (s) =>
+                                        s.email.trim().toLowerCase() ===
+                                        account.email.trim().toLowerCase()
+                                    );
+                                    if (matchedStaff && nextRole !== 'Customer') {
+                                      updateStaffRole(matchedStaff.id, nextRole);
+                                    }
                                     showToast(`Updated ${account.email} to ${nextRole}`);
                                   } finally {
                                     setCloudBusy(false);

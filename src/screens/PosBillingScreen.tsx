@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MenuThumbnail } from '../components/MenuThumbnail';
+import { BarcodeStickerModal } from '../components/BarcodeStickerModal';
 import {
-  Code128Svg,
   ThermalPrintPortal,
   ThermalReceipt,
   ThermalReceiptData,
@@ -98,6 +98,28 @@ export function PosBillingScreen() {
   const [fssaiDraft, setFssaiDraft] = useState(settings.fssaiNo ?? '12724055000482');
   const [upiIdDraft, setUpiIdDraft] = useState(settings.upiId ?? 'onemorescoop.renukoot@upi');
   const [upiNameDraft, setUpiNameDraft] = useState(settings.upiPayeeName ?? 'One More Scoop');
+
+  const lastSyncedPosSettingsRef = useRef(settings);
+  useEffect(() => {
+    const prev = lastSyncedPosSettingsRef.current;
+    if (settings === prev) return;
+    lastSyncedPosSettingsRef.current = settings;
+    if (settings.printerProfile !== prev.printerProfile) {
+      setPrinterProfile(settings.printerProfile ?? '80mm-tvs');
+    }
+    if (settings.gstin !== prev.gstin) {
+      setGstinDraft(settings.gstin ?? '09AAACO1289F1Z5');
+    }
+    if (settings.fssaiNo !== prev.fssaiNo) {
+      setFssaiDraft(settings.fssaiNo ?? '12724055000482');
+    }
+    if (settings.upiId !== prev.upiId) {
+      setUpiIdDraft(settings.upiId ?? 'onemorescoop.renukoot@upi');
+    }
+    if (settings.upiPayeeName !== prev.upiPayeeName) {
+      setUpiNameDraft(settings.upiPayeeName ?? 'One More Scoop');
+    }
+  }, [settings]);
 
   const scanInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -970,69 +992,20 @@ export function PosBillingScreen() {
         </div>
       )}
 
-      {/* PRODUCT SKU BARCODE DIRECTORY MODAL */}
-      {barcodeSheetOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-light-on-surface/55 p-4 no-print"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Product SKU Barcodes"
-        >
-          <div className="w-full max-w-4xl max-h-[88vh] rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-gutter-xl py-gutter-md bg-light-primary text-light-on-primary flex items-center justify-between">
-              <div>
-                <h3 className="font-headline text-title-lg">Product SKU Barcode Sheet (Code-128)</h3>
-                <p className="font-body text-label-sm text-light-on-primary-container">
-                  Scan these labels with any USB/Bluetooth barcode gun or click Quick-Add to test in POS
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBarcodeSheetOpen(false)}
-                className="p-1.5 rounded-full hover:bg-light-primary-container cursor-pointer"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-
-            <div className="p-gutter-xl overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
-              {menuItems.slice(0, 18).map((item) => {
-                const sku = skuById.get(item.id) ?? 'OMS1000';
-                return (
-                  <div
-                    key={item.id}
-                    className="rounded-md bg-white border border-light-outline-variant/70 p-gutter-md flex flex-col justify-between gap-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="font-title text-title-sm text-light-on-surface truncate">
-                          {item.name}
-                        </p>
-                        <p className="font-body text-label-sm text-light-on-surface-variant">
-                          {item.category} · ₹{item.price}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          addToCart(item);
-                          showToast(`Added ${item.name} (${sku}) to bill`);
-                        }}
-                        className="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-[11px] shrink-0 cursor-pointer"
-                      >
-                        + Bill
-                      </button>
-                    </div>
-                    <div className="pt-1">
-                      <Code128Svg value={sku} compact />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* PRODUCT SKU BARCODE & A4 STICKER PRINT DIRECTORY MODAL */}
+      <BarcodeStickerModal
+        open={barcodeSheetOpen}
+        onClose={() => setBarcodeSheetOpen(false)}
+        menuItems={menuItems}
+        menuCategories={menuCategories}
+        skuById={skuById}
+        brandName={settings.upiPayeeName?.trim() || 'One More Scoop'}
+        onQuickAddToBill={(item, sku) => {
+          addToCart(item);
+          showToast(`Added ${item.name} (${sku}) to bill`);
+        }}
+        onNotify={showToast}
+      />
 
       {/* Hidden Print-Only Portal (Renders clean 80mm / 58mm / A4 receipt when window.print() triggers) */}
       <ThermalPrintPortal

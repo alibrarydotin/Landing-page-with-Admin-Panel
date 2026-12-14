@@ -26,10 +26,30 @@
           "description": "Profile avatar URL or compressed data URI.",
           "maxLength": 120000
         },
+        "phone": {
+          "type": "string",
+          "description": "Optional WhatsApp or contact phone number.",
+          "maxLength": 30
+        },
+        "birthday": {
+          "type": "string",
+          "description": "Optional date of birth for Scoop Club birthday gifts.",
+          "maxLength": 20
+        },
+        "locality": {
+          "type": "string",
+          "description": "Optional delivery neighborhood or locality.",
+          "maxLength": 120
+        },
         "role": {
           "type": "string",
           "description": "Assigned role in One More Scoop.",
           "enum": ["Store Owner", "Outlet Manager", "Kitchen Lead", "POS Cashier", "Customer"]
+        },
+        "customRole": {
+          "type": "string",
+          "description": "Optional custom team role display label mapped to a base staff tier.",
+          "maxLength": 60
         },
         "outletId": {
           "type": "string",
@@ -79,6 +99,11 @@
           "type": "string",
           "description": "Authorized admin or staff role.",
           "enum": ["Store Owner", "Outlet Manager", "Kitchen Lead", "POS Cashier"]
+        },
+        "customRole": {
+          "type": "string",
+          "description": "Optional custom role name configured by the Store Owner.",
+          "maxLength": 60
         },
         "outletId": {
           "type": "string",
@@ -400,6 +425,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["shortName", "category", "description", "keyReference", "enabled", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Content-addressed image asset uploaded from the Admin Console so module documents remain compact.",
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "maxLength": 128 },
+        "dataUrl": { "type": "string", "maxLength": 920000 },
+        "mimeType": { "type": "string", "maxLength": 60 },
+        "byteSize": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assetId", "dataUrl", "mimeType", "byteSize", "updatedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -450,6 +489,10 @@
     "/integrationVault/{entryId}": {
       "schema": { "$ref": "#/entities/IntegrationKeyEntry" },
       "description": "Owner-only centralized registry of third-party API keys, AI services, payment gateways, HTTPS/SSL certificates, and business licenses."
+    },
+    "/mediaAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Content-addressed uploaded images referenced by workspaceModules documents."
     }
   }
 }
