@@ -46,6 +46,27 @@ const mediaDataCache = new Map<string, string>();
 const uploadedAssetIds = new Set<string>();
 const inFlightMediaGets = new Map<string, Promise<string>>();
 
+const MAX_LOCAL_MEDIA_CACHE_ENTRIES = 10;
+const MAX_LOCAL_MEDIA_CACHE_ITEM_CHARS = 120_000;
+
+export function pruneLocalMediaCache(keepNewest = 0): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(LOCAL_MEDIA_CACHE_PREFIX)) {
+        keys.push(k);
+      }
+    }
+    const removeCount = Math.max(0, keys.length - keepNewest);
+    for (let i = 0; i < removeCount; i += 1) {
+      localStorage.removeItem(keys[i]);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 function readLocalMediaCache(assetId: string): string | null {
   try {
     return localStorage.getItem(`${LOCAL_MEDIA_CACHE_PREFIX}${assetId}`);
@@ -56,11 +77,13 @@ function readLocalMediaCache(assetId: string): string | null {
 
 function writeLocalMediaCache(assetId: string, dataUrl: string): void {
   try {
-    if (dataUrl.length <= 450_000) {
+    if (dataUrl.length <= MAX_LOCAL_MEDIA_CACHE_ITEM_CHARS) {
+      pruneLocalMediaCache(MAX_LOCAL_MEDIA_CACHE_ENTRIES - 1);
       localStorage.setItem(`${LOCAL_MEDIA_CACHE_PREFIX}${assetId}`, dataUrl);
     }
   } catch {
-    // Ignore localStorage quota limits for auxiliary media cache
+    // Evict auxiliary cache silently if browser localStorage is tight
+    pruneLocalMediaCache(0);
   }
 }
 

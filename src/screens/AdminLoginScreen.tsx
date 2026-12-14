@@ -3,6 +3,7 @@ import eventCartImg from '../assets/images/event_gelato_cart_1797092463947.jpg';
 import darkTruffleImg from '../assets/images/product_dark_truffle_scoop_1797087065268.jpg';
 import waffleSundaeImg from '../assets/images/product_waffle_brownie_sundae_1797087067336.jpg';
 import { useAuth } from '../context/AuthContext';
+import { useOms } from '../context/OmsContext';
 import { STITCH_LOGO_URL } from '../data/seedData';
 
 const EDITORIAL_SCENES = [
@@ -98,9 +99,16 @@ export function AdminLoginScreen({
     restoreStoreOwnerRole,
   } = useAuth();
 
+  const { settings } = useOms();
+  const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+
   const [restoringOwner, setRestoringOwner] = useState(false);
   const [sceneIdx, setSceneIdx] = useState(0);
   const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoSrc]);
 
   const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'reset'>('signin');
   const [fullName, setFullName] = useState('');
@@ -222,17 +230,22 @@ export function AdminLoginScreen({
 
         <div className="relative z-10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-12 rounded-lg bg-[#FFF8F0] p-1.5 flex items-center justify-center shadow-sm overflow-hidden shrink-0">
+            <div className="h-12 w-16 rounded-lg bg-white/95 border border-[#D7C2B9]/60 p-1 flex items-center justify-center shadow-sm overflow-hidden shrink-0">
               {!logoError ? (
                 <img
-                  src={STITCH_LOGO_URL}
+                  src={logoSrc}
                   alt="One More Scoop"
                   referrerPolicy="no-referrer"
                   onError={() => setLogoError(true)}
                   className="w-full h-full object-contain"
                 />
               ) : (
-                <span className="font-headline text-lg font-bold text-light-primary">OMS</span>
+                <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">
+                  <path d="M22 28 L32 45 L42 28 Z" fill="#D7A16B" stroke="#411902" strokeWidth="1.5" />
+                  <circle cx="32" cy="21" r="10" fill="#5C2E14" />
+                  <circle cx="38" cy="15" r="7" fill="#E86A82" />
+                  <circle cx="26" cy="16" r="6.5" fill="#FFF8F0" stroke="#5C2E14" strokeWidth="1" />
+                </svg>
               )}
             </div>
             <div>
@@ -321,17 +334,22 @@ export function AdminLoginScreen({
 
         <div className="flex lg:hidden items-center justify-between pb-6 border-b border-light-outline-variant/50">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-9 rounded-md bg-white border border-light-outline-variant/60 p-1 flex items-center justify-center overflow-hidden">
+            <div className="h-9 w-12 rounded-lg bg-white border border-[#D7C2B9]/60 p-0.5 flex items-center justify-center overflow-hidden shrink-0">
               {!logoError ? (
                 <img
-                  src={STITCH_LOGO_URL}
+                  src={logoSrc}
                   alt="One More Scoop"
                   referrerPolicy="no-referrer"
                   onError={() => setLogoError(true)}
                   className="w-full h-full object-contain"
                 />
               ) : (
-                <span className="font-headline text-sm font-bold text-light-primary">OMS</span>
+                <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">
+                  <path d="M22 28 L32 45 L42 28 Z" fill="#D7A16B" stroke="#411902" strokeWidth="1.5" />
+                  <circle cx="32" cy="21" r="10" fill="#5C2E14" />
+                  <circle cx="38" cy="15" r="7" fill="#E86A82" />
+                  <circle cx="26" cy="16" r="6.5" fill="#FFF8F0" stroke="#5C2E14" strokeWidth="1" />
+                </svg>
               )}
             </div>
             <div>

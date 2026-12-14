@@ -19,6 +19,7 @@ import {
   fingerprintPayload,
   hydrateMediaAssetsFromCloud,
   offloadMediaAssetsForCloud,
+  pruneLocalMediaCache,
   sanitizeForFirestore,
   STAFF_WRITABLE_MODULE_KEYS,
   type WorkspaceModuleKey,
@@ -1374,35 +1375,72 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   // 2. Automatic Debounced Delta Sync to Firebase Firestore on ANY page edit
   useEffect(() => {
+    const stripOversizedMediaForLocalCache = (val: unknown, maxDataUrlChars: number): unknown => {
+      if (typeof val === 'string') {
+        if (val.startsWith('blob:')) return undefined;
+        if (val.startsWith('data:') && val.length > maxDataUrlChars) return undefined;
+        return val;
+      }
+      if (Array.isArray(val)) {
+        return val.map((item) => stripOversizedMediaForLocalCache(item, maxDataUrlChars));
+      }
+      if (val && typeof val === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+          const nextVal = stripOversizedMediaForLocalCache(v, maxDataUrlChars);
+          if (nextVal !== undefined) out[k] = nextVal;
+        }
+        return out;
+      }
+      return val;
+    };
+
+    const serializable: PersistedData = {
+      ...data,
+      organizedEvents: data.organizedEvents.map((ev) =>
+        ev.videoUrl?.startsWith('blob:')
+          ? { ...ev, videoUrl: undefined, videoMeta: undefined }
+          : ev
+      ),
+    };
+
     try {
-      const serializable: PersistedData = {
-        ...data,
-        organizedEvents: data.organizedEvents.map((ev) =>
-          ev.videoUrl?.startsWith('blob:')
-            ? { ...ev, videoUrl: undefined, videoMeta: undefined }
-            : ev
-        ),
-      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
     } catch {
-      // If multiple large PDF base64 blobs fill browser localStorage, strip pdfDataUrl from localStorage cache
-      // (Firestore holds each PDF cleanly in its own 1MB document).
+      // Browser localStorage (~5 MB cap) is tight — free legacy & auxiliary media cache keys first
       try {
-        const compactForStorage: PersistedData = {
-          ...data,
-          organizedEvents: data.organizedEvents.map((ev) =>
-            ev.videoUrl?.startsWith('blob:')
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      pruneLocalMediaCache(0);
+
+      // Tier 2: Strip heavy PDF & video/audio base64 blobs from localStorage cache
+      // (Live state & Firebase Firestore retain all PDFs/images/videos cleanly in separate docs)
+      try {
+        const compactTier2: PersistedData = {
+          ...serializable,
+          organizedEvents: serializable.organizedEvents.map((ev) =>
+            ev.videoUrl?.startsWith('data:')
               ? { ...ev, videoUrl: undefined, videoMeta: undefined }
               : ev
           ),
-          trustCredentials: data.trustCredentials.map((c) => ({
+          trustCredentials: serializable.trustCredentials.map((c) => ({
             ...c,
             pdfDataUrl: undefined,
           })),
         };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(compactForStorage));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(compactTier2));
       } catch {
-        setToastMessage('Browser storage is full — try using a smaller JPEG/PNG image');
+        // Tier 3: Keep all orders, settings, menus, customers & text cached locally,
+        // and omit large base64 images (>32KB) from the offline localStorage mirror only
+        // (Firebase Firestore continues storing & syncing all full images safely).
+        try {
+          const compactTier3 = stripOversizedMediaForLocalCache(serializable, 32_000);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(compactTier3));
+        } catch {
+          // Even if browser storage is locked/private mode, keep live memory & Firestore sync working silently
+        }
       }
     }
 

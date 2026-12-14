@@ -140,6 +140,9 @@ export function LayoutShell({
   );
 
   const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoSrc]);
   const sidebarTintStyle = settings.theme.applyToAdmin
     ? { backgroundColor: settings.theme.primaryColor }
     : undefined;
