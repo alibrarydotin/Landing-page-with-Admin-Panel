@@ -41,7 +41,7 @@ export const INITIAL_OUTLETS: Outlet[] = [
     id: 'outlet-01',
     code: 'Outlet #01',
     name: 'Renukoot Flagship (Hindalco Mall)',
-    address: 'Shop No.2 Hindalco Shoping Mall Renukoot Sonbhadra Uttar Pradesh 231217',
+    address: 'Shop No.2 Hindalco Shopping Mall, Renukoot, Sonbhadra, Uttar Pradesh 231217',
     manager: 'Prabhat Kumar Jaiswal',
     phone: '+91 8417990890',
     hours: 'Daily: 10:30 AM – 10:30 PM',

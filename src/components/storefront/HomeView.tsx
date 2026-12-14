@@ -1,4 +1,4 @@
-import { ArrowRight, Award, Crown, ExternalLink, MapPin, PartyPopper, ShieldCheck, Star } from 'lucide-react';
+import { ArrowRight, Award, CheckCircle2, Crown, ExternalLink, MapPin, PartyPopper, Quote, ShieldCheck, Star } from 'lucide-react';
 import { STITCH_LOGO_URL } from '../../data/seedData';
 import {
   CustomerReview,
@@ -402,37 +402,72 @@ export function HomeView({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {topReviews.map((rev) => (
               <article
                 key={rev.id}
-                className={`p-6 flex flex-col justify-between gap-4 ${cardCls}`}
+                className={`relative overflow-hidden p-6 sm:p-7 flex flex-col justify-between gap-5 ${cardCls}`}
                 style={cardStyle}
               >
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1 text-[#C98A1A]">
-                      {Array.from({ length: rev.rating }).map((_, idx) => (
-                        <Star key={idx} className="w-4 h-4 fill-[#C98A1A]" />
-                      ))}
+                {rev.featured && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#C98A1A]/80 to-transparent"
+                  />
+                )}
+
+                <div className="flex flex-col gap-3.5">
+                  <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#D7C2B9]/40">
+                    <div
+                      className="flex items-center gap-2"
+                      aria-label={`Rated ${rev.rating} out of 5 stars`}
+                    >
+                      <div className="flex items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <Star
+                            key={n}
+                            className={`w-4 h-4 ${
+                              n <= rev.rating
+                                ? 'text-[#C88412] fill-[#E2A52B]'
+                                : 'text-[#DCCBC0] fill-[#F4ECE2]'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-mono text-xs font-bold text-[#411902] tabular-nums">
+                        {rev.rating}.0
+                      </span>
                     </div>
-                    <span className="text-xs font-medium text-[#1E6B43]">Verified Guest</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E6B43]">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Verified Guest</span>
+                    </span>
                   </div>
-                  <p className="text-sm text-[#1D1B17] leading-relaxed">
-                    &ldquo;{rev.quote}&rdquo;
-                  </p>
+
+                  <div className="flex flex-col gap-2.5">
+                    <Quote className="w-5 h-5 text-[#C98A1A]/45" aria-hidden="true" />
+                    <p className="text-[14.5px] text-[#241D18] leading-[1.7]">
+                      &ldquo;{rev.quote}&rdquo;
+                    </p>
+                    {rev.occasionOrOrder && (
+                      <p className="text-[11.5px] font-medium text-[#7A6961]">
+                        {rev.occasionOrOrder}
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <div className="pt-3 border-t border-[#D7C2B9]/45 flex items-center gap-3">
+
+                <div className="pt-4 border-t border-[#D7C2B9]/50 flex items-center gap-3">
                   {rev.customerAvatarUrl ? (
                     <img
                       src={rev.customerAvatarUrl}
                       alt={rev.customerName}
                       referrerPolicy="no-referrer"
-                      className="w-9 h-9 rounded-full object-cover border border-[#D7C2B9] shrink-0"
+                      className="w-10 h-10 rounded-full object-cover ring-2 ring-[#C98A1A]/30 border border-white shrink-0 bg-[#F9F1E6]"
                     />
                   ) : (
                     <div
-                      className="w-9 h-9 rounded-full bg-[#F9F1E6] border border-[#D7C2B9] font-display font-bold text-xs flex items-center justify-center shrink-0"
+                      className="w-10 h-10 rounded-full bg-gradient-to-br from-[#FBF4EA] to-[#EFE2D2] border border-[#D7C2B9] font-display font-bold text-xs flex items-center justify-center shrink-0"
                       style={{ color: theme.primaryColor }}
                     >
                       {rev.customerName

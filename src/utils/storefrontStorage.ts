@@ -259,10 +259,21 @@ export function mapOmsOrderToOrderRecord(
 
 export function mergeReviewsWithStorage(
   contextReviews: CustomerReview[],
-  storedReviews: CustomerReview[]
+  _storedReviews?: CustomerReview[]
 ): CustomerReview[] {
-  const byId = new Map<string, CustomerReview>();
-  storedReviews.forEach((r) => byId.set(r.id, r));
-  contextReviews.forEach((r) => byId.set(r.id, r));
-  return Array.from(byId.values());
+  const seenIds = new Set<string>();
+  const seenContentKeys = new Set<string>();
+  const result: CustomerReview[] = [];
+
+  for (const rev of contextReviews) {
+    if (seenIds.has(rev.id)) continue;
+    const contentKey = `${rev.customerName.trim().toLowerCase()}::${rev.quote
+      .trim()
+      .toLowerCase()}::${rev.locality.trim().toLowerCase()}`;
+    if (seenContentKeys.has(contentKey)) continue;
+    seenIds.add(rev.id);
+    seenContentKeys.add(contentKey);
+    result.push(rev);
+  }
+  return result;
 }

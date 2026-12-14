@@ -171,9 +171,13 @@ export function StorefrontPreviewScreen({
   const [favorites, setFavorites] = useState<string[]>(() =>
     readStoredJson<string[]>(LS_FAVORITES_KEY, [])
   );
-  const [storedReviews, setStoredReviews] = useState<CustomerReview[]>(() =>
-    readStoredJson<CustomerReview[]>(LS_REVIEWS_KEY, [])
-  );
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem(LS_REVIEWS_KEY);
+    } catch {
+      // ignore storage access issues
+    }
+  }, []);
 
   // UI Overlays & Cross-view Filters
   const [selectedMenuCategory, setSelectedMenuCategory] = useState<string>('All');
@@ -227,9 +231,7 @@ export function StorefrontPreviewScreen({
     writeStoredJson(LS_FAVORITES_KEY, favorites);
   }, [favorites]);
 
-  useEffect(() => {
-    writeStoredJson(LS_REVIEWS_KEY, storedReviews);
-  }, [storedReviews]);
+
 
   // Listen to browser hashchanges when in public mode
   useEffect(() => {
@@ -394,10 +396,10 @@ export function StorefrontPreviewScreen({
     });
   }, [linkedCustomer]);
 
-  // Merged Reviews & Orders combining localStorage + live OmsContext (including phone-matched POS bills)
+  // Live deduplicated reviews directly from OmsContext (instant sync with Admin deletes/approvals)
   const mergedReviews = useMemo(
-    () => mergeReviewsWithStorage(contextReviews, storedReviews),
-    [contextReviews, storedReviews]
+    () => mergeReviewsWithStorage(contextReviews),
+    [contextReviews]
   );
 
   const mergedOrders = useMemo(() => {
@@ -649,11 +651,6 @@ export function StorefrontPreviewScreen({
   };
 
   const handleAddReview = (rev: Omit<CustomerReview, 'id'>) => {
-    const newRev: CustomerReview = {
-      ...rev,
-      id: `rev-sf-${Date.now()}`,
-    };
-    setStoredReviews((prev) => [newRev, ...prev]);
     addReview(rev);
     if (rev.customerAvatarUrl && !profile.avatarUrl) {
       setProfile((prev) => ({

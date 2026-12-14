@@ -58,10 +58,36 @@ export function extractCoordsFromGoogleMapsUrl(rawUrl: string): { lat: number; l
   return null;
 }
 
+export function extractPlaceFeatureIdFromGoogleMapsUrl(rawUrl: string): string | null {
+  const match = rawUrl.match(/!1s(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)/);
+  return match?.[1] ?? null;
+}
+
+export function extractPlaceNameFromGoogleMapsUrl(rawUrl: string): string | null {
+  const match = rawUrl.match(/\/maps\/place\/([^/@?]+)/);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1].replace(/\+/g, ' ')).trim() || null;
+  } catch {
+    return match[1].replace(/\+/g, ' ').trim() || null;
+  }
+}
+
+export function buildOfficialPlaceEmbedUrl(params: {
+  lat: number;
+  lng: number;
+  featureId: string;
+  placeName: string;
+}): string {
+  const { lat, lng, featureId, placeName } = params;
+  return `https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3644.5!2d${lng}!3d${lat}!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s${encodeURIComponent(featureId)}!2s${encodeURIComponent(placeName)}!5e0!3m2!1sen!2sin`;
+}
+
 export interface ParsedGoogleMapEmbed {
   embedSrc: string | null;
   status: 'empty' | 'valid' | 'short-link' | 'invalid';
   message: string;
+  hasPlaceDetails?: boolean;
 }
 
 const ALLOWED_GOOGLE_MAP_HOSTS = new Set([
@@ -81,7 +107,7 @@ function isAllowedGoogleMapsUrl(url: URL): boolean {
 /**
  * Safely parses a Google Maps embed HTML snippet (<iframe src="...">), direct embed URL,
  * Google Maps place URL, or raw "lat, lng" coordinates into an allowlisted HTTPS Google Maps
- * embed URL. Never renders raw user HTML.
+ * embed URL that preserves full Business Place details whenever available. Never renders raw HTML.
  */
 export function parseGoogleMapEmbedInput(rawInput?: string): ParsedGoogleMapEmbed {
   const trimmed = (rawInput ?? '').trim();
@@ -89,7 +115,7 @@ export function parseGoogleMapEmbedInput(rawInput?: string): ParsedGoogleMapEmbe
     return {
       embedSrc: null,
       status: 'empty',
-      message: 'Using active store branch coordinates automatically.',
+      message: 'Using active store branch Google Business Place link automatically.',
     };
   }
 
@@ -100,9 +126,10 @@ export function parseGoogleMapEmbedInput(rawInput?: string): ParsedGoogleMapEmbe
     const lng = Number(rawCoordMatch[2]);
     if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
       return {
-        embedSrc: `https://maps.google.com/maps?q=${lat},${lng}&z=17&output=embed`,
+        embedSrc: `https://maps.google.com/maps?q=${lat},${lng}&z=17&iwloc=A&output=embed`,
         status: 'valid',
-        message: `Coordinates pinned (${lat.toFixed(5)}, ${lng.toFixed(5)}).`,
+        hasPlaceDetails: false,
+        message: `Coordinates pinned (${lat.toFixed(5)}, ${lng.toFixed(5)}). Tip: Paste a Google Maps Place link to show the Google Business card too.`,
       };
     }
   }
@@ -161,39 +188,72 @@ export function parseGoogleMapEmbedInput(rawInput?: string): ParsedGoogleMapEmbe
     return {
       embedSrc: parsedUrl.toString(),
       status: 'valid',
-      message: 'Valid Google Maps embed code detected — live preview active.',
+      hasPlaceDetails: parsedUrl.pathname.startsWith('/maps/embed'),
+      message: 'Valid Google Maps embed code detected — full place details & live preview active.',
     };
   }
 
-  // Regular Google Maps Place / Search URL → convert coordinates or query to embed URL
-  const coords = extractCoordsFromGoogleMapsUrl(parsedUrl.toString());
-  if (coords) {
+  const fullUrlStr = parsedUrl.toString();
+  const coords = extractCoordsFromGoogleMapsUrl(fullUrlStr);
+  const featureId = extractPlaceFeatureIdFromGoogleMapsUrl(fullUrlStr);
+  const placeName = extractPlaceNameFromGoogleMapsUrl(fullUrlStr);
+
+  // Best case: Full Google Business Profile Place URL (Feature ID + Place Name + Coords)
+  // Generates Google's official /maps/embed?pb=... URL so the native Place Details card renders!
+  if (featureId && placeName && coords) {
     return {
-      embedSrc: `https://maps.google.com/maps?q=${coords.lat},${coords.lng}&z=17&output=embed`,
+      embedSrc: buildOfficialPlaceEmbedUrl({
+        lat: coords.lat,
+        lng: coords.lng,
+        featureId,
+        placeName,
+      }),
       status: 'valid',
-      message: `Converted Google Maps link to live map (${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}).`,
+      hasPlaceDetails: true,
+      message: `Verified Google Place "${placeName}" detected — business details card & exact pin active.`,
     };
   }
 
+  // Named Google Maps Place URL with coordinates (no feature ID)
+  if (placeName && coords) {
+    return {
+      embedSrc: `https://maps.google.com/maps?q=${encodeURIComponent(placeName)}&ll=${coords.lat},${coords.lng}&z=17&iwloc=A&output=embed`,
+      status: 'valid',
+      hasPlaceDetails: true,
+      message: `Converted Google Maps place "${placeName}" with exact coordinates to live map preview.`,
+    };
+  }
+
+  // Search/query URL with descriptive query text
   const queryParam =
     parsedUrl.searchParams.get('q') ||
     parsedUrl.searchParams.get('query') ||
     parsedUrl.searchParams.get('destination');
-  if (queryParam && queryParam.trim()) {
+  if (queryParam && queryParam.trim() && !/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(queryParam.trim())) {
     return {
-      embedSrc: `https://maps.google.com/maps?q=${encodeURIComponent(queryParam.trim())}&z=16&output=embed`,
+      embedSrc: `https://maps.google.com/maps?q=${encodeURIComponent(queryParam.trim())}&z=16&iwloc=A&output=embed`,
       status: 'valid',
-      message: 'Converted Google Maps search link to live map preview.',
+      hasPlaceDetails: true,
+      message: 'Converted Google Maps search link to live map preview with place details.',
     };
   }
 
-  const placeMatch = parsedUrl.pathname.match(/\/maps\/place\/([^/]+)/);
-  if (placeMatch?.[1]) {
-    const decodedPlace = decodeURIComponent(placeMatch[1].replace(/\+/g, ' '));
+  // Coordinates-only URL fallback
+  if (coords) {
     return {
-      embedSrc: `https://maps.google.com/maps?q=${encodeURIComponent(decodedPlace)}&z=16&output=embed`,
+      embedSrc: `https://maps.google.com/maps?q=${coords.lat},${coords.lng}&z=17&iwloc=A&output=embed`,
       status: 'valid',
-      message: `Converted Google Maps place "${decodedPlace}" to live map preview.`,
+      hasPlaceDetails: false,
+      message: `Converted Google Maps coordinates (${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}) to live map.`,
+    };
+  }
+
+  if (placeName) {
+    return {
+      embedSrc: `https://maps.google.com/maps?q=${encodeURIComponent(placeName)}&z=16&iwloc=A&output=embed`,
+      status: 'valid',
+      hasPlaceDetails: true,
+      message: `Converted Google Maps place "${placeName}" to live map preview.`,
     };
   }
 
@@ -209,15 +269,18 @@ function buildOutletEmbedUrl(outlet?: Outlet): string | null {
   if (!outlet) return null;
   if (outlet.mapsUrl) {
     const parsed = parseGoogleMapEmbedInput(outlet.mapsUrl);
-    if (parsed.embedSrc) return parsed.embedSrc;
+    if (parsed.embedSrc && parsed.hasPlaceDetails) {
+      return parsed.embedSrc;
+    }
   }
   const coords = getValidCoords(outlet);
   if (coords) {
-    return `https://maps.google.com/maps?q=${coords.lat},${coords.lng}&z=17&output=embed`;
+    const label = `One More Scoop - ${outlet.name}`.trim();
+    return `https://maps.google.com/maps?q=${coords.lat},${coords.lng}+(${encodeURIComponent(label)})&z=17&iwloc=A&output=embed`;
   }
-  const query = `${outlet.name} ${outlet.address}`.trim();
+  const query = `One More Scoop ${outlet.name}, ${outlet.address}`.trim();
   if (query) {
-    return `https://maps.google.com/maps?q=${encodeURIComponent(query)}&z=16&output=embed`;
+    return `https://maps.google.com/maps?q=${encodeURIComponent(query)}&z=16&iwloc=A&output=embed`;
   }
   return null;
 }
@@ -502,90 +565,173 @@ export function StoreLocationMap({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
-      {/* Interactive Google Map Canvas */}
+      {/* Interactive Google Map Canvas + Attached Live Store Details Strip */}
       <div
-        className={`lg:col-span-7 border overflow-hidden shadow-sm relative ${
-          compact ? 'h-[320px]' : 'h-[380px] sm:h-[440px]'
-        }`}
+        className="lg:col-span-7 border overflow-hidden shadow-sm flex flex-col"
         style={{
           borderColor: `${primaryColor}24`,
           borderRadius,
-          backgroundColor: '#F5EFE8',
+          backgroundColor: surfaceColor,
         }}
       >
-        {customEmbed.embedSrc && isPrimaryOutletSelected ? (
-          <iframe
-            src={customEmbed.embedSrc}
-            title={activeOutlet?.name ? `${activeOutlet.name} Google Map` : 'One More Scoop Store Map'}
-            loading="lazy"
-            referrerPolicy="no-referrer-when-downgrade"
-            allowFullScreen
-            className="w-full h-full border-0"
-          />
-        ) : GOOGLE_MAPS_API_KEY ? (
-          <APIProvider
-            apiKey={GOOGLE_MAPS_API_KEY}
-            libraries={['marker']}
-            language="en"
-            region="IN"
-          >
-            <MapLoadGuard
-              fallback={
-                activeIframeEmbedSrc ? (
-                  <iframe
-                    src={activeIframeEmbedSrc}
-                    title={
-                      activeOutlet?.name
-                        ? `${activeOutlet.name} Google Map`
-                        : 'One More Scoop Store Map'
-                    }
-                    loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
-                    allowFullScreen
-                    className="w-full h-full border-0"
-                  />
-                ) : (
-                  fallbackView
-                )
-              }
+        <div
+          className={`relative w-full flex-1 ${
+            compact ? 'min-h-[320px] h-[340px]' : 'min-h-[360px] h-[380px] sm:h-[420px]'
+          }`}
+          style={{ backgroundColor: '#F5EFE8' }}
+        >
+          {customEmbed.embedSrc && isPrimaryOutletSelected ? (
+            <iframe
+              key={customEmbed.embedSrc}
+              src={customEmbed.embedSrc}
+              title={activeOutlet?.name ? `${activeOutlet.name} Google Map` : 'One More Scoop Store Map'}
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              allowFullScreen
+              className="w-full h-full border-0"
+            />
+          ) : GOOGLE_MAPS_API_KEY ? (
+            <APIProvider
+              apiKey={GOOGLE_MAPS_API_KEY}
+              libraries={['marker']}
+              language="en"
+              region="IN"
             >
-              <GoogleMap
-                defaultCenter={center}
-                defaultZoom={17}
-                mapId="DEMO_MAP_ID"
-                gestureHandling="cooperative"
-                streetViewControl={false}
-                mapTypeControl={false}
-                fullscreenControl={true}
-                internalUsageAttributionIds={ATTRIBUTION_IDS}
-                style={{ width: '100%', height: '100%' }}
+              <MapLoadGuard
+                fallback={
+                  activeIframeEmbedSrc ? (
+                    <iframe
+                      key={activeIframeEmbedSrc}
+                      src={activeIframeEmbedSrc}
+                      title={
+                        activeOutlet?.name
+                          ? `${activeOutlet.name} Google Map`
+                          : 'One More Scoop Store Map'
+                      }
+                      loading="lazy"
+                      referrerPolicy="no-referrer-when-downgrade"
+                      allowFullScreen
+                      className="w-full h-full border-0"
+                    />
+                  ) : (
+                    fallbackView
+                  )
+                }
               >
-                <MapCameraController targetCenter={center} targetZoom={17} />
-                {mappedOutlets.map(({ outlet, coords }) => (
-                  <OutletMarker
-                    key={outlet.id}
-                    outlet={outlet}
-                    position={coords}
-                    isSelected={activeOutlet?.id === outlet.id}
-                    onSelect={() => setSelectedOutletId(outlet.id)}
-                    primaryColor={primaryColor}
-                    secondaryColor={secondaryColor}
-                  />
-                ))}
-              </GoogleMap>
-            </MapLoadGuard>
-          </APIProvider>
-        ) : activeIframeEmbedSrc ? (
-          <iframe
-            src={activeIframeEmbedSrc}
-            title={activeOutlet?.name ? `${activeOutlet.name} Google Map` : 'One More Scoop Store Map'}
-            loading="lazy"
-            referrerPolicy="no-referrer-when-downgrade"
-            allowFullScreen
-            className="w-full h-full border-0"
-          />
-        ) : (
-          fallbackView
+                <GoogleMap
+                  defaultCenter={center}
+                  defaultZoom={17}
+                  mapId="DEMO_MAP_ID"
+                  gestureHandling="cooperative"
+                  streetViewControl={false}
+                  mapTypeControl={false}
+                  fullscreenControl={true}
+                  internalUsageAttributionIds={ATTRIBUTION_IDS}
+                  style={{ width: '100%', height: '100%' }}
+                >
+                  <MapCameraController targetCenter={center} targetZoom={17} />
+                  {mappedOutlets.map(({ outlet, coords }) => (
+                    <OutletMarker
+                      key={outlet.id}
+                      outlet={outlet}
+                      position={coords}
+                      isSelected={activeOutlet?.id === outlet.id}
+                      onSelect={() => setSelectedOutletId(outlet.id)}
+                      primaryColor={primaryColor}
+                      secondaryColor={secondaryColor}
+                    />
+                  ))}
+                </GoogleMap>
+              </MapLoadGuard>
+            </APIProvider>
+          ) : activeIframeEmbedSrc ? (
+            <iframe
+              key={activeIframeEmbedSrc}
+              src={activeIframeEmbedSrc}
+              title={activeOutlet?.name ? `${activeOutlet.name} Google Map` : 'One More Scoop Store Map'}
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              allowFullScreen
+              className="w-full h-full border-0"
+            />
+          ) : (
+            fallbackView
+          )}
+        </div>
+
+        {/* Attached Active Store Pin Details Strip (Always visible right beneath the live map) */}
+        {activeOutlet && (
+          <div
+            className="px-4 py-3.5 border-t flex flex-wrap items-center justify-between gap-3 bg-[#FFFDF9]"
+            style={{ borderColor: `${primaryColor}1A` }}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span
+                  className="font-mono font-semibold uppercase tracking-wide"
+                  style={{ color: secondaryColor }}
+                >
+                  {activeOutlet.code}
+                </span>
+                <span aria-hidden="true" className="opacity-35">
+                  ·
+                </span>
+                <span className="font-semibold text-[#1E6B43]">
+                  {activeOutlet.onlineOrderingOpen ? 'Open Now' : 'Temporarily Paused'}
+                </span>
+                {activeEntry?.coords && (
+                  <>
+                    <span aria-hidden="true" className="opacity-35">
+                      ·
+                    </span>
+                    <span className="font-mono text-[#7A6961] tabular-nums">
+                      {activeEntry.coords.lat.toFixed(5)}°N, {activeEntry.coords.lng.toFixed(5)}°E
+                    </span>
+                  </>
+                )}
+              </div>
+              <p
+                className="text-sm font-bold leading-snug mt-0.5 truncate"
+                style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
+              >
+                One More Scoop — {activeOutlet.name}
+              </p>
+              <p className="text-xs text-[#52443D] leading-snug mt-0.5">
+                {activeOutlet.address}
+                {activeOutlet.landmark ? ` (Near ${activeOutlet.landmark})` : ''}
+              </p>
+              <p className="text-[11px] font-mono text-[#7A6961] mt-1">
+                {activeOutlet.hours} · {activeOutlet.phone}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <a
+                href={buildDirectionsUrl(activeOutlet)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap shrink-0"
+                style={{ backgroundColor: primaryColor, borderRadius }}
+              >
+                <span className={`${iconCls} text-sm`} aria-hidden="true">
+                  directions
+                </span>
+                <span>Directions</span>
+              </a>
+              <a
+                href={buildPlaceUrl(activeOutlet)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border hover:bg-black/[0.03] whitespace-nowrap shrink-0"
+                style={{ borderColor: `${primaryColor}35`, color: primaryColor, borderRadius }}
+              >
+                <span className={`${iconCls} text-sm`} aria-hidden="true">
+                  open_in_new
+                </span>
+                <span>Google Maps</span>
+              </a>
+            </div>
+          </div>
         )}
       </div>
 

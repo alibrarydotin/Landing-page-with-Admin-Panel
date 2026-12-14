@@ -318,11 +318,20 @@ export function TopPicksReviewsScreen() {
                   <div>
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <div className="flex items-start gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
-                          <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                            {getReviewTopicIcon(rev.topic)}
-                          </span>
-                        </div>
+                        {rev.customerAvatarUrl ? (
+                          <img
+                            src={rev.customerAvatarUrl}
+                            alt={rev.customerName}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-full object-cover border border-light-outline-variant shrink-0 bg-light-surface-container-low"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                              {getReviewTopicIcon(rev.topic)}
+                            </span>
+                          </div>
+                        )}
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-label text-label-sm text-light-secondary">
@@ -416,9 +425,12 @@ export function TopPicksReviewsScreen() {
                         <button
                           type="button"
                           onClick={() => deleteReview(rev.id)}
-                          className="text-light-error font-label text-label-sm hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-light-error/30 bg-light-error-container/40 hover:bg-light-error hover:text-white text-light-error font-label text-label-sm transition-colors cursor-pointer"
                         >
-                          Delete
+                          <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                            delete
+                          </span>
+                          <span>Delete</span>
                         </button>
                       </div>
                     </div>

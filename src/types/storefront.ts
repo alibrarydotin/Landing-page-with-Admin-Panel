@@ -95,7 +95,7 @@ export const HERO_SIGNATURE_FEAST_IMAGE =
 export const STORE_LOCATION = {
   name: 'One More Scoop — Renukoot Flagship',
   shortTag: 'Renukoot Flagship · Shop No.2',
-  address: 'Shop No.2 Hindalco Shoping Mall Renukoot Sonbhadra Uttar Pradesh 231217',
+  address: 'Shop No.2 Hindalco Shopping Mall, Renukoot, Sonbhadra, Uttar Pradesh 231217',
   hours: 'Daily · 10:30 AM – 10:30 PM',
   phone: '+91 8417990890',
   email: 'hello@onemorescoop.in',

@@ -942,14 +942,26 @@ export function TestimonialsView({
                   className="group rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-6 flex flex-col justify-between gap-5 hover:-translate-y-0.5 hover:border-[#C98A1A]/55 hover:shadow-[0_16px_38px_-24px_rgba(65,25,2,0.24)] transition-all duration-200"
                 >
                   <div className="flex flex-col gap-3.5">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#D7C2B9]/35">
                       <div
-                        className="flex items-center gap-1 text-[#C98A1A]"
+                        className="flex items-center gap-2"
                         aria-label={`Rated ${rev.rating} out of 5 stars`}
                       >
-                        {Array.from({ length: rev.rating }).map((_, idx) => (
-                          <Star key={idx} className="w-4 h-4 fill-[#C98A1A]" />
-                        ))}
+                        <div className="flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <Star
+                              key={n}
+                              className={`w-4 h-4 ${
+                                n <= rev.rating
+                                  ? 'text-[#C88412] fill-[#E2A52B]'
+                                  : 'text-[#DCCBC0] fill-[#F4ECE2]'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="font-mono text-xs font-bold text-[#411902] tabular-nums">
+                          {rev.rating}.0
+                        </span>
                       </div>
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E6B43]">
                         <CheckCircle2 className="w-3.5 h-3.5" />

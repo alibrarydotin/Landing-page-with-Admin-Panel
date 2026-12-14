@@ -3,8 +3,10 @@ import {
   AdminCoordinatePickerMap,
   StoreLocationMap,
   extractCoordsFromGoogleMapsUrl,
+  parseGoogleMapEmbedInput,
 } from '../components/StoreLocationMap';
 import { useOms } from '../context/OmsContext';
+import { FLAGSHIP_GOOGLE_MAPS_URL } from '../data/extendedSeedData';
 import { Outlet } from '../types/oms';
 
 export function BranchesScreen() {
@@ -511,7 +513,11 @@ export function BranchesScreen() {
                   onPick={({ lat, lng }) => {
                     setLatInput(String(lat));
                     setLngInput(String(lng));
-                    setMapsUrl(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`);
+                    setMapsUrl((prev) =>
+                      prev && prev.includes('/maps/place/')
+                        ? prev
+                        : `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`
+                    );
                   }}
                 />
                 <div className="grid grid-cols-2 gap-gutter-sm">
@@ -536,7 +542,28 @@ export function BranchesScreen() {
                     />
                   </div>
                 </div>
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-label text-[11px] text-light-on-surface">
+                      Google Maps Place Link (Shows Store Card &amp; Pin)
+                    </label>
+                    {(!editingOutlet || editingOutlet.id === 'outlet-01') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMapsUrl(FLAGSHIP_GOOGLE_MAPS_URL);
+                          const extracted = extractCoordsFromGoogleMapsUrl(FLAGSHIP_GOOGLE_MAPS_URL);
+                          if (extracted) {
+                            setLatInput(String(extracted.lat));
+                            setLngInput(String(extracted.lng));
+                          }
+                        }}
+                        className="text-[11px] font-label font-semibold text-light-primary hover:underline cursor-pointer"
+                      >
+                        Use Verified Renukoot Link
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="url"
                     value={mapsUrl}
@@ -549,12 +576,27 @@ export function BranchesScreen() {
                         setLngInput(String(extracted.lng));
                       }
                     }}
-                    placeholder="Paste Google Maps Place URL (auto-fills Latitude & Longitude)"
+                    placeholder="Paste full Google Maps Place URL (auto-fills Pin & Store Details Card)"
                     className="px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
                   />
-                  <span className="text-[11px] text-light-on-surface-variant">
-                    Tip: Paste any Google Maps place link and the pin coordinates update automatically.
-                  </span>
+                  {(() => {
+                    const check = parseGoogleMapEmbedInput(mapsUrl);
+                    return (
+                      <span
+                        className={`text-[11px] ${
+                          check.status === 'valid'
+                            ? 'text-emerald-700 font-medium'
+                            : check.status === 'empty'
+                              ? 'text-light-on-surface-variant'
+                              : 'text-amber-800 font-medium'
+                        }`}
+                      >
+                        {check.status === 'empty'
+                          ? 'Tip: Paste a Google Maps Place link so the store name, rating & details card appear directly inside the map.'
+                          : check.message}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-label text-light-on-surface">
                   <input

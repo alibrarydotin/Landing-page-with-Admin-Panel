@@ -1,16 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
+  Cake,
   Camera,
   CheckCircle2,
   Eye,
   EyeOff,
   Heart,
+  Home,
   LogOut,
+  Mail,
   MailCheck,
+  MapPin,
   Package,
+  Phone,
+  Save,
   ShieldCheck,
   Store,
+  User,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -46,6 +53,9 @@ interface AccountModalProps {
   onNavigate: (route: StorefrontRoute) => void;
   onEnterAdmin?: () => void;
 }
+
+const INPUT_BASE_CLS =
+  'w-full h-11 rounded-[12px] border border-[#D7C2B9] bg-[#FAF6F0]/65 text-sm font-medium text-[#1D1B17] placeholder:text-[#9E8D84] focus:outline-none focus:bg-white focus:border-[#411902] focus:ring-2 focus:ring-[#411902]/10 transition-colors';
 
 export function AccountModal({
   open,
@@ -160,13 +170,22 @@ export function AccountModal({
   if (!open) return null;
 
   const favoriteItems = menuItems.filter((m) => favorites.includes(m.id));
-  const redeemableRupees = Math.floor(profile.scoopPoints / 2);
+  const totalPoints = linkedCustomer?.points ?? profile.scoopPoints;
+  const redeemableRupees = Math.floor(totalPoints / 2);
+  const totalVisits = linkedCustomer?.visits ?? orders.length;
+  const totalSpend =
+    linkedCustomer?.lifetimeSpend ??
+    orders.reduce((sum, ord) => sum + ord.total, 0);
+  const memberTier = linkedCustomer?.tier ?? (totalPoints >= 500 ? 'Gold Scoop' : totalPoints >= 200 ? 'Silver Cone' : 'Scoop Club');
+
   const displayAvatar =
     profile.avatarUrl ||
     userProfile?.photoURL ||
     firebaseUser?.photoURL ||
     linkedCustomer?.avatarUrl ||
     undefined;
+
+  const displayName = (name || profile.name || '').trim();
 
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -282,228 +301,326 @@ export function AccountModal({
       role="dialog"
       aria-modal="true"
       aria-label="Account and Scoop Club"
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#140A05]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
       <div
-        className="bg-[#FFF8F0] border border-[#D7C2B9] rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-hidden shadow-2xl flex flex-col"
+        className="bg-[#FFFDF9] border border-[#D7C2B9]/90 rounded-[28px] max-w-[720px] w-full max-h-[92vh] overflow-hidden shadow-[0_32px_80px_-24px_rgba(20,10,5,0.65)] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="px-6 py-4 bg-white border-b border-[#D7C2B9]/75 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {displayAvatar ? (
-              <img
-                src={displayAvatar}
-                alt={profile.name || 'Profile Photo'}
-                referrerPolicy="no-referrer"
-                className="w-10 h-10 rounded-full object-cover border-2 border-[#FEB693] shrink-0 bg-[#F9F3EB]"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-[#411902] text-[#FEB693] font-bold text-sm flex items-center justify-center shrink-0">
-                <Award className="w-5 h-5" />
-              </div>
-            )}
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#1D1B17] truncate">
-                {profile.name ? `Hi, ${profile.name}` : 'Scoop Club & Guest Account'}
-              </h2>
-              <p className="font-mono text-xs text-[#A5374F] font-semibold tabular-nums">
-                {profile.scoopPoints} Scoop Points · ₹{redeemableRupees} Rewards Unlocked
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close account modal"
-            className="w-8 h-8 rounded-full hover:bg-[#F3EDE5] flex items-center justify-center text-[#411902] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        {/* UNIFIED VELVET-ESPRESSO SCOOP CLUB MEMBER FOLIO HEADER */}
+        <div className="relative overflow-hidden bg-gradient-to-br from-[#2B170E] via-[#21110A] to-[#160B06] text-[#FFFDF9] px-6 sm:px-7 pt-6 pb-5 shrink-0">
+          {/* Champagne-gold top hairline */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#E6B980]/85 to-transparent"
+          />
+          {/* Soft ambient candlelight highlight */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full bg-[#E6B980]/[0.11] blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 -left-16 w-56 h-56 rounded-full bg-[#A5374F]/[0.14] blur-3xl"
+          />
 
-        {/* Navigation Tabs */}
-        <div className="px-6 pt-3 bg-white border-b border-[#D7C2B9]/55 flex flex-wrap gap-2">
-          {(
-            [
-              { id: 'profile', label: 'My Profile' },
-              { id: 'orders', label: `Recent Orders (${orders.length})` },
-              { id: 'favorites', label: `Saved Favorites (${favoriteItems.length})` },
-              {
-                id: 'auth',
-                label: firebaseUser ? 'Cloud Account' : 'Sign In / Create Account',
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-                activeTab === tab.id
-                  ? 'border-[#411902] text-[#411902]'
-                  : 'border-transparent text-[#85746C] hover:text-[#411902]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => void handlePhotoSelected(e)}
+            className="hidden"
+          />
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
-          {activeTab === 'profile' && (
-            <form onSubmit={handleSaveLocalProfile} className="flex flex-col gap-4">
-              {profileSaved && (
-                <div className="rounded-xl bg-[#ECFDF5] border border-[#1E6B43]/30 px-4 py-2.5 text-xs font-semibold text-[#1E6B43] flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Profile saved &amp; synced with POS counter!</span>
-                </div>
-              )}
-
-              {/* Profile Photo + Linked POS Counter History Card */}
-              <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3.5 min-w-0">
-                  {displayAvatar ? (
-                    <img
-                      src={displayAvatar}
-                      alt={profile.name || 'Customer Avatar'}
-                      referrerPolicy="no-referrer"
-                      className="w-14 h-14 rounded-full object-cover border-2 border-[#411902]/20 shrink-0 bg-[#F9F3EB]"
-                    />
-                  ) : (
-                    <div className="w-14 h-14 rounded-full bg-[#411902] text-[#FEB693] font-display font-bold text-lg flex items-center justify-center shrink-0">
-                      {(name || profile.name || 'O').slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#1D1B17] truncate">
-                      {name || profile.name || 'Add Your Profile Photo'}
-                    </p>
-                    <p className="text-[11px] text-[#52443D]">
-                      Shown at the POS counter when you share your mobile number.
-                    </p>
-                    {photoError && (
-                      <p className="text-[11px] font-semibold text-[#B91C1C] mt-0.5">{photoError}</p>
-                    )}
-                  </div>
-                </div>
-                <div>
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg"
-                    onChange={(e) => void handlePhotoSelected(e)}
-                    className="hidden"
+          {/* Top Identity Row */}
+          <div className="relative z-10 flex items-start justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              {/* Sculpted Member Portrait with Direct Camera Trigger */}
+              <div className="relative shrink-0">
+                {displayAvatar ? (
+                  <img
+                    src={displayAvatar}
+                    alt={displayName || 'Profile Photo'}
+                    referrerPolicy="no-referrer"
+                    className="w-16 h-16 rounded-full object-cover ring-2 ring-[#E6B980]/60 ring-offset-2 ring-offset-[#1C0E08] bg-[#2B170E]"
                   />
+                ) : (
+                  <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#F5D8A8] to-[#D49752] text-[#26130B] font-display font-bold text-xl flex items-center justify-center ring-2 ring-[#E6B980]/50 ring-offset-2 ring-offset-[#1C0E08]">
+                    {displayName ? displayName.slice(0, 1).toUpperCase() : <Award className="w-7 h-7" />}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={photoUploading}
+                  onClick={() => photoInputRef.current?.click()}
+                  aria-label="Change profile photo"
+                  title="Change profile photo"
+                  className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#E6B980] hover:bg-[#F5D8A8] text-[#26130B] flex items-center justify-center shadow-md border-2 border-[#1C0E08] transition-colors cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold tracking-[0.12em] text-[#E6B980]">
+                  <span>{memberTier} Tier</span>
+                  {linkedCustomer && (
+                    <>
+                      <span aria-hidden="true" className="text-[#E6B980]/45">
+                        ·
+                      </span>
+                      <span className="tracking-normal font-medium text-[#D7C2B9]">
+                        POS Counter Synced
+                      </span>
+                    </>
+                  )}
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#FFFDF9] truncate mt-0.5 leading-tight">
+                  {displayName || 'Scoop Club Guest'}
+                </h2>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
                   <button
                     type="button"
                     disabled={photoUploading}
                     onClick={() => photoInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D7C2B9] bg-[#F9F3EB] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#F5D8A8] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>{photoUploading ? 'Uploading...' : displayAvatar ? 'Change Photo' : 'Upload Photo'}</span>
+                    <Camera className="w-3 h-3" />
+                    <span>
+                      {photoUploading
+                        ? 'Optimizing photo...'
+                        : displayAvatar
+                          ? 'Change Photo'
+                          : 'Upload Profile Photo'}
+                    </span>
                   </button>
+                  <span aria-hidden="true" className="text-[#E6B980]/30 text-xs">
+                    ·
+                  </span>
+                  <span className="text-[11px] text-[#D7C2B9]/85">
+                    Shown at Renukoot POS counter
+                  </span>
                 </div>
+                {photoError && (
+                  <p className="text-[11px] font-medium text-[#FEB693] mt-1">{photoError}</p>
+                )}
               </div>
+            </div>
 
-              {linkedCustomer && (linkedCustomer.visits > 0 || linkedCustomer.lifetimeSpend > 0) && (
-                <div className="rounded-2xl bg-[#F9F3EB] border border-[#D7C2B9] p-3.5 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#411902]">
-                    <Store className="w-4 h-4 text-[#A5374F] shrink-0" />
-                    <span>POS Counter &amp; Scoop Club Synced ({linkedCustomer.tier} Tier)</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-[#411902]">
-                    <span>{linkedCustomer.visits} Visits</span>
-                    <span>·</span>
-                    <span>₹{linkedCustomer.lifetimeSpend.toLocaleString('en-IN')} Total Spend</span>
-                    <span>·</span>
-                    <span className="text-[#A5374F] font-bold">{linkedCustomer.points} Pts</span>
-                  </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close account modal"
+              className="w-9 h-9 rounded-full border border-[#E6B980]/25 bg-white/[0.05] hover:bg-[#E6B980]/15 hover:border-[#E6B980]/55 text-[#F5D8A8] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Integrated 3-Column Scoop Club Loyalty Ledger Strip */}
+          <div className="relative z-10 mt-5 pt-4 border-t border-[#E6B980]/20 grid grid-cols-3 divide-x divide-[#E6B980]/15">
+            <div className="pr-3">
+              <p className="text-[10.5px] font-medium text-[#D7C2B9]">Scoop Points</p>
+              <p className="font-mono text-base sm:text-lg font-bold text-[#F5D8A8] tabular-nums mt-0.5">
+                {totalPoints.toLocaleString('en-IN')} Pts
+              </p>
+              <p className="text-[11px] text-[#A7E3BE] font-medium tabular-nums">
+                ₹{redeemableRupees.toLocaleString('en-IN')} rewards ready
+              </p>
+            </div>
+
+            <div className="px-3.5">
+              <p className="text-[10.5px] font-medium text-[#D7C2B9]">Total Visits</p>
+              <p className="font-mono text-base sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5">
+                {totalVisits}
+              </p>
+              <p className="text-[11px] text-[#D7C2B9]/80 truncate">
+                {locality || 'Renukoot'}
+              </p>
+            </div>
+
+            <div className="pl-3.5">
+              <p className="text-[10.5px] font-medium text-[#D7C2B9]">Lifetime Spend</p>
+              <p className="font-mono text-base sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5">
+                ₹{totalSpend.toLocaleString('en-IN')}
+              </p>
+              <p className="text-[11px] text-[#E6B980]/90 truncate">
+                2 pts = ₹1 off
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* NAVIGATION TABS */}
+        <div className="px-6 sm:px-7 bg-[#FFFDF9] border-b border-[#D7C2B9]/65 flex items-center gap-1 sm:gap-2 overflow-x-auto shrink-0">
+          {(
+            [
+              { id: 'profile', label: 'My Profile', count: null },
+              { id: 'orders', label: 'Recent Orders', count: orders.length },
+              { id: 'favorites', label: 'Saved Favorites', count: favoriteItems.length },
+              {
+                id: 'auth',
+                label: firebaseUser ? 'Cloud Account' : 'Sign In / Create Account',
+                count: null,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative px-3.5 py-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  active
+                    ? 'text-[#411902]'
+                    : 'text-[#85746C] hover:text-[#411902]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.count !== null && (
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      active ? 'text-[#A5374F] font-bold' : 'text-[#9E8D84]'
+                    }`}
+                  >
+                    ({tab.count})
+                  </span>
+                )}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-2 bottom-0 h-[2.5px] rounded-t-full bg-[#411902]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* BODY */}
+        <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 bg-[#FAF6F0]/55 flex flex-col gap-5">
+          {activeTab === 'profile' && (
+            <form onSubmit={handleSaveLocalProfile} className="flex flex-col gap-5">
+              {profileSaved && (
+                <div className="rounded-[12px] bg-[#ECFDF5] border border-[#1E6B43]/30 px-4 py-3 text-xs font-semibold text-[#1E6B43] flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Profile saved &amp; synced with Renukoot POS counter!</span>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <label className="flex flex-col gap-1 text-xs font-semibold text-[#411902]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#411902]">
                   <span>Full Name</span>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Priya Tiwari"
-                    className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] bg-white text-sm text-[#1D1B17]"
-                  />
+                  <div className="relative">
+                    <User className="w-4 h-4 text-[#8C7A72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Priya Tiwari"
+                      className={`${INPUT_BASE_CLS} pl-10 pr-3.5`}
+                    />
+                  </div>
                 </label>
 
-                <label className="flex flex-col gap-1 text-xs font-semibold text-[#411902]">
+                <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#411902]">
                   <span>WhatsApp / Phone</span>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+91 98XXX XXXXX"
-                    className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] bg-white text-sm text-[#1D1B17]"
-                  />
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-[#8C7A72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+91 98XXX XXXXX"
+                      className={`${INPUT_BASE_CLS} pl-10 pr-3.5 font-mono tabular-nums`}
+                    />
+                  </div>
                 </label>
 
-                <label className="flex flex-col gap-1 text-xs font-semibold text-[#411902]">
+                <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#411902]">
                   <span>Email Address</span>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] bg-white text-sm text-[#1D1B17]"
-                  />
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-[#8C7A72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className={`${INPUT_BASE_CLS} pl-10 pr-3.5`}
+                    />
+                  </div>
                 </label>
 
-                <label className="flex flex-col gap-1 text-xs font-semibold text-[#411902]">
+                <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#411902]">
                   <span>Locality</span>
-                  <select
-                    value={locality}
-                    onChange={(e) => setLocality(e.target.value)}
-                    className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] bg-white text-sm text-[#1D1B17]"
-                  >
-                    {LOCAL_AREAS.map((area) => (
-                      <option key={area} value={area}>
-                        {area}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-[#8C7A72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <select
+                      value={locality}
+                      onChange={(e) => setLocality(e.target.value)}
+                      className={`${INPUT_BASE_CLS} pl-10 pr-3.5`}
+                    >
+                      {LOCAL_AREAS.map((area) => (
+                        <option key={area} value={area}>
+                          {area}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </label>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <label className="flex flex-col gap-1 text-xs font-semibold text-[#411902]">
+                {/* Full-width Delivery Address so long colony addresses never clip */}
+                <label className="sm:col-span-2 flex flex-col gap-1.5 text-xs font-semibold text-[#411902]">
                   <span>Delivery Address / Quarter No.</span>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Sector / Street / Landmark"
-                    className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] bg-white text-sm text-[#1D1B17]"
-                  />
+                  <div className="relative">
+                    <Home className="w-4 h-4 text-[#8C7A72] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="House / Quarter No., Colony, Street & Landmark"
+                      className={`${INPUT_BASE_CLS} pl-10 pr-3.5`}
+                    />
+                  </div>
                 </label>
 
-                <label className="flex flex-col gap-1 text-xs font-semibold text-[#411902]">
-                  <span>Birthday (For Complimentary Treat)</span>
-                  <input
-                    type="date"
-                    value={birthday}
-                    onChange={(e) => setBirthday(e.target.value)}
-                    className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] bg-white text-sm text-[#1D1B17]"
-                  />
+                <label className="flex flex-col gap-1.5 text-xs font-semibold text-[#411902]">
+                  <span>Birthday (Complimentary Treat)</span>
+                  <div className="relative">
+                    <Cake className="w-4 h-4 text-[#A5374F] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="date"
+                      value={birthday}
+                      onChange={(e) => setBirthday(e.target.value)}
+                      className={`${INPUT_BASE_CLS} pl-10 pr-3.5`}
+                    />
+                  </div>
                 </label>
+
+                <div className="flex flex-col justify-end pb-1">
+                  <p className="text-xs font-semibold text-[#411902]">
+                    Birthday Scoop Privilege
+                  </p>
+                  <p className="text-[11.5px] text-[#6B5A52] leading-relaxed mt-0.5">
+                    Save your birthday to unlock a personalised WhatsApp wish &amp; complimentary treat from Renukoot Flagship.
+                  </p>
+                </div>
               </div>
 
-              <div className="flex justify-end pt-2">
+              {/* Clean Footer Action Row */}
+              <div className="pt-4 border-t border-[#D7C2B9]/60 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[11.5px] text-[#6B5A52] inline-flex items-center gap-1.5">
+                  <Store className="w-3.5 h-3.5 text-[#A5374F] shrink-0" />
+                  <span>Auto-syncs with Walk-in POS billing &amp; Scoop Points</span>
+                </p>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-b from-[#4B1E05] to-[#341302] hover:from-[#5D2608] hover:to-[#411902] text-[#FFFDF9] text-xs font-semibold shadow-[0_10px_22px_-12px_rgba(65,25,2,0.65)] hover:-translate-y-0.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  Save Profile Details
+                  <Save className="w-3.5 h-3.5 text-[#E6B980]" />
+                  <span>Save Profile Details</span>
                 </button>
               </div>
             </form>
@@ -521,7 +638,7 @@ export function AccountModal({
                       onClose();
                       onNavigate('menu');
                     }}
-                    className="px-5 py-2 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                    className="px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
                     Browse Menu
                   </button>
@@ -530,37 +647,41 @@ export function AccountModal({
                 orders.map((ord) => (
                   <div
                     key={ord.id}
-                    className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3"
+                    className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3 hover:border-[#C98A1A]/55 transition-colors"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
                         <p className="font-mono text-sm font-bold text-[#411902]">
                           #{ord.id}
                         </p>
+                        <span aria-hidden="true" className="text-[#C9B3A8]">
+                          ·
+                        </span>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          className={`text-[11px] font-semibold ${
                             ord.channel === 'Walk-in POS'
-                              ? 'bg-[#F9F3EB] text-[#411902] border border-[#D7C2B9]'
-                              : 'bg-[#ECFDF5] text-[#1E6B43]'
+                              ? 'text-[#7A3516]'
+                              : 'text-[#1E6B43]'
                           }`}
                         >
                           {ord.channel === 'Walk-in POS' ? 'POS Counter Bill' : 'Online Order'}
                         </span>
                       </div>
-                      <p className="text-xs text-[#52443D] mt-0.5 flex flex-wrap items-baseline gap-x-1">
-                        <span>{ord.items.length} item(s) ·</span>
+                      <p className="text-xs text-[#52443D] mt-1 flex flex-wrap items-baseline gap-x-1.5">
+                        <span>{ord.items.length} item(s)</span>
+                        <span aria-hidden="true">·</span>
                         <OrderDateTimeBadge
                           value={ord.createdAt}
                           recordId={ord.id}
                           variant="storefront"
                         />
-                        <span>·</span>
-                        <span className="font-mono font-semibold tabular-nums">
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono font-bold text-[#1D1B17] tabular-nums">
                           ₹{ord.total.toLocaleString('en-IN')}
                         </span>
                       </p>
                       {ord.items.length > 0 && (
-                        <p className="text-[11px] text-[#85746C] mt-0.5 truncate">
+                        <p className="text-[11px] text-[#7A6961] mt-1 truncate">
                           {ord.items.map((it) => `${it.qty}× ${it.name}`).join(', ')}
                         </p>
                       )}
@@ -571,7 +692,7 @@ export function AccountModal({
                         onClose();
                         onTrackOrder(ord.id);
                       }}
-                      className="px-4 py-2 rounded-full bg-[#F9F3EB] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer"
+                      className="px-4 py-2 rounded-full bg-[#F5EDE3] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
                       Track Order →
                     </button>
@@ -595,7 +716,7 @@ export function AccountModal({
                       onClose();
                       onNavigate('menu');
                     }}
-                    className="px-5 py-2 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                    className="px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
                     Discover Flavours
                   </button>
@@ -604,23 +725,23 @@ export function AccountModal({
                 favoriteItems.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-4 flex items-center justify-between gap-3"
+                    className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-4 flex items-center justify-between gap-3 hover:border-[#C98A1A]/55 transition-colors"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-semibold text-[#A5374F]">{item.category}</p>
-                      <p className="text-sm font-bold text-[#1D1B17]">{item.name}</p>
-                      <p className="font-mono text-xs text-[#52443D] tabular-nums">
+                      <p className="text-sm font-bold text-[#1D1B17] truncate">{item.name}</p>
+                      <p className="font-mono text-xs text-[#52443D] tabular-nums mt-0.5">
                         ₹{item.price}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
                           onClose();
                           onNavigate('menu');
                         }}
-                        className="px-3.5 py-1.5 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                        className="px-4 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
                         Order
                       </button>
@@ -628,7 +749,7 @@ export function AccountModal({
                         type="button"
                         onClick={() => onToggleFavorite(item.id)}
                         aria-label={`Remove ${item.name} from favorites`}
-                        className="w-8 h-8 rounded-full border border-[#D7C2B9] flex items-center justify-center text-[#A5374F] cursor-pointer"
+                        className="w-9 h-9 rounded-full border border-[#D7C2B9] hover:bg-[#FFF0F3] flex items-center justify-center text-[#A5374F] cursor-pointer"
                       >
                         <Heart className="w-4 h-4 fill-[#A5374F]" />
                       </button>
@@ -642,16 +763,16 @@ export function AccountModal({
           {activeTab === 'auth' && (
             <div className="flex flex-col gap-4">
               {firebaseUser && isEmailVerified && authProfileLoading ? (
-                <div className="rounded-2xl bg-white border border-[#D7C2B9] p-6 text-center flex flex-col items-center gap-3">
+                <div className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9] p-6 text-center flex flex-col items-center gap-3">
                   <div className="w-8 h-8 rounded-full border-2 border-[#D7C2B9] border-t-[#411902] animate-spin" />
                   <p className="text-sm font-semibold text-[#411902]">
                     Verifying your cloud account &amp; role...
                   </p>
                 </div>
               ) : firebaseUser ? (
-                <div className="rounded-2xl bg-white border border-[#D7C2B9] p-5 flex flex-col gap-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
+                <div className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 p-5 flex flex-col gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       {displayAvatar ? (
                         <img
                           src={displayAvatar}
@@ -660,30 +781,31 @@ export function AccountModal({
                           className="w-11 h-11 rounded-full object-cover border border-[#D7C2B9] shrink-0 bg-[#F9F3EB]"
                         />
                       ) : (
-                        <div className="w-11 h-11 rounded-full bg-[#F9F3EB] text-[#411902] flex items-center justify-center">
+                        <div className="w-11 h-11 rounded-full bg-[#F9F3EB] text-[#411902] flex items-center justify-center shrink-0">
                           <UserCheck className="w-5 h-5" />
                         </div>
                       )}
-                      <div>
-                        <p className="text-sm font-bold text-[#1D1B17]">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#1D1B17] truncate">
                           {userProfile?.displayName || firebaseUser.displayName || firebaseUser.email}
                         </p>
-                        <p className="text-xs text-[#52443D]">{firebaseUser.email}</p>
+                        <p className="text-xs text-[#52443D] truncate">{firebaseUser.email}</p>
                       </div>
                     </div>
                     <span
-                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-full ${
-                        isEmailVerified
-                          ? 'bg-[#ECFDF5] text-[#1E6B43]'
-                          : 'bg-[#FFF3CD] text-[#856404]'
+                      className={`inline-flex items-center gap-1 text-xs font-semibold ${
+                        isEmailVerified ? 'text-[#1E6B43]' : 'text-[#8C5200]'
                       }`}
                     >
-                      {isEmailVerified ? 'Verified Cloud Account' : 'Verification Pending'}
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {isEmailVerified ? 'Verified Cloud Account' : 'Verification Pending'}
+                      </span>
                     </span>
                   </div>
 
                   {!isEmailVerified && (
-                    <div className="rounded-xl bg-[#FFF8E1] border border-[#FFE082] p-4 flex flex-col gap-3">
+                    <div className="rounded-[12px] bg-[#FFF8E1] border border-[#FFE082] p-4 flex flex-col gap-3">
                       <p className="text-xs text-[#52443D] leading-relaxed">
                         Please verify your email link sent to <strong>{firebaseUser.email}</strong>{' '}
                         to enable cloud order sync.
@@ -696,7 +818,7 @@ export function AccountModal({
                             pendingAdminRedirectRef.current = true;
                             void refreshVerificationStatus();
                           }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                         >
                           <MailCheck className="w-3.5 h-3.5" />
                           <span>I Verified My Email</span>
@@ -705,7 +827,7 @@ export function AccountModal({
                           type="button"
                           disabled={authActionLoading}
                           onClick={() => void sendVerificationEmail()}
-                          className="px-4 py-2 rounded-full border border-[#D7C2B9] bg-white text-xs font-semibold text-[#411902] cursor-pointer"
+                          className="px-4 py-2 rounded-full border border-[#D7C2B9] bg-white text-xs font-semibold text-[#411902] cursor-pointer whitespace-nowrap"
                         >
                           Resend Verification Email
                         </button>
@@ -714,7 +836,7 @@ export function AccountModal({
                   )}
 
                   {isAuthorizedAdmin && onEnterAdmin && (
-                    <div className="rounded-xl bg-[#F9F3EB] border border-[#D7C2B9] p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="rounded-[12px] bg-[#FAF4EC] border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2 text-xs font-semibold text-[#411902]">
                         <ShieldCheck className="w-4 h-4 text-[#1E6B43]" />
                         <span>
@@ -727,7 +849,7 @@ export function AccountModal({
                           onClose();
                           onEnterAdmin();
                         }}
-                        className="px-4 py-2 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                        className="px-4 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
                         Open Admin Console →
                       </button>
@@ -735,26 +857,26 @@ export function AccountModal({
                   )}
 
                   {!isAuthorizedAdmin && isPrimaryOwnerAccount && (
-                    <div className="rounded-xl bg-[#F9F3EB] border border-[#D7C2B9] p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="rounded-[12px] bg-[#FAF4EC] border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3">
                       <span className="text-xs font-semibold text-[#411902]">
                         Primary Store Owner account detected
                       </span>
                       <button
                         type="button"
                         onClick={() => void restoreStoreOwnerRole()}
-                        className="px-4 py-2 rounded-full bg-[#A5374F] text-white text-xs font-semibold cursor-pointer"
+                        className="px-4 py-2 rounded-full bg-[#A5374F] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
                         Restore Owner Console Access
                       </button>
                     </div>
                   )}
 
-                  <div className="flex justify-end">
+                  <div className="flex justify-end pt-1">
                     <button
                       type="button"
                       disabled={authActionLoading}
                       onClick={() => void signOutAdmin()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#D7C2B9] text-xs font-semibold text-[#52443D] hover:text-[#B91C1C] cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#D7C2B9] hover:border-[#B91C1C]/40 hover:bg-[#FEF2F2] text-xs font-semibold text-[#52443D] hover:text-[#B91C1C] transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       <span>Sign Out</span>
@@ -762,9 +884,9 @@ export function AccountModal({
                   </div>
                 </div>
               ) : (
-                <div className="rounded-2xl bg-white border border-[#D7C2B9] p-5 flex flex-col gap-4">
+                <div className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 p-5 flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5">
                       {(
                         [
                           { id: 'signin', label: 'Sign In' },
@@ -780,10 +902,10 @@ export function AccountModal({
                             setAuthNotice(null);
                             setAuthSubTab(sub.id);
                           }}
-                          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                             authSubTab === sub.id
                               ? 'bg-[#411902] text-white'
-                              : 'bg-[#F3EDE5] text-[#52443D]'
+                              : 'bg-[#F3EDE5] text-[#52443D] hover:bg-[#E7DDD1]'
                           }`}
                         >
                           {sub.label}
@@ -798,7 +920,7 @@ export function AccountModal({
                         pendingAdminRedirectRef.current = true;
                         void signInWithGoogle();
                       }}
-                      className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] cursor-pointer"
+                      className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] cursor-pointer whitespace-nowrap"
                     >
                       <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
                         <path
@@ -823,12 +945,12 @@ export function AccountModal({
                   </div>
 
                   {authError && (
-                    <p className="text-xs font-semibold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3.5 py-2.5">
+                    <p className="text-xs font-semibold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-[12px] px-3.5 py-2.5">
                       {authError}
                     </p>
                   )}
                   {authNotice && (
-                    <p className="text-xs font-semibold text-[#1E6B43] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-3.5 py-2.5">
+                    <p className="text-xs font-semibold text-[#1E6B43] bg-[#ECFDF5] border border-[#A7F3D0] rounded-[12px] px-3.5 py-2.5">
                       {authNotice}
                     </p>
                   )}
@@ -842,7 +964,7 @@ export function AccountModal({
                         placeholder="Email address"
                         required
                         autoComplete="email"
-                        className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] text-sm text-[#1D1B17]"
+                        className={`${INPUT_BASE_CLS} px-3.5`}
                       />
                       <div className="relative">
                         <input
@@ -852,7 +974,7 @@ export function AccountModal({
                           placeholder="Password"
                           required
                           autoComplete="current-password"
-                          className="w-full h-10 pl-3.5 pr-10 rounded-xl border border-[#D7C2B9] text-sm text-[#1D1B17]"
+                          className={`${INPUT_BASE_CLS} pl-3.5 pr-10`}
                         />
                         <button
                           type="button"
@@ -866,7 +988,7 @@ export function AccountModal({
                       <button
                         type="submit"
                         disabled={authActionLoading}
-                        className="py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer"
+                        className="py-2.5 rounded-full bg-gradient-to-b from-[#4B1E05] to-[#341302] hover:from-[#5D2608] hover:to-[#411902] text-white text-xs font-semibold cursor-pointer"
                       >
                         {authActionLoading ? 'Signing In...' : 'Sign In'}
                       </button>
@@ -883,7 +1005,7 @@ export function AccountModal({
                           placeholder="Full Name *"
                           required
                           autoComplete="name"
-                          className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] text-sm text-[#1D1B17]"
+                          className={`${INPUT_BASE_CLS} px-3.5`}
                         />
                         <input
                           type="tel"
@@ -891,7 +1013,7 @@ export function AccountModal({
                           onChange={(e) => setSignupPhone(e.target.value)}
                           placeholder="Phone Number"
                           autoComplete="tel"
-                          className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] text-sm text-[#1D1B17]"
+                          className={`${INPUT_BASE_CLS} px-3.5`}
                         />
                       </div>
                       <input
@@ -901,7 +1023,7 @@ export function AccountModal({
                         placeholder="Email address *"
                         required
                         autoComplete="email"
-                        className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] text-sm text-[#1D1B17]"
+                        className={`${INPUT_BASE_CLS} px-3.5`}
                       />
                       <div className="relative">
                         <input
@@ -912,7 +1034,7 @@ export function AccountModal({
                           required
                           minLength={6}
                           autoComplete="new-password"
-                          className="w-full h-10 pl-3.5 pr-10 rounded-xl border border-[#D7C2B9] text-sm text-[#1D1B17]"
+                          className={`${INPUT_BASE_CLS} pl-3.5 pr-10`}
                         />
                         <button
                           type="button"
@@ -926,7 +1048,7 @@ export function AccountModal({
                       <button
                         type="submit"
                         disabled={authActionLoading}
-                        className="py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer"
+                        className="py-2.5 rounded-full bg-gradient-to-b from-[#4B1E05] to-[#341302] hover:from-[#5D2608] hover:to-[#411902] text-white text-xs font-semibold cursor-pointer"
                       >
                         {authActionLoading ? 'Creating Account...' : 'Create Scoop Club Account'}
                       </button>
@@ -941,12 +1063,12 @@ export function AccountModal({
                         onChange={(e) => setLoginEmail(e.target.value)}
                         placeholder="Registered email address"
                         required
-                        className="h-10 px-3.5 rounded-xl border border-[#D7C2B9] text-sm text-[#1D1B17]"
+                        className={`${INPUT_BASE_CLS} px-3.5`}
                       />
                       <button
                         type="submit"
                         disabled={authActionLoading}
-                        className="py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer"
+                        className="py-2.5 rounded-full bg-gradient-to-b from-[#4B1E05] to-[#341302] hover:from-[#5D2608] hover:to-[#411902] text-white text-xs font-semibold cursor-pointer"
                       >
                         Send Password Reset Link
                       </button>

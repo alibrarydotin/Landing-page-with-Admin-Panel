@@ -10,7 +10,7 @@ import { parseGoogleMapEmbedInput } from '../components/StoreLocationMap';
 import { ThemeColorHistoryStudio } from '../components/ThemeColorHistoryStudio';
 import { AdminUserRole, useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { ALL_MODULE_IDS } from '../data/extendedSeedData';
+import { ALL_MODULE_IDS, FLAGSHIP_GOOGLE_MAPS_URL } from '../data/extendedSeedData';
 import { STITCH_LOGO_URL } from '../data/seedData';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import {
@@ -1848,7 +1848,22 @@ export function SettingsRolesScreen() {
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applyThemeAndSync((prev) => ({
+                                ...prev,
+                                googleMapEmbedUrl: FLAGSHIP_GOOGLE_MAPS_URL,
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-light-primary/35 bg-light-surface-container-low text-[11px] font-label text-light-primary hover:bg-light-primary/10 cursor-pointer whitespace-nowrap"
+                          >
+                            <span className="material-symbols-outlined text-xs" aria-hidden="true">
+                              verified
+                            </span>
+                            <span>Use Flagship Place Link</span>
+                          </button>
                           {(theme.googleMapEmbedUrl ?? '').trim() !== '' && (
                             <button
                               type="button"

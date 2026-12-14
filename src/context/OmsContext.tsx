@@ -2531,10 +2531,28 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteReview = (id: string) => {
-    setData((prev) => ({
-      ...prev,
-      reviews: prev.reviews.filter((r) => r.id !== id),
-    }));
+    setData((prev) => {
+      const target = prev.reviews.find((r) => r.id === id);
+      const targetSig = target
+        ? `${target.customerName.trim().toLowerCase()}::${target.quote.trim().toLowerCase()}`
+        : null;
+      return {
+        ...prev,
+        reviews: prev.reviews.filter((r) => {
+          if (r.id === id) return false;
+          if (targetSig) {
+            const sig = `${r.customerName.trim().toLowerCase()}::${r.quote.trim().toLowerCase()}`;
+            if (sig === targetSig) return false;
+          }
+          return true;
+        }),
+      };
+    });
+    try {
+      window.localStorage.removeItem('oms_reviews_v1');
+    } catch {
+      // ignore storage errors
+    }
     showToast('Deleted customer review');
   };
 
