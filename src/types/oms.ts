@@ -395,6 +395,7 @@ export type ReviewTopic =
 export interface CustomerReview {
   id: string;
   customerName: string;
+  customerAvatarUrl?: string;
   locality: string;
   occasionOrOrder: string;
   topic: ReviewTopic;

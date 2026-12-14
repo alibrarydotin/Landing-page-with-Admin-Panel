@@ -422,13 +422,36 @@ export function HomeView({
                     &ldquo;{rev.quote}&rdquo;
                   </p>
                 </div>
-                <div className="pt-3 border-t border-[#D7C2B9]/45">
-                  <p className="font-semibold text-sm" style={{ color: theme.primaryColor }}>
-                    {rev.customerName}
-                  </p>
-                  <p className="text-xs text-[#85746C] mt-0.5">
-                    {rev.locality} · {rev.topic}
-                  </p>
+                <div className="pt-3 border-t border-[#D7C2B9]/45 flex items-center gap-3">
+                  {rev.customerAvatarUrl ? (
+                    <img
+                      src={rev.customerAvatarUrl}
+                      alt={rev.customerName}
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-full object-cover border border-[#D7C2B9] shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className="w-9 h-9 rounded-full bg-[#F9F1E6] border border-[#D7C2B9] font-display font-bold text-xs flex items-center justify-center shrink-0"
+                      style={{ color: theme.primaryColor }}
+                    >
+                      {rev.customerName
+                        .trim()
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((p) => p[0])
+                        .join('')
+                        .toUpperCase() || 'OM'}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm truncate" style={{ color: theme.primaryColor }}>
+                      {rev.customerName}
+                    </p>
+                    <p className="text-xs text-[#85746C] mt-0.5 truncate">
+                      {rev.locality} · {rev.topic}
+                    </p>
+                  </div>
                 </div>
               </article>
             ))}

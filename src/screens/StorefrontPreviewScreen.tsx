@@ -655,6 +655,12 @@ export function StorefrontPreviewScreen({
     };
     setStoredReviews((prev) => [newRev, ...prev]);
     addReview(rev);
+    if (rev.customerAvatarUrl && !profile.avatarUrl) {
+      setProfile((prev) => ({
+        ...prev,
+        avatarUrl: rev.customerAvatarUrl,
+      }));
+    }
     notify(
       rev.approved
         ? 'Thank you! Your review is now live.'
