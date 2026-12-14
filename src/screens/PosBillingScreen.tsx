@@ -1,22 +1,41 @@
-import { Calendar, MessageCircle, Send } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Calendar,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  MessageCircle,
+  Send,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { MenuThumbnail } from '../components/MenuThumbnail';
 import { BarcodeStickerModal } from '../components/BarcodeStickerModal';
 import {
+  buildA4InvoicePdfArtifact,
   saveThermalReceiptPdf,
   ThermalPrintPortal,
   ThermalReceipt,
   ThermalReceiptData,
   triggerThermalPrint,
 } from '../components/ThermalReceipt';
+import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
+import { auth } from '../firebase';
 import { MenuCategory, MenuItem, PrinterProfile } from '../types/oms';
 import {
-  buildWhatsAppBillMessage,
+  formatIndianPhoneDisplay,
+  formatOrderDateTimeParts,
   getCalendarOccasionStatus,
   normalizeIndianPhoneForWhatsapp,
+  normalizePhoneKey,
+  phonesMatch,
 } from '../utils/occasionCalendar';
+import { renderPdfBlobFirstPageToPngBlob } from '../utils/pdfCanvasRenderer';
 import {
   buildUpiPaymentUri,
   generateThermalQrDataUrl,
@@ -64,30 +83,51 @@ function formatReceiptTimestamp(date: Date): string {
   });
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Could not read generated A4 PDF file'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function PosBillingScreen() {
   const {
     menuItems,
     menuCategories,
     outlets,
+    orders,
+    customers,
+    storefrontAccount,
     selectedOutletId,
     settings,
     activeRole,
     updateSettings,
     createPosOrder,
+    upsertPosCustomer,
     setActiveModule,
     showToast,
   } = useOms();
+  const { cloudUsers } = useAuth();
 
   const categories = ['All', ...menuCategories];
 
   const [category, setCategory] = useState<'All' | MenuCategory>('All');
   const [search, setSearch] = useState('');
+  const [highlightedMenuIdx, setHighlightedMenuIdx] = useState<number>(0);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Card' | 'Cash'>('UPI');
   const [discountPercent, setDiscountPercent] = useState<number>(0);
+  const [redeemPointsEnabled, setRedeemPointsEnabled] = useState<boolean>(false);
+  const [redeemPointsInput, setRedeemPointsInput] = useState<number>(0);
 
   // Printer & Receipt State
   const [printerProfile, setPrinterProfile] = useState<PrinterProfile>(
@@ -101,6 +141,56 @@ export function PosBillingScreen() {
   const [printerConfigOpen, setPrinterConfigOpen] = useState(false);
   const [counterQrUrl, setCounterQrUrl] = useState('');
   const [modalWhatsappPhone, setModalWhatsappPhone] = useState('');
+  const [whatsappSending, setWhatsappSending] = useState(false);
+  const [whatsappCloudConfigured, setWhatsappCloudConfigured] = useState(false);
+  const [copiedBillImage, setCopiedBillImage] = useState(false);
+  const [readyA4Pdf, setReadyA4Pdf] = useState<{
+    blobUrl: string;
+    hostedUrl?: string;
+    downloadUrl: string;
+    whatsappUrl: string;
+    pngBlob?: Blob;
+    copiedToClipboard: boolean;
+    filename: string;
+    phone: string;
+    billNo: string;
+    deliveredDirectly: boolean;
+  } | null>(null);
+  const [guestAvatarFailed, setGuestAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/whatsapp/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { configured?: boolean } | null) => {
+        if (active && data && typeof data.configured === 'boolean') {
+          setWhatsappCloudConfigured(data.configured);
+        }
+      })
+      .catch(() => {
+        // Keep false when status endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const readyA4PdfUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prevUrl = readyA4PdfUrlRef.current;
+    if (prevUrl && prevUrl !== readyA4Pdf?.blobUrl) {
+      URL.revokeObjectURL(prevUrl);
+    }
+    readyA4PdfUrlRef.current = readyA4Pdf?.blobUrl ?? null;
+  }, [readyA4Pdf?.blobUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (readyA4PdfUrlRef.current) {
+        URL.revokeObjectURL(readyA4PdfUrlRef.current);
+      }
+    };
+  }, []);
 
   // Editable billing metadata state
   const [gstinDraft, setGstinDraft] = useState(settings.gstin ?? '09AAACO1289F1Z5');
@@ -130,10 +220,138 @@ export function PosBillingScreen() {
     }
   }, [settings]);
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const guestPhoneInputRef = useRef<HTMLInputElement | null>(null);
+  const lastAutoFilledRef = useRef<{ phoneKey: string; name: string }>({ phoneKey: '', name: '' });
+  const prevModalOpenRef = useRef<boolean>(false);
+
+  const focusSearchInput = useCallback(() => {
+    const focusNow = () => {
+      const el = searchInputRef.current;
+      if (el && document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
+    };
+    focusNow();
+    requestAnimationFrame(focusNow);
+  }, []);
+
+  // Auto-focus "Search item or SKU..." immediately when entering Billing & Walk-in POS
+  useEffect(() => {
+    focusSearchInput();
+    const timer = window.setTimeout(focusSearchInput, 60);
+    return () => window.clearTimeout(timer);
+  }, [focusSearchInput]);
+
+  // Return cursor to "Search item or SKU..." automatically after closing receipt/barcode modals
+  useEffect(() => {
+    const anyModalOpen = receiptModalOpen || barcodeSheetOpen;
+    if (prevModalOpenRef.current && !anyModalOpen) {
+      focusSearchInput();
+    }
+    prevModalOpenRef.current = anyModalOpen;
+  }, [receiptModalOpen, barcodeSheetOpen, focusSearchInput]);
 
   const occasionStatus = useMemo(() => getCalendarOccasionStatus(settings), [settings]);
+
+  const enteredPhoneKey = useMemo(() => normalizePhoneKey(customerPhone), [customerPhone]);
+
+  const matchedGuest = useMemo(() => {
+    if (enteredPhoneKey.length !== 10) return null;
+
+    const cloudUser = cloudUsers.find((u) => phonesMatch(u.phone, customerPhone));
+    const crmCustomer = customers.find((c) => phonesMatch(c.phone, customerPhone));
+    const localAcc =
+      storefrontAccount && phonesMatch(storefrontAccount.phone, customerPhone)
+        ? storefrontAccount
+        : null;
+
+    const pastOrders = orders.filter((o) => phonesMatch(o.customerPhone, customerPhone));
+
+    if (!cloudUser && !crmCustomer && !localAcc && pastOrders.length === 0) {
+      return null;
+    }
+
+    const name =
+      cloudUser?.displayName?.trim() ||
+      localAcc?.name?.trim() ||
+      crmCustomer?.name?.trim() ||
+      pastOrders[0]?.customerName?.trim() ||
+      `Guest (${enteredPhoneKey.slice(-4)})`;
+
+    const photoURL =
+      cloudUser?.photoURL || localAcc?.avatarUrl || crmCustomer?.avatarUrl || undefined;
+    const email = cloudUser?.email || localAcc?.email || crmCustomer?.email || '';
+    const locality =
+      cloudUser?.locality || localAcc?.locality || crmCustomer?.locality || '';
+    const birthday = cloudUser?.birthday || localAcc?.birthday || crmCustomer?.birthday || '';
+    const isRegisteredAccount = Boolean(
+      cloudUser ||
+        localAcc ||
+        crmCustomer?.source === 'Registered Account' ||
+        crmCustomer?.accountUid ||
+        (crmCustomer?.email && crmCustomer.email.includes('@'))
+    );
+
+    const pastOrdersTotal = pastOrders.reduce((sum, o) => sum + o.total, 0);
+
+    return {
+      name,
+      photoURL,
+      email,
+      phone: formatIndianPhoneDisplay(crmCustomer?.phone || cloudUser?.phone || customerPhone),
+      locality,
+      birthday,
+      tier: crmCustomer?.tier || 'Bronze',
+      points: crmCustomer?.points ?? 0,
+      visits: Math.max(crmCustomer?.visits ?? 0, pastOrders.length),
+      lifetimeSpend: Math.max(crmCustomer?.lifetimeSpend ?? 0, pastOrdersTotal),
+      favoriteItem: crmCustomer?.favoriteItem || '',
+      lastVisit:
+        crmCustomer?.lastVisit ||
+        (pastOrders[0]
+          ? formatOrderDateTimeParts(pastOrders[0].createdAt, pastOrders[0].id).combined
+          : 'Today'),
+      isRegisteredAccount,
+      pastOrders,
+    };
+  }, [enteredPhoneKey, customerPhone, cloudUsers, customers, storefrontAccount, orders]);
+
+  useEffect(() => {
+    setGuestAvatarFailed(false);
+  }, [matchedGuest?.photoURL, enteredPhoneKey]);
+
+  useEffect(() => {
+    if (enteredPhoneKey.length !== 10) {
+      if (
+        lastAutoFilledRef.current.name &&
+        customerName === lastAutoFilledRef.current.name
+      ) {
+        setCustomerName('');
+      }
+      lastAutoFilledRef.current = { phoneKey: '', name: '' };
+      return;
+    }
+
+    if (matchedGuest) {
+      if (lastAutoFilledRef.current.phoneKey !== enteredPhoneKey) {
+        const currentTrim = customerName.trim();
+        if (!currentTrim || currentTrim === lastAutoFilledRef.current.name) {
+          setCustomerName(matchedGuest.name);
+        }
+        lastAutoFilledRef.current = { phoneKey: enteredPhoneKey, name: matchedGuest.name };
+      }
+    } else if (
+      lastAutoFilledRef.current.phoneKey &&
+      lastAutoFilledRef.current.phoneKey !== enteredPhoneKey
+    ) {
+      if (customerName === lastAutoFilledRef.current.name) {
+        setCustomerName('');
+      }
+      lastAutoFilledRef.current = { phoneKey: '', name: '' };
+    }
+  }, [enteredPhoneKey, matchedGuest, customerName]);
 
   const posOutlet = useMemo(
     () =>
@@ -156,7 +374,7 @@ export function PosBillingScreen() {
     return menuItems.filter((m) => {
       if (category !== 'All' && m.category !== category) return false;
       if (search.trim()) {
-        const q = search.toLowerCase();
+        const q = search.trim().toLowerCase();
         const sku = (skuById.get(m.id) ?? '').toLowerCase();
         return m.name.toLowerCase().includes(q) || sku.includes(q);
       }
@@ -164,7 +382,26 @@ export function PosBillingScreen() {
     });
   }, [menuItems, category, search, skuById]);
 
-  const addToCart = (item: MenuItem) => {
+  const availableVisibleMenu = useMemo(
+    () => visibleMenu.filter((m) => m.available),
+    [visibleMenu]
+  );
+
+  const activeHighlightIdx =
+    availableVisibleMenu.length > 0
+      ? Math.min(highlightedMenuIdx, availableVisibleMenu.length - 1)
+      : -1;
+
+  const activeHighlightedItemId =
+    search.trim() && activeHighlightIdx >= 0
+      ? availableVisibleMenu[activeHighlightIdx]?.id ?? null
+      : null;
+
+  useEffect(() => {
+    setHighlightedMenuIdx(0);
+  }, [search, category]);
+
+  const addToCart = (item: MenuItem, options?: { focusSearch?: boolean }) => {
     if (!item.available) return;
     const sku = skuById.get(item.id) ?? getProductSkuBarcode(item);
     setCart((prev) => {
@@ -174,6 +411,103 @@ export function PosBillingScreen() {
       }
       return [...prev, { item, sku, qty: 1, addonPrice: 0 }];
     });
+    setSearch('');
+    setHighlightedMenuIdx(0);
+    if (options?.focusSearch !== false) {
+      focusSearchInput();
+    }
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      if (availableVisibleMenu.length === 0) return;
+      e.preventDefault();
+      setHighlightedMenuIdx((prev) => (prev + 1) % availableVisibleMenu.length);
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      if (availableVisibleMenu.length === 0) return;
+      e.preventDefault();
+      setHighlightedMenuIdx((prev) =>
+        prev <= 0 ? availableVisibleMenu.length - 1 : prev - 1
+      );
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (search) {
+        e.preventDefault();
+        setSearch('');
+        setHighlightedMenuIdx(0);
+      }
+      return;
+    }
+
+    if (e.key !== 'Enter') return;
+
+    e.preventDefault();
+    const raw = search.trim();
+    if (!raw) return;
+
+    const normalized = raw.replace(/\*/g, '').toUpperCase();
+
+    // 1. Prefer exact SKU / ID / Name match across all menu items (works even if another category tab is active)
+    const exactMatch = menuItems.find((m) => {
+      const sku = (skuById.get(m.id) ?? '').toUpperCase();
+      return (
+        sku === normalized ||
+        m.id.toUpperCase() === normalized ||
+        m.name.toUpperCase() === normalized
+      );
+    });
+
+    if (exactMatch) {
+      if (!exactMatch.available) {
+        showToast(`${exactMatch.name} is currently marked sold out`);
+        setSearch('');
+        setHighlightedMenuIdx(0);
+        focusSearchInput();
+        return;
+      }
+      addToCart(exactMatch);
+      showToast(`Added ${exactMatch.name} (${skuById.get(exactMatch.id) ?? ''})`);
+      return;
+    }
+
+    // 2. Next prefer the currently highlighted available item in visibleMenu
+    const visibleTarget =
+      activeHighlightIdx >= 0
+        ? availableVisibleMenu[activeHighlightIdx]
+        : availableVisibleMenu[0];
+
+    if (visibleTarget) {
+      addToCart(visibleTarget);
+      showToast(`Added ${visibleTarget.name} (${skuById.get(visibleTarget.id) ?? ''})`);
+      return;
+    }
+
+    // 3. Fallback: search across all categories in case cashier typed an item from another tab
+    const anyCategoryMatch = menuItems.find((m) => {
+      const sku = (skuById.get(m.id) ?? '').toUpperCase();
+      return sku.includes(normalized) || m.name.toUpperCase().includes(normalized);
+    });
+
+    if (anyCategoryMatch) {
+      if (!anyCategoryMatch.available) {
+        showToast(`${anyCategoryMatch.name} is currently marked sold out`);
+        setSearch('');
+        setHighlightedMenuIdx(0);
+        focusSearchInput();
+        return;
+      }
+      addToCart(anyCategoryMatch);
+      showToast(`Added ${anyCategoryMatch.name} (${skuById.get(anyCategoryMatch.id) ?? ''})`);
+      return;
+    }
+
+    showToast(`No active menu item matched "${raw}"`);
+    e.currentTarget.select();
   };
 
   const handleBarcodeScanSubmit = (e: React.FormEvent) => {
@@ -194,9 +528,10 @@ export function PosBillingScreen() {
         return sku.includes(normalized) || m.name.toUpperCase().includes(normalized);
       });
       if (partial && partial.available) {
-        addToCart(partial);
+        addToCart(partial, { focusSearch: false });
         showToast(`Scanned ${skuById.get(partial.id)}: Added ${partial.name}`);
         setBarcodeInput('');
+        scanInputRef.current?.focus();
         return;
       }
       showToast(`No active menu item matched barcode "${raw}"`);
@@ -208,9 +543,10 @@ export function PosBillingScreen() {
       return;
     }
 
-    addToCart(matched);
+    addToCart(matched, { focusSearch: false });
     showToast(`Scanned ${skuById.get(matched.id)}: Added ${matched.name}`);
     setBarcodeInput('');
+    scanInputRef.current?.focus();
   };
 
   const updateQty = (index: number, delta: number) => {
@@ -233,15 +569,36 @@ export function PosBillingScreen() {
     );
   };
 
+  // Reset loyalty redemption whenever guest mobile changes
+  useEffect(() => {
+    setRedeemPointsEnabled(false);
+    setRedeemPointsInput(0);
+  }, [enteredPhoneKey]);
+
   const subtotal = useMemo(
     () => cart.reduce((sum, l) => sum + (l.item.price + l.addonPrice) * l.qty, 0),
     [cart]
   );
   const discountAmount = Math.round((subtotal * discountPercent) / 100);
-  const taxable = Math.max(0, subtotal - discountAmount);
+  const afterPromoAmount = Math.max(0, subtotal - discountAmount);
+  const guestAvailablePoints = matchedGuest?.points ?? 0;
+  const maxRedeemablePoints = Math.min(
+    Math.floor(guestAvailablePoints / 2) * 2,
+    afterPromoAmount * 2
+  );
+  const appliedRedeemPoints =
+    redeemPointsEnabled && maxRedeemablePoints >= 2
+      ? Math.min(
+          maxRedeemablePoints,
+          Math.max(2, Math.floor((redeemPointsInput || maxRedeemablePoints) / 2) * 2)
+        )
+      : 0;
+  const loyaltyDiscount = Math.floor(appliedRedeemPoints / 2);
+  const taxable = Math.max(0, afterPromoAmount - loyaltyDiscount);
   const gstAmount = Math.round((taxable * settings.gstRatePercent) / 100);
   const grandTotal = taxable + gstAmount;
-  const pointsEarned = Math.floor((grandTotal / 100) * settings.loyaltyPointsPer100);
+  const pointsEarned =
+    grandTotal > 0 ? Math.floor((grandTotal / 100) * settings.loyaltyPointsPer100) : 0;
 
   // Live UPI Payment QR (for instant counter display & synchronous print portal hydration)
   useEffect(() => {
@@ -286,6 +643,9 @@ export function PosBillingScreen() {
     subtotal,
     discountPercent,
     discountAmount,
+    ...(appliedRedeemPoints > 0
+      ? { pointsRedeemed: appliedRedeemPoints, loyaltyDiscount }
+      : {}),
     gstRatePercent: settings.gstRatePercent,
     gstAmount,
     grandTotal,
@@ -335,32 +695,7 @@ export function PosBillingScreen() {
     }
   };
 
-  const openWhatsAppWithBill = (receipt: ThermalReceiptData, rawPhone: string) => {
-    const normalized = normalizeIndianPhoneForWhatsapp(rawPhone);
-    if (!normalized) {
-      showToast('Enter a valid 10-digit mobile number to send bill on WhatsApp');
-      guestPhoneInputRef.current?.focus();
-      return;
-    }
-
-    const msg = buildWhatsAppBillMessage({
-      billNo: receipt.billNo,
-      dateTime: receipt.dateTime,
-      customerName: receipt.customerName,
-      paymentMethod: receipt.paymentMethod,
-      items: receipt.items,
-      subtotal: receipt.subtotal,
-      discountPercent: receipt.discountPercent,
-      discountAmount: receipt.discountAmount,
-      gstRatePercent: receipt.gstRatePercent,
-      gstAmount: receipt.gstAmount,
-      grandTotal: receipt.grandTotal,
-      pointsEarned: receipt.pointsEarned,
-      outlet: posOutlet,
-      settings,
-    });
-
-    const href = `https://wa.me/${normalized}?text=${encodeURIComponent(msg)}`;
+  const openExternalLink = (href: string) => {
     const link = document.createElement('a');
     link.href = href;
     link.target = '_blank';
@@ -368,31 +703,221 @@ export function PosBillingScreen() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showToast(`Opening WhatsApp to send ${receipt.billNo} to +${normalized}`);
   };
 
-  const handleCopyBillText = async (receipt: ThermalReceiptData) => {
-    const msg = buildWhatsAppBillMessage({
-      billNo: receipt.billNo,
-      dateTime: receipt.dateTime,
-      customerName: receipt.customerName,
-      paymentMethod: receipt.paymentMethod,
-      items: receipt.items,
-      subtotal: receipt.subtotal,
-      discountPercent: receipt.discountPercent,
-      discountAmount: receipt.discountAmount,
-      gstRatePercent: receipt.gstRatePercent,
-      gstAmount: receipt.gstAmount,
-      grandTotal: receipt.grandTotal,
-      pointsEarned: receipt.pointsEarned,
-      outlet: posOutlet,
-      settings,
-    });
+  const triggerBackgroundServerDownload = (url: string) => {
+    const frame = document.createElement('iframe');
+    frame.style.display = 'none';
+    frame.src = url;
+    document.body.appendChild(frame);
+    window.setTimeout(() => {
+      if (frame.parentNode) {
+        frame.parentNode.removeChild(frame);
+      }
+    }, 10000);
+  };
+
+  const copyPngBlobToClipboard = async (pngBlob: Blob): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(msg);
-      showToast('Copied formatted WhatsApp bill text to clipboard');
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.write === 'function' &&
+        typeof ClipboardItem !== 'undefined'
+      ) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+        return true;
+      }
     } catch {
-      showToast('Could not copy automatically — use Send on WhatsApp button');
+      // Clipboard image write may be restricted in some iframe contexts
+    }
+    return false;
+  };
+
+  const handleCopyA4BillAgain = async (pngBlob: Blob) => {
+    const ok = await copyPngBlobToClipboard(pngBlob);
+    if (ok) {
+      setCopiedBillImage(true);
+      showToast('A4 Bill copied — press Ctrl+V inside WhatsApp chat to preview & send!');
+      window.setTimeout(() => setCopiedBillImage(false), 2400);
+    } else {
+      showToast('Use Download PDF to attach the A4 PDF file in WhatsApp');
+    }
+  };
+
+  const sendA4PdfOnWhatsApp = async (receipt: ThermalReceiptData, rawPhone: string) => {
+    const normalized = normalizeIndianPhoneForWhatsapp(rawPhone);
+    if (!normalized) {
+      showToast('Enter a valid 10-digit mobile number to send A4 PDF bill on WhatsApp');
+      guestPhoneInputRef.current?.focus();
+      return;
+    }
+
+    if (whatsappSending) return;
+    setWhatsappSending(true);
+    setCopiedBillImage(false);
+
+    try {
+      // Ensure walk-in customer is saved immediately for future account auto-linking
+      upsertPosCustomer({
+        phone: rawPhone,
+        name: receipt.customerName,
+        avatarUrl: matchedGuest?.photoURL,
+        email: matchedGuest?.email || undefined,
+        birthday: matchedGuest?.birthday || undefined,
+      });
+
+      // Always build the A4 Tax Invoice PDF (never thermal or text-only invoice)
+      const artifact = await buildA4InvoicePdfArtifact({
+        receipt: {
+          ...receipt,
+          customerPhone: formatIndianPhoneDisplay(rawPhone),
+        },
+        outlet: posOutlet,
+        settings,
+      });
+
+      const blobUrl = URL.createObjectURL(artifact.blob);
+      const pdfBase64 = await blobToBase64(artifact.blob);
+      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
+
+      // Tier 1: True 1-click direct A4 .pdf file delivery via Meta WhatsApp Cloud API (when configured)
+      if (whatsappCloudConfigured && idToken) {
+        const apiRes = await fetch('/api/whatsapp/send-invoice-pdf', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            phone: normalized,
+            filename: artifact.filename,
+            pdfBase64,
+          }),
+        });
+
+        const contentType = apiRes.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const payload = (await apiRes.json()) as {
+            ok?: boolean;
+            configured?: boolean;
+            fallbackAllowed?: boolean;
+            error?: string;
+          };
+
+          if (apiRes.ok && payload.ok) {
+            setReadyA4Pdf({
+              blobUrl,
+              downloadUrl: blobUrl,
+              whatsappUrl: `https://wa.me/${normalized}`,
+              copiedToClipboard: false,
+              filename: artifact.filename,
+              phone: normalized,
+              billNo: receipt.billNo,
+              deliveredDirectly: true,
+            });
+            showToast(`A4 PDF bill (${artifact.filename}) sent directly to +${normalized} on WhatsApp!`);
+            return;
+          }
+
+          if (payload.configured && !payload.fallbackAllowed) {
+            URL.revokeObjectURL(blobUrl);
+            showToast(payload.error || 'WhatsApp Cloud API could not send the A4 PDF.');
+            return;
+          }
+        }
+      }
+
+      // Tier 2: Instant WhatsApp Desktop Ready Flow (ZERO text/URL spam in WhatsApp!)
+      // 1) Render Page 1 of the exact A4 PDF to crisp PNG & copy to clipboard -> Ctrl+V loads preview instantly in WhatsApp Desktop
+      // 2) Host real A4 .pdf on server & download cleanly to Downloads without blocking WhatsApp launch
+      const [pngBlob, hostResult] = await Promise.all([
+        renderPdfBlobFirstPageToPngBlob(artifact.blob, 1240).catch(() => undefined),
+        idToken
+          ? fetch('/api/invoices/host-pdf', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({
+                filename: artifact.filename,
+                pdfBase64,
+              }),
+            })
+              .then(async (res) => {
+                if (!res.ok) return null;
+                return (await res.json()) as {
+                  ok?: boolean;
+                  pdfUrl?: string;
+                  downloadUrl?: string;
+                };
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      // Copy A4 bill to clipboard BEFORE opening WhatsApp (while browser tab has focus)
+      const copiedToClipboard = pngBlob ? await copyPngBlobToClipboard(pngBlob) : false;
+
+      const hostedUrl = hostResult?.ok && hostResult.pdfUrl ? hostResult.pdfUrl : undefined;
+      const downloadUrl =
+        hostResult?.ok && hostResult.downloadUrl
+          ? hostResult.downloadUrl
+          : hostedUrl || blobUrl;
+
+      // Open clean WhatsApp chat for this mobile number (strictly NO URL or text message!)
+      const whatsappUrl = `https://wa.me/${normalized}`;
+
+      setReadyA4Pdf({
+        blobUrl,
+        hostedUrl,
+        downloadUrl,
+        whatsappUrl,
+        pngBlob,
+        copiedToClipboard,
+        filename: artifact.filename,
+        phone: normalized,
+        billNo: receipt.billNo,
+        deliveredDirectly: false,
+      });
+
+      // Download the real A4 .pdf file cleanly in the background (server Content-Disposition: attachment never cancels wa.me)
+      if (hostResult?.ok && hostResult.downloadUrl) {
+        triggerBackgroundServerDownload(hostResult.downloadUrl);
+      } else {
+        artifact.save();
+      }
+
+      if (copiedToClipboard) {
+        showToast(
+          `A4 Bill copied & ${artifact.filename} downloaded — press Ctrl+V in WhatsApp (+${normalized}) to preview & send!`
+        );
+      } else {
+        showToast(
+          `A4 PDF (${artifact.filename}) downloaded — drop or attach in WhatsApp (+${normalized})`
+        );
+      }
+
+      openExternalLink(whatsappUrl);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate A4 PDF bill');
+    } finally {
+      setWhatsappSending(false);
+    }
+  };
+
+  const handleDownloadA4InvoicePdf = async (receipt: ThermalReceiptData) => {
+    try {
+      const artifact = await buildA4InvoicePdfArtifact({
+        receipt,
+        outlet: posOutlet,
+        settings,
+      });
+      artifact.save();
+      showToast(`Saved A4 Tax Invoice PDF (${artifact.filename})`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate A4 PDF bill');
     }
   };
 
@@ -402,18 +927,18 @@ export function PosBillingScreen() {
         ? buildReceiptFromCart('#OMS-DRAFT')
         : lastCompletedReceipt;
     if (!targetReceipt) {
-      showToast('Add dishes to the bill first, then enter guest phone to send on WhatsApp');
-      scanInputRef.current?.focus();
+      showToast('Add dishes to the bill first, then enter guest phone to send A4 PDF on WhatsApp');
+      focusSearchInput();
       return;
     }
     const phone = customerPhone.trim() || targetReceipt.customerPhone || '';
-    openWhatsAppWithBill(targetReceipt, phone);
+    void sendA4PdfOnWhatsApp(targetReceipt, phone);
   };
 
   const handlePreviewDraftReceipt = () => {
     if (cart.length === 0) {
       showToast('Add at least 1 dish or scan a barcode first to preview bill');
-      scanInputRef.current?.focus();
+      focusSearchInput();
       return;
     }
     const draft = buildReceiptFromCart('#OMS-DRAFT');
@@ -426,14 +951,31 @@ export function PosBillingScreen() {
   const handleCheckout = (printImmediately: boolean) => {
     if (cart.length === 0) {
       showToast('Tap any dish on the left or scan a SKU barcode first to create a bill');
-      scanInputRef.current?.focus();
+      focusSearchInput();
       return;
     }
+    const resolvedName =
+      customerName.trim() ||
+      matchedGuest?.name ||
+      (enteredPhoneKey.length === 10
+        ? `Walk-in Guest (${enteredPhoneKey.slice(-4)})`
+        : 'Walk-in Guest');
+
+    if (enteredPhoneKey.length === 10 && matchedGuest?.photoURL) {
+      upsertPosCustomer({
+        phone: customerPhone,
+        name: resolvedName,
+        email: matchedGuest.email || undefined,
+        birthday: matchedGuest.birthday || undefined,
+        avatarUrl: matchedGuest.photoURL,
+      });
+    }
+
     const created = createPosOrder({
       outletId: posOutlet.id,
       channel: 'Walk-in POS',
       fulfillment: 'pickup',
-      customerName: customerName.trim() || 'Walk-in Guest',
+      customerName: resolvedName,
       customerPhone: customerPhone.trim() || undefined,
       items: cart.map((l) => ({
         menuItemId: l.item.id,
@@ -443,9 +985,16 @@ export function PosBillingScreen() {
       })),
       total: grandTotal,
       paymentMethod,
+      ...(appliedRedeemPoints > 0
+        ? { pointsRedeemed: appliedRedeemPoints, loyaltyDiscount }
+        : {}),
     });
 
-    const receipt = buildReceiptFromCart(created.id);
+    const receipt = {
+      ...buildReceiptFromCart(created.id),
+      customerName: resolvedName,
+      customerPhone: created.customerPhone,
+    };
     if (printImmediately) {
       flushSync(() => {
         setActiveReceipt(receipt);
@@ -466,6 +1015,9 @@ export function PosBillingScreen() {
     setCustomerName('');
     setCustomerPhone('');
     setDiscountPercent(0);
+    setRedeemPointsEnabled(false);
+    setRedeemPointsInput(0);
+    lastAutoFilledRef.current = { phoneKey: '', name: '' };
 
     if (printImmediately) {
       triggerThermalPrint(() => {
@@ -699,7 +1251,10 @@ export function PosBillingScreen() {
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategory(cat)}
+                  onClick={() => {
+                    setCategory(cat);
+                    focusSearchInput();
+                  }}
                   className={`px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     category === cat
                       ? 'bg-light-primary text-light-on-primary shadow-sm'
@@ -710,37 +1265,82 @@ export function PosBillingScreen() {
                 </button>
               ))}
             </div>
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search item or SKU..."
-              className="px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md w-48 focus:outline-none focus:ring-2 focus:ring-light-primary"
-            />
+            <div className="relative w-full sm:w-64">
+              <span
+                className="material-symbols-outlined text-body-lg text-light-primary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              >
+                search
+              </span>
+              <input
+                ref={searchInputRef}
+                autoFocus
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search item or SKU + Enter..."
+                aria-label="Search item or SKU and press Enter to add"
+                className="w-full pl-9 pr-16 py-gutter-xs rounded-md border border-light-primary/50 bg-light-surface-bright font-body text-body-md focus:outline-none focus:ring-2 focus:ring-light-primary"
+              />
+              {search ? (
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                  <span className="px-1.5 py-0.5 rounded bg-light-primary/10 text-light-primary font-mono text-[10px] font-semibold pointer-events-none">
+                    ↵
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      setHighlightedMenuIdx(0);
+                      focusSearchInput();
+                    }}
+                    aria-label="Clear search"
+                    className="p-0.5 rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <span className="absolute right-2 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-light-surface-container text-light-on-surface-variant font-mono text-[10px] pointer-events-none">
+                  Enter ↵
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
             {visibleMenu.map((item) => {
               const sku = skuById.get(item.id) ?? 'OMS1000';
+              const isKeyboardTarget = activeHighlightedItemId === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
                   disabled={!item.available}
                   onClick={() => addToCart(item)}
-                  className={`text-left rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 p-gutter-md flex items-center gap-gutter-md transition-all ${
-                    item.available
-                      ? 'hover:border-light-primary hover:shadow-sm cursor-pointer active:scale-[0.99]'
-                      : 'opacity-50 cursor-not-allowed'
+                  className={`text-left rounded-lg border p-gutter-md flex items-center gap-gutter-md transition-all ${
+                    isKeyboardTarget
+                      ? 'bg-light-primary/5 border-light-primary ring-2 ring-light-primary/70 shadow-sm cursor-pointer active:scale-[0.99]'
+                      : item.available
+                        ? 'bg-light-surface-container-lowest border-light-outline-variant/60 hover:border-light-primary hover:shadow-sm cursor-pointer active:scale-[0.99]'
+                        : 'bg-light-surface-container-lowest border-light-outline-variant/60 opacity-50 cursor-not-allowed'
                   }`}
                 >
                   <div className="w-16 h-16 rounded-md overflow-hidden shrink-0 bg-light-surface-container-low">
                     <MenuThumbnail item={item} />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="font-title text-title-md text-light-on-surface truncate">
-                      {item.name}
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="font-title text-title-md text-light-on-surface truncate">
+                        {item.name}
+                      </p>
+                      {isKeyboardTarget && (
+                        <span className="px-1.5 py-0.5 rounded bg-light-primary text-light-on-primary font-mono text-[10px] shrink-0">
+                          Enter ↵
+                        </span>
+                      )}
+                    </div>
                     <p className="font-mono text-[11px] text-light-on-surface-variant truncate">
                       {sku} · {item.category}
                     </p>
@@ -790,7 +1390,10 @@ export function PosBillingScreen() {
               {cart.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setCart([])}
+                  onClick={() => {
+                    setCart([]);
+                    focusSearchInput();
+                  }}
                   className="font-label text-label-sm text-light-error hover:underline cursor-pointer"
                 >
                   Clear
@@ -813,20 +1416,227 @@ export function PosBillingScreen() {
                 type="tel"
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="WhatsApp / Scoop Pts No."
+                placeholder="Mobile No. (Lookup / WhatsApp)"
                 className="flex-1 min-w-0 px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
               />
               <button
                 type="button"
+                disabled={whatsappSending}
                 onClick={handleQuickSendFromPanel}
-                title="Send bill to this WhatsApp number"
-                className="inline-flex items-center gap-1 px-3 py-gutter-sm rounded-md bg-success text-on-success font-label text-label-sm hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
+                title="Send A4 PDF bill only on WhatsApp (no text)"
+                className="inline-flex items-center gap-1 px-3 py-gutter-sm rounded-md bg-success text-on-success font-label text-label-sm hover:opacity-95 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>WhatsApp</span>
+                <span>{whatsappSending ? 'PDF...' : 'WhatsApp'}</span>
               </button>
             </div>
           </div>
+
+          {readyA4Pdf && (
+            <div className="rounded-lg border border-success/35 bg-success/10 px-3 py-2.5 flex flex-col gap-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2 min-w-0">
+                  <FileText className="w-4 h-4 text-success shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="font-label text-label-sm text-light-on-surface truncate">
+                      {readyA4Pdf.deliveredDirectly
+                        ? `Sent on WhatsApp: ${readyA4Pdf.filename}`
+                        : `A4 Bill Ready: ${readyA4Pdf.filename}`}
+                    </p>
+                    <p className="font-body text-[11px] text-light-on-surface-variant">
+                      {readyA4Pdf.deliveredDirectly
+                        ? `A4 PDF delivered directly to +${readyA4Pdf.phone} via WhatsApp Cloud API`
+                        : readyA4Pdf.copiedToClipboard
+                          ? `Copied & PDF downloaded — press Ctrl+V in WhatsApp (+${readyA4Pdf.phone}) for instant preview, or drop the PDF`
+                          : `A4 PDF saved to Downloads — drag/drop or attach in WhatsApp (+${readyA4Pdf.phone})`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReadyA4Pdf(null)}
+                  aria-label="Dismiss A4 PDF bar"
+                  className="p-1 rounded text-light-on-surface-variant hover:text-light-on-surface cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!readyA4Pdf.deliveredDirectly && (
+                  <a
+                    href={readyA4Pdf.whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-success text-on-success font-label text-[11px] hover:opacity-95"
+                  >
+                    <MessageCircle className="w-3 h-3" />
+                    <span>Open WhatsApp</span>
+                  </a>
+                )}
+                {readyA4Pdf.pngBlob && !readyA4Pdf.deliveredDirectly && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyA4BillAgain(readyA4Pdf.pngBlob!)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-[11px] hover:bg-light-surface-container-low cursor-pointer"
+                  >
+                    {copiedBillImage ? (
+                      <Check className="w-3 h-3 text-success" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>{copiedBillImage ? 'Copied (Ctrl+V)' : 'Copy A4 Bill (Ctrl+V)'}</span>
+                  </button>
+                )}
+                <a
+                  href={readyA4Pdf.downloadUrl}
+                  download={readyA4Pdf.filename}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-light-primary text-light-on-primary font-label text-[11px] hover:bg-light-primary-container"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Download A4 PDF</span>
+                </a>
+                <a
+                  href={readyA4Pdf.hostedUrl || readyA4Pdf.blobUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-[11px] hover:bg-light-surface-container-low"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Preview PDF</span>
+                </a>
+              </div>
+            </div>
+          )}
+
+          {/* Instant Mobile Lookup: Full Account Profile (with Photo) OR Auto-Save Walk-in Notice */}
+          {enteredPhoneKey.length === 10 && matchedGuest && (
+            <div className="rounded-lg border border-light-primary/25 bg-light-surface-container-low p-3 flex flex-col gap-2.5">
+              <div className="flex items-start gap-3">
+                {matchedGuest.photoURL && !guestAvatarFailed ? (
+                  <img
+                    src={matchedGuest.photoURL}
+                    alt={matchedGuest.name}
+                    referrerPolicy="no-referrer"
+                    onError={() => setGuestAvatarFailed(true)}
+                    className="w-12 h-12 rounded-full object-cover border-2 border-light-primary/30 shrink-0 bg-white"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-light-primary text-light-on-primary font-display font-bold text-base flex items-center justify-center shrink-0 border-2 border-light-primary/20">
+                    {matchedGuest.name
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase() || '')
+                      .join('') || 'G'}
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="font-title text-title-sm text-light-on-surface truncate">
+                      {matchedGuest.name}
+                    </p>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-label ${
+                        matchedGuest.isRegisteredAccount
+                          ? 'bg-success/15 text-success'
+                          : 'bg-light-secondary-container text-light-on-secondary-container'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      {matchedGuest.isRegisteredAccount ? 'Registered Account' : 'Saved POS Guest'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-light-primary/10 text-light-primary text-[10px] font-label">
+                      {matchedGuest.tier} Tier
+                    </span>
+                  </div>
+
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-light-on-surface-variant">
+                    <span className="font-mono">{matchedGuest.phone}</span>
+                    {matchedGuest.email && <span className="truncate">{matchedGuest.email}</span>}
+                    {matchedGuest.locality && <span>{matchedGuest.locality}</span>}
+                    {matchedGuest.birthday && <span>DOB: {matchedGuest.birthday}</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-light-outline-variant/40 text-center">
+                <div className="rounded bg-light-surface-container-lowest px-1.5 py-1">
+                  <p className="text-[10px] text-light-on-surface-variant">Points</p>
+                  <p className="font-mono text-xs font-bold text-light-primary tabular-nums">
+                    {matchedGuest.points}
+                    {matchedGuest.points >= 2 && (
+                      <span className="text-[10px] font-semibold text-success ml-1">
+                        (₹{Math.floor(matchedGuest.points / 2)})
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="rounded bg-light-surface-container-lowest px-1.5 py-1">
+                  <p className="text-[10px] text-light-on-surface-variant">Visits</p>
+                  <p className="font-mono text-xs font-bold text-light-on-surface tabular-nums">
+                    {matchedGuest.visits}
+                  </p>
+                </div>
+                <div className="rounded bg-light-surface-container-lowest px-1.5 py-1">
+                  <p className="text-[10px] text-light-on-surface-variant">Total Spend</p>
+                  <p className="font-mono text-xs font-bold text-light-on-surface tabular-nums">
+                    ₹{matchedGuest.lifetimeSpend.toLocaleString('en-IN')}
+                  </p>
+                </div>
+                <div className="rounded bg-light-surface-container-lowest px-1.5 py-1">
+                  <p className="text-[10px] text-light-on-surface-variant">Past Bills</p>
+                  <p className="font-mono text-xs font-bold text-light-secondary tabular-nums">
+                    {matchedGuest.pastOrders.length}
+                  </p>
+                </div>
+              </div>
+
+              {matchedGuest.pastOrders.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-light-on-surface-variant">
+                  <span className="font-label text-light-on-surface">Recent:</span>
+                  {matchedGuest.pastOrders.slice(0, 2).map((ord) => (
+                    <span
+                      key={ord.id}
+                      className="px-2 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant/50 font-mono"
+                    >
+                      {ord.id} · ₹{ord.total.toLocaleString('en-IN')} · {ord.channel}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {enteredPhoneKey.length === 10 && !matchedGuest && (
+            <div className="rounded-lg border border-dashed border-light-primary/35 bg-light-surface-container-low/80 px-3 py-2.5 flex items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <UserPlus className="w-4 h-4 text-light-primary shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="font-label text-label-sm text-light-on-surface">
+                    New Walk-in Guest ({formatIndianPhoneDisplay(customerPhone)})
+                  </p>
+                  <p className="font-body text-[11px] text-light-on-surface-variant">
+                    Not registered yet — details &amp; bills will save automatically and sync to their account whenever they sign up.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const saved = upsertPosCustomer({
+                    phone: customerPhone,
+                    name: customerName.trim() || undefined,
+                  });
+                  if (saved) {
+                    showToast(`Saved walk-in guest ${saved.name} (${saved.phone})`);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-md border border-light-primary text-light-primary font-label text-[11px] hover:bg-light-primary hover:text-light-on-primary transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Save Guest
+              </button>
+            </div>
+          )}
 
           {cart.length === 0 ? (
             <div className="py-10 text-center rounded-md bg-light-surface-container-low border border-dashed border-light-outline-variant flex flex-col items-center gap-2 px-4">
@@ -928,6 +1738,108 @@ export function PosBillingScreen() {
               </div>
             </div>
 
+            {/* Redeem Scoop Club Points Toggle (Auto-appears when guest has redeemable points) */}
+            {matchedGuest && matchedGuest.points >= 2 && (
+              <div className="rounded-md border border-success/35 bg-success-container/30 px-3 py-2.5 flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-label text-label-sm text-light-on-surface flex items-center gap-1.5">
+                      <span
+                        className="material-symbols-outlined text-body-md text-success"
+                        aria-hidden="true"
+                      >
+                        stars
+                      </span>
+                      <span>
+                        Redeem Scoop Points ({matchedGuest.points} pts = ₹
+                        {Math.floor(matchedGuest.points / 2)})
+                      </span>
+                    </p>
+                    <p className="font-body text-[11px] text-light-on-surface-variant">
+                      2 pts = ₹1 off ·{' '}
+                      {cart.length === 0
+                        ? 'Add dishes to apply points discount'
+                        : redeemPointsEnabled
+                          ? `Applying ${appliedRedeemPoints} pts (−₹${loyaltyDiscount})`
+                          : `Up to ${maxRedeemablePoints} pts (−₹${Math.floor(
+                              maxRedeemablePoints / 2
+                            )}) usable on this bill`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={cart.length === 0 || maxRedeemablePoints < 2}
+                    onClick={() => {
+                      if (redeemPointsEnabled) {
+                        setRedeemPointsEnabled(false);
+                        setRedeemPointsInput(0);
+                      } else {
+                        setRedeemPointsEnabled(true);
+                        setRedeemPointsInput(maxRedeemablePoints);
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-full font-label text-label-sm border transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                      redeemPointsEnabled
+                        ? 'bg-success text-on-success border-success'
+                        : 'bg-light-surface-container-lowest text-success border-success/50 hover:bg-success hover:text-on-success'
+                    }`}
+                  >
+                    {redeemPointsEnabled
+                      ? `Applied −₹${loyaltyDiscount} ✕`
+                      : `Redeem −₹${Math.floor(maxRedeemablePoints / 2)}`}
+                  </button>
+                </div>
+
+                {redeemPointsEnabled && maxRedeemablePoints >= 4 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-success/20">
+                    <div className="flex items-center gap-1">
+                      {[
+                        {
+                          label: '50%',
+                          pts: Math.max(2, Math.floor(maxRedeemablePoints / 4) * 2),
+                        },
+                        { label: 'Max', pts: maxRedeemablePoints },
+                      ].map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setRedeemPointsInput(opt.pts)}
+                          className={`px-2 py-0.5 rounded font-mono text-[11px] border cursor-pointer ${
+                            appliedRedeemPoints === opt.pts
+                              ? 'bg-success text-on-success border-success'
+                              : 'bg-white text-light-on-surface border-light-outline-variant'
+                          }`}
+                        >
+                          {opt.label} ({opt.pts} pts)
+                        </button>
+                      ))}
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-label text-light-on-surface-variant">
+                      <span>Pts:</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={maxRedeemablePoints}
+                        step={2}
+                        value={appliedRedeemPoints}
+                        onChange={(e) => {
+                          const raw = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                          const clamped = Math.min(maxRedeemablePoints, Math.floor(raw / 2) * 2);
+                          if (clamped < 2) {
+                            setRedeemPointsEnabled(false);
+                            setRedeemPointsInput(0);
+                          } else {
+                            setRedeemPointsInput(clamped);
+                          }
+                        }}
+                        className="w-16 h-6 px-1.5 rounded border border-light-outline-variant bg-white font-mono text-xs text-light-on-surface text-right"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-2">
               <span className="font-label text-label-md text-light-on-surface-variant">
                 Payment Mode
@@ -992,6 +1904,14 @@ export function PosBillingScreen() {
                   <span>Discount ({discountPercent}%)</span>
                   <span className="font-mono tabular-nums">
                     -₹{discountAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              )}
+              {loyaltyDiscount > 0 && (
+                <div className="flex justify-between text-success font-semibold">
+                  <span>Scoop Points ({appliedRedeemPoints} pts)</span>
+                  <span className="font-mono tabular-nums">
+                    -₹{loyaltyDiscount.toLocaleString('en-IN')}
                   </span>
                 </div>
               )}
@@ -1095,16 +2015,16 @@ export function PosBillingScreen() {
 
               {/* Right: WhatsApp Digital Bill + Printer Controls */}
               <div className="md:col-span-5 flex flex-col gap-gutter-md">
-                {/* 1-Click Send Digital Bill on WhatsApp */}
+                {/* 1-Click Send A4 PDF Bill on WhatsApp (PDF Only — No Text) */}
                 <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-col gap-2.5">
                   <div className="flex items-center gap-2">
                     <MessageCircle className="w-4 h-4 text-success shrink-0" />
                     <p className="font-title text-title-sm text-light-on-surface">
-                      Send Bill on Customer WhatsApp
+                      Send A4 PDF Bill on WhatsApp
                     </p>
                   </div>
                   <p className="font-body text-[11px] text-light-on-surface-variant">
-                    Includes itemized bill, GST, Feedback review link &amp; active occasion greeting
+                    Sends only the generated A4 Tax Invoice PDF file — never a text message.
                   </p>
                   <div className="flex items-center gap-1.5">
                     <input
@@ -1116,20 +2036,64 @@ export function PosBillingScreen() {
                     />
                     <button
                       type="button"
-                      onClick={() => openWhatsAppWithBill(activeReceipt, modalWhatsappPhone)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-success text-on-success font-label text-label-sm hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
+                      disabled={whatsappSending}
+                      onClick={() => void sendA4PdfOnWhatsApp(activeReceipt, modalWhatsappPhone)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-success text-on-success font-label text-label-sm hover:opacity-95 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5 shrink-0" />
-                      <span>Send</span>
+                      <span>{whatsappSending ? 'Generating...' : 'Send A4 PDF'}</span>
                     </button>
                   </div>
                   <button
                     type="button"
-                    onClick={() => void handleCopyBillText(activeReceipt)}
-                    className="self-start text-[11px] font-label text-light-primary hover:underline cursor-pointer"
+                    onClick={() => void handleDownloadA4InvoicePdf(activeReceipt)}
+                    className="self-start inline-flex items-center gap-1 text-[11px] font-label text-light-primary hover:underline cursor-pointer"
                   >
-                    Copy formatted bill text to clipboard
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>Download A4 Invoice PDF</span>
                   </button>
+                  {readyA4Pdf && (
+                    <div className="rounded-md bg-success/10 border border-success/30 px-2.5 py-2 flex flex-col gap-1.5">
+                      <span className="font-mono text-[10px] text-light-on-surface truncate">
+                        {readyA4Pdf.deliveredDirectly
+                          ? `Sent: ${readyA4Pdf.filename}`
+                          : readyA4Pdf.copiedToClipboard
+                            ? `Copied (Ctrl+V in WhatsApp): ${readyA4Pdf.filename}`
+                            : readyA4Pdf.filename}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!readyA4Pdf.deliveredDirectly && (
+                          <a
+                            href={readyA4Pdf.whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-success text-on-success font-label text-[10px]"
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                            <span>Open WhatsApp</span>
+                          </a>
+                        )}
+                        {readyA4Pdf.pngBlob && !readyA4Pdf.deliveredDirectly && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyA4BillAgain(readyA4Pdf.pngBlob!)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-[10px] cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>Copy (Ctrl+V)</span>
+                          </button>
+                        )}
+                        <a
+                          href={readyA4Pdf.downloadUrl}
+                          download={readyA4Pdf.filename}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-light-primary text-light-on-primary font-label text-[10px]"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Download PDF</span>
+                        </a>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-col gap-gutter-md">

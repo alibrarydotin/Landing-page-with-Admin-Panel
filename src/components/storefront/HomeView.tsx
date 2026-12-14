@@ -298,23 +298,31 @@ export function HomeView({
                 custom setup with up to 25% bulk tier savings and branded One More Scoop balloons.
               </p>
             </div>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
-                onClick={() => onNavigate('events')}
+                onClick={() => onNavigate('catering')}
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
                 style={getButtonInlineStyle(theme, 'cta')}
               >
-                <span>Open Events Gallery</span>
+                <span>Book Event Catering</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('offers')}
-                className="px-5 py-2.5 border border-white/25 text-white text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer"
+                onClick={() => onNavigate('food-exhibition')}
+                className="px-4 py-2.5 border border-[#FEB693]/55 text-[#FEB693] hover:bg-[#FEB693]/15 text-xs font-semibold transition-colors cursor-pointer"
                 style={{ borderRadius: getButtonInlineStyle(theme, 'cta').borderRadius }}
               >
-                Bulk Packages
+                Food Exhibition
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('events')}
+                className="px-4 py-2.5 border border-white/25 text-white text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer"
+                style={{ borderRadius: getButtonInlineStyle(theme, 'cta').borderRadius }}
+              >
+                Events Gallery
               </button>
             </div>
           </article>
@@ -466,6 +474,7 @@ export function HomeView({
 
               <StoreLocationMap
                 outlets={outlets}
+                googleMapEmbedUrl={theme.googleMapEmbedUrl}
                 primaryColor={theme.primaryColor}
                 secondaryColor={theme.secondaryColor}
                 surfaceColor={theme.surfaceColor}

@@ -398,6 +398,7 @@ export function AboutContactView({
           {theme.footerShowMapSection !== false && (
             <StoreLocationMap
               outlets={outlets}
+              googleMapEmbedUrl={theme.googleMapEmbedUrl}
               primaryColor={theme.primaryColor}
               secondaryColor={theme.secondaryColor}
               surfaceColor={theme.surfaceColor}

@@ -76,7 +76,13 @@ export function StorefrontFooter({
       return;
     }
     const targetUrl = flagship ? buildDirectionsUrl(flagship) : STORE_LOCATION.mapsUrl;
-    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    const anchor = document.createElement('a');
+    anchor.href = targetUrl;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
   };
 
   const exploreLinks: Array<{
@@ -84,8 +90,9 @@ export function StorefrontFooter({
     onClick: () => void;
   }> = [
     { label: 'Menu & Desserts', onClick: () => go('menu', 'menu') },
+    { label: 'Event Catering Booking', onClick: () => go('catering', 'catering') },
+    { label: 'Food Exhibition', onClick: () => go('food-exhibition', 'food-exhibition') },
     { label: 'Party & Event Decor', onClick: () => go('events', 'catering') },
-    { label: 'Event Catering Studio', onClick: () => go('offers', 'catering') },
     { label: 'Customer Feedback', onClick: () => go('reviews', 'reviews') },
     { label: 'Licences & Awards', onClick: () => go('certifications', 'certifications') },
     {
@@ -212,7 +219,7 @@ export function StorefrontFooter({
                   <button
                     type="button"
                     onClick={item.onClick}
-                    className="hover:text-white transition-colors cursor-pointer text-left"
+                    className="hover:text-white hover:translate-x-0.5 hover:underline underline-offset-4 transition-all cursor-pointer text-left"
                   >
                     {item.label}
                   </button>

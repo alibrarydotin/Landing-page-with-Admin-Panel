@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Outlet } from '../../types/oms';
 import { OrderRecord, STORE_LOCATION, StorefrontRoute } from '../../types/storefront';
+import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
 interface OrderTrackingViewProps {
   orders: OrderRecord[];
@@ -137,9 +138,16 @@ export function OrderTrackingView({
               </p>
               <p className="text-xs text-[#85746C] mt-0.5 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5" />
-                <span>
-                  Placed {activeOrder.createdAt} ·{' '}
-                  {activeOrder.fulfillment === 'pickup' ? 'Flagship Pickup' : 'Chilled Delivery'}
+                <span className="inline-flex flex-wrap items-baseline gap-x-1">
+                  <span>Placed</span>
+                  <OrderDateTimeBadge
+                    value={activeOrder.createdAt}
+                    recordId={activeOrder.id}
+                    variant="storefront"
+                  />
+                  <span>
+                    · {activeOrder.fulfillment === 'pickup' ? 'Flagship Pickup' : 'Chilled Delivery'}
+                  </span>
                 </span>
               </p>
             </div>

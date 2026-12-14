@@ -362,6 +362,28 @@ export function resolveFeedbackUrl(settings: StoreSettings): string {
   return 'https://onemorescoop.in/#reviews';
 }
 
+export function normalizePhoneKey(rawPhone?: string | null): string {
+  if (!rawPhone) return '';
+  const digits = rawPhone.replace(/[^\d]/g, '');
+  if (digits.length >= 10) return digits.slice(-10);
+  return digits;
+}
+
+export function phonesMatch(a?: string | null, b?: string | null): boolean {
+  const keyA = normalizePhoneKey(a);
+  const keyB = normalizePhoneKey(b);
+  return keyA.length === 10 && keyA === keyB;
+}
+
+export function formatIndianPhoneDisplay(rawPhone?: string | null): string {
+  const trimmed = (rawPhone ?? '').trim();
+  const key = normalizePhoneKey(trimmed);
+  if (key.length === 10) {
+    return `+91 ${key.slice(0, 5)} ${key.slice(5)}`;
+  }
+  return trimmed;
+}
+
 export function normalizeIndianPhoneForWhatsapp(rawPhone: string): string | null {
   const digits = rawPhone.replace(/[^\d]/g, '');
   if (digits.length === 10) return `91${digits}`;
@@ -379,6 +401,8 @@ export function buildWhatsAppBillMessage(params: {
   subtotal: number;
   discountPercent: number;
   discountAmount: number;
+  pointsRedeemed?: number;
+  loyaltyDiscount?: number;
   gstRatePercent: number;
   gstAmount: number;
   grandTotal: number;
@@ -395,6 +419,8 @@ export function buildWhatsAppBillMessage(params: {
     subtotal,
     discountPercent,
     discountAmount,
+    pointsRedeemed = 0,
+    loyaltyDiscount = 0,
     gstRatePercent,
     gstAmount,
     grandTotal,
@@ -431,6 +457,11 @@ export function buildWhatsAppBillMessage(params: {
   if (discountAmount > 0) {
     lines.push(`Discount (${discountPercent}%): -₹${discountAmount.toLocaleString('en-IN')}`);
   }
+  if (loyaltyDiscount > 0) {
+    lines.push(
+      `Scoop Points Redeemed (${pointsRedeemed} pts): -₹${loyaltyDiscount.toLocaleString('en-IN')}`
+    );
+  }
   lines.push(`GST (${gstRatePercent}%): ₹${gstAmount.toLocaleString('en-IN')}`);
   lines.push(`*Net Payable: ₹${grandTotal.toLocaleString('en-IN')}*`);
 
@@ -448,3 +479,190 @@ export function buildWhatsAppBillMessage(params: {
 
   return lines.join('\n');
 }
+
+const UPPER_MONTHS = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+] as const;
+
+export const LEGACY_SEED_ORDER_TIMESTAMPS: Record<string, string> = {
+  '#OMS-4821': '2026-12-14T13:35:00+05:30',
+  'OMS-4821': '2026-12-14T13:35:00+05:30',
+  '#OMS-4820': '2026-12-14T11:48:00+05:30',
+  'OMS-4820': '2026-12-14T11:48:00+05:30',
+  '#OMS-4819': '2026-12-13T20:22:00+05:30',
+  'OMS-4819': '2026-12-13T20:22:00+05:30',
+  '#OMS-4818': '2026-12-13T16:15:00+05:30',
+  'OMS-4818': '2026-12-13T16:15:00+05:30',
+  '#OMS-4817': '2026-12-12T19:40:00+05:30',
+  'OMS-4817': '2026-12-12T19:40:00+05:30',
+  '#OMS-4816': '2026-12-12T14:25:00+05:30',
+  'OMS-4816': '2026-12-12T14:25:00+05:30',
+  '#OMS-4815': '2026-12-11T18:05:00+05:30',
+  'OMS-4815': '2026-12-11T18:05:00+05:30',
+  'BLK-904': '2026-12-14T10:30:00+05:30',
+  'BLK-903': '2026-12-13T15:15:00+05:30',
+  'BLK-902': '2026-12-11T17:45:00+05:30',
+};
+
+function formatDateObjAsUpperDayMonthYear(d: Date): string {
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = UPPER_MONTHS[d.getMonth()] ?? 'JAN';
+  const year = d.getFullYear();
+  return `${day} ${month}, ${year}`;
+}
+
+function formatDateObjAs12HourTime(d: Date): string {
+  const hours24 = d.getHours();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+  const hh = String(hours12).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm} ${period}`;
+}
+
+function stableTimeFromId(id?: string): { hours: number; minutes: number } {
+  const seed = (id || 'OMS').split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7);
+  const abs = Math.abs(seed);
+  // Realistic store hours between 11:00 AM and 09:55 PM
+  const hours = 11 + (abs % 11);
+  const minutes = (Math.floor(abs / 11) % 12) * 5 + (abs % 5);
+  return { hours, minutes: Math.min(59, minutes) };
+}
+
+function isLegacyRelativeOrBareDate(raw?: string): boolean {
+  if (!raw) return true;
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (/^\d{1,2}\s+[A-Z]{3},\s+\d{4}$/.test(trimmed)) return true;
+  const lower = trimmed.toLowerCase();
+  return (
+    lower === 'just now' ||
+    lower === 'today' ||
+    lower.includes('yesterday') ||
+    /\d+\s*(sec|min|hour|hr|day)s?\s*ago/.test(lower)
+  );
+}
+
+/**
+ * Resolves any ISO timestamp, Date, or legacy relative string ("12 mins ago", "Yesterday", "Just now")
+ * into a concrete Date object, honoring historical seed timestamps for older sample records.
+ */
+export function resolveOrderDate(raw?: string | Date, recordId?: string): Date {
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? new Date() : raw;
+  }
+
+  const trimmed = (raw ?? '').trim();
+  const normalizedId = (recordId ?? '').trim();
+
+  // For known historical seed records that still hold legacy relative strings or bare dates
+  if (normalizedId && LEGACY_SEED_ORDER_TIMESTAMPS[normalizedId] && isLegacyRelativeOrBareDate(trimmed)) {
+    return new Date(LEGACY_SEED_ORDER_TIMESTAMPS[normalizedId]);
+  }
+
+  if (!trimmed) return new Date();
+
+  // ISO timestamp or full date+time string
+  if (trimmed.includes('T') || /\d{1,2}:\d{2}/.test(trimmed)) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+
+  // Bare date previously saved in "14 DEC, 2026" format -> keep exact date + deterministic time
+  const bareUpperMatch = trimmed.match(/^(\d{1,2})\s+([A-Z]{3}),\s+(\d{4})$/);
+  if (bareUpperMatch) {
+    const day = Number(bareUpperMatch[1]);
+    const monthIdx = UPPER_MONTHS.indexOf(bareUpperMatch[2] as (typeof UPPER_MONTHS)[number]);
+    const year = Number(bareUpperMatch[3]);
+    if (monthIdx >= 0 && day >= 1 && day <= 31) {
+      const { hours, minutes } = stableTimeFromId(normalizedId || trimmed);
+      return new Date(year, monthIdx, day, hours, minutes, 0, 0);
+    }
+  }
+
+  const lower = trimmed.toLowerCase();
+  const now = new Date();
+
+  const minsMatch = lower.match(/(\d+)\s*min/);
+  if (minsMatch) {
+    return new Date(now.getTime() - Number(minsMatch[1]) * 60_000);
+  }
+  const hoursMatch = lower.match(/(\d+)\s*(?:hour|hr)/);
+  if (hoursMatch) {
+    return new Date(now.getTime() - Number(hoursMatch[1]) * 3_600_000);
+  }
+  const daysMatch = lower.match(/(\d+)\s*day/);
+  if (daysMatch) {
+    return new Date(now.getTime() - Number(daysMatch[1]) * 86_400_000);
+  }
+  if (lower.includes('yesterday')) {
+    const { hours, minutes } = stableTimeFromId(normalizedId || trimmed);
+    const d = new Date(now);
+    d.setDate(d.getDate() - 1);
+    d.setHours(hours, minutes, 0, 0);
+    return d;
+  }
+  if (lower === 'just now' || lower === 'today') {
+    return now;
+  }
+
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed;
+  }
+
+  return now;
+}
+
+/**
+ * Normalizes legacy relative strings on persisted records into fixed ISO timestamps once,
+ * while preserving genuine ISO timestamps untouched.
+ */
+export function normalizeLegacyOrderTimestamp(raw?: string, recordId?: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (trimmed && trimmed.includes('T') && !Number.isNaN(new Date(trimmed).getTime())) {
+    return trimmed;
+  }
+  return resolveOrderDate(trimmed, recordId).toISOString();
+}
+
+export interface OrderDateTimeParts {
+  date: string;
+  time: string;
+  combined: string;
+}
+
+/**
+ * Formats any order date/timestamp into separate Date ("14 DEC, 2026") and Time ("07:48 PM")
+ * strings for distinct typography & color styling.
+ */
+export function formatOrderDateTimeParts(
+  raw?: string | Date,
+  recordId?: string
+): OrderDateTimeParts {
+  const resolved = resolveOrderDate(raw, recordId);
+  const date = formatDateObjAsUpperDayMonthYear(resolved);
+  const time = formatDateObjAs12HourTime(resolved);
+  return {
+    date,
+    time,
+    combined: `${date} / ${time}`,
+  };
+}
+
+export function formatOrderDate(raw?: string | Date, recordId?: string): string {
+  return formatOrderDateTimeParts(raw, recordId).date;
+}
+
+

@@ -119,6 +119,12 @@ function mapFirebaseAuthError(error: unknown, fallback: string): string {
       return 'Sign-in popup was closed before completion. Please try again.';
     case 'auth/popup-blocked':
       return 'Your browser blocked the Google sign-in popup. Please allow popups for this site and retry.';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return host
+        ? `Google Sign-In is not authorized for "${host}". Add this domain in Firebase Console → Authentication → Settings → Authorized domains.`
+        : 'Google Sign-In is not authorized for this domain. Add this domain in Firebase Console → Authentication → Settings → Authorized domains.';
+    }
     case 'auth/account-exists-with-different-credential':
       return 'This email is already registered with a different sign-in method. Please sign in using that method.';
     case 'auth/requires-recent-login':

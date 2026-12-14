@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -297,9 +298,12 @@ export function OrdersKitchenScreen() {
                       </div>
                       <StatusBadge status={order.status} />
                     </div>
-                    <p className="font-body text-body-sm text-light-on-surface-variant mb-1">
-                      {order.channel} · {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Renukoot Pickup'} · {order.createdAt}
-                      {selectedOutletId === 'all' && outlet ? ` · ${outlet.code}` : ''}
+                    <p className="font-body text-body-sm text-light-on-surface-variant mb-1 flex flex-wrap items-baseline gap-x-1">
+                      <span>
+                        {order.channel} · {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Renukoot Pickup'} ·
+                      </span>
+                      <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
+                      {selectedOutletId === 'all' && outlet ? <span>· {outlet.code}</span> : null}
                     </p>
                     {order.address && (
                       <p className="font-body text-body-sm text-light-secondary mb-2 flex items-center gap-1 truncate">

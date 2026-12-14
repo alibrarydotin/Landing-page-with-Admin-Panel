@@ -208,7 +208,7 @@ export function OffersView({
     setVenue('');
   };
 
-  const redeemableValue = Math.floor(profile.scoopPoints / 100) * 50;
+  const redeemableValue = Math.floor(profile.scoopPoints / 2);
   const ptsProgress = Math.min(100, profile.scoopPoints % 100);
 
   return (
@@ -247,9 +247,9 @@ export function OffersView({
 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-xs text-white/80">
-                <span>100 pts = ₹50 off</span>
+                <span>2 pts = ₹1 off (100 pts = ₹50)</span>
                 <span className="font-mono font-semibold text-[#FEB693] tabular-nums">
-                  ₹{redeemableValue} unlocked
+                  ₹{redeemableValue} redeemable
                 </span>
               </div>
               <div className="h-2 rounded-full bg-white/15 overflow-hidden">

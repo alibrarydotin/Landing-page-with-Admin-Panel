@@ -19,6 +19,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'products', label: 'Products & Pricing', icon: 'icecream' },
   { id: 'pos', label: 'Billing & POS', icon: 'point_of_sale' },
   { id: 'bulk-events', label: 'Bulk & Events', icon: 'celebration' },
+  { id: 'food-exhibition', label: 'Food Exhibition', icon: 'local_dining' },
   { id: 'top-picks-reviews', label: 'Top Picks & Reviews', icon: 'reviews' },
   { id: 'customers', label: 'Customers & Loyalty', icon: 'group' },
   { id: 'inventory', label: 'Inventory & Recipes', icon: 'inventory_2' },
@@ -38,6 +39,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   products: 'Products & Pricing',
   pos: 'Billing & Walk-in POS',
   'bulk-events': 'Catering Studio, Decor Store & Events',
+  'food-exhibition': 'Food Exhibition, Partner Brands, Chefs & Organisers',
   'top-picks-reviews': 'Top Picks & Local Reviews',
   customers: 'Customers & Scoop Club',
   inventory: 'Raw Materials, Expiry & Shortlist',
@@ -198,12 +200,12 @@ export function LayoutShell({
                 type="button"
                 onClick={() => handleSelectNav(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm rounded-md font-label text-label-md transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
+                className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm rounded-md font-label text-label-md transition-all duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
                   isActive
                     ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
                     : item.id === 'storefront-preview'
                       ? 'bg-light-secondary/25 text-light-on-primary hover:bg-light-secondary/40 mt-1'
-                      : 'text-light-on-primary-container hover:bg-light-primary-container'
+                      : 'text-light-on-primary-container hover:bg-light-primary-container hover:translate-x-0.5'
                 }`}
               >
                 <span className="flex items-center gap-gutter-md min-w-0">
@@ -497,7 +499,7 @@ export function LayoutShell({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => openStorefrontSection('menu')}
+                  onClick={() => openStorefrontSection('home')}
                   className={`inline-flex items-center gap-1.5 px-3 py-gutter-xs rounded-full border font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeModule === 'storefront-preview' && storefrontSection !== 'account'
                       ? 'bg-light-secondary text-light-on-secondary border-light-secondary shadow-sm'

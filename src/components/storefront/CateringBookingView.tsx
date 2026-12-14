@@ -1,0 +1,1214 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Building2,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  Crown,
+  Flame,
+  MessageCircle,
+  ShieldCheck,
+  Snowflake,
+  Sparkles,
+  Users,
+  Utensils,
+} from 'lucide-react';
+import {
+  BulkInquiry,
+  BulkPackage,
+  CateringPartnerBrand,
+  EventOrganiserProfile,
+  FoodExhibitionConfig,
+  MasterChefProfile,
+  MenuItem,
+  StoreSettings,
+} from '../../types/oms';
+import {
+  BulkPrefillState,
+  CustomerProfile,
+  LOCAL_AREAS,
+  STORE_LOCATION,
+} from '../../types/storefront';
+import { OptimizedImage } from '../OptimizedImage';
+
+interface CateringBookingViewProps {
+  config: FoodExhibitionConfig;
+  bulkPackages: BulkPackage[];
+  menuItems: MenuItem[];
+  partnerBrands: CateringPartnerBrand[];
+  masterChefs: MasterChefProfile[];
+  eventOrganisers: EventOrganiserProfile[];
+  profile: CustomerProfile;
+  settings: StoreSettings;
+  prefill?: BulkPrefillState | null;
+  onSubmitCateringBooking: (
+    inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>
+  ) => string;
+  onOpenFoodExhibition: () => void;
+}
+
+const OCCASION_TYPES = [
+  { label: 'Wedding / Shaadi', basePerPlate: 260, desc: 'Grand live dessert & gourmet counters' },
+  { label: 'Reception / Sangeet', basePerPlate: 240, desc: 'Evening banquet & cold brew bars' },
+  { label: 'Birthday Party', basePerPlate: 185, desc: 'Gelato, waffles, cakes & decor' },
+  { label: 'Engagement / Ring Ceremony', basePerPlate: 225, desc: 'Artisanal plated sweet bar' },
+  { label: 'Anniversary Celebration', basePerPlate: 210, desc: 'Intimate luxury dessert service' },
+  { label: 'Corporate & Office Gala', basePerPlate: 200, desc: 'Zero-queue executive counters' },
+  { label: 'Baby Shower / Naming', basePerPlate: 180, desc: 'Pastel theme scoops & patisserie' },
+  { label: 'Housewarming / Festival', basePerPlate: 175, desc: '100% pure-veg family catering' },
+];
+
+const LIVE_COUNTERS: Array<{ name: string; price: number; note: string }> = [
+  { name: 'Live Artisanal Gelato Cart', price: 4500, note: '6 handcrafted flavours + waffle cones' },
+  { name: 'Fresh Belgian Waffle Station', price: 3800, note: 'Crisp cast-iron waffles & dark fudge' },
+  { name: 'Hot Gourmet Pasta Bar', price: 4200, note: 'Live Alfredo, Arrabbiata & Pesto toss' },
+  { name: 'Chilled Cold Coffee & Frappe Bar', price: 3200, note: 'Hazelnut, Biscoff & Mocha shakes' },
+  { name: 'Dual Belgian Chocolate Fountain', price: 3500, note: 'Fresh fruits, brownie bites & marshmallows' },
+  { name: 'Celebration Cake & Patisserie Table', price: 4000, note: 'Tiered eggless cake + petit pastries' },
+];
+
+const DECOR_OPTIONS: Array<{ name: string; price: number }> = [
+  { name: 'Branded Logo Balloon Arch', price: 1800 },
+  { name: 'Candlelit & Floral Pavilion Backdrop', price: 3600 },
+  { name: 'Cake Table Floral Styling', price: 2200 },
+  { name: 'Warm Fairy-Light & Neon Signage', price: 2400 },
+  { name: 'Sparkler & Cold Pyro Entry Pack', price: 3000 },
+];
+
+const DIETARY_OPTIONS = [
+  '100% Pure Veg',
+  'Eggless Only',
+  'Jain / No-Onion-Garlic Option',
+  'Sugar-Free & Diabetic Friendly',
+];
+
+const GUEST_PRESETS = [50, 100, 200, 350, 500, 1000];
+
+function getGuestTierLabel(count: number): string {
+  if (count >= 1000) return `${count}+ Guests (Grand Shaadi · 25% Savings)`;
+  if (count >= 500) return `${count} Guests (Royal Banquet · 20% Savings)`;
+  if (count >= 250) return `${count} Guests (Celebration Tier · 15% Savings)`;
+  if (count >= 100) return `${count} Guests (Family Tier · 10% Savings)`;
+  return `${count} Guests (Boutique Gathering)`;
+}
+
+function getTierDiscountPct(count: number): number {
+  if (count >= 1000) return 25;
+  if (count >= 500) return 20;
+  if (count >= 250) return 15;
+  if (count >= 100) return 10;
+  return 0;
+}
+
+const LUXURY_MONTHS = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+];
+
+function formatLuxuryEventDate(dateStr: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!m) return dateStr;
+  const year = m[1];
+  const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1));
+  const day = m[3];
+  return `${day} ${LUXURY_MONTHS[monthIdx]}, ${year}`;
+}
+
+export function CateringBookingView({
+  config,
+  bulkPackages,
+  menuItems,
+  partnerBrands,
+  masterChefs,
+  eventOrganisers,
+  profile,
+  settings,
+  prefill,
+  onSubmitCateringBooking,
+  onOpenFoodExhibition,
+}: CateringBookingViewProps) {
+  const activePartners = useMemo(() => partnerBrands.filter((p) => p.active), [partnerBrands]);
+  const activeChefs = useMemo(
+    () => masterChefs.filter((c) => c.active && c.availableForCatering),
+    [masterChefs]
+  );
+  const activeOrganisers = useMemo(
+    () => eventOrganisers.filter((o) => o.active),
+    [eventOrganisers]
+  );
+
+  // Step 1: Event basics
+  const [eventType, setEventType] = useState(prefill?.eventType || 'Wedding / Shaadi');
+  const [guestCount, setGuestCount] = useState<number>(150);
+  const [eventDate, setEventDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    return d.toISOString().slice(0, 10);
+  });
+  const [eventTime, setEventTime] = useState('19:00');
+  const [venue, setVenue] = useState('');
+  const [cityArea, setCityArea] = useState<string>(profile.locality || LOCAL_AREAS[0]);
+  const [venueType, setVenueType] =
+    useState<NonNullable<BulkInquiry['venueType']>>('Banquet Hall');
+
+  // Step 2: Counters, Dishes & Dietary
+  const [selectedCounters, setSelectedCounters] = useState<string[]>([
+    'Live Artisanal Gelato Cart',
+    'Fresh Belgian Waffle Station',
+  ]);
+  const [selectedDishes, setSelectedDishes] = useState<string[]>([]);
+  const [dietaryPrefs, setDietaryPrefs] = useState<string[]>(['100% Pure Veg', 'Eggless Only']);
+
+  // Step 3: Styling & Specialists
+  const [servingStyle, setServingStyle] =
+    useState<NonNullable<BulkInquiry['servingStyle']>>('Live Counter Service');
+  const [selectedDecor, setSelectedDecor] = useState<string[]>([
+    'Candlelit & Floral Pavilion Backdrop',
+  ]);
+  const [selectedPartnerBrand, setSelectedPartnerBrand] = useState<string>(
+    prefill?.partnerBrand || ''
+  );
+  const [selectedMasterChef, setSelectedMasterChef] = useState<string>(prefill?.masterChef || '');
+  const [selectedEventOrganiser, setSelectedEventOrganiser] = useState<string>(
+    prefill?.eventOrganiser || ''
+  );
+  const [staffRequired, setStaffRequired] = useState(true);
+  const [dryIceBackup, setDryIceBackup] = useState(true);
+
+  // Step 4: Host contact
+  const [contactName, setContactName] = useState(profile.name || '');
+  const [contactPhone, setContactPhone] = useState(profile.phone || '');
+  const [customerEmail, setCustomerEmail] = useState(profile.email || '');
+  const [notes, setNotes] = useState(
+    prefill?.packageTitle ? `Interested in setup inspired by: ${prefill.packageTitle}` : ''
+  );
+
+  const [submittedRef, setSubmittedRef] = useState<{
+    id: string;
+    total: number;
+    advance: number;
+    eventType: string;
+    eventDate: string;
+    guestCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!prefill) return;
+    if (prefill.eventType) setEventType(prefill.eventType);
+    if (prefill.partnerBrand) setSelectedPartnerBrand(prefill.partnerBrand);
+    if (prefill.masterChef) setSelectedMasterChef(prefill.masterChef);
+    if (prefill.eventOrganiser) setSelectedEventOrganiser(prefill.eventOrganiser);
+    if (prefill.packageTitle) {
+      setNotes(`Requested package / reference: ${prefill.packageTitle}`);
+    }
+  }, [prefill]);
+
+  const toggleInList = (
+    value: string,
+    setter: React.Dispatch<React.SetStateAction<string[]>>
+  ) => {
+    setter((prev) =>
+      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]
+    );
+  };
+
+  // Transparent real-time pricing calculation
+  const pricing = useMemo(() => {
+    const occasionMeta =
+      OCCASION_TYPES.find((o) => o.label === eventType) ?? OCCASION_TYPES[0];
+    const plateSubtotal = guestCount * occasionMeta.basePerPlate;
+    const countersCost = selectedCounters.reduce((sum, name) => {
+      const found = LIVE_COUNTERS.find((c) => c.name === name);
+      return sum + (found?.price ?? 0);
+    }, 0);
+    const decorCost = selectedDecor.reduce((sum, name) => {
+      const found = DECOR_OPTIONS.find((d) => d.name === name);
+      return sum + (found?.price ?? 0);
+    }, 0);
+    const staffCost = staffRequired ? Math.max(2500, Math.ceil(guestCount / 60) * 1400) : 0;
+    const dryIceCost = dryIceBackup ? 1500 : 0;
+    const gross = plateSubtotal + countersCost + decorCost + staffCost + dryIceCost;
+    const discountPct = getTierDiscountPct(guestCount);
+    const discountSavings = Math.round((gross * discountPct) / 100);
+    const estimatedQuote = Math.max(3500, gross - discountSavings);
+    const advanceAmount = Math.round(estimatedQuote * 0.25);
+    const effectivePerGuest = Math.round(estimatedQuote / Math.max(1, guestCount));
+
+    return {
+      plateSubtotal,
+      countersCost,
+      decorCost,
+      staffCost,
+      dryIceCost,
+      discountPct,
+      discountSavings,
+      estimatedQuote,
+      advanceAmount,
+      effectivePerGuest,
+    };
+  }, [eventType, guestCount, selectedCounters, selectedDecor, staffRequired, dryIceBackup]);
+
+  const whatsappDigits = (
+    settings.theme.footerWhatsappNumber || STORE_LOCATION.phone
+  ).replace(/[^\d]/g, '');
+
+  const handleApplyReadyPackage = (pkg: BulkPackage) => {
+    setNotes(`Selected Curated Package: ${pkg.title} (Starting ₹${pkg.startingPrice.toLocaleString('en-IN')})`);
+    if (pkg.title.toLowerCase().includes('wedding')) {
+      setEventType('Wedding / Shaadi');
+      setGuestCount(350);
+    } else if (pkg.title.toLowerCase().includes('birthday')) {
+      setEventType('Birthday Party');
+      setGuestCount(75);
+    } else if (pkg.title.toLowerCase().includes('corporate')) {
+      setEventType('Corporate & Office Gala');
+      setGuestCount(150);
+    }
+    window.scrollTo({ top: 340, behavior: 'smooth' });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactName.trim() || !contactPhone.trim()) return;
+
+    const refId = onSubmitCateringBooking({
+      contactName: contactName.trim(),
+      contactPhone: contactPhone.trim(),
+      customerEmail: customerEmail.trim() || undefined,
+      eventType,
+      guestTier: getGuestTierLabel(guestCount),
+      guestCountNumber: guestCount,
+      eventDate,
+      eventTime,
+      venue: venue.trim() || `${cityArea}, Renukoot`,
+      cityArea,
+      venueType,
+      servingStyle,
+      menuMix:
+        selectedDishes.length > 0
+          ? selectedDishes
+          : selectedCounters.length > 0
+            ? selectedCounters
+            : ['Artisanal Gelato Counter'],
+      liveCounters: selectedCounters,
+      decorAddons: selectedDecor,
+      dietaryPrefs,
+      staffRequired,
+      dryIceBackup,
+      selectedPartnerBrand: selectedPartnerBrand || undefined,
+      selectedMasterChef: selectedMasterChef || undefined,
+      selectedEventOrganiser: selectedEventOrganiser || undefined,
+      advanceAmount: pricing.advanceAmount,
+      estimatedQuote: pricing.estimatedQuote,
+      notes: notes.trim() || `Point-to-point catering booking for ${eventType}.`,
+    });
+
+    setSubmittedRef({
+      id: refId,
+      total: pricing.estimatedQuote,
+      advance: pricing.advanceAmount,
+      eventType,
+      eventDate,
+      guestCount,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const availableMenuChoices = useMemo(
+    () => menuItems.filter((m) => m.available).slice(0, 12),
+    [menuItems]
+  );
+
+  return (
+    <div className="flex flex-col bg-[#FFF8F0] text-[#1D1B17]">
+      {/* HERO BANNER */}
+      <section className="relative bg-[#1B130E] text-white overflow-hidden">
+        <div className="absolute inset-0">
+          <OptimizedImage
+            src={config.cateringHeroImage}
+            alt="One More Scoop Royal Event Catering"
+            priority
+            className="w-full h-full object-cover opacity-75"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-r from-[#1A110C]/92 via-[#1A110C]/75 to-[#1A110C]/40"
+          />
+        </div>
+
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20 flex flex-col lg:flex-row lg:items-end justify-between gap-8">
+          <div className="max-w-2xl flex flex-col gap-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#E6B980]">
+              Point-to-Point Celebration Catering Studio
+            </p>
+            <h1
+              className="font-display text-3xl sm:text-5xl font-bold leading-tight text-white"
+              style={{ textWrap: 'balance' }}
+            >
+              Book Luxury Catering for Shaadi, Birthdays &amp; Grand Events
+            </h1>
+            <p className="text-sm sm:text-base text-white/85 leading-relaxed">
+              Configure your occasion, live counters, menu selection, collaborating catering house,
+              master chef supervision, and event organiser in one effortless flow with instant
+              transparent pricing.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenFoodExhibition}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[#E6B980] text-[#1D140E] text-xs font-bold hover:bg-[#f0c996] hover:-translate-y-0.5 transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Visit Food Exhibition &amp; Partners</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* CONFIRMED BOOKING BANNER */}
+      {submittedRef && (
+        <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-8">
+          <div className="rounded-2xl bg-[#EEF8F2] border border-[#1E6B43]/35 p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-5 shadow-sm">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-full bg-[#1E6B43] text-white flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="font-mono text-xs font-bold text-[#1E6B43]">
+                  Booking Logged · Reference #{submittedRef.id}
+                </p>
+                <h2 className="font-display text-2xl font-bold text-[#1D1B17] mt-0.5">
+                  Your {submittedRef.eventType} Catering Plan Is Confirmed with Our Desk!
+                </h2>
+                <p className="text-sm text-[#52443D] mt-1">
+                  Date: <strong className="font-mono">{submittedRef.eventDate}</strong> ·{' '}
+                  <strong className="font-mono">{submittedRef.guestCount} Guests</strong> · Est.
+                  Quote:{' '}
+                  <strong className="font-mono">
+                    ₹{submittedRef.total.toLocaleString('en-IN')}
+                  </strong>{' '}
+                  (Suggested 25% Booking Advance: ₹{submittedRef.advance.toLocaleString('en-IN')})
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {whatsappDigits && (
+                <a
+                  href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
+                    `Hello One More Scoop Catering Desk! Booking Ref: ${submittedRef.id}\nOccasion: ${submittedRef.eventType}\nDate: ${submittedRef.eventDate}\nGuests: ${submittedRef.guestCount}\nEstimated Total: ₹${submittedRef.total.toLocaleString('en-IN')}`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#1E6B43] text-white text-xs font-bold hover:opacity-95 transition-opacity"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Send Brief on WhatsApp</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setSubmittedRef(null)}
+                className="px-4 py-2.5 rounded-full border border-[#1E6B43]/30 text-[#1E6B43] text-xs font-semibold hover:bg-white cursor-pointer"
+              >
+                Plan Another Event
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* MAIN POINT-TO-POINT CATERING WIZARD + STICKY QUOTE */}
+      <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-12 lg:py-16">
+        <form
+          onSubmit={handleSubmit}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+        >
+          {/* Left 8 Columns: Guided 4-Step Builder */}
+          <div className="lg:col-span-8 flex flex-col gap-8">
+            {/* STEP 1: OCCASION, DATE & GUEST SCALE */}
+            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-8 flex flex-col gap-6 shadow-xs">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
+                  Step 01 · Occasion &amp; Schedule
+                </p>
+                <h2 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
+                  Select Your Event Type &amp; Guest Scale
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {OCCASION_TYPES.map((occ) => {
+                  const active = eventType === occ.label;
+                  return (
+                    <button
+                      key={occ.label}
+                      type="button"
+                      onClick={() => setEventType(occ.label)}
+                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#411902] text-white border-[#411902] shadow-sm'
+                          : 'bg-[#FFFDF9] border-[#D7C2B9]/80 text-[#1D1B17] hover:border-[#411902] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      <p className="text-xs font-bold leading-snug">{occ.label}</p>
+                      <p
+                        className={`text-[11px] font-mono mt-1 tabular-nums ${
+                          active ? 'text-[#E6B980]' : 'text-[#85746C]'
+                        }`}
+                      >
+                        ₹{occ.basePerPlate}/guest
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Guest Count Slider + Quick Presets */}
+              <div className="p-4 sm:p-5 rounded-xl bg-[#FAF4EC] border border-[#D7C2B9]/60 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="catering-guest-range"
+                    className="text-sm font-bold text-[#411902] flex items-center gap-2"
+                  >
+                    <Users className="w-4 h-4 text-[#A5374F]" />
+                    <span>Expected Guest Count</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xl font-bold text-[#411902] tabular-nums">
+                      {guestCount} Guests
+                    </span>
+                    {pricing.discountPct > 0 && (
+                      <span className="text-xs font-semibold text-[#1E6B43]">
+                        · {pricing.discountPct}% Bulk Tier Off
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <input
+                  id="catering-guest-range"
+                  type="range"
+                  min={25}
+                  max={1200}
+                  step={25}
+                  value={guestCount}
+                  onChange={(e) => setGuestCount(Number(e.target.value))}
+                  className="w-full accent-[#411902] cursor-pointer"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {GUEST_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setGuestCount(preset)}
+                      className={`px-3 py-1 rounded-full font-mono text-xs font-semibold transition-colors cursor-pointer ${
+                        guestCount === preset
+                          ? 'bg-[#411902] text-white'
+                          : 'bg-white border border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                      }`}
+                    >
+                      {preset === 1000 ? '1000+' : preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-[#411902] mb-1">
+                    Event Date *
+                  </label>
+                  <div className="relative">
+                    <Calendar className="w-4 h-4 text-[#85746C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="date"
+                      required
+                      value={eventDate}
+                      onChange={(e) => setEventDate(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#411902] mb-1">
+                    Start Time
+                  </label>
+                  <div className="relative">
+                    <Clock className="w-4 h-4 text-[#85746C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="time"
+                      value={eventTime}
+                      onChange={(e) => setEventTime(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#411902] mb-1">
+                    Locality / City
+                  </label>
+                  <select
+                    value={cityArea}
+                    onChange={(e) => setCityArea(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  >
+                    {LOCAL_AREAS.map((area) => (
+                      <option key={area} value={area}>
+                        {area}
+                      </option>
+                    ))}
+                    <option value="Varanasi / Other City">Varanasi / Outstation</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#411902] mb-1">
+                    Venue Setting
+                  </label>
+                  <select
+                    value={venueType}
+                    onChange={(e) =>
+                      setVenueType(e.target.value as NonNullable<BulkInquiry['venueType']>)
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  >
+                    <option value="Banquet Hall">Banquet Hall</option>
+                    <option value="Lawn / Outdoor">Lawn / Outdoor</option>
+                    <option value="Home / Terrace">Home / Terrace</option>
+                    <option value="Office / Campus">Office / Campus</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#411902] mb-1">
+                  Venue Name &amp; Landmark *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={venue}
+                  onChange={(e) => setVenue(e.target.value)}
+                  placeholder="e.g., Hindalco Club Lawn / Hotel Ashoka Banquet Hall, Renukoot"
+                  className="w-full px-4 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                />
+              </div>
+            </div>
+
+            {/* STEP 2: LIVE COUNTERS, MENU & DIETARY */}
+            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-8 flex flex-col gap-6 shadow-xs">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
+                  Step 02 · Live Counters &amp; Menu
+                </p>
+                <h2 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
+                  Build Your Live Stations &amp; Signature Menu
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {LIVE_COUNTERS.map((station) => {
+                  const checked = selectedCounters.includes(station.name);
+                  return (
+                    <button
+                      key={station.name}
+                      type="button"
+                      onClick={() => toggleInList(station.name, setSelectedCounters)}
+                      className={`p-4 rounded-xl border text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
+                        checked
+                          ? 'bg-[#FAF4EC] border-[#411902] ring-1 ring-[#411902]'
+                          : 'bg-[#FFFDF9] border-[#D7C2B9]/75 hover:border-[#411902]/70'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#1D1B17]">{station.name}</p>
+                        <p className="text-xs text-[#52443D] mt-0.5">{station.note}</p>
+                        <p className="font-mono text-xs font-semibold text-[#A5374F] mt-1.5 tabular-nums">
+                          +₹{station.price.toLocaleString('en-IN')} setup
+                        </p>
+                      </div>
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
+                          checked
+                            ? 'bg-[#411902] text-white'
+                            : 'border border-[#D7C2B9] bg-white'
+                        }`}
+                      >
+                        {checked && <Check className="w-3.5 h-3.5" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pick Specific Signature Dishes */}
+              <div className="flex flex-col gap-2.5">
+                <p className="text-xs font-bold text-[#411902] flex items-center gap-1.5">
+                  <Utensils className="w-3.5 h-3.5 text-[#A5374F]" />
+                  <span>Include Specific Dishes from Our Kitchen (Optional)</span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {availableMenuChoices.map((dish) => {
+                    const active = selectedDishes.includes(dish.name);
+                    return (
+                      <button
+                        key={dish.id}
+                        type="button"
+                        onClick={() => toggleInList(dish.name, setSelectedDishes)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#411902] text-white border-[#411902]'
+                            : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902] hover:text-[#1D1B17]'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {dish.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Dietary Preferences */}
+              <div className="flex flex-col gap-2">
+                <p className="text-xs font-bold text-[#411902]">Dietary &amp; Kitchen Compliance</p>
+                <div className="flex flex-wrap gap-2">
+                  {DIETARY_OPTIONS.map((opt) => {
+                    const active = dietaryPrefs.includes(opt);
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => toggleInList(opt, setDietaryPrefs)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#1E6B43] text-white border-[#1E6B43]'
+                            : 'bg-white border-[#D7C2B9] text-[#52443D] hover:border-[#1E6B43]'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* STEP 3: PARTNER BRAND, MASTER CHEF, EVENT ORGANISER & STYLING */}
+            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-8 flex flex-col gap-6 shadow-xs">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
+                  Step 03 · Specialists &amp; Hospitality Styling
+                </p>
+                <h2 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
+                  Assign Partner House, Master Chef &amp; Event Organiser
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902] mb-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-[#A5374F]" />
+                    <span>Collaborating Catering Partner</span>
+                  </label>
+                  <select
+                    value={selectedPartnerBrand}
+                    onChange={(e) => setSelectedPartnerBrand(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  >
+                    <option value="">One More Scoop Direct Team</option>
+                    {activePartners.map((b) => (
+                      <option key={b.id} value={b.brandName}>
+                        {b.brandName} ({b.partnershipTier})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902] mb-1.5">
+                    <ChefHat className="w-3.5 h-3.5 text-[#A5374F]" />
+                    <span>Preferred Master Chef</span>
+                  </label>
+                  <select
+                    value={selectedMasterChef}
+                    onChange={(e) => setSelectedMasterChef(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  >
+                    <option value="">Any Available Executive Chef</option>
+                    {activeChefs.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name} — {c.experienceYears} yrs
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902] mb-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#A5374F]" />
+                    <span>Event Organiser / Handler</span>
+                  </label>
+                  <select
+                    value={selectedEventOrganiser}
+                    onChange={(e) => setSelectedEventOrganiser(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  >
+                    <option value="">Auto-Assign Best Handler</option>
+                    {activeOrganisers.map((o) => (
+                      <option key={o.id} value={o.name}>
+                        {o.name} ({o.eventsManaged}+ events)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Serving Style */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {(
+                  [
+                    'Live Counter Service',
+                    'Table Plated Dessert Bar',
+                    'Pre-Packed Luxury Boxes',
+                  ] as const
+                ).map((style) => (
+                  <button
+                    key={style}
+                    type="button"
+                    onClick={() => setServingStyle(style)}
+                    className={`px-4 py-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      servingStyle === style
+                        ? 'bg-[#411902] text-white border-[#411902]'
+                        : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                    }`}
+                  >
+                    {style}
+                  </button>
+                ))}
+              </div>
+
+              {/* Decor Add-ons */}
+              <div className="flex flex-col gap-2">
+                <p className="text-xs font-bold text-[#411902]">Decor &amp; Stage Enhancements</p>
+                <div className="flex flex-wrap gap-2">
+                  {DECOR_OPTIONS.map((dec) => {
+                    const active = selectedDecor.includes(dec.name);
+                    return (
+                      <button
+                        key={dec.name}
+                        type="button"
+                        onClick={() => toggleInList(dec.name, setSelectedDecor)}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#FAF4EC] border-[#A5374F] text-[#A5374F]'
+                            : 'bg-white border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                        }`}
+                      >
+                        {dec.name} (+₹{dec.price.toLocaleString('en-IN')})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-6 pt-1 text-xs font-semibold text-[#1D1B17]">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={staffRequired}
+                    onChange={(e) => setStaffRequired(e.target.checked)}
+                    className="w-4 h-4 accent-[#411902]"
+                  />
+                  <span>Include Uniformed Counter Stewards</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={dryIceBackup}
+                    onChange={(e) => setDryIceBackup(e.target.checked)}
+                    className="w-4 h-4 accent-[#411902]"
+                  />
+                  <span>Dry-Ice Cold Chain Backup (−18°C Gelato Protection)</span>
+                </label>
+              </div>
+            </div>
+
+            {/* STEP 4: HOST CONTACT DETAILS */}
+            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-8 flex flex-col gap-5 shadow-xs">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
+                  Step 04 · Host Details
+                </p>
+                <h2 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
+                  Confirm Your Contact Details
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-[#411902] mb-1">
+                    Host / Contact Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={contactName}
+                    onChange={(e) => setContactName(e.target.value)}
+                    placeholder="Full Name"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#411902] mb-1">
+                    Mobile / WhatsApp No. *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="+91 98XXXXXXXX"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#411902] mb-1">
+                    Email (For Quotation PDF)
+                  </label>
+                  <input
+                    type="email"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="host@example.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#411902] mb-1">
+                  Event Brief / Theme Notes (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Mention wedding theme colours, custom cake message, VIP table requirements, or tasting session preference..."
+                  className="w-full px-4 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Right 4 Columns: Bespoke Royal Live Quotation Folio */}
+          <aside className="lg:col-span-4 relative overflow-hidden rounded-[26px] bg-gradient-to-b from-[#281A12] via-[#1C120D] to-[#120B07] text-white sticky top-20 flex flex-col shadow-[0_26px_60px_-18px_rgba(24,14,8,0.68)] border border-[#E6B980]/30">
+            {/* Top Champagne-Gold Ornamental Hairline */}
+            <div
+              aria-hidden="true"
+              className="h-[3px] w-full"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(230,185,128,0.15) 0%, #E6B980 35%, #F8E0B7 50%, #E6B980 65%, rgba(230,185,128,0.15) 100%)',
+              }}
+            />
+
+            {/* Soft Candlelight Ambient Glow */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full opacity-25 blur-3xl"
+              style={{
+                background: 'radial-gradient(circle, #F1C98D 0%, transparent 72%)',
+              }}
+            />
+
+            <div className="relative z-10 p-6 sm:p-7 flex flex-col gap-5">
+              {/* Folio Header */}
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.22em] text-[#E6B980]">
+                    <Crown className="w-3.5 h-3.5 text-[#F1C98D]" />
+                    <span>Live Catering Estimate</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-[#E6B980]/25 text-[10px] font-semibold text-[#F5D8A8]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#6EE7B7]" />
+                    <span>Instant Quote</span>
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="font-display text-[26px] leading-tight font-bold text-white tracking-tight">
+                    {eventType}
+                  </h3>
+                  <p className="text-[11px] text-white/60 mt-1">
+                    {servingStyle} · {venueType}
+                  </p>
+                </div>
+
+                {/* 3-Cell Sculpted Meta Strip */}
+                <div className="grid grid-cols-3 gap-2 pt-0.5">
+                  <div className="rounded-xl bg-white/[0.045] border border-[#E6B980]/20 px-2.5 py-2">
+                    <span className="text-[9px] uppercase tracking-[0.14em] text-[#E6B980]/80 block">
+                      Event Date
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-white tabular-nums mt-0.5 block truncate">
+                      {formatLuxuryEventDate(eventDate)}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.045] border border-[#E6B980]/20 px-2.5 py-2">
+                    <span className="text-[9px] uppercase tracking-[0.14em] text-[#E6B980]/80 block">
+                      Gathering
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-white tabular-nums mt-0.5 block">
+                      {guestCount} Guests
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.045] border border-[#E6B980]/20 px-2.5 py-2">
+                    <span className="text-[9px] uppercase tracking-[0.14em] text-[#E6B980]/80 block">
+                      Per Guest
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-[#F5D8A8] tabular-nums mt-0.5 block">
+                      ~₹{pricing.effectivePerGuest}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recessed Itemized Ledger Card */}
+              <div className="rounded-2xl bg-white/[0.035] border border-white/[0.08] p-4 flex flex-col gap-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2 text-white/90">
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Utensils className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                    <span className="truncate">Menu &amp; Per-Plate ({guestCount})</span>
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums shrink-0">
+                    ₹{pricing.plateSubtotal.toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Flame className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                    <span className="truncate">Live Counters ({selectedCounters.length})</span>
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums shrink-0">
+                    ₹{pricing.countersCost.toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                {pricing.decorCost > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                      <span className="truncate">Decor &amp; Styling ({selectedDecor.length})</span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0">
+                      ₹{pricing.decorCost.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+
+                {pricing.staffCost > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Users className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                      <span className="truncate">Uniformed Service Staff</span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0">
+                      ₹{pricing.staffCost.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+
+                {pricing.dryIceCost > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Snowflake className="w-3.5 h-3.5 text-[#93C5FD] shrink-0" />
+                      <span className="truncate">Dry-Ice Cold Chain Backup</span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0">
+                      ₹{pricing.dryIceCost.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+
+                {pricing.discountSavings > 0 && (
+                  <div className="mt-1 rounded-xl bg-[#1E6B43]/25 border border-[#6EE7B7]/30 px-3 py-2 flex items-center justify-between gap-2 text-[#8BE0AF] font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Bulk Tier Savings ({pricing.discountPct}%)</span>
+                    </span>
+                    <span className="font-mono font-bold tabular-nums">
+                      −₹{pricing.discountSavings.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Selected Hospitality Team Strip */}
+              {(selectedPartnerBrand || selectedMasterChef || selectedEventOrganiser) && (
+                <div className="rounded-xl bg-[#E6B980]/[0.07] border border-[#E6B980]/20 px-3.5 py-3 flex flex-col gap-1.5 text-[11px] text-white/90">
+                  <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#E6B980]">
+                    Curated Hospitality Team
+                  </p>
+                  {selectedPartnerBrand && (
+                    <p className="flex items-center gap-2">
+                      <Building2 className="w-3.5 h-3.5 text-[#E6B980] shrink-0" />
+                      <span className="truncate">
+                        <span className="text-white/60">Partner:</span> {selectedPartnerBrand}
+                      </span>
+                    </p>
+                  )}
+                  {selectedMasterChef && (
+                    <p className="flex items-center gap-2">
+                      <ChefHat className="w-3.5 h-3.5 text-[#E6B980] shrink-0" />
+                      <span className="truncate">
+                        <span className="text-white/60">Chef:</span> {selectedMasterChef}
+                      </span>
+                    </p>
+                  )}
+                  {selectedEventOrganiser && (
+                    <p className="flex items-center gap-2">
+                      <Users className="w-3.5 h-3.5 text-[#E6B980] shrink-0" />
+                      <span className="truncate">
+                        <span className="text-white/60">Organiser:</span> {selectedEventOrganiser}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Sculpted Gold Total & Token Advance Vault */}
+              <div className="rounded-2xl bg-gradient-to-br from-[#E6B980]/18 via-[#E6B980]/[0.07] to-transparent border border-[#E6B980]/35 p-4 flex flex-col gap-3">
+                <div className="flex items-end justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#E6B980]/90 block">
+                      Estimated Total
+                    </span>
+                    <span className="text-[11px] text-white/60">
+                      All counters &amp; styling included
+                    </span>
+                  </div>
+                  <span className="font-mono text-[28px] leading-none font-bold text-[#F5D8A8] tabular-nums tracking-tight">
+                    ₹{pricing.estimatedQuote.toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                <div className="pt-2.5 border-t border-[#E6B980]/20 grid grid-cols-2 gap-2 text-[11px]">
+                  <div className="flex flex-col">
+                    <span className="text-white/55 text-[10px]">25% Token Advance</span>
+                    <span className="font-mono font-bold text-white tabular-nums">
+                      ₹{pricing.advanceAmount.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="flex flex-col text-right">
+                    <span className="text-white/55 text-[10px]">Balance on Event Day</span>
+                    <span className="font-mono font-semibold text-white/80 tabular-nums">
+                      ₹
+                      {Math.max(0, pricing.estimatedQuote - pricing.advanceAmount).toLocaleString(
+                        'en-IN'
+                      )}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Luminous Champagne-Gold Primary CTA */}
+              <button
+                type="submit"
+                className="group oms-hover-shine w-full py-3.5 px-5 rounded-full bg-gradient-to-r from-[#DFAD6F] via-[#F4D3A1] to-[#DCAA6A] text-[#1D120B] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-8px_rgba(230,185,128,0.5)] hover:shadow-[0_16px_34px_-8px_rgba(244,211,161,0.65)] hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer"
+              >
+                <span>Confirm &amp; Lock Catering Booking</span>
+                <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+              </button>
+
+              {/* Refined Assurance Footer */}
+              <div className="flex items-center justify-center gap-4 pt-1 text-[11px] text-white/65 border-t border-white/[0.08]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#E6B980]" />
+                  <span>Instant Admin Sync</span>
+                </span>
+                <span className="text-white/25">·</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#E6B980]" />
+                  <span>Free Menu Tasting</span>
+                </span>
+              </div>
+            </div>
+          </aside>
+        </form>
+      </section>
+
+      {/* CURATED READY-TO-BOOK PACKAGES */}
+      {bulkPackages.filter((p) => p.active).length > 0 && (
+        <section className="py-14 bg-[#F4ECE1] border-t border-[#D7C2B9]/65">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-6">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
+                Quick-Start Event Packages
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#1D1B17] mt-1">
+                Ready-Made Catering Packages
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {bulkPackages
+                .filter((p) => p.active)
+                .map((pkg) => (
+                  <article
+                    key={pkg.id}
+                    className="rounded-2xl bg-white border border-[#D7C2B9]/75 p-6 flex flex-col justify-between gap-4 hover:-translate-y-0.5 hover:shadow-md transition-all"
+                  >
+                    <div className="flex flex-col gap-2">
+                      <p className="text-xs font-semibold text-[#A5374F]">
+                        {pkg.savingsBadge} · {pkg.audience}
+                      </p>
+                      <h3 className="font-display text-xl font-bold text-[#1D1B17]">{pkg.title}</h3>
+                      <p className="font-mono text-2xl font-bold text-[#411902] tabular-nums">
+                        ₹{pkg.startingPrice.toLocaleString('en-IN')}{' '}
+                        <span className="text-xs font-sans font-normal text-[#85746C]">
+                          starting
+                        </span>
+                      </p>
+                      <ul className="mt-2 flex flex-col gap-1.5 text-xs text-[#52443D]">
+                        {pkg.includes.map((inc) => (
+                          <li key={inc} className="flex items-start gap-2">
+                            <Check className="w-3.5 h-3.5 text-[#1E6B43] shrink-0 mt-0.5" />
+                            <span>{inc}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleApplyReadyPackage(pkg)}
+                      className="w-full py-2.5 rounded-full bg-[#411902] text-white text-xs font-bold hover:bg-[#5C2E14] transition-colors cursor-pointer"
+                    >
+                      Select This Package
+                    </button>
+                  </article>
+                ))}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

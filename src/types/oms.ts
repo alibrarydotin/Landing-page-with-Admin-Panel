@@ -4,6 +4,7 @@ export type ModuleId =
   | 'products'
   | 'pos'
   | 'bulk-events'
+  | 'food-exhibition'
   | 'top-picks-reviews'
   | 'customers'
   | 'inventory'
@@ -78,6 +79,8 @@ export interface Order {
   itemsSummary: string;
   items: OrderItem[];
   promoCode?: string;
+  pointsRedeemed?: number;
+  loyaltyDiscount?: number;
   total: number;
   status: OrderStatus;
   createdAt: string;
@@ -149,6 +152,8 @@ export interface Customer {
   lifetimeSpend: number;
   favoriteItem: string;
   lastVisit: string;
+  source?: 'Registered Account' | 'POS Walk-in' | 'Website Order';
+  accountUid?: string;
 }
 
 export interface BirthdayWishConfig {
@@ -215,9 +220,117 @@ export interface BulkInquiry {
   cakeTier?: string;
   staffRequired?: boolean;
   dryIceBackup?: boolean;
+  guestCountNumber?: number;
+  cityArea?: string;
+  selectedPartnerBrand?: string;
+  selectedMasterChef?: string;
+  selectedEventOrganiser?: string;
+  advanceAmount?: number;
   notes: string;
   estimatedQuote: number;
   status: 'New Inquiry' | 'Quoted' | 'Confirmed' | 'Completed';
+  createdAt: string;
+}
+
+export type ExhibitionCategory =
+  | 'Artisanal Desserts'
+  | 'Royal Indian & Fusion'
+  | 'Gourmet Live Counters'
+  | 'Specialty Brews & Mixology';
+
+export interface FoodExhibitionConfig {
+  editionTitle: string;
+  subtitle: string;
+  eventDate: string;
+  eventTiming: string;
+  venueName: string;
+  entryPolicy: string;
+  heroImage: string;
+  cateringHeroImage: string;
+  vipPassLimit: number;
+  allowExhibitorApplications: boolean;
+  showPartnerBrands: boolean;
+  showMasterChefs: boolean;
+  showEventOrganisers: boolean;
+}
+
+export interface ExhibitionPresenter {
+  id: string;
+  pavilionNo: string;
+  presenterName: string;
+  culinaryHouse: string;
+  signatureDish: string;
+  category: ExhibitionCategory;
+  tastingSlot: string;
+  tastingNotes: string;
+  dietaryTag: string;
+  image: string;
+  votes: number;
+  featured: boolean;
+  approved: boolean;
+}
+
+export interface CateringPartnerBrand {
+  id: string;
+  brandName: string;
+  proprietorName: string;
+  partnershipTier:
+    | 'Co-Host Partner'
+    | 'Royal Catering Partner'
+    | 'Luxury Decor & Hospitality'
+    | 'Artisanal Beverage Ally';
+  city: string;
+  specialty: string;
+  yearsActive: number;
+  eventsServed: string;
+  logoUrl?: string;
+  monogram: string;
+  accentColor: string;
+  tagline: string;
+  active: boolean;
+}
+
+export interface MasterChefProfile {
+  id: string;
+  name: string;
+  title: string;
+  experienceYears: number;
+  specialty: string;
+  signatureCreation: string;
+  demoSlot: string;
+  honours: string;
+  bio: string;
+  photoUrl: string;
+  availableForCatering: boolean;
+  active: boolean;
+}
+
+export interface EventOrganiserProfile {
+  id: string;
+  name: string;
+  agencyTitle: string;
+  specialty: string;
+  eventsManaged: number;
+  phone: string;
+  city: string;
+  highlights: string;
+  photoUrl: string;
+  availabilityStatus: 'Available for Booking' | 'Limited Dates' | 'Exhibition Lead';
+  active: boolean;
+}
+
+export interface ExhibitionRegistration {
+  id: string;
+  kind: 'VIP Visitor Pass' | 'Taste Presenter Application';
+  fullName: string;
+  phone: string;
+  email?: string;
+  brandOrHouse?: string;
+  dishToPresent?: string;
+  guestCount: number;
+  preferredSlot?: string;
+  notes?: string;
+  status: 'Pending' | 'Confirmed' | 'Checked In';
   createdAt: string;
 }
 
@@ -445,6 +558,7 @@ export interface LandingThemeSettings {
   footerEmail?: string;
   footerShowSmallLogo?: boolean;
   footerShowMapSection?: boolean;
+  googleMapEmbedUrl?: string;
 }
 
 export interface SeoKeyword {
@@ -523,9 +637,11 @@ export interface StoreSettings {
 }
 
 export type StorefrontSection =
+  | 'home'
   | 'menu'
   | 'decor'
   | 'catering'
+  | 'food-exhibition'
   | 'reviews'
   | 'certifications'
   | 'account';

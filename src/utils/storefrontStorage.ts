@@ -253,6 +253,7 @@ export function mapOmsOrderToOrderRecord(
     total: order.total,
     paymentMethod:
       order.paymentMethod === 'Online Paid' ? 'UPI' : order.paymentMethod,
+    channel: order.channel,
   };
 }
 

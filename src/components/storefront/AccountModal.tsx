@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
+  Camera,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -9,27 +10,37 @@ import {
   MailCheck,
   Package,
   ShieldCheck,
+  Store,
   UserCheck,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { MenuItem } from '../../types/oms';
+import { Customer, MenuItem } from '../../types/oms';
 import {
   CustomerProfile,
   LOCAL_AREAS,
   OrderRecord,
   StorefrontRoute,
 } from '../../types/storefront';
+import { processProductImageFile } from '../../utils/imageUpload';
+import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
 interface AccountModalProps {
   open: boolean;
   isPublic: boolean;
   profile: CustomerProfile;
+  linkedCustomer?: Customer | null;
   favorites: string[];
   menuItems: MenuItem[];
   orders: OrderRecord[];
   onClose: () => void;
   onSaveProfile: (next: CustomerProfile) => void;
+  onAccountCreated?: (input: {
+    name: string;
+    phone: string;
+    email: string;
+    locality: string;
+  }) => void;
   onToggleFavorite: (id: string) => void;
   onTrackOrder: (orderId: string) => void;
   onNavigate: (route: StorefrontRoute) => void;
@@ -40,11 +51,13 @@ export function AccountModal({
   open,
   isPublic,
   profile,
+  linkedCustomer,
   favorites,
   menuItems,
   orders,
   onClose,
   onSaveProfile,
+  onAccountCreated,
   onToggleFavorite,
   onTrackOrder,
   onNavigate,
@@ -85,6 +98,9 @@ export function AccountModal({
   const [address, setAddress] = useState(profile.address);
   const [birthday, setBirthday] = useState(profile.birthday || '');
   const [profileSaved, setProfileSaved] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Firebase Auth form state
   const [loginEmail, setLoginEmail] = useState('');
@@ -144,7 +160,48 @@ export function AccountModal({
   if (!open) return null;
 
   const favoriteItems = menuItems.filter((m) => favorites.includes(m.id));
-  const redeemableRupees = Math.floor(profile.scoopPoints / 100) * 50;
+  const redeemableRupees = Math.floor(profile.scoopPoints / 2);
+  const displayAvatar =
+    profile.avatarUrl ||
+    userProfile?.photoURL ||
+    firebaseUser?.photoURL ||
+    linkedCustomer?.avatarUrl ||
+    undefined;
+
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoError(null);
+    setPhotoUploading(true);
+    try {
+      const result = await processProductImageFile(file);
+      if (!result.ok) {
+        setPhotoError(result.error);
+        return;
+      }
+      const nextProfile: CustomerProfile = {
+        ...profile,
+        name: name.trim() || profile.name,
+        phone: phone.trim() || profile.phone,
+        email: email.trim() || profile.email,
+        locality,
+        address: address.trim(),
+        birthday,
+        avatarUrl: result.dataUrl,
+      };
+      onSaveProfile(nextProfile);
+      if (isPublic && firebaseUser && isEmailVerified) {
+        void updateCustomerProfileDetails({
+          photoURL: result.dataUrl,
+        });
+      }
+      setProfileSaved(true);
+      window.setTimeout(() => setProfileSaved(false), 3000);
+    } finally {
+      setPhotoUploading(false);
+    }
+  };
 
   const handleSaveLocalProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,6 +213,7 @@ export function AccountModal({
       locality,
       address: address.trim(),
       birthday,
+      avatarUrl: displayAvatar,
     };
     onSaveProfile(nextProfile);
     if (isPublic && firebaseUser && isEmailVerified) {
@@ -164,6 +222,7 @@ export function AccountModal({
         phone: nextProfile.phone,
         locality: nextProfile.locality,
         birthday: nextProfile.birthday,
+        photoURL: nextProfile.avatarUrl,
       });
     }
     setProfileSaved(true);
@@ -195,8 +254,16 @@ export function AccountModal({
       locality,
     });
     if (ok) {
+      onAccountCreated?.({
+        name: signupName.trim(),
+        phone: signupPhone.trim(),
+        email: signupEmail.trim(),
+        locality,
+      });
       setSignupPassword('');
-      setAuthNotice('Account created! Please verify your email link to sync across devices.');
+      setAuthNotice(
+        'Account created! Any saved POS counter points & bills for your mobile number are now linked to your account. Verify your email to sync across devices.'
+      );
     }
   };
 
@@ -225,9 +292,18 @@ export function AccountModal({
         {/* Header */}
         <div className="px-6 py-4 bg-white border-b border-[#D7C2B9]/75 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-[#411902] text-[#FEB693] font-bold text-sm flex items-center justify-center shrink-0">
-              <Award className="w-5 h-5" />
-            </div>
+            {displayAvatar ? (
+              <img
+                src={displayAvatar}
+                alt={profile.name || 'Profile Photo'}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 rounded-full object-cover border-2 border-[#FEB693] shrink-0 bg-[#F9F3EB]"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-[#411902] text-[#FEB693] font-bold text-sm flex items-center justify-center shrink-0">
+                <Award className="w-5 h-5" />
+              </div>
+            )}
             <div className="min-w-0">
               <h2 className="font-display text-lg font-bold text-[#1D1B17] truncate">
                 {profile.name ? `Hi, ${profile.name}` : 'Scoop Club & Guest Account'}
@@ -282,7 +358,70 @@ export function AccountModal({
               {profileSaved && (
                 <div className="rounded-xl bg-[#ECFDF5] border border-[#1E6B43]/30 px-4 py-2.5 text-xs font-semibold text-[#1E6B43] flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Profile saved locally &amp; synced!</span>
+                  <span>Profile saved &amp; synced with POS counter!</span>
+                </div>
+              )}
+
+              {/* Profile Photo + Linked POS Counter History Card */}
+              <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {displayAvatar ? (
+                    <img
+                      src={displayAvatar}
+                      alt={profile.name || 'Customer Avatar'}
+                      referrerPolicy="no-referrer"
+                      className="w-14 h-14 rounded-full object-cover border-2 border-[#411902]/20 shrink-0 bg-[#F9F3EB]"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-full bg-[#411902] text-[#FEB693] font-display font-bold text-lg flex items-center justify-center shrink-0">
+                      {(name || profile.name || 'O').slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#1D1B17] truncate">
+                      {name || profile.name || 'Add Your Profile Photo'}
+                    </p>
+                    <p className="text-[11px] text-[#52443D]">
+                      Shown at the POS counter when you share your mobile number.
+                    </p>
+                    {photoError && (
+                      <p className="text-[11px] font-semibold text-[#B91C1C] mt-0.5">{photoError}</p>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={(e) => void handlePhotoSelected(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={photoUploading}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D7C2B9] bg-[#F9F3EB] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{photoUploading ? 'Uploading...' : displayAvatar ? 'Change Photo' : 'Upload Photo'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {linkedCustomer && (linkedCustomer.visits > 0 || linkedCustomer.lifetimeSpend > 0) && (
+                <div className="rounded-2xl bg-[#F9F3EB] border border-[#D7C2B9] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#411902]">
+                    <Store className="w-4 h-4 text-[#A5374F] shrink-0" />
+                    <span>POS Counter &amp; Scoop Club Synced ({linkedCustomer.tier} Tier)</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-[#411902]">
+                    <span>{linkedCustomer.visits} Visits</span>
+                    <span>·</span>
+                    <span>₹{linkedCustomer.lifetimeSpend.toLocaleString('en-IN')} Total Spend</span>
+                    <span>·</span>
+                    <span className="text-[#A5374F] font-bold">{linkedCustomer.points} Pts</span>
+                  </div>
                 </div>
               )}
 
@@ -393,16 +532,38 @@ export function AccountModal({
                     key={ord.id}
                     className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3"
                   >
-                    <div>
-                      <p className="font-mono text-sm font-bold text-[#411902]">
-                        #{ord.id}
-                      </p>
-                      <p className="text-xs text-[#52443D] mt-0.5">
-                        {ord.items.length} item(s) · {ord.createdAt} ·{' '}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-mono text-sm font-bold text-[#411902]">
+                          #{ord.id}
+                        </p>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            ord.channel === 'Walk-in POS'
+                              ? 'bg-[#F9F3EB] text-[#411902] border border-[#D7C2B9]'
+                              : 'bg-[#ECFDF5] text-[#1E6B43]'
+                          }`}
+                        >
+                          {ord.channel === 'Walk-in POS' ? 'POS Counter Bill' : 'Online Order'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#52443D] mt-0.5 flex flex-wrap items-baseline gap-x-1">
+                        <span>{ord.items.length} item(s) ·</span>
+                        <OrderDateTimeBadge
+                          value={ord.createdAt}
+                          recordId={ord.id}
+                          variant="storefront"
+                        />
+                        <span>·</span>
                         <span className="font-mono font-semibold tabular-nums">
                           ₹{ord.total.toLocaleString('en-IN')}
                         </span>
                       </p>
+                      {ord.items.length > 0 && (
+                        <p className="text-[11px] text-[#85746C] mt-0.5 truncate">
+                          {ord.items.map((it) => `${it.qty}× ${it.name}`).join(', ')}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -491,9 +652,18 @@ export function AccountModal({
                 <div className="rounded-2xl bg-white border border-[#D7C2B9] p-5 flex flex-col gap-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-11 h-11 rounded-full bg-[#F9F3EB] text-[#411902] flex items-center justify-center">
-                        <UserCheck className="w-5 h-5" />
-                      </div>
+                      {displayAvatar ? (
+                        <img
+                          src={displayAvatar}
+                          alt={userProfile?.displayName || firebaseUser.displayName || 'Profile'}
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-full object-cover border border-[#D7C2B9] shrink-0 bg-[#F9F3EB]"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-full bg-[#F9F3EB] text-[#411902] flex items-center justify-center">
+                          <UserCheck className="w-5 h-5" />
+                        </div>
+                      )}
                       <div>
                         <p className="text-sm font-bold text-[#1D1B17]">
                           {userProfile?.displayName || firebaseUser.displayName || firebaseUser.email}

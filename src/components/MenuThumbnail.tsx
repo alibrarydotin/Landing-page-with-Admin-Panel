@@ -15,6 +15,8 @@ export function MenuThumbnail({ item, className = 'w-full h-full' }: MenuThumbna
       <img
         src={item.image}
         alt={item.name}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailedSrc(item.image ?? null)}
         className={`${className} object-cover ${item.available ? 'opacity-100' : 'opacity-45 grayscale'}`}

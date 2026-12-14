@@ -4,19 +4,21 @@ import {
   Minus,
   Plus,
   ShoppingBag,
+  Sparkles,
   Store,
   Tag,
   Trash2,
   Truck,
   X,
 } from 'lucide-react';
-import { Campaign } from '../../types/oms';
+import { Campaign, Customer } from '../../types/oms';
 import {
   CartItem,
   CustomerProfile,
   LOCAL_AREAS,
   STORE_LOCATION,
 } from '../../types/storefront';
+import { normalizePhoneKey, phonesMatch } from '../../utils/occasionCalendar';
 import { validatePromoForCart } from '../../utils/storefrontStorage';
 
 interface CartDrawerProps {
@@ -25,6 +27,7 @@ interface CartDrawerProps {
   promoCode: string;
   campaigns: Campaign[];
   profile: CustomerProfile;
+  customers?: Customer[];
   packagingFeeInr?: number;
   onClose: () => void;
   onUpdateQty: (cartItemId: string, delta: number) => void;
@@ -40,6 +43,8 @@ interface CartDrawerProps {
     paymentMethod: 'UPI' | 'Card' | 'Cash';
     promoCode?: string;
     discountAmount: number;
+    pointsRedeemed: number;
+    loyaltyDiscount: number;
     packagingFee: number;
     subtotal: number;
     total: number;
@@ -60,6 +65,7 @@ export function CartDrawer({
   promoCode,
   campaigns,
   profile,
+  customers = [],
   packagingFeeInr = 30,
   onClose,
   onUpdateQty,
@@ -77,6 +83,8 @@ export function CartDrawer({
   const [locality, setLocality] = useState(profile.locality || LOCAL_AREAS[0]);
   const [address, setAddress] = useState(profile.address || '');
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Card' | 'Cash'>('UPI');
+  const [redeemPointsEnabled, setRedeemPointsEnabled] = useState(false);
+  const [redeemPointsInput, setRedeemPointsInput] = useState(0);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -112,7 +120,28 @@ export function CartDrawer({
       : fulfillment === 'pickup'
         ? pickupPackagingFee
         : deliveryPackagingFee;
-  const total = Math.max(0, subtotal - discountAmount + packagingFee);
+
+  // Match available Scoop Points from either entered phone in CRM or active guest profile
+  const enteredPhoneKey = normalizePhoneKey(customerPhone);
+  const matchedCrmCustomer =
+    enteredPhoneKey.length === 10
+      ? customers.find((c) => phonesMatch(c.phone, customerPhone)) ?? null
+      : null;
+  const availablePoints = matchedCrmCustomer ? matchedCrmCustomer.points : profile.scoopPoints;
+  const preLoyaltyTotal = Math.max(0, subtotal - discountAmount + packagingFee);
+  const maxRedeemablePoints = Math.min(
+    Math.floor(availablePoints / 2) * 2,
+    preLoyaltyTotal * 2
+  );
+  const appliedRedeemPoints =
+    redeemPointsEnabled && maxRedeemablePoints >= 2
+      ? Math.min(
+          maxRedeemablePoints,
+          Math.max(2, Math.floor((redeemPointsInput || maxRedeemablePoints) / 2) * 2)
+        )
+      : 0;
+  const loyaltyDiscount = Math.floor(appliedRedeemPoints / 2);
+  const total = Math.max(0, preLoyaltyTotal - loyaltyDiscount);
 
   const activePromoCodes = campaigns
     .filter((c) => c.status === 'Active')
@@ -148,10 +177,14 @@ export function CartDrawer({
       paymentMethod,
       promoCode: promoResult.valid ? promoResult.code : undefined,
       discountAmount,
+      pointsRedeemed: appliedRedeemPoints,
+      loyaltyDiscount,
       packagingFee,
       subtotal,
       total,
     });
+    setRedeemPointsEnabled(false);
+    setRedeemPointsInput(0);
   };
 
   return (
@@ -377,6 +410,107 @@ export function CartDrawer({
                 )}
               </div>
 
+              {/* Scoop Club Points Redemption Card */}
+              <div className="rounded-2xl bg-white border border-[#1E6B43]/30 p-4 flex flex-col gap-2.5">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#1D1B17] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#1E6B43] shrink-0" />
+                      <span>Scoop Club Points</span>
+                    </p>
+                    <p className="text-[11px] text-[#52443D] mt-0.5">
+                      {availablePoints >= 2 ? (
+                        <>
+                          Balance:{' '}
+                          <span className="font-mono font-bold text-[#411902] tabular-nums">
+                            {availablePoints} pts
+                          </span>{' '}
+                          (Worth{' '}
+                          <span className="font-mono font-bold text-[#1E6B43] tabular-nums">
+                            ₹{Math.floor(availablePoints / 2)}
+                          </span>{' '}
+                          · 2 pts = ₹1)
+                        </>
+                      ) : (
+                        'Complete this order to earn Scoop Club loyalty points (2 pts = ₹1 off).'
+                      )}
+                    </p>
+                  </div>
+
+                  {maxRedeemablePoints >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (redeemPointsEnabled) {
+                          setRedeemPointsEnabled(false);
+                          setRedeemPointsInput(0);
+                        } else {
+                          setRedeemPointsEnabled(true);
+                          setRedeemPointsInput(maxRedeemablePoints);
+                        }
+                      }}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        redeemPointsEnabled
+                          ? 'bg-[#1E6B43] text-white border-[#1E6B43]'
+                          : 'bg-[#F0FAF4] text-[#1E6B43] border-[#1E6B43]/40 hover:bg-[#1E6B43] hover:text-white'
+                      }`}
+                    >
+                      {redeemPointsEnabled
+                        ? `Redeemed −₹${loyaltyDiscount} ✕`
+                        : `Redeem −₹${Math.floor(maxRedeemablePoints / 2)}`}
+                    </button>
+                  )}
+                </div>
+
+                {redeemPointsEnabled && maxRedeemablePoints >= 4 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D7C2B9]/50">
+                    <div className="flex items-center gap-1.5">
+                      {[
+                        {
+                          label: 'Half',
+                          pts: Math.max(2, Math.floor(maxRedeemablePoints / 4) * 2),
+                        },
+                        { label: 'Max', pts: maxRedeemablePoints },
+                      ].map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setRedeemPointsInput(opt.pts)}
+                          className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold border cursor-pointer ${
+                            appliedRedeemPoints === opt.pts
+                              ? 'bg-[#1E6B43] text-white border-[#1E6B43]'
+                              : 'bg-[#FFF8F0] text-[#411902] border-[#D7C2B9]'
+                          }`}
+                        >
+                          {opt.label} ({opt.pts} pts)
+                        </button>
+                      ))}
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#52443D]">
+                      <span>Custom pts:</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={maxRedeemablePoints}
+                        step={2}
+                        value={appliedRedeemPoints}
+                        onChange={(e) => {
+                          const raw = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                          const clamped = Math.min(maxRedeemablePoints, Math.floor(raw / 2) * 2);
+                          if (clamped < 2) {
+                            setRedeemPointsEnabled(false);
+                            setRedeemPointsInput(0);
+                          } else {
+                            setRedeemPointsInput(clamped);
+                          }
+                        }}
+                        className="w-16 h-7 px-2 rounded-lg border border-[#D7C2B9] bg-[#FFF8F0] font-mono text-xs text-[#1D1B17] text-right"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
               {/* Guest Details & Payment Form */}
               <form
                 id="oms-cart-checkout-form"
@@ -487,6 +621,14 @@ export function CartDrawer({
                   <span>Promo ({promoResult.code})</span>
                   <span className="font-mono tabular-nums">
                     −₹{discountAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              )}
+              {loyaltyDiscount > 0 && (
+                <div className="flex justify-between text-[#1E6B43] font-semibold">
+                  <span>Scoop Points ({appliedRedeemPoints} pts)</span>
+                  <span className="font-mono tabular-nums">
+                    −₹{loyaltyDiscount.toLocaleString('en-IN')}
                   </span>
                 </div>
               )}

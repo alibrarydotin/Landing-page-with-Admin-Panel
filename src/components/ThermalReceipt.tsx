@@ -26,6 +26,8 @@ export interface ThermalReceiptData {
   subtotal: number;
   discountPercent: number;
   discountAmount: number;
+  pointsRedeemed?: number;
+  loyaltyDiscount?: number;
   gstRatePercent: number;
   gstAmount: number;
   grandTotal: number;
@@ -381,13 +383,32 @@ function drawPdfQuoteBanner(
   return topY + boxH;
 }
 
-export async function saveThermalReceiptPdf(params: {
+export interface ThermalPdfArtifact {
+  blob: Blob;
+  file: File;
+  filename: string;
+  save: () => void;
+}
+
+export function downloadPdfBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export async function buildThermalReceiptPdfArtifact(params: {
   receipt: ThermalReceiptData;
   outlet: Outlet;
   settings: StoreSettings;
   printerProfile: PrinterProfile;
   mode: 'invoice' | 'kot';
-}): Promise<string> {
+}): Promise<ThermalPdfArtifact> {
   const { receipt, outlet, settings, printerProfile, mode } = params;
   const is58 = printerProfile === '58mm-compact';
   const isA4 = printerProfile === 'a4-invoice';
@@ -416,7 +437,10 @@ export async function saveThermalReceiptPdf(params: {
   const cleanBarcodeId = receipt.billNo.replace(/^#/, '');
   const encoded = encodeCode128B(cleanBarcodeId);
   const totalQty = receipt.items.reduce((s, i) => s + i.qty, 0);
-  const taxable = Math.max(0, receipt.subtotal - receipt.discountAmount);
+  const taxable = Math.max(
+    0,
+    receipt.subtotal - receipt.discountAmount - (receipt.loyaltyDiscount ?? 0)
+  );
   const halfGst = (receipt.gstRatePercent / 2).toFixed(1).replace(/\.0$/, '');
   const cgst = Number((receipt.gstAmount / 2).toFixed(2));
   const sgst = Number((receipt.gstAmount - cgst).toFixed(2));
@@ -767,6 +791,15 @@ export async function saveThermalReceiptPdf(params: {
               },
             ]
           : []),
+        ...((receipt.loyaltyDiscount ?? 0) > 0
+          ? [
+              {
+                label: `Scoop Points Redeemed (${receipt.pointsRedeemed ?? 0} pts)`,
+                value: `-Rs. ${(receipt.loyaltyDiscount ?? 0).toFixed(2)}`,
+                accent: true,
+              },
+            ]
+          : []),
         { label: 'Taxable Value', value: `Rs. ${taxable.toFixed(2)}` },
         { label: `CGST @ ${halfGst}%`, value: `Rs. ${cgst.toFixed(2)}` },
         { label: `SGST @ ${halfGst}%`, value: `Rs. ${sgst.toFixed(2)}` },
@@ -882,9 +915,15 @@ export async function saveThermalReceiptPdf(params: {
     );
 
     const cleanFileId = cleanBarcodeId.replace(/[^a-zA-Z0-9_-]/g, '');
-    const filename = `OneMoreScoop-${mode === 'kot' ? 'KOT' : 'Invoice'}-${cleanFileId}.pdf`;
-    doc.save(filename);
-    return filename;
+    const filename = `OneMoreScoop-A4-${mode === 'kot' ? 'KOT' : 'Invoice'}-${cleanFileId}.pdf`;
+    const blob = doc.output('blob');
+    const file = new File([blob], filename, { type: 'application/pdf' });
+    return {
+      blob,
+      file,
+      filename,
+      save: () => doc.save(filename),
+    };
   }
 
   // ===========================================================================
@@ -1077,6 +1116,16 @@ export async function saveThermalReceiptPdf(params: {
         y += is58 ? 3 : 3.3;
       }
 
+      if ((receipt.loyaltyDiscount ?? 0) > 0) {
+        doc.setTextColor(...PDF_BRAND.berry);
+        doc.text(`Points Redeemed (${receipt.pointsRedeemed ?? 0} pts)`, margin + 1, y);
+        doc.text(`-Rs. ${(receipt.loyaltyDiscount ?? 0).toFixed(2)}`, pageW - margin - 1, y, {
+          align: 'right',
+        });
+        doc.setTextColor(...PDF_BRAND.ink);
+        y += is58 ? 3 : 3.3;
+      }
+
       doc.text('Taxable Amount', margin + 1, y);
       doc.text(`Rs. ${taxable.toFixed(2)}`, pageW - margin - 1, y, { align: 'right' });
       y += is58 ? 3 : 3.3;
@@ -1246,8 +1295,40 @@ export async function saveThermalReceiptPdf(params: {
 
   const cleanFileId = cleanBarcodeId.replace(/[^a-zA-Z0-9_-]/g, '');
   const filename = `OneMoreScoop-${mode === 'kot' ? 'KOT' : 'Bill'}-${cleanFileId}.pdf`;
-  finalDoc.save(filename);
-  return filename;
+  const blob = finalDoc.output('blob');
+  const file = new File([blob], filename, { type: 'application/pdf' });
+  return {
+    blob,
+    file,
+    filename,
+    save: () => finalDoc.save(filename),
+  };
+}
+
+export async function buildA4InvoicePdfArtifact(params: {
+  receipt: ThermalReceiptData;
+  outlet: Outlet;
+  settings: StoreSettings;
+}): Promise<ThermalPdfArtifact> {
+  return buildThermalReceiptPdfArtifact({
+    receipt: params.receipt,
+    outlet: params.outlet,
+    settings: params.settings,
+    printerProfile: 'a4-invoice',
+    mode: 'invoice',
+  });
+}
+
+export async function saveThermalReceiptPdf(params: {
+  receipt: ThermalReceiptData;
+  outlet: Outlet;
+  settings: StoreSettings;
+  printerProfile: PrinterProfile;
+  mode: 'invoice' | 'kot';
+}): Promise<string> {
+  const artifact = await buildThermalReceiptPdfArtifact(params);
+  artifact.save();
+  return artifact.filename;
 }
 
 export function ThermalReceipt({
@@ -1302,7 +1383,10 @@ export function ThermalReceipt({
   }, [mode, receipt.billNo, receipt.grandTotal, receipt.items, outlet.code, upiId, upiPayeeName, is58]);
 
   const totalQty = receipt.items.reduce((s, it) => s + it.qty, 0);
-  const taxableValue = Math.max(0, receipt.subtotal - receipt.discountAmount);
+  const taxableValue = Math.max(
+    0,
+    receipt.subtotal - receipt.discountAmount - (receipt.loyaltyDiscount ?? 0)
+  );
   const halfGstRate = (receipt.gstRatePercent / 2).toFixed(1).replace(/\.0$/, '');
   const cgst = Number((receipt.gstAmount / 2).toFixed(2));
   const sgst = Number((receipt.gstAmount - cgst).toFixed(2));
@@ -1469,6 +1553,14 @@ export function ThermalReceipt({
             <div className="flex justify-between">
               <span>Discount ({receipt.discountPercent}%)</span>
               <span className="tabular-nums">-₹{receipt.discountAmount.toFixed(2)}</span>
+            </div>
+          )}
+          {(receipt.loyaltyDiscount ?? 0) > 0 && (
+            <div className="flex justify-between">
+              <span>Scoop Points ({receipt.pointsRedeemed ?? 0} pts)</span>
+              <span className="tabular-nums">
+                -₹{(receipt.loyaltyDiscount ?? 0).toFixed(2)}
+              </span>
             </div>
           )}
           <div className="flex justify-between">

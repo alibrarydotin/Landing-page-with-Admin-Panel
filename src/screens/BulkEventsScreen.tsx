@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
+import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { IMG_DECOR_KIT } from '../data/extendedSeedData';
@@ -73,6 +74,7 @@ export function BulkEventsScreen() {
     updateDecorItem,
     deleteDecorItem,
     toggleDecorItemAvailable,
+    setActiveModule,
     showToast,
   } = useOms();
 
@@ -462,6 +464,16 @@ export function BulkEventsScreen() {
         <div className="flex flex-wrap items-center gap-gutter-sm">
           <button
             type="button"
+            onClick={() => setActiveModule('food-exhibition')}
+            className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-full border border-light-secondary/40 bg-light-secondary-container/40 text-light-on-secondary-container font-label text-label-md hover:bg-light-secondary hover:text-light-on-secondary transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              local_dining
+            </span>
+            <span>Food Exhibition &amp; Partners</span>
+          </button>
+          <button
+            type="button"
             disabled={exportingPdf}
             onClick={handleExportEventsPdf}
             className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-full border border-light-primary/40 bg-light-surface-container-low text-light-primary font-label text-label-md hover:bg-light-primary hover:text-light-on-primary transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
@@ -541,8 +553,9 @@ export function BulkEventsScreen() {
                         </span>
                       </div>
                       <div className="min-w-0">
-                        <span className="font-mono text-label-sm text-light-secondary block">
-                          {inq.id} · {inq.eventType} · {inq.createdAt}
+                        <span className="font-mono text-label-sm text-light-secondary flex flex-wrap items-baseline gap-x-1">
+                          <span>{inq.id} · {inq.eventType} ·</span>
+                          <OrderDateTimeBadge value={inq.createdAt} recordId={inq.id} />
                         </span>
                         <h3 className="font-title text-title-lg text-light-on-surface mt-0.5 truncate">
                           {inq.contactName}
@@ -607,6 +620,27 @@ export function BulkEventsScreen() {
                         {inq.dryIceBackup ? ' · Dry-Ice Backup' : ''}
                       </p>
                     )}
+                    {(inq.selectedPartnerBrand ||
+                      inq.selectedMasterChef ||
+                      inq.selectedEventOrganiser) && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {inq.selectedPartnerBrand && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-light-primary/10 text-light-primary font-label text-[11px]">
+                            Brand: {inq.selectedPartnerBrand}
+                          </span>
+                        )}
+                        {inq.selectedMasterChef && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-[11px]">
+                            Chef: {inq.selectedMasterChef}
+                          </span>
+                        )}
+                        {inq.selectedEventOrganiser && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container font-label text-[11px]">
+                            Organiser: {inq.selectedEventOrganiser}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
                       {inq.notes}
                     </p>
@@ -617,6 +651,9 @@ export function BulkEventsScreen() {
                   <div>
                     <span className="font-label text-label-sm text-light-on-surface-variant block">
                       Estimated Quote
+                      {inq.advanceAmount && inq.advanceAmount > 0
+                        ? ` · 25% Booking Adv: ₹${inq.advanceAmount.toLocaleString('en-IN')}`
+                        : ''}
                     </span>
                     <span className="font-display text-headline-md text-light-primary tabular-nums">
                       ₹{inq.estimatedQuote.toLocaleString('en-IN')}

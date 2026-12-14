@@ -6,6 +6,7 @@ import {
   HERO_OVERLAY_PRESETS,
   SlowMoVideoPlayer,
 } from '../components/CinematicHeroCarousel';
+import { parseGoogleMapEmbedInput } from '../components/StoreLocationMap';
 import { ThemeColorHistoryStudio } from '../components/ThemeColorHistoryStudio';
 import { AdminUserRole, useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -51,6 +52,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   products: 'Products & Pricing',
   pos: 'Billing & POS',
   'bulk-events': 'Bulk & Events',
+  'food-exhibition': 'Food Exhibition & Partners',
   'top-picks-reviews': 'Top Picks & Reviews',
   customers: 'Customers & Loyalty',
   inventory: 'Inventory & Recipes',
@@ -1820,6 +1822,115 @@ export function SettingsRolesScreen() {
                     <span>Show FSSAI Licence Badge</span>
                   </label>
                 </div>
+
+                {/* GOOGLE MAP EMBED URL / IFRAME CODE CONTROL */}
+                {(() => {
+                  const mapValidation = parseGoogleMapEmbedInput(theme.googleMapEmbedUrl);
+                  return (
+                    <div className="rounded-md border border-light-outline-variant/80 bg-light-surface-bright p-gutter-md flex flex-col gap-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="material-symbols-outlined text-title-md text-light-primary"
+                            aria-hidden="true"
+                          >
+                            add_location_alt
+                          </span>
+                          <div>
+                            <label
+                              htmlFor="google-map-embed-input"
+                              className="block font-label text-label-md text-light-on-surface"
+                            >
+                              Google Map Embed URL / HTML Code
+                            </label>
+                            <p className="font-body text-[11px] text-light-on-surface-variant">
+                              Google Maps → Share → Embed a map → Copy HTML (<code className="font-mono">&lt;iframe ...&gt;</code>) or paste a full Google Maps URL / coordinates
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {(theme.googleMapEmbedUrl ?? '').trim() !== '' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                applyThemeAndSync((prev) => ({
+                                  ...prev,
+                                  googleMapEmbedUrl: '',
+                                }))
+                              }
+                              className="px-2.5 py-1 rounded-md border border-light-outline-variant text-[11px] font-label text-light-on-surface-variant hover:bg-light-surface-container-low cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applyThemeAndSync((prev) => ({
+                                ...prev,
+                                googleMapEmbedUrl: (prev.googleMapEmbedUrl ?? '').trim(),
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-light-primary text-light-on-primary text-[11px] font-label hover:opacity-95 cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-xs" aria-hidden="true">
+                              check
+                            </span>
+                            <span>Apply Map</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <textarea
+                        id="google-map-embed-input"
+                        rows={3}
+                        value={theme.googleMapEmbedUrl ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTheme((prev) => {
+                            const next = { ...prev, googleMapEmbedUrl: val };
+                            themeRef.current = next;
+                            return next;
+                          });
+                        }}
+                        placeholder={'<iframe src="https://www.google.com/maps/embed?pb=..." width="600" height="450" ...></iframe>  OR  https://www.google.com/maps/embed?pb=...'}
+                        className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-mono text-xs text-light-on-surface focus:outline-none focus:border-light-primary"
+                      />
+
+                      <div
+                        className={`rounded-sm px-2.5 py-1.5 text-[11px] font-body flex items-center gap-1.5 ${
+                          mapValidation.status === 'valid'
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : mapValidation.status === 'empty'
+                              ? 'bg-light-surface-container-low text-light-on-surface-variant border border-light-outline-variant/60'
+                              : 'bg-amber-50 text-amber-900 border border-amber-300'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-sm shrink-0" aria-hidden="true">
+                          {mapValidation.status === 'valid'
+                            ? 'check_circle'
+                            : mapValidation.status === 'empty'
+                              ? 'info'
+                              : 'warning'}
+                        </span>
+                        <span>{mapValidation.message}</span>
+                      </div>
+
+                      {mapValidation.embedSrc && (
+                        <div className="w-full h-48 rounded-md overflow-hidden border border-light-outline-variant bg-[#F5EFE8]">
+                          <iframe
+                            src={mapValidation.embedSrc}
+                            title="Google Map Live Preview"
+                            loading="lazy"
+                            referrerPolicy="no-referrer-when-downgrade"
+                            allowFullScreen
+                            className="w-full h-full border-0"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
                   <div>

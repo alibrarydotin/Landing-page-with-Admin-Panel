@@ -210,6 +210,7 @@ export function BranchesScreen() {
 
         <StoreLocationMap
           outlets={outlets}
+          googleMapEmbedUrl={settings.theme.googleMapEmbedUrl}
           primaryColor={settings.theme.primaryColor}
           secondaryColor={settings.theme.secondaryColor}
           surfaceColor="#FFFFFF"

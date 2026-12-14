@@ -1,5 +1,6 @@
 import { useOms } from '../context/OmsContext';
 import { OrderStatus } from '../types/oms';
+import { OrderDateTimeBadge } from './OrderDateTimeBadge';
 import { StatusBadge } from './StatusBadge';
 
 const NEXT_LABEL: Record<OrderStatus, string | null> = {
@@ -38,8 +39,11 @@ export function OrderDetailDrawer() {
                 </h2>
                 <StatusBadge status={order.status} />
               </div>
-              <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-                {order.channel} · {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Renukoot Flagship Pickup'} · {order.createdAt}
+              <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5 flex flex-wrap items-baseline gap-x-1">
+                <span>
+                  {order.channel} · {order.fulfillment === 'delivery' ? 'Dry-Ice Delivery' : 'Renukoot Flagship Pickup'} ·
+                </span>
+                <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
               </p>
             </div>
             <button
@@ -102,6 +106,15 @@ export function OrderDetailDrawer() {
                 ))}
               </div>
             </div>
+
+            {(order.loyaltyDiscount ?? 0) > 0 && (
+              <div className="rounded-md bg-success-container/35 border border-success/30 px-gutter-lg py-gutter-sm flex items-center justify-between text-body-sm text-success font-semibold">
+                <span>Scoop Points Redeemed ({order.pointsRedeemed ?? 0} pts)</span>
+                <span className="font-mono tabular-nums">
+                  −₹{(order.loyaltyDiscount ?? 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center justify-between pt-gutter-md border-t border-light-outline-variant/50">
               <div>

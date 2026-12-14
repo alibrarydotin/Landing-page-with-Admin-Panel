@@ -24,6 +24,12 @@ import {
   type WorkspaceModuleKey,
 } from '../utils/cloudSync';
 import {
+  formatIndianPhoneDisplay,
+  normalizeLegacyOrderTimestamp,
+  normalizePhoneKey,
+  phonesMatch,
+} from '../utils/occasionCalendar';
+import {
   ALL_MODULE_IDS,
   FLAGSHIP_GOOGLE_MAPS_URL,
   INITIAL_BIRTHDAY_CONFIG,
@@ -56,18 +62,32 @@ import {
   INITIAL_STAFF,
 } from '../data/seedData';
 import {
+  INITIAL_CATERING_PARTNER_BRANDS,
+  INITIAL_EVENT_ORGANISERS,
+  INITIAL_EXHIBITION_PRESENTERS,
+  INITIAL_EXHIBITION_REGISTRATIONS,
+  INITIAL_FOOD_EXHIBITION_CONFIG,
+  INITIAL_MASTER_CHEFS,
+} from '../data/foodExhibitionSeed';
+import {
   BirthdayWishConfig,
   BirthdayWishLog,
   BulkInquiry,
   BulkPackage,
   Campaign,
+  CateringPartnerBrand,
   Customer,
   CustomerReview,
   EventDecorItem,
+  EventOrganiserProfile,
+  ExhibitionPresenter,
+  ExhibitionRegistration,
+  FoodExhibitionConfig,
   FulfillmentMode,
   Ingredient,
   LovedCombo,
   LovedProductRank,
+  MasterChefProfile,
   MenuItem,
   ModuleId,
   Order,
@@ -101,6 +121,12 @@ interface PersistedData {
   bulkInquiries: BulkInquiry[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
+  foodExhibitionConfig: FoodExhibitionConfig;
+  exhibitionPresenters: ExhibitionPresenter[];
+  cateringPartnerBrands: CateringPartnerBrand[];
+  masterChefs: MasterChefProfile[];
+  eventOrganisers: EventOrganiserProfile[];
+  exhibitionRegistrations: ExhibitionRegistration[];
   mostLoved: LovedProductRank[];
   lovedCombos: LovedCombo[];
   reviews: CustomerReview[];
@@ -133,6 +159,12 @@ function buildDefaultData(): PersistedData {
     bulkInquiries: INITIAL_BULK_INQUIRIES,
     organizedEvents: INITIAL_ORGANIZED_EVENTS,
     decorItems: INITIAL_DECOR_ITEMS,
+    foodExhibitionConfig: INITIAL_FOOD_EXHIBITION_CONFIG,
+    exhibitionPresenters: INITIAL_EXHIBITION_PRESENTERS,
+    cateringPartnerBrands: INITIAL_CATERING_PARTNER_BRANDS,
+    masterChefs: INITIAL_MASTER_CHEFS,
+    eventOrganisers: INITIAL_EVENT_ORGANISERS,
+    exhibitionRegistrations: INITIAL_EXHIBITION_REGISTRATIONS,
     mostLoved: INITIAL_MOST_LOVED,
     lovedCombos: INITIAL_LOVED_COMBOS,
     reviews: INITIAL_REVIEWS,
@@ -249,16 +281,46 @@ function loadInitialData(): PersistedData {
           menuCategories: parsed.menuCategories ?? defaults.menuCategories,
           dietaryTags: parsed.dietaryTags ?? defaults.dietaryTags,
           menuItems: hydratedMenu,
-          orders: parsed.orders,
+          orders: parsed.orders.map((ord) => ({
+            ...ord,
+            createdAt: normalizeLegacyOrderTimestamp(ord.createdAt, ord.id),
+          })),
           ingredients: hydratedIngredients,
           customers: hydratedCustomers,
           birthdayConfig: parsed.birthdayConfig ?? defaults.birthdayConfig,
           birthdayLogs: parsed.birthdayLogs ?? defaults.birthdayLogs,
           campaigns: parsed.campaigns ?? defaults.campaigns,
           bulkPackages: parsed.bulkPackages ?? defaults.bulkPackages,
-          bulkInquiries: parsed.bulkInquiries ?? defaults.bulkInquiries,
+          bulkInquiries: (parsed.bulkInquiries ?? defaults.bulkInquiries).map((inq) => ({
+            ...inq,
+            createdAt: normalizeLegacyOrderTimestamp(inq.createdAt, inq.id),
+          })),
           organizedEvents: hydratedEvents,
           decorItems: parsed.decorItems ?? defaults.decorItems,
+          foodExhibitionConfig: {
+            ...defaults.foodExhibitionConfig,
+            ...(parsed.foodExhibitionConfig ?? {}),
+          },
+          exhibitionPresenters:
+            Array.isArray(parsed.exhibitionPresenters) && parsed.exhibitionPresenters.length > 0
+              ? parsed.exhibitionPresenters
+              : defaults.exhibitionPresenters,
+          cateringPartnerBrands:
+            Array.isArray(parsed.cateringPartnerBrands) && parsed.cateringPartnerBrands.length > 0
+              ? parsed.cateringPartnerBrands
+              : defaults.cateringPartnerBrands,
+          masterChefs:
+            Array.isArray(parsed.masterChefs) && parsed.masterChefs.length > 0
+              ? parsed.masterChefs
+              : defaults.masterChefs,
+          eventOrganisers:
+            Array.isArray(parsed.eventOrganisers) && parsed.eventOrganisers.length > 0
+              ? parsed.eventOrganisers
+              : defaults.eventOrganisers,
+          exhibitionRegistrations:
+            Array.isArray(parsed.exhibitionRegistrations)
+              ? parsed.exhibitionRegistrations
+              : defaults.exhibitionRegistrations,
           mostLoved: parsed.mostLoved ?? defaults.mostLoved,
           lovedCombos: parsed.lovedCombos ?? defaults.lovedCombos,
           reviews: parsed.reviews ?? defaults.reviews,
@@ -285,6 +347,7 @@ interface OmsContextValue {
   activeModule: ModuleId;
   setActiveModule: (module: ModuleId) => void;
   storefrontSection: StorefrontSection;
+  storefrontNavNonce: number;
   setStorefrontSection: (section: StorefrontSection) => void;
   openStorefrontSection: (section: StorefrontSection) => void;
   activeRole: string;
@@ -308,6 +371,12 @@ interface OmsContextValue {
   bulkInquiries: BulkInquiry[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
+  foodExhibitionConfig: FoodExhibitionConfig;
+  exhibitionPresenters: ExhibitionPresenter[];
+  cateringPartnerBrands: CateringPartnerBrand[];
+  masterChefs: MasterChefProfile[];
+  eventOrganisers: EventOrganiserProfile[];
+  exhibitionRegistrations: ExhibitionRegistration[];
   mostLoved: LovedProductRank[];
   lovedCombos: LovedCombo[];
   reviews: CustomerReview[];
@@ -336,7 +405,18 @@ interface OmsContextValue {
     items: OrderItem[];
     total: number;
     paymentMethod: 'UPI' | 'Card' | 'Cash' | 'Online Paid';
+    pointsRedeemed?: number;
+    loyaltyDiscount?: number;
   }) => Order;
+  upsertPosCustomer: (payload: {
+    name?: string;
+    phone: string;
+    email?: string;
+    locality?: string;
+    birthday?: string;
+    avatarUrl?: string;
+    favoriteItem?: string;
+  }) => Customer | null;
   addMenuCategory: (cat: string) => void;
   deleteMenuCategory: (cat: string) => void;
   addDietaryTag: (tag: string) => void;
@@ -416,6 +496,33 @@ interface OmsContextValue {
   ) => void;
   updateStorefrontAccount: (patch: Partial<StorefrontCustomerAccount>) => void;
   previewCustomerAsStorefrontUser: (cust: Customer) => void;
+  updateFoodExhibitionConfig: (next: FoodExhibitionConfig) => void;
+  addExhibitionPresenter: (presenter: Omit<ExhibitionPresenter, 'id' | 'votes'>) => void;
+  updateExhibitionPresenter: (presenter: ExhibitionPresenter) => void;
+  deleteExhibitionPresenter: (id: string) => void;
+  togglePresenterApproved: (id: string) => void;
+  togglePresenterFeatured: (id: string) => void;
+  voteExhibitionPresenter: (id: string) => void;
+  addCateringPartnerBrand: (partner: Omit<CateringPartnerBrand, 'id'>) => void;
+  updateCateringPartnerBrand: (partner: CateringPartnerBrand) => void;
+  deleteCateringPartnerBrand: (id: string) => void;
+  toggleCateringPartnerActive: (id: string) => void;
+  addMasterChef: (chef: Omit<MasterChefProfile, 'id'>) => void;
+  updateMasterChef: (chef: MasterChefProfile) => void;
+  deleteMasterChef: (id: string) => void;
+  toggleMasterChefActive: (id: string) => void;
+  addEventOrganiser: (org: Omit<EventOrganiserProfile, 'id'>) => void;
+  updateEventOrganiser: (org: EventOrganiserProfile) => void;
+  deleteEventOrganiser: (id: string) => void;
+  toggleEventOrganiserActive: (id: string) => void;
+  addExhibitionRegistration: (
+    reg: Omit<ExhibitionRegistration, 'id' | 'createdAt' | 'status'>
+  ) => ExhibitionRegistration;
+  updateExhibitionRegistrationStatus: (
+    id: string,
+    status: ExhibitionRegistration['status']
+  ) => void;
+  deleteExhibitionRegistration: (id: string) => void;
   logoutStorefrontAccount: () => void;
   resetDemoData: () => void;
 }
@@ -435,7 +542,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     useAuth();
   const [data, setData] = useState<PersistedData>(loadInitialData);
   const [activeModule, setActiveModuleState] = useState<ModuleId>('overview');
-  const [storefrontSection, setStorefrontSection] = useState<StorefrontSection>('menu');
+  const [storefrontSection, setStorefrontSection] = useState<StorefrontSection>('home');
+  const [storefrontNavNonce, setStorefrontNavNonce] = useState<number>(0);
   const [activeRole, setActiveRoleState] = useState<string>('Store Owner');
   const [selectedOutletId, setSelectedOutletId] = useState<string>('outlet-01');
   const [isCampaignModalOpen, setIsCampaignModalOpen] = useState(false);
@@ -563,6 +671,12 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       bulkInquiries: state.bulkInquiries,
       organizedEvents: state.organizedEvents,
       decorItems: state.decorItems,
+      foodExhibitionConfig: state.foodExhibitionConfig,
+      exhibitionPresenters: state.exhibitionPresenters,
+      cateringPartnerBrands: state.cateringPartnerBrands,
+      masterChefs: state.masterChefs,
+      eventOrganisers: state.eventOrganisers,
+      exhibitionRegistrations: state.exhibitionRegistrations,
     }),
     reviews: sanitizeForFirestore({
       reviews: state.reviews,
@@ -809,6 +923,24 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
                   remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                if (p.foodExhibitionConfig && typeof p.foodExhibitionConfig === 'object')
+                  remoteUpdates.foodExhibitionConfig = {
+                    ...INITIAL_FOOD_EXHIBITION_CONFIG,
+                    ...(p.foodExhibitionConfig as Partial<FoodExhibitionConfig>),
+                  };
+                if (Array.isArray(p.exhibitionPresenters))
+                  remoteUpdates.exhibitionPresenters =
+                    p.exhibitionPresenters as ExhibitionPresenter[];
+                if (Array.isArray(p.cateringPartnerBrands))
+                  remoteUpdates.cateringPartnerBrands =
+                    p.cateringPartnerBrands as CateringPartnerBrand[];
+                if (Array.isArray(p.masterChefs))
+                  remoteUpdates.masterChefs = p.masterChefs as MasterChefProfile[];
+                if (Array.isArray(p.eventOrganisers))
+                  remoteUpdates.eventOrganisers = p.eventOrganisers as EventOrganiserProfile[];
+                if (Array.isArray(p.exhibitionRegistrations))
+                  remoteUpdates.exhibitionRegistrations =
+                    p.exhibitionRegistrations as ExhibitionRegistration[];
                 break;
               case 'reviews':
                 if (Array.isArray(p.reviews))
@@ -1134,6 +1266,21 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
                   remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                if (p.foodExhibitionConfig && typeof p.foodExhibitionConfig === 'object')
+                  remoteUpdates.foodExhibitionConfig = {
+                    ...INITIAL_FOOD_EXHIBITION_CONFIG,
+                    ...(p.foodExhibitionConfig as Partial<FoodExhibitionConfig>),
+                  };
+                if (Array.isArray(p.exhibitionPresenters))
+                  remoteUpdates.exhibitionPresenters =
+                    p.exhibitionPresenters as ExhibitionPresenter[];
+                if (Array.isArray(p.cateringPartnerBrands))
+                  remoteUpdates.cateringPartnerBrands =
+                    p.cateringPartnerBrands as CateringPartnerBrand[];
+                if (Array.isArray(p.masterChefs))
+                  remoteUpdates.masterChefs = p.masterChefs as MasterChefProfile[];
+                if (Array.isArray(p.eventOrganisers))
+                  remoteUpdates.eventOrganisers = p.eventOrganisers as EventOrganiserProfile[];
                 break;
               case 'reviews':
                 if (Array.isArray(p.reviews))
@@ -1324,6 +1471,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       showToast(`"${activeRole}" role does not have permission for this module`);
       return;
     }
+    if (mod === 'storefront-preview') {
+      setStorefrontSection('home');
+      setStorefrontNavNonce((n) => n + 1);
+    }
     setActiveModuleState(mod);
   };
 
@@ -1333,6 +1484,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     setStorefrontSection(sec);
+    setStorefrontNavNonce((n) => n + 1);
     setActiveModuleState('storefront-preview');
   };
 
@@ -1384,52 +1536,194 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast(`Order ${orderId} status updated`);
   };
 
+  const isGenericWalkinName = (raw?: string): boolean => {
+    const cleaned = (raw ?? '').trim().toLowerCase();
+    return !cleaned || cleaned === 'walk-in guest' || cleaned.startsWith('walk-in guest (');
+  };
+
+  const resolveLoyaltyTier = (lifetimeSpend: number, points: number): Customer['tier'] => {
+    if (lifetimeSpend >= 10000 || points >= 1000) return 'Gold Scoop';
+    if (lifetimeSpend >= 3000 || points >= 350) return 'Silver Cone';
+    return 'Regular';
+  };
+
+  const upsertPosCustomer: OmsContextValue['upsertPosCustomer'] = (payload) => {
+    const phoneKey = normalizePhoneKey(payload.phone);
+    if (phoneKey.length !== 10) return null;
+
+    const formattedPhone = formatIndianPhoneDisplay(payload.phone);
+    const cleanedName = payload.name?.trim() || '';
+    let resultCustomer: Customer | null = null;
+
+    setData((prev) => {
+      const existing = prev.customers.find((c) => phonesMatch(c.phone, payload.phone));
+      if (existing) {
+        const updated: Customer = {
+          ...existing,
+          name: !isGenericWalkinName(cleanedName)
+            ? cleanedName
+            : existing.name || `Walk-in Guest (${phoneKey.slice(-4)})`,
+          phone: existing.phone || formattedPhone,
+          email: payload.email?.trim().toLowerCase() || existing.email,
+          locality: payload.locality?.trim() || existing.locality,
+          birthday: payload.birthday?.trim() || existing.birthday,
+          avatarUrl: payload.avatarUrl || existing.avatarUrl,
+          favoriteItem: payload.favoriteItem || existing.favoriteItem,
+          lastVisit: 'Just now',
+        };
+        resultCustomer = updated;
+        return {
+          ...prev,
+          customers: prev.customers.map((c) => (c.id === existing.id ? updated : c)),
+        };
+      }
+
+      const created: Customer = {
+        id: `cust-pos-${Date.now()}`,
+        name: !isGenericWalkinName(cleanedName)
+          ? cleanedName
+          : `Walk-in Guest (${phoneKey.slice(-4)})`,
+        phone: formattedPhone,
+        email: payload.email?.trim().toLowerCase() || '',
+        locality: payload.locality?.trim() || 'Renukoot',
+        birthday: payload.birthday?.trim() || undefined,
+        avatarUrl: payload.avatarUrl,
+        whatsappOptIn: true,
+        tier: 'Regular',
+        points: 0,
+        visits: 0,
+        lifetimeSpend: 0,
+        favoriteItem: payload.favoriteItem || 'Artisanal Gelato',
+        lastVisit: 'Just now',
+        source: 'POS Walk-in',
+      };
+      resultCustomer = created;
+      return {
+        ...prev,
+        customers: [created, ...prev.customers],
+      };
+    });
+
+    return resultCustomer;
+  };
+
   const createPosOrder: OmsContextValue['createPosOrder'] = (payload) => {
     const newId = `#OMS-${data.nextOrderSeq}`;
     const summary = payload.items
       .map((it) => (it.qty > 1 ? `${it.name} (${it.qty})` : it.name))
       .join(', ');
+    const phoneKey = normalizePhoneKey(payload.customerPhone);
+    const formattedPhone =
+      phoneKey.length === 10
+        ? formatIndianPhoneDisplay(payload.customerPhone)
+        : payload.customerPhone?.trim() || undefined;
+    const resolvedOrderCustomerName = !isGenericWalkinName(payload.customerName)
+      ? payload.customerName.trim()
+      : phoneKey.length === 10
+        ? `Walk-in Guest (${phoneKey.slice(-4)})`
+        : 'Walk-in Guest';
+
+    const safePointsRedeemed = Math.max(0, Math.floor(payload.pointsRedeemed ?? 0));
+    const safeLoyaltyDiscount = Math.max(0, Math.round(payload.loyaltyDiscount ?? 0));
+
     const newOrder: Order = {
       id: newId,
       outletId: payload.outletId,
       channel: payload.channel,
       fulfillment: payload.fulfillment ?? 'pickup',
-      customerName: payload.customerName || 'Walk-in Guest',
-      customerPhone: payload.customerPhone,
+      customerName: resolvedOrderCustomerName,
+      customerPhone: formattedPhone,
       itemsSummary: summary,
       items: payload.items,
+      ...(safePointsRedeemed > 0
+        ? { pointsRedeemed: safePointsRedeemed, loyaltyDiscount: safeLoyaltyDiscount }
+        : {}),
       total: payload.total,
       status: 'Preparing',
-      createdAt: 'Just now',
+      createdAt: new Date().toISOString(),
       prepMinutesElapsed: 1,
       paymentMethod: payload.paymentMethod,
     };
 
-    setData((prev) => ({
-      ...prev,
-      nextOrderSeq: prev.nextOrderSeq + 1,
-      orders: [newOrder, ...prev.orders],
-      outlets: prev.outlets.map((o) => {
-        if (o.id !== payload.outletId) return o;
-        const nextChannelSplit = { ...o.channelSplit };
-        if (payload.channel === 'Android App') nextChannelSplit.app += 1;
-        else if (payload.channel === 'Website') nextChannelSplit.web += 1;
-        else nextChannelSplit.pos += 1;
-        const nextWeekly = o.weeklyRevenue.map((w, idx) =>
-          idx === o.weeklyRevenue.length - 1
-            ? { ...w, revenue: w.revenue + payload.total, orders: w.orders + 1 }
-            : w
-        );
-        return {
-          ...o,
-          baseSales: o.baseSales + payload.total,
-          baseOrders: o.baseOrders + 1,
-          channelSplit: nextChannelSplit,
-          weeklyRevenue: nextWeekly,
-        };
-      }),
-    }));
-    showToast(`Created ${newId} (₹${payload.total.toLocaleString('en-IN')}) & sent to kitchen`);
+    setData((prev) => {
+      const ptsRate = Math.max(1, prev.settings.loyaltyPointsPer100 || 10);
+      const earnedPoints =
+        payload.total > 0 ? Math.max(1, Math.floor((payload.total / 100) * ptsRate)) : 0;
+      const primaryItemName = payload.items[0]?.name || 'Artisanal Gelato';
+      const targetOutlet = prev.outlets.find((o) => o.id === payload.outletId);
+
+      let nextCustomers = prev.customers;
+      if (phoneKey.length === 10 && formattedPhone) {
+        const matched = prev.customers.find((c) => phonesMatch(c.phone, formattedPhone));
+        if (matched) {
+          const appliedRedeem = Math.min(matched.points, safePointsRedeemed);
+          const nextSpend = matched.lifetimeSpend + payload.total;
+          const nextPoints = Math.max(0, matched.points - appliedRedeem) + earnedPoints;
+          nextCustomers = prev.customers.map((c) =>
+            c.id === matched.id
+              ? {
+                  ...c,
+                  name:
+                    !isGenericWalkinName(payload.customerName) && isGenericWalkinName(c.name)
+                      ? payload.customerName.trim()
+                      : c.name,
+                  phone: c.phone || formattedPhone,
+                  points: nextPoints,
+                  visits: c.visits + 1,
+                  lifetimeSpend: nextSpend,
+                  tier: resolveLoyaltyTier(nextSpend, nextPoints),
+                  favoriteItem: c.favoriteItem || primaryItemName,
+                  lastVisit: 'Just now',
+                }
+              : c
+          );
+        } else {
+          const newCust: Customer = {
+            id: `cust-pos-${Date.now()}`,
+            name: resolvedOrderCustomerName,
+            phone: formattedPhone,
+            email: '',
+            locality: targetOutlet?.name?.split('(')[0]?.trim() || 'Renukoot',
+            whatsappOptIn: true,
+            tier: resolveLoyaltyTier(payload.total, earnedPoints),
+            points: earnedPoints,
+            visits: 1,
+            lifetimeSpend: payload.total,
+            favoriteItem: primaryItemName,
+            lastVisit: 'Just now',
+            source: payload.channel === 'Walk-in POS' ? 'POS Walk-in' : 'Website Order',
+          };
+          nextCustomers = [newCust, ...prev.customers];
+        }
+      }
+
+      return {
+        ...prev,
+        nextOrderSeq: prev.nextOrderSeq + 1,
+        orders: [newOrder, ...prev.orders],
+        customers: nextCustomers,
+        outlets: prev.outlets.map((o) => {
+          if (o.id !== payload.outletId) return o;
+          const nextChannelSplit = { ...o.channelSplit };
+          if (payload.channel === 'Android App') nextChannelSplit.app += 1;
+          else if (payload.channel === 'Website') nextChannelSplit.web += 1;
+          else nextChannelSplit.pos += 1;
+          const nextWeekly = o.weeklyRevenue.map((w, idx) =>
+            idx === o.weeklyRevenue.length - 1
+              ? { ...w, revenue: w.revenue + payload.total, orders: w.orders + 1 }
+              : w
+          );
+          return {
+            ...o,
+            baseSales: o.baseSales + payload.total,
+            baseOrders: o.baseOrders + 1,
+            channelSplit: nextChannelSplit,
+            weeklyRevenue: nextWeekly,
+          };
+        }),
+      };
+    });
+    showToast(`Created ${newId} (₹${payload.total.toLocaleString('en-IN')}) & saved guest record`);
     return newOrder;
   };
 
@@ -1834,7 +2128,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       ...inquiry,
       id: `CAT-${Math.floor(905 + Math.random() * 90)}`,
       status: 'New Inquiry',
-      createdAt: 'Just now',
+      createdAt: new Date().toISOString(),
     };
     setData((prev) => ({
       ...prev,
@@ -1920,6 +2214,211 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       ),
     }));
     showToast('Decoration item visibility updated');
+  };
+
+  // Food Exhibition, Partner Brands, Master Chefs & Event Organisers
+  const updateFoodExhibitionConfig = (next: FoodExhibitionConfig) => {
+    setData((prev) => ({ ...prev, foodExhibitionConfig: next }));
+    showToast('Food Exhibition configuration saved & published');
+  };
+
+  const addExhibitionPresenter = (presenter: Omit<ExhibitionPresenter, 'id' | 'votes'>) => {
+    const created: ExhibitionPresenter = {
+      ...presenter,
+      id: `pres-${Date.now()}`,
+      votes: 1,
+    };
+    setData((prev) => ({
+      ...prev,
+      exhibitionPresenters: [created, ...prev.exhibitionPresenters],
+    }));
+    showToast(`Added taste presenter "${presenter.presenterName}"`);
+  };
+
+  const updateExhibitionPresenter = (presenter: ExhibitionPresenter) => {
+    setData((prev) => ({
+      ...prev,
+      exhibitionPresenters: prev.exhibitionPresenters.map((p) =>
+        p.id === presenter.id ? presenter : p
+      ),
+    }));
+    showToast(`Updated "${presenter.presenterName}"`);
+  };
+
+  const deleteExhibitionPresenter = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      exhibitionPresenters: prev.exhibitionPresenters.filter((p) => p.id !== id),
+    }));
+    showToast('Removed presenter from exhibition');
+  };
+
+  const togglePresenterApproved = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      exhibitionPresenters: prev.exhibitionPresenters.map((p) =>
+        p.id === id ? { ...p, approved: !p.approved } : p
+      ),
+    }));
+    showToast('Updated presenter exhibition visibility');
+  };
+
+  const togglePresenterFeatured = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      exhibitionPresenters: prev.exhibitionPresenters.map((p) =>
+        p.id === id ? { ...p, featured: !p.featured } : p
+      ),
+    }));
+    showToast('Updated featured pavilion spotlight');
+  };
+
+  const voteExhibitionPresenter = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      exhibitionPresenters: prev.exhibitionPresenters.map((p) =>
+        p.id === id ? { ...p, votes: p.votes + 1 } : p
+      ),
+    }));
+  };
+
+  const addCateringPartnerBrand = (partner: Omit<CateringPartnerBrand, 'id'>) => {
+    const created: CateringPartnerBrand = { ...partner, id: `partner-${Date.now()}` };
+    setData((prev) => ({
+      ...prev,
+      cateringPartnerBrands: [created, ...prev.cateringPartnerBrands],
+    }));
+    showToast(`Added partner brand "${partner.brandName}"`);
+  };
+
+  const updateCateringPartnerBrand = (partner: CateringPartnerBrand) => {
+    setData((prev) => ({
+      ...prev,
+      cateringPartnerBrands: prev.cateringPartnerBrands.map((b) =>
+        b.id === partner.id ? partner : b
+      ),
+    }));
+    showToast(`Updated partner brand "${partner.brandName}"`);
+  };
+
+  const deleteCateringPartnerBrand = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cateringPartnerBrands: prev.cateringPartnerBrands.filter((b) => b.id !== id),
+    }));
+    showToast('Removed partner brand');
+  };
+
+  const toggleCateringPartnerActive = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cateringPartnerBrands: prev.cateringPartnerBrands.map((b) =>
+        b.id === id ? { ...b, active: !b.active } : b
+      ),
+    }));
+    showToast('Updated partner brand visibility');
+  };
+
+  const addMasterChef = (chef: Omit<MasterChefProfile, 'id'>) => {
+    const created: MasterChefProfile = { ...chef, id: `chef-${Date.now()}` };
+    setData((prev) => ({ ...prev, masterChefs: [created, ...prev.masterChefs] }));
+    showToast(`Added Master Chef profile "${chef.name}"`);
+  };
+
+  const updateMasterChef = (chef: MasterChefProfile) => {
+    setData((prev) => ({
+      ...prev,
+      masterChefs: prev.masterChefs.map((c) => (c.id === chef.id ? chef : c)),
+    }));
+    showToast(`Updated Master Chef "${chef.name}"`);
+  };
+
+  const deleteMasterChef = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      masterChefs: prev.masterChefs.filter((c) => c.id !== id),
+    }));
+    showToast('Removed Master Chef profile');
+  };
+
+  const toggleMasterChefActive = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      masterChefs: prev.masterChefs.map((c) =>
+        c.id === id ? { ...c, active: !c.active } : c
+      ),
+    }));
+    showToast('Updated Master Chef visibility');
+  };
+
+  const addEventOrganiser = (org: Omit<EventOrganiserProfile, 'id'>) => {
+    const created: EventOrganiserProfile = { ...org, id: `org-${Date.now()}` };
+    setData((prev) => ({ ...prev, eventOrganisers: [created, ...prev.eventOrganisers] }));
+    showToast(`Added Event Organiser "${org.name}"`);
+  };
+
+  const updateEventOrganiser = (org: EventOrganiserProfile) => {
+    setData((prev) => ({
+      ...prev,
+      eventOrganisers: prev.eventOrganisers.map((o) => (o.id === org.id ? org : o)),
+    }));
+    showToast(`Updated Event Organiser "${org.name}"`);
+  };
+
+  const deleteEventOrganiser = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      eventOrganisers: prev.eventOrganisers.filter((o) => o.id !== id),
+    }));
+    showToast('Removed Event Organiser profile');
+  };
+
+  const toggleEventOrganiserActive = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      eventOrganisers: prev.eventOrganisers.map((o) =>
+        o.id === id ? { ...o, active: !o.active } : o
+      ),
+    }));
+    showToast('Updated Event Organiser visibility');
+  };
+
+  const addExhibitionRegistration = (
+    reg: Omit<ExhibitionRegistration, 'id' | 'createdAt' | 'status'>
+  ): ExhibitionRegistration => {
+    const created: ExhibitionRegistration = {
+      ...reg,
+      id: `EXH-${Math.floor(1100 + Math.random() * 8800)}`,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+    };
+    setData((prev) => ({
+      ...prev,
+      exhibitionRegistrations: [created, ...prev.exhibitionRegistrations],
+    }));
+    showToast(`Registered ${reg.kind}: ${created.id}`);
+    return created;
+  };
+
+  const updateExhibitionRegistrationStatus = (
+    id: string,
+    status: ExhibitionRegistration['status']
+  ) => {
+    setData((prev) => ({
+      ...prev,
+      exhibitionRegistrations: prev.exhibitionRegistrations.map((r) =>
+        r.id === id ? { ...r, status } : r
+      ),
+    }));
+    showToast(`Updated registration ${id} → ${status}`);
+  };
+
+  const deleteExhibitionRegistration = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      exhibitionRegistrations: prev.exhibitionRegistrations.filter((r) => r.id !== id),
+    }));
+    showToast('Removed exhibition registration');
   };
 
   // Top Picks & Reviews
@@ -2136,40 +2635,50 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     acc,
     options
   ) => {
-    const normalizedPhone = acc.phone.replace(/[^\d]/g, '');
+    const phoneKey = normalizePhoneKey(acc.phone);
+    const formattedPhone =
+      phoneKey.length === 10
+        ? formatIndianPhoneDisplay(acc.phone)
+        : acc.phone && acc.phone !== 'Not added yet'
+          ? acc.phone.trim()
+          : '';
     const normalizedEmail = (acc.email || '').trim().toLowerCase();
     const created: StorefrontCustomerAccount = {
       ...acc,
+      phone: formattedPhone || acc.phone,
       email: normalizedEmail || acc.email,
       id: `acc-${Date.now()}`,
-      createdAt: 'Just now',
+      createdAt: new Date().toISOString(),
     };
     setData((prev) => {
       const matchedCustomer = prev.customers.find(
         (c) =>
-          (normalizedEmail && c.email.trim().toLowerCase() === normalizedEmail) ||
-          (normalizedPhone.length >= 6 && c.phone.replace(/[^\d]/g, '') === normalizedPhone)
+          (phoneKey.length === 10 && phonesMatch(c.phone, formattedPhone)) ||
+          (normalizedEmail && c.email.trim().toLowerCase() === normalizedEmail)
       );
+      const wasPosWalkin = matchedCustomer?.source === 'POS Walk-in';
       const nextCustomers = matchedCustomer
-        ? prev.customers.map((c) =>
-            c.id === matchedCustomer.id
-              ? {
-                  ...c,
-                  name: acc.name || c.name,
-                  phone:
-                    acc.phone && acc.phone !== 'Not added yet' ? acc.phone : c.phone,
-                  email: normalizedEmail || c.email,
-                  locality: acc.locality || c.locality,
-                  birthday: acc.birthday || c.birthday,
-                  avatarUrl: acc.avatarUrl ?? c.avatarUrl,
-                }
-              : c
-          )
+        ? prev.customers.map((c) => {
+            if (c.id !== matchedCustomer.id) return c;
+            const nextPoints = wasPosWalkin ? c.points + 100 : c.points;
+            return {
+              ...c,
+              name: !isGenericWalkinName(acc.name) ? acc.name.trim() : c.name,
+              phone: formattedPhone || c.phone,
+              email: normalizedEmail || c.email,
+              locality: acc.locality || c.locality,
+              birthday: acc.birthday || c.birthday,
+              avatarUrl: acc.avatarUrl ?? c.avatarUrl,
+              points: nextPoints,
+              tier: resolveLoyaltyTier(c.lifetimeSpend, nextPoints),
+              source: 'Registered Account' as const,
+            };
+          })
         : [
             {
               id: `cust-${Date.now()}`,
               name: acc.name,
-              phone: acc.phone,
+              phone: formattedPhone || acc.phone,
               email: normalizedEmail || acc.email,
               locality: acc.locality || 'Renukoot, Sonbhadra',
               avatarUrl: acc.avatarUrl,
@@ -2181,48 +2690,112 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               lifetimeSpend: 0,
               favoriteItem: 'Catering & Celebrations',
               lastVisit: 'Just now',
+              source: 'Registered Account' as const,
             },
             ...prev.customers,
           ];
+
+      // Link any prior anonymous POS walk-in bills under this mobile number to the registered name
+      const nextOrders =
+        phoneKey.length === 10 && !isGenericWalkinName(acc.name)
+          ? prev.orders.map((ord) =>
+              phonesMatch(ord.customerPhone, formattedPhone) &&
+              isGenericWalkinName(ord.customerName)
+                ? { ...ord, customerName: acc.name.trim() }
+                : ord
+            )
+          : prev.orders;
+
       return {
         ...prev,
         storefrontAccount: created,
         customers: nextCustomers,
+        orders: nextOrders,
       };
     });
     if (!options?.silent) {
-      showToast(`Welcome ${acc.name}! Account & profile photo synced with Scoop Club (+100 pts)`);
+      showToast(`Welcome ${acc.name}! Account & past POS records synced with Scoop Club`);
     }
   };
 
   const updateStorefrontAccount: OmsContextValue['updateStorefrontAccount'] = (patch) => {
     setData((prev) => {
       if (!prev.storefrontAccount) return prev;
-      const updated: StorefrontCustomerAccount = {
+      const rawUpdated: StorefrontCustomerAccount = {
         ...prev.storefrontAccount,
         ...patch,
       };
-      const normalizedPhone = updated.phone.replace(/[^\d]/g, '');
+      const phoneKey = normalizePhoneKey(rawUpdated.phone);
+      const formattedPhone =
+        phoneKey.length === 10
+          ? formatIndianPhoneDisplay(rawUpdated.phone)
+          : rawUpdated.phone;
+      const updated: StorefrontCustomerAccount = {
+        ...rawUpdated,
+        phone: formattedPhone,
+      };
       const normalizedEmail = (updated.email || '').trim().toLowerCase();
-      const nextCustomers = prev.customers.map((c) =>
-        (normalizedEmail && c.email.trim().toLowerCase() === normalizedEmail) ||
-        (normalizedPhone.length >= 6 && c.phone.replace(/[^\d]/g, '') === normalizedPhone)
-          ? {
-              ...c,
-              name: updated.name,
-              phone:
-                updated.phone && updated.phone !== 'Not added yet' ? updated.phone : c.phone,
-              email: normalizedEmail || c.email,
-              locality: updated.locality,
-              birthday: updated.birthday || c.birthday,
-              avatarUrl: updated.avatarUrl,
-            }
-          : c
+
+      const matched = prev.customers.find(
+        (c) =>
+          (phoneKey.length === 10 && phonesMatch(c.phone, formattedPhone)) ||
+          (normalizedEmail && c.email.trim().toLowerCase() === normalizedEmail)
       );
+
+      const nextCustomers = matched
+        ? prev.customers.map((c) =>
+            c.id === matched.id
+              ? {
+                  ...c,
+                  name: !isGenericWalkinName(updated.name) ? updated.name.trim() : c.name,
+                  phone:
+                    formattedPhone && formattedPhone !== 'Not added yet'
+                      ? formattedPhone
+                      : c.phone,
+                  email: normalizedEmail || c.email,
+                  locality: updated.locality || c.locality,
+                  birthday: updated.birthday || c.birthday,
+                  avatarUrl: updated.avatarUrl ?? c.avatarUrl,
+                  source: 'Registered Account' as const,
+                }
+              : c
+          )
+        : [
+            {
+              id: `cust-${Date.now()}`,
+              name: updated.name || 'Scoop Club Member',
+              phone: formattedPhone,
+              email: normalizedEmail,
+              locality: updated.locality || 'Renukoot',
+              avatarUrl: updated.avatarUrl,
+              birthday: updated.birthday || undefined,
+              whatsappOptIn: true,
+              tier: 'Regular' as const,
+              points: 100,
+              visits: 1,
+              lifetimeSpend: 0,
+              favoriteItem: 'Artisanal Gelato',
+              lastVisit: 'Just now',
+              source: 'Registered Account' as const,
+            },
+            ...prev.customers,
+          ];
+
+      const nextOrders =
+        phoneKey.length === 10 && !isGenericWalkinName(updated.name)
+          ? prev.orders.map((ord) =>
+              phonesMatch(ord.customerPhone, formattedPhone) &&
+              isGenericWalkinName(ord.customerName)
+                ? { ...ord, customerName: updated.name.trim() }
+                : ord
+            )
+          : prev.orders;
+
       return {
         ...prev,
         storefrontAccount: updated,
         customers: nextCustomers,
+        orders: nextOrders,
       };
     });
     showToast('Account profile updated & synced to Admin');
@@ -2349,6 +2922,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         activeModule,
         setActiveModule,
         storefrontSection,
+        storefrontNavNonce,
         setStorefrontSection,
         openStorefrontSection,
         activeRole,
@@ -2372,6 +2946,12 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         bulkInquiries: data.bulkInquiries,
         organizedEvents: data.organizedEvents,
         decorItems: data.decorItems,
+        foodExhibitionConfig: data.foodExhibitionConfig,
+        exhibitionPresenters: data.exhibitionPresenters,
+        cateringPartnerBrands: data.cateringPartnerBrands,
+        masterChefs: data.masterChefs,
+        eventOrganisers: data.eventOrganisers,
+        exhibitionRegistrations: data.exhibitionRegistrations,
         mostLoved: data.mostLoved,
         lovedCombos: data.lovedCombos,
         reviews: data.reviews,
@@ -2392,6 +2972,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         showToast,
         advanceOrderStatus,
         createPosOrder,
+        upsertPosCustomer,
         addMenuCategory,
         deleteMenuCategory,
         addDietaryTag,
@@ -2466,6 +3047,28 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         registerStorefrontAccount,
         updateStorefrontAccount,
         previewCustomerAsStorefrontUser,
+        updateFoodExhibitionConfig,
+        addExhibitionPresenter,
+        updateExhibitionPresenter,
+        deleteExhibitionPresenter,
+        togglePresenterApproved,
+        togglePresenterFeatured,
+        voteExhibitionPresenter,
+        addCateringPartnerBrand,
+        updateCateringPartnerBrand,
+        deleteCateringPartnerBrand,
+        toggleCateringPartnerActive,
+        addMasterChef,
+        updateMasterChef,
+        deleteMasterChef,
+        toggleMasterChefActive,
+        addEventOrganiser,
+        updateEventOrganiser,
+        deleteEventOrganiser,
+        toggleEventOrganiserActive,
+        addExhibitionRegistration,
+        updateExhibitionRegistrationStatus,
+        deleteExhibitionRegistration,
         logoutStorefrontAccount,
         resetDemoData,
       }}

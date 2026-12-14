@@ -23,6 +23,8 @@ const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
   { route: 'home', label: 'Home' },
   { route: 'menu', label: 'Menu' },
   { route: 'top-picks', label: 'Top Picks' },
+  { route: 'catering', label: 'Catering' },
+  { route: 'food-exhibition', label: 'Food Exhibition' },
   { route: 'events', label: 'Events' },
   { route: 'offers', label: 'Offers' },
   { route: 'reviews', label: 'Reviews' },
@@ -82,10 +84,10 @@ export function StorefrontHeader({
           </span>
         </button>
 
-        {/* Center: 7 Single-Line Navigation Links */}
+        {/* Center: Single-Line Navigation Links */}
         <nav
           aria-label="Primary storefront navigation"
-          className="hidden lg:flex items-center gap-6"
+          className="hidden lg:flex items-center gap-3.5 xl:gap-5"
         >
           {NAV_LINKS.map((item) => {
             const active =
@@ -96,7 +98,7 @@ export function StorefrontHeader({
                 key={item.route}
                 type="button"
                 onClick={() => handleNav(item.route)}
-                className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`oms-nav-link relative py-1 text-[13px] xl:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'font-semibold'
                     : 'text-[#52443D] hover:text-[#1D1B17]'

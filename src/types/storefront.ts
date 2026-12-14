@@ -2,6 +2,8 @@ export type StorefrontRoute =
   | 'home'
   | 'menu'
   | 'top-picks'
+  | 'catering'
+  | 'food-exhibition'
   | 'events'
   | 'offers'
   | 'reviews'
@@ -58,16 +60,22 @@ export interface OrderRecord {
   items: CartItem[];
   subtotal: number;
   discountAmount: number;
+  pointsRedeemed?: number;
+  loyaltyDiscount?: number;
   packagingFee: number;
   promoCode?: string;
   total: number;
   paymentMethod: 'UPI' | 'Card' | 'Cash';
+  channel?: 'Website' | 'Walk-in POS' | 'Android App';
 }
 
 export interface BulkPrefillState {
   eventType?: string;
   guestTier?: string;
   packageTitle?: string;
+  partnerBrand?: string;
+  masterChef?: string;
+  eventOrganiser?: string;
 }
 
 export const LOCAL_AREAS = [

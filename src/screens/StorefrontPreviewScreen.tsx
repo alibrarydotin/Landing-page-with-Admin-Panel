@@ -4,7 +4,9 @@ import { StorefrontFooter } from '../components/StorefrontFooter';
 import { AboutContactView } from '../components/storefront/AboutContactView';
 import { AccountModal } from '../components/storefront/AccountModal';
 import { CartDrawer } from '../components/storefront/CartDrawer';
+import { CateringBookingView } from '../components/storefront/CateringBookingView';
 import { EventsView } from '../components/storefront/EventsView';
+import { FoodExhibitionView } from '../components/storefront/FoodExhibitionView';
 import { HomeView } from '../components/storefront/HomeView';
 import { MenuView } from '../components/storefront/MenuView';
 import { MostLovedView } from '../components/storefront/MostLovedView';
@@ -31,6 +33,10 @@ import {
   StorefrontRoute,
 } from '../types/storefront';
 import {
+  normalizePhoneKey,
+  phonesMatch,
+} from '../utils/occasionCalendar';
+import {
   DEFAULT_CUSTOMER_PROFILE,
   LS_CART_KEY,
   LS_FAVORITES_KEY,
@@ -54,6 +60,8 @@ const STOREFRONT_ROUTES: StorefrontRoute[] = [
   'home',
   'menu',
   'top-picks',
+  'catering',
+  'food-exhibition',
   'events',
   'offers',
   'reviews',
@@ -70,11 +78,15 @@ function parseStorefrontHash(hash: string): StorefrontRoute | null {
 
 function mapLegacySectionToRoute(section: StorefrontSection): StorefrontRoute {
   switch (section) {
+    case 'home':
+      return 'home';
     case 'menu':
     case 'decor':
       return 'menu';
     case 'catering':
-      return 'offers';
+      return 'catering';
+    case 'food-exhibition':
+      return 'food-exhibition';
     case 'reviews':
       return 'reviews';
     case 'certifications':
@@ -111,9 +123,19 @@ export function StorefrontPreviewScreen({
     bulkPackages,
     outlets,
     orders: contextOrders,
+    customers,
     trustCredentials,
+    foodExhibitionConfig,
+    exhibitionPresenters,
+    cateringPartnerBrands,
+    masterChefs,
+    eventOrganisers,
+    exhibitionRegistrations,
+    voteExhibitionPresenter,
+    addExhibitionRegistration,
     storefrontAccount,
     storefrontSection,
+    storefrontNavNonce,
     setStorefrontSection,
     registerStorefrontAccount,
     updateStorefrontAccount,
@@ -158,7 +180,7 @@ export function StorefrontPreviewScreen({
   const [bulkPrefill, setBulkPrefill] = useState<BulkPrefillState | null>(null);
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
-  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(() => !isPublic && storefrontSection === 'account');
   const [activeOrderId, setActiveOrderId] = useState<string | null>(
     () => storedOrders[0]?.id ?? null
   );
@@ -166,7 +188,10 @@ export function StorefrontPreviewScreen({
   const [localToast, setLocalToast] = useState<string | null>(null);
 
   const footerTapRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
-  const prevSectionRef = useRef<StorefrontSection>(storefrontSection);
+  const prevNavRef = useRef<{ section: StorefrontSection; nonce: number }>({
+    section: storefrontSection,
+    nonce: storefrontNavNonce,
+  });
 
   const notify = useCallback(
     (msg: string) => {
@@ -222,14 +247,22 @@ export function StorefrontPreviewScreen({
 
   // Map Admin StorefrontPreview section triggers cleanly
   useEffect(() => {
-    if (prevSectionRef.current === storefrontSection) return;
-    prevSectionRef.current = storefrontSection;
+    if (isPublic) return;
+    if (
+      prevNavRef.current.section === storefrontSection &&
+      prevNavRef.current.nonce === storefrontNavNonce
+    ) {
+      return;
+    }
+    prevNavRef.current = { section: storefrontSection, nonce: storefrontNavNonce };
     if (storefrontSection === 'account') {
       setAccountOpen(true);
     } else {
+      setAccountOpen(false);
       setActiveRoute(mapLegacySectionToRoute(storefrontSection));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [storefrontSection]);
+  }, [isPublic, storefrontSection, storefrontNavNonce]);
 
   // Hydrate Firebase verified user into local CustomerProfile silently on public storefront
   useEffect(() => {
@@ -298,7 +331,70 @@ export function StorefrontPreviewScreen({
     [isPublic]
   );
 
-  // Merged Reviews & Orders combining localStorage + live OmsContext
+  // Find matching POS / CRM customer record by normalized 10-digit mobile (or email fallback)
+  const activeCustomerPhone =
+    profile.phone || userProfile?.phone || storefrontAccount?.phone || '';
+  const activeCustomerEmail = (
+    profile.email ||
+    userProfile?.email ||
+    storefrontAccount?.email ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const linkedCustomer = useMemo(() => {
+    const phoneKey = normalizePhoneKey(activeCustomerPhone);
+    if (phoneKey.length === 10) {
+      const byPhone = customers.find((c) => phonesMatch(c.phone, activeCustomerPhone));
+      if (byPhone) return byPhone;
+    }
+    if (activeCustomerEmail) {
+      return (
+        customers.find((c) => (c.email || '').trim().toLowerCase() === activeCustomerEmail) ?? null
+      );
+    }
+    return null;
+  }, [customers, activeCustomerPhone, activeCustomerEmail]);
+
+  // Hydrate saved POS details (points, photo, birthday, name) into customer account automatically
+  useEffect(() => {
+    if (!linkedCustomer) return;
+    setProfile((prev) => {
+      const nextPoints = linkedCustomer.points;
+      const isGenericPrevName =
+        !prev.name.trim() || prev.name.trim().toLowerCase().startsWith('walk-in guest');
+      const isGenericLinkedName = linkedCustomer.name
+        .trim()
+        .toLowerCase()
+        .startsWith('walk-in guest');
+      const nextName =
+        isGenericPrevName && !isGenericLinkedName ? linkedCustomer.name : prev.name;
+      const nextEmail = prev.email || linkedCustomer.email || '';
+      const nextBirthday = prev.birthday || linkedCustomer.birthday || '';
+      const nextAvatar = prev.avatarUrl || linkedCustomer.avatarUrl || undefined;
+
+      if (
+        nextPoints === prev.scoopPoints &&
+        nextName === prev.name &&
+        nextEmail === prev.email &&
+        nextBirthday === prev.birthday &&
+        nextAvatar === prev.avatarUrl
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        name: nextName,
+        email: nextEmail,
+        birthday: nextBirthday,
+        avatarUrl: nextAvatar,
+        scoopPoints: nextPoints,
+      };
+    });
+  }, [linkedCustomer]);
+
+  // Merged Reviews & Orders combining localStorage + live OmsContext (including phone-matched POS bills)
   const mergedReviews = useMemo(
     () => mergeReviewsWithStorage(contextReviews, storedReviews),
     [contextReviews, storedReviews]
@@ -307,8 +403,14 @@ export function StorefrontPreviewScreen({
   const mergedOrders = useMemo(() => {
     const byId = new Map<string, OrderRecord>();
     storedOrders.forEach((o) => byId.set(o.id, o));
+    const hasPhone = normalizePhoneKey(activeCustomerPhone).length === 10;
+
     contextOrders
-      .filter((o) => o.channel === 'Website')
+      .filter((o) => {
+        if (o.channel === 'Website') return true;
+        if (hasPhone && phonesMatch(o.customerPhone, activeCustomerPhone)) return true;
+        return false;
+      })
       .forEach((o) => {
         const mapped = mapOmsOrderToOrderRecord(o, settings.packagingFeeInr);
         const existing = byId.get(mapped.id);
@@ -318,12 +420,13 @@ export function StorefrontPreviewScreen({
           // Keep richer local customization details while syncing live Kitchen status progression
           byId.set(mapped.id, {
             ...existing,
+            channel: existing.channel ?? mapped.channel,
             statusStep: Math.max(existing.statusStep, mapped.statusStep) as 1 | 2 | 3 | 4,
           });
         }
       });
     return Array.from(byId.values());
-  }, [storedOrders, contextOrders, settings.packagingFeeInr]);
+  }, [storedOrders, contextOrders, settings.packagingFeeInr, activeCustomerPhone]);
 
   const cartCount = useMemo(
     () => cart.reduce((sum, entry) => sum + entry.qty, 0),
@@ -440,6 +543,8 @@ export function StorefrontPreviewScreen({
     paymentMethod: 'UPI' | 'Card' | 'Cash';
     promoCode?: string;
     discountAmount: number;
+    pointsRedeemed: number;
+    loyaltyDiscount: number;
     packagingFee: number;
     subtotal: number;
     total: number;
@@ -464,12 +569,18 @@ export function StorefrontPreviewScreen({
       })),
       total: payload.total,
       paymentMethod: payload.paymentMethod,
+      ...(payload.pointsRedeemed > 0
+        ? {
+            pointsRedeemed: payload.pointsRedeemed,
+            loyaltyDiscount: payload.loyaltyDiscount,
+          }
+        : {}),
     });
 
     const cleanId = omsOrder.id.replace(/^#/, '');
     const record: OrderRecord = {
       id: cleanId,
-      createdAt: 'Just now',
+      createdAt: omsOrder.createdAt || new Date().toISOString(),
       statusStep: 1,
       fulfillment: payload.fulfillment,
       pickupSlot: payload.pickupSlot,
@@ -479,6 +590,12 @@ export function StorefrontPreviewScreen({
       items: cart,
       subtotal: payload.subtotal,
       discountAmount: payload.discountAmount,
+      ...(payload.pointsRedeemed > 0
+        ? {
+            pointsRedeemed: payload.pointsRedeemed,
+            loyaltyDiscount: payload.loyaltyDiscount,
+          }
+        : {}),
       packagingFee: payload.packagingFee,
       promoCode: payload.promoCode,
       total: payload.total,
@@ -486,19 +603,25 @@ export function StorefrontPreviewScreen({
     };
 
     const ptsPer100 = Math.max(1, settings.loyaltyPointsPer100 || 10);
-    const earnedPoints = Math.max(ptsPer100, Math.floor(payload.total / 100) * ptsPer100);
+    const earnedPoints =
+      payload.total > 0 ? Math.max(1, Math.floor((payload.total / 100) * ptsPer100)) : 0;
+    const redeemedPts = Math.max(0, Math.floor(payload.pointsRedeemed || 0));
     setStoredOrders((prev) => [record, ...prev]);
     setProfile((prev) => ({
       ...prev,
       name: prev.name || payload.customerName,
       phone: prev.phone || payload.customerPhone,
       address: payload.fulfillment === 'delivery' ? payload.address : prev.address,
-      scoopPoints: prev.scoopPoints + earnedPoints,
+      scoopPoints: Math.max(0, prev.scoopPoints - redeemedPts) + earnedPoints,
     }));
     setCart([]);
     setCartOpen(false);
     setActiveOrderId(cleanId);
-    notify(`Order #${cleanId} confirmed! +${earnedPoints} Scoop Points earned.`);
+    notify(
+      redeemedPts > 0
+        ? `Order #${cleanId} confirmed! Saved ₹${payload.loyaltyDiscount} (${redeemedPts} pts) & earned +${earnedPoints} pts.`
+        : `Order #${cleanId} confirmed! +${earnedPoints} Scoop Points earned.`
+    );
     navigateRoute('tracking');
   };
 
@@ -577,9 +700,48 @@ export function StorefrontPreviewScreen({
         email: next.email || storefrontAccount.email,
         locality: next.locality,
         birthday: next.birthday || '',
+        avatarUrl: next.avatarUrl,
       });
+    } else if (next.phone.trim() || next.email.trim()) {
+      registerStorefrontAccount(
+        {
+          name: next.name || 'One More Scoop Guest',
+          phone: next.phone,
+          email: next.email,
+          locality: next.locality,
+          birthday: next.birthday || '',
+          avatarUrl: next.avatarUrl,
+        },
+        { silent: true }
+      );
     }
-    notify('Scoop Club profile updated');
+    notify('Scoop Club profile updated & synced with POS counter');
+  };
+
+  const handleAccountCreated = (input: {
+    name: string;
+    phone: string;
+    email: string;
+    locality: string;
+  }) => {
+    setProfile((prev) => ({
+      ...prev,
+      name: input.name || prev.name,
+      phone: input.phone || prev.phone,
+      email: input.email || prev.email,
+      locality: input.locality || prev.locality,
+    }));
+    registerStorefrontAccount(
+      {
+        name: input.name || 'One More Scoop Guest',
+        phone: input.phone,
+        email: input.email,
+        locality: input.locality || profile.locality || 'Hindalco Colony',
+        birthday: profile.birthday || '',
+        avatarUrl: profile.avatarUrl,
+      },
+      { silent: true }
+    );
   };
 
   const handleFooterBrandTap = () => {
@@ -679,13 +841,48 @@ export function StorefrontPreviewScreen({
           />
         )}
 
+        {activeRoute === 'catering' && (
+          <CateringBookingView
+            config={foodExhibitionConfig}
+            bulkPackages={bulkPackages}
+            menuItems={menuItems}
+            partnerBrands={cateringPartnerBrands}
+            masterChefs={masterChefs}
+            eventOrganisers={eventOrganisers}
+            profile={profile}
+            settings={settings}
+            prefill={bulkPrefill}
+            onSubmitCateringBooking={handleSubmitBulkInquiry}
+            onOpenFoodExhibition={() => navigateRoute('food-exhibition')}
+          />
+        )}
+
+        {activeRoute === 'food-exhibition' && (
+          <FoodExhibitionView
+            config={foodExhibitionConfig}
+            presenters={exhibitionPresenters}
+            partnerBrands={cateringPartnerBrands}
+            masterChefs={masterChefs}
+            eventOrganisers={eventOrganisers}
+            registrationsCount={exhibitionRegistrations.length}
+            profile={profile}
+            settings={settings}
+            onVotePresenter={voteExhibitionPresenter}
+            onRegisterExhibition={addExhibitionRegistration}
+            onBookCateringWithPrefill={(prefill) => {
+              setBulkPrefill(prefill);
+              navigateRoute('catering');
+            }}
+          />
+        )}
+
         {activeRoute === 'events' && (
           <EventsView
             events={organizedEvents}
             settings={settings}
             onBookSetup={(prefill) => {
               setBulkPrefill(prefill);
-              navigateRoute('offers');
+              navigateRoute('catering');
             }}
           />
         )}
@@ -769,6 +966,7 @@ export function StorefrontPreviewScreen({
         promoCode={promoCode}
         campaigns={campaigns}
         profile={profile}
+        customers={customers}
         packagingFeeInr={settings.packagingFeeInr}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateCartQty}
@@ -786,11 +984,13 @@ export function StorefrontPreviewScreen({
         open={accountOpen}
         isPublic={isPublic}
         profile={profile}
+        linkedCustomer={linkedCustomer}
         favorites={favorites}
         menuItems={menuItems}
         orders={mergedOrders}
         onClose={() => setAccountOpen(false)}
         onSaveProfile={handleSaveProfile}
+        onAccountCreated={handleAccountCreated}
         onToggleFavorite={handleToggleFavorite}
         onTrackOrder={(orderId) => {
           setActiveOrderId(orderId);
