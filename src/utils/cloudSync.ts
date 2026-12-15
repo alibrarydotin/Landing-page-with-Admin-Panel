@@ -1,5 +1,5 @@
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, isQuotaExceededError } from '../firebase';
 
 export type WorkspaceModuleKey =
   | 'outlets'
@@ -41,12 +41,67 @@ export const MEDIA_REF_PREFIX = 'oms-media://';
 const INLINE_DATA_URL_THRESHOLD = 20_000;
 const MAX_MEDIA_ASSET_CHARS = 880_000;
 const LOCAL_MEDIA_CACHE_PREFIX = 'oms_media_cache_v1_';
+const IDB_NAME = 'oms_media_assets_idb_v1';
+const IDB_STORE = 'assets';
 
 const mediaDataCache = new Map<string, string>();
 const uploadedAssetIds = new Set<string>();
 const inFlightMediaGets = new Map<string, Promise<string>>();
+let mediaQuotaExhausted = false;
+let idbPromise: Promise<IDBDatabase | null> | null = null;
 
-const MAX_LOCAL_MEDIA_CACHE_ENTRIES = 10;
+function openMediaIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const database = req.result;
+        if (!database.objectStoreNames.contains(IDB_STORE)) {
+          database.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbPromise;
+}
+
+async function readIdbMediaCache(assetId: string): Promise<string | null> {
+  try {
+    const database = await openMediaIdb();
+    if (!database) return null;
+    return await new Promise<string | null>((resolve) => {
+      const tx = database.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(assetId);
+      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function writeIdbMediaCache(assetId: string, dataUrl: string): Promise<void> {
+  try {
+    const database = await openMediaIdb();
+    if (!database) return;
+    await new Promise<void>((resolve) => {
+      const tx = database.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(dataUrl, assetId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore IndexedDB quota/private-mode errors
+  }
+}
+
+const MAX_LOCAL_MEDIA_CACHE_ENTRIES = 12;
 const MAX_LOCAL_MEDIA_CACHE_ITEM_CHARS = 120_000;
 
 export function pruneLocalMediaCache(keepNewest = 0): void {
@@ -76,13 +131,14 @@ function readLocalMediaCache(assetId: string): string | null {
 }
 
 function writeLocalMediaCache(assetId: string, dataUrl: string): void {
+  void writeIdbMediaCache(assetId, dataUrl);
   try {
     if (dataUrl.length <= MAX_LOCAL_MEDIA_CACHE_ITEM_CHARS) {
       pruneLocalMediaCache(MAX_LOCAL_MEDIA_CACHE_ENTRIES - 1);
       localStorage.setItem(`${LOCAL_MEDIA_CACHE_PREFIX}${assetId}`, dataUrl);
     }
   } catch {
-    // Evict auxiliary cache silently if browser localStorage is tight
+    // Evict auxiliary cache silently if browser localStorage is tight (IndexedDB keeps full copy)
     pruneLocalMediaCache(0);
   }
 }
@@ -183,25 +239,36 @@ export async function offloadMediaAssetsForCloud<T>(value: T, uid: string): Prom
     mediaDataCache.set(assetId, compactUrl);
     writeLocalMediaCache(assetId, compactUrl);
 
-    if (!uploadedAssetIds.has(assetId)) {
+    if (!uploadedAssetIds.has(assetId) && !mediaQuotaExhausted) {
       const assetRef = doc(db, 'mediaAssets', assetId);
       let existsRemote = false;
       try {
         const existingSnap = await getDoc(assetRef);
         existsRemote = existingSnap.exists();
-      } catch {
+      } catch (err) {
+        if (isQuotaExceededError(err)) {
+          mediaQuotaExhausted = true;
+          throw err;
+        }
         existsRemote = false;
       }
 
       if (!existsRemote) {
-        await setDoc(assetRef, {
-          assetId,
-          dataUrl: compactUrl,
-          mimeType,
-          byteSize: compactUrl.length,
-          updatedBy: uid,
-          createdAt: serverTimestamp(),
-        });
+        try {
+          await setDoc(assetRef, {
+            assetId,
+            dataUrl: compactUrl,
+            mimeType,
+            byteSize: compactUrl.length,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          if (isQuotaExceededError(err)) {
+            mediaQuotaExhausted = true;
+          }
+          throw err;
+        }
       }
       uploadedAssetIds.add(assetId);
     }
@@ -234,7 +301,19 @@ async function resolveMediaAssetRef(assetId: string): Promise<string> {
   if (localCached) {
     mediaDataCache.set(assetId, localCached);
     uploadedAssetIds.add(assetId);
+    void writeIdbMediaCache(assetId, localCached);
     return localCached;
+  }
+
+  const idbCached = await readIdbMediaCache(assetId);
+  if (idbCached) {
+    mediaDataCache.set(assetId, idbCached);
+    uploadedAssetIds.add(assetId);
+    return idbCached;
+  }
+
+  if (mediaQuotaExhausted) {
+    return '';
   }
 
   const inflight = inFlightMediaGets.get(assetId);
@@ -252,8 +331,10 @@ async function resolveMediaAssetRef(assetId: string): Promise<string> {
           return dataUrl;
         }
       }
-    } catch {
-      // Gracefully fall back if offline or missing
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        mediaQuotaExhausted = true;
+      }
     } finally {
       inFlightMediaGets.delete(assetId);
     }

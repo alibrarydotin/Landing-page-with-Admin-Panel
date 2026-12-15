@@ -163,6 +163,40 @@ function clearPendingSignupExtras(uid: string) {
   }
 }
 
+const CACHED_PROFILE_PREFIX = 'oms_cached_user_profile_v1_';
+
+function resolveFirebaseEmail(user: User | null | undefined): string {
+  if (!user) return '';
+  const direct = (user.email ?? '').trim().toLowerCase();
+  if (direct) return direct;
+  const fromProvider = (
+    user.providerData?.find((provider) => Boolean(provider?.email))?.email ?? ''
+  )
+    .trim()
+    .toLowerCase();
+  return fromProvider;
+}
+
+function readCachedUserProfile(uid: string): CloudUserProfile | null {
+  try {
+    const raw = localStorage.getItem(`${CACHED_PROFILE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CloudUserProfile;
+    if (!parsed || parsed.uid !== uid) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUserProfile(profile: CloudUserProfile) {
+  try {
+    localStorage.setItem(`${CACHED_PROFILE_PREFIX}${profile.uid}`, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
 interface AuthContextValue {
   authReady: boolean;
   authProfileLoading: boolean;
@@ -342,7 +376,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const bootstrapUserProfile = useCallback(
     async (user: User): Promise<CloudUserProfile> => {
-      const normalizedEmail = (user.email ?? '').trim().toLowerCase();
+      const normalizedEmail = resolveFirebaseEmail(user);
       const pendingExtras = readPendingSignupExtras(user.uid);
       const fallbackName =
         user.displayName ||
@@ -407,6 +441,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         existingSnap = await getDoc(userRef);
       } catch (error) {
+        if (isQuotaExceededError(error)) {
+          if (isBootstrappedOwner) {
+            const ownerFallback: CloudUserProfile = {
+              uid: user.uid,
+              email: normalizedEmail,
+              displayName: safeName,
+              photoURL: safePhoto,
+              phone: pendingExtras?.phone,
+              birthday: pendingExtras?.birthday,
+              locality: pendingExtras?.locality,
+              role: 'Store Owner',
+              outletId: 'all',
+              emailVerified: true,
+            };
+            writeCachedUserProfile(ownerFallback);
+            return ownerFallback;
+          }
+          const cached = readCachedUserProfile(user.uid);
+          if (cached && cached.emailVerified) {
+            return {
+              ...cached,
+              email: normalizedEmail || cached.email,
+              displayName: safeName || cached.displayName,
+              photoURL: safePhoto || cached.photoURL,
+            };
+          }
+          return {
+            uid: user.uid,
+            email: normalizedEmail,
+            displayName: safeName,
+            photoURL: safePhoto,
+            phone: pendingExtras?.phone,
+            birthday: pendingExtras?.birthday,
+            locality: pendingExtras?.locality,
+            role: 'Customer',
+            outletId: 'out_renukoot',
+            emailVerified: true,
+          };
+        }
         handleFirestoreError(error, OperationType.GET, userPath);
       }
 
@@ -455,7 +528,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             });
           } catch (error) {
-            handleFirestoreError(error, OperationType.UPDATE, userPath);
+            if (!isQuotaExceededError(error)) {
+              handleFirestoreError(error, OperationType.UPDATE, userPath);
+            }
           }
         } else if (
           activeInvite &&
@@ -482,7 +557,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             });
           } catch (error) {
-            handleFirestoreError(error, OperationType.UPDATE, userPath);
+            if (!isQuotaExceededError(error)) {
+              handleFirestoreError(error, OperationType.UPDATE, userPath);
+            }
           }
         } else if (
           !isBootstrappedOwner &&
@@ -579,7 +656,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await setDoc(userRef, payload);
       } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, userPath);
+        if (!isQuotaExceededError(error)) {
+          handleFirestoreError(error, OperationType.CREATE, userPath);
+        }
       }
 
       clearPendingSignupExtras(user.uid);
@@ -623,6 +702,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const profile = await bootstrapUserProfile(user);
         if (!active) return;
+        if (profile.emailVerified) {
+          writeCachedUserProfile(profile);
+        }
         setUserProfile(profile);
 
         if (profile.emailVerified && AUTHORIZED_ADMIN_ROLES.includes(profile.role)) {
@@ -773,6 +855,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!updatedUser) return false;
       setFirebaseUser(updatedUser);
       const profile = await bootstrapUserProfile(updatedUser);
+      if (profile.emailVerified) {
+        writeCachedUserProfile(profile);
+      }
       setUserProfile(profile);
       if (profile.emailVerified && AUTHORIZED_ADMIN_ROLES.includes(profile.role)) {
         void recordAdminSession(profile);
@@ -1116,7 +1201,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const restoreStoreOwnerRole = useCallback(async () => {
     if (!firebaseUser) return;
-    await updateCloudUserRole(firebaseUser.uid, 'Store Owner');
+    const ownerEmail = resolveFirebaseEmail(firebaseUser);
+    try {
+      await updateCloudUserRole(firebaseUser.uid, 'Store Owner');
+    } catch (error) {
+      if (ownerEmail === BOOTSTRAPPED_OWNER_EMAIL && isQuotaExceededError(error)) {
+        const fallbackOwner: CloudUserProfile = {
+          uid: firebaseUser.uid,
+          email: ownerEmail,
+          displayName: (firebaseUser.displayName || ownerEmail.split('@')[0] || 'Store Owner').slice(0, 120),
+          photoURL: firebaseUser.photoURL || undefined,
+          role: 'Store Owner',
+          outletId: 'all',
+          emailVerified: Boolean(firebaseUser.emailVerified),
+        };
+        writeCachedUserProfile(fallbackOwner);
+        setUserProfile(fallbackOwner);
+        return;
+      }
+      throw error;
+    }
   }, [firebaseUser, updateCloudUserRole]);
 
   const updateCloudUserPhoto = useCallback(
@@ -1300,7 +1404,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isStoreOwner = Boolean(isEmailVerified) && userProfile?.role === 'Store Owner';
   const isPrimaryOwnerAccount =
     Boolean(firebaseUser?.emailVerified) &&
-    (firebaseUser?.email ?? '').trim().toLowerCase() === BOOTSTRAPPED_OWNER_EMAIL;
+    resolveFirebaseEmail(firebaseUser) === BOOTSTRAPPED_OWNER_EMAIL;
 
   return (
     <AuthContext.Provider

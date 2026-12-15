@@ -186,7 +186,7 @@ const PDF_BRAND = {
   white: [255, 255, 255] as [number, number, number],
 };
 
-let cachedReceiptLogoDataUrl: string | null = null;
+const cachedReceiptLogoByUrl = new Map<string, string>();
 
 function drawReceiptFallbackLogoDataUrl(): string {
   const canvas = document.createElement('canvas');
@@ -228,11 +228,14 @@ function drawReceiptFallbackLogoDataUrl(): string {
 }
 
 async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
-  if (cachedReceiptLogoDataUrl) return cachedReceiptLogoDataUrl;
+  const cacheKey = (customLogoUrl || '').trim() || STITCH_LOGO_URL;
+  const cached = cachedReceiptLogoByUrl.get(cacheKey);
+  if (cached) return cached;
+
   const candidates = [
-    '/assets/aistudio/Circular_One_More_Scoop_Logo_72ecf2f7.png',
     customLogoUrl,
     STITCH_LOGO_URL,
+    '/assets/aistudio/Circular_One_More_Scoop_Logo_72ecf2f7.png',
   ].filter(Boolean) as string[];
 
   for (const url of candidates) {
@@ -246,7 +249,7 @@ async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
         img.onload = () => {
           window.clearTimeout(timer);
           try {
-            const size = 280;
+            const size = 300;
             const canvas = document.createElement('canvas');
             canvas.width = size;
             canvas.height = size;
@@ -254,7 +257,7 @@ async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
             if (!ctx) return reject(new Error('no-ctx'));
 
             const c = size / 2;
-            const r = size / 2 - 4;
+            const r = size / 2 - 2;
             ctx.fillStyle = '#FFFFFF';
             ctx.beginPath();
             ctx.arc(c, c, r, 0, Math.PI * 2);
@@ -262,21 +265,15 @@ async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
 
             ctx.save();
             ctx.beginPath();
-            ctx.arc(c, c, r - 6, 0, Math.PI * 2);
+            ctx.arc(c, c, r - 1, 0, Math.PI * 2);
             ctx.clip();
 
-            const pad = 12;
-            const scale = Math.min((size - pad * 2) / img.width, (size - pad * 2) / img.height);
+            // Tight edge-to-edge circular fill with zero double-ring gap
+            const scale = Math.max(size / img.width, size / img.height) * 1.04;
             const dw = img.width * scale;
             const dh = img.height * scale;
             ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
             ctx.restore();
-
-            ctx.strokeStyle = '#411902';
-            ctx.lineWidth = 5;
-            ctx.beginPath();
-            ctx.arc(c, c, r - 2, 0, Math.PI * 2);
-            ctx.stroke();
 
             resolve(canvas.toDataURL('image/png'));
           } catch (err) {
@@ -290,7 +287,7 @@ async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
         img.src = url;
       });
       if (dataUrl) {
-        cachedReceiptLogoDataUrl = dataUrl;
+        cachedReceiptLogoByUrl.set(cacheKey, dataUrl);
         return dataUrl;
       }
     } catch {
@@ -298,8 +295,9 @@ async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
     }
   }
 
-  cachedReceiptLogoDataUrl = drawReceiptFallbackLogoDataUrl();
-  return cachedReceiptLogoDataUrl;
+  const fallback = drawReceiptFallbackLogoDataUrl();
+  cachedReceiptLogoByUrl.set(cacheKey, fallback);
+  return fallback;
 }
 
 function drawPdfUpiLogoBadge(
@@ -927,37 +925,37 @@ export async function buildThermalReceiptPdfArtifact(params: {
   }
 
   // ===========================================================================
-  // CALIBRATED 80mm / 58mm THERMAL ROLL PDF (2-Pass Exact Auto-Height)
+  // CALIBRATED 80mm (72mm Printhead) / 58mm (48mm Printhead) THERMAL ROLL PDF
   // ===========================================================================
-  const pageW = is58 ? 58 : 80;
-  const margin = is58 ? 3 : 4;
+  const pageW = is58 ? 50 : 72;
+  const margin = 1.5;
   const contentW = pageW - margin * 2;
   const centerX = pageW / 2;
-  const baseFontSize = is58 ? 6.8 : 7.8;
-  const smallFontSize = is58 ? 5.8 : 6.7;
+  const baseFontSize = is58 ? 6.6 : 7.8;
+  const smallFontSize = is58 ? 5.6 : 6.7;
 
   const renderThermalPass = (doc: jsPDF): number => {
-    let y = 5.5;
+    let y = 5;
 
-    // Circular Brand Logo
+    // Circular Brand Logo with generous breathing room above the brand heading
     if (logoDataUrl) {
-      const logoDia = is58 ? 11 : 14;
+      const logoDia = is58 ? 12 : 15;
       doc.addImage(logoDataUrl, 'PNG', centerX - logoDia / 2, y, logoDia, logoDia);
-      y += logoDia + 2.5;
+      y += logoDia + (is58 ? 5.6 : 6.8);
     }
 
-    // Store Header
+    // Store Header (jsPDF draws from baseline — spacing accounts for cap height)
     doc.setTextColor(...PDF_BRAND.chocolate);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(is58 ? 10 : 12);
     doc.text(sanitizePdfAscii(upiPayeeName).toUpperCase(), centerX, y, { align: 'center' });
-    y += is58 ? 3.5 : 4;
+    y += is58 ? 4.0 : 4.6;
 
     doc.setTextColor(...PDF_BRAND.berry);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(smallFontSize - 0.3);
+    doc.setFontSize(smallFontSize - 0.2);
     doc.text('ARTISANAL GELATO | CAFE | CELEBRATIONS', centerX, y, { align: 'center' });
-    y += is58 ? 3.2 : 3.6;
+    y += is58 ? 3.8 : 4.2;
 
     doc.setTextColor(...PDF_BRAND.muted);
     doc.setFont('helvetica', 'normal');
@@ -967,16 +965,16 @@ export async function buildThermalReceiptPdfArtifact(params: {
       contentW - 2
     ) as string[];
     doc.text(outletLines, centerX, y, { align: 'center' });
-    y += outletLines.length * (is58 ? 2.8 : 3.1) + 0.5;
+    y += outletLines.length * (is58 ? 3.1 : 3.4) + 1.0;
 
     doc.text(sanitizePdfAscii(`Ph: ${outlet.phone}`), centerX, y, { align: 'center' });
-    y += is58 ? 3 : 3.4;
+    y += is58 ? 3.3 : 3.7;
 
     if (mode === 'invoice') {
       doc.text(sanitizePdfAscii(`GSTIN: ${gstin}`), centerX, y, { align: 'center' });
-      y += is58 ? 2.8 : 3.1;
+      y += is58 ? 3.1 : 3.4;
       doc.text(sanitizePdfAscii(`FSSAI: ${fssaiNo}`), centerX, y, { align: 'center' });
-      y += is58 ? 3.3 : 3.8;
+      y += is58 ? 3.8 : 4.2;
     }
 
     // Title Band (Chocolate with white bold title)
@@ -1331,6 +1329,469 @@ export async function saveThermalReceiptPdf(params: {
   return artifact.filename;
 }
 
+/**
+ * Renders the exact selected Thermal Receipt preview directly onto a pure 1-bit
+ * jet-black (#000000 on #FFFFFF) 203-DPI bitmap matching the exact hardware dot
+ * width of thermal printheads (576px = 72mm for TVS RP3160 80mm, 384px = 48mm
+ * for 58mm). Zero color dithering, maximum darkness, true 100% Actual Size.
+ */
+export async function renderThermalReceiptToJetBlackPngBlob(params: {
+  receipt: ThermalReceiptData;
+  outlet: Outlet;
+  settings: StoreSettings;
+  printerProfile: PrinterProfile;
+  mode: 'invoice' | 'kot';
+}): Promise<Blob> {
+  const { receipt, outlet, settings, printerProfile, mode } = params;
+  const is58 = printerProfile === '58mm-compact';
+  const W = is58 ? 384 : 576; // Exact 203 DPI thermal head dots (48mm / 72mm)
+  const padX = is58 ? 8 : 12;
+  const contentW = W - padX * 2;
+  const cx = W / 2;
+
+  const upiId = settings.upiId?.trim() || 'onemorescoop.renukoot@upi';
+  const upiPayeeName = settings.upiPayeeName?.trim() || 'One More Scoop';
+  const gstin = settings.gstin?.trim() || '09AAACO1289F1Z5';
+  const fssaiNo = settings.fssaiNo?.trim() || '12724055000482';
+  const { resolvedBillQuote } = getCalendarOccasionStatus(settings);
+
+  const qrPayload =
+    mode === 'kot'
+      ? `OMS-KOT|${receipt.billNo}|${outlet.code}|ITEMS:${receipt.items.reduce((s, i) => s + i.qty, 0)}`
+      : buildUpiPaymentUri({
+          upiId,
+          payeeName: upiPayeeName,
+          amount: receipt.grandTotal,
+          billNo: receipt.billNo,
+        });
+
+  const [upiQrUrl, logoUrl] = await Promise.all([
+    generateThermalQrDataUrl(qrPayload, is58 ? 200 : 260),
+    loadReceiptLogoDataUrl(settings.theme.brandLogoUrl),
+  ]);
+
+  const loadImg = (src: string): Promise<HTMLImageElement | null> =>
+    new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+
+  const [qrImg, logoImg] = await Promise.all([loadImg(upiQrUrl), loadImg(logoUrl)]);
+
+  const cleanBarcodeId = receipt.billNo.replace(/^#/, '');
+  const encoded = encodeCode128B(cleanBarcodeId);
+  const totalQty = receipt.items.reduce((s, i) => s + i.qty, 0);
+  const taxable = Math.max(
+    0,
+    receipt.subtotal - receipt.discountAmount - (receipt.loyaltyDiscount ?? 0)
+  );
+  const halfGst = (receipt.gstRatePercent / 2).toFixed(1).replace(/\.0$/, '');
+  const cgst = Number((receipt.gstAmount / 2).toFixed(2));
+  const sgst = Number((receipt.gstAmount - cgst).toFixed(2));
+
+  const wrapLines = (
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    maxW: number
+  ): string[] => {
+    const words = text.split(/\s+/).filter(Boolean);
+    const lines: string[] = [];
+    let curr = '';
+    for (const w of words) {
+      const test = curr ? `${curr} ${w}` : w;
+      if (ctx.measureText(test).width <= maxW || !curr) {
+        curr = test;
+      } else {
+        lines.push(curr);
+        curr = w;
+      }
+    }
+    if (curr) lines.push(curr);
+    return lines.length > 0 ? lines : [''];
+  };
+
+  const drawPass = (ctx: CanvasRenderingContext2D, draw: boolean): number => {
+    const fBase = is58 ? 18 : 22;
+    const fSm = is58 ? 15 : 18;
+    const fXs = is58 ? 14 : 16;
+    const fTitle = is58 ? 26 : 34;
+    const lhBase = is58 ? 24 : 30;
+    const lhSm = is58 ? 20 : 24;
+
+    const dashLine = (yy: number, thick = 2) => {
+      if (!draw) return;
+      ctx.save();
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = thick;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(padX, yy);
+      ctx.lineTo(W - padX, yy);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const solidLine = (yy: number, thick = 2) => {
+      if (!draw) return;
+      ctx.save();
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(padX, yy, contentW, thick);
+      ctx.restore();
+    };
+
+    let y = 12;
+    ctx.fillStyle = '#000000';
+    ctx.textBaseline = 'top';
+
+    // Circular Brand Logo
+    if (logoImg) {
+      const dia = is58 ? 88 : 116;
+      if (draw) {
+        ctx.drawImage(logoImg, Math.round(cx - dia / 2), y, dia, dia);
+      }
+      y += dia + 14;
+    }
+
+    // Store Name
+    ctx.font = `900 ${fTitle}px "Segoe UI", Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    if (draw) ctx.fillText(upiPayeeName.toUpperCase(), cx, y);
+    y += fTitle + 8;
+
+    // Tagline
+    ctx.font = `700 ${fXs}px "Segoe UI", Arial, sans-serif`;
+    if (draw) ctx.fillText('ARTISANAL GELATO · CAFE · CELEBRATIONS', cx, y);
+    y += fXs + 10;
+
+    // Outlet Name + Address + Phone
+    ctx.font = `700 ${fSm}px "Segoe UI", Arial, sans-serif`;
+    for (const ln of wrapLines(ctx, outlet.name, contentW)) {
+      if (draw) ctx.fillText(ln, cx, y);
+      y += lhSm;
+    }
+    ctx.font = `600 ${fXs}px "Segoe UI", Arial, sans-serif`;
+    for (const ln of wrapLines(ctx, outlet.address, contentW)) {
+      if (draw) ctx.fillText(ln, cx, y);
+      y += lhSm - 2;
+    }
+    ctx.font = `700 ${fSm}px Consolas, "Courier New", monospace`;
+    if (draw) ctx.fillText(`Ph: ${outlet.phone}`, cx, y + 2);
+    y += lhSm + 6;
+
+    if (mode === 'invoice') {
+      dashLine(y, 2);
+      y += 8;
+      ctx.font = `700 ${fXs}px Consolas, "Courier New", monospace`;
+      if (draw) ctx.fillText(`GSTIN: ${gstin}`, cx, y);
+      y += lhSm - 2;
+      if (draw) ctx.fillText(`FSSAI Lic: ${fssaiNo}`, cx, y);
+      y += lhSm + 4;
+    }
+
+    // Solid Black Document Title Band
+    const bandH = is58 ? 34 : 42;
+    if (draw) {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(padX, y, contentW, bandH);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `900 ${fSm}px "Segoe UI", Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        mode === 'kot' ? 'KITCHEN ORDER TICKET (KOT)' : 'TAX INVOICE · WALK-IN POS',
+        cx,
+        y + Math.round((bandH - fSm) / 2) - 1
+      );
+      ctx.fillStyle = '#000000';
+    }
+    y += bandH + 12;
+
+    // Metadata
+    ctx.font = `700 ${fSm}px Consolas, "Courier New", monospace`;
+    ctx.textAlign = 'left';
+    if (draw) ctx.fillText(`Bill: ${receipt.billNo}`, padX, y);
+    ctx.textAlign = 'right';
+    if (draw) ctx.fillText(`Pay: ${receipt.paymentMethod}`, W - padX, y);
+    y += lhSm + 2;
+
+    ctx.textAlign = 'left';
+    if (draw) ctx.fillText(`Date: ${receipt.dateTime}`, padX, y);
+    y += lhSm + 2;
+
+    if (draw) ctx.fillText(`Guest: ${receipt.customerName.slice(0, is58 ? 16 : 22)}`, padX, y);
+    ctx.textAlign = 'right';
+    if (draw) ctx.fillText(`Staff: ${receipt.cashierName.slice(0, 12)}`, W - padX, y);
+    y += lhSm + 2;
+
+    if (receipt.customerPhone) {
+      ctx.textAlign = 'left';
+      if (draw) ctx.fillText(`Mobile: ${receipt.customerPhone}`, padX, y);
+      y += lhSm + 2;
+    }
+
+    y += 4;
+    solidLine(y, 3);
+    y += 10;
+
+    // Item Table Header
+    const colAmtX = W - padX;
+    const colRateX = W - padX - (is58 ? 72 : 98);
+    const colQtyX = W - padX - (is58 ? 136 : 186);
+    const itemMaxW =
+      mode === 'invoice' ? colQtyX - padX - (is58 ? 34 : 46) : contentW - 56;
+
+    ctx.font = `900 ${fSm}px Consolas, "Courier New", monospace`;
+    ctx.textAlign = 'left';
+    if (draw) ctx.fillText('ITEM', padX, y);
+    if (mode === 'invoice') {
+      ctx.textAlign = 'right';
+      if (draw) {
+        ctx.fillText('QTY', colQtyX, y);
+        ctx.fillText('RATE', colRateX, y);
+        ctx.fillText('AMT', colAmtX, y);
+      }
+    } else {
+      ctx.textAlign = 'right';
+      if (draw) ctx.fillText('QTY', colAmtX, y);
+    }
+    y += lhSm + 4;
+    solidLine(y, 2);
+    y += 10;
+
+    // Items
+    for (const item of receipt.items) {
+      const label = item.addonName ? `${item.name} (+${item.addonName})` : item.name;
+      ctx.font = `700 ${fSm}px "Segoe UI", Arial, sans-serif`;
+      const wrapped = wrapLines(ctx, label, itemMaxW);
+
+      wrapped.forEach((ln, idx) => {
+        ctx.font = `700 ${fSm}px "Segoe UI", Arial, sans-serif`;
+        ctx.textAlign = 'left';
+        if (draw) ctx.fillText(ln, padX, y);
+        if (idx === 0) {
+          ctx.font = `700 ${fSm}px Consolas, "Courier New", monospace`;
+          ctx.textAlign = 'right';
+          if (mode === 'invoice') {
+            if (draw) {
+              ctx.fillText(String(item.qty), colQtyX, y);
+              ctx.fillText(String(item.unitPrice), colRateX, y);
+              ctx.fillText(String(Math.round(item.unitPrice * item.qty)), colAmtX, y);
+            }
+          } else if (draw) {
+            ctx.fillText(String(item.qty), colAmtX, y);
+          }
+        }
+        y += lhSm;
+      });
+
+      ctx.font = `600 ${fXs - 1}px Consolas, "Courier New", monospace`;
+      ctx.textAlign = 'left';
+      if (draw) ctx.fillText(`SKU: ${item.sku}`, padX, y);
+      y += lhSm - 2;
+      dashLine(y + 2, 1);
+      y += 10;
+    }
+
+    solidLine(y, 2);
+    y += 10;
+
+    // Totals
+    if (mode === 'invoice') {
+      const rowLR = (l: string, r: string, bold = false) => {
+        ctx.font = `${bold ? '800' : '700'} ${fSm}px Consolas, "Courier New", monospace`;
+        ctx.textAlign = 'left';
+        if (draw) ctx.fillText(l, padX, y);
+        ctx.textAlign = 'right';
+        if (draw) ctx.fillText(r, W - padX, y);
+        y += lhSm + 2;
+      };
+
+      rowLR(`Items: ${receipt.items.length} | Qty: ${totalQty}`, `Rs.${receipt.subtotal.toFixed(2)}`, true);
+      if (receipt.discountAmount > 0) {
+        rowLR(`Discount (${receipt.discountPercent}%)`, `-Rs.${receipt.discountAmount.toFixed(2)}`);
+      }
+      if ((receipt.loyaltyDiscount ?? 0) > 0) {
+        rowLR(
+          `Scoop Points (${receipt.pointsRedeemed ?? 0})`,
+          `-Rs.${(receipt.loyaltyDiscount ?? 0).toFixed(2)}`
+        );
+      }
+      rowLR('Taxable Amount', `Rs.${taxable.toFixed(2)}`);
+      rowLR(`CGST @ ${halfGst}%`, `Rs.${cgst.toFixed(2)}`);
+      rowLR(`SGST @ ${halfGst}%`, `Rs.${sgst.toFixed(2)}`);
+
+      y += 6;
+      solidLine(y, 4);
+      y += 12;
+
+      ctx.font = `900 ${fBase + 6}px Consolas, "Courier New", monospace`;
+      ctx.textAlign = 'left';
+      if (draw) ctx.fillText('NET PAYABLE', padX, y);
+      ctx.textAlign = 'right';
+      if (draw) ctx.fillText(`Rs.${receipt.grandTotal.toLocaleString('en-IN')}.00`, W - padX, y);
+      y += lhBase + 10;
+      solidLine(y, 4);
+      y += 14;
+
+      if (receipt.pointsEarned > 0) {
+        if (draw) {
+          ctx.save();
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.strokeRect(padX, y, contentW, lhSm + 14);
+          ctx.restore();
+          ctx.font = `800 ${fXs}px "Segoe UI", Arial, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(`* Earned +${receipt.pointsEarned} Scoop Club Loyalty Points! *`, cx, y + 7);
+        }
+        y += lhSm + 24;
+      }
+    } else {
+      ctx.font = `900 ${fBase}px Consolas, "Courier New", monospace`;
+      ctx.textAlign = 'center';
+      if (draw) ctx.fillText(`TOTAL ITEMS TO PREPARE: ${totalQty} QTY`, cx, y);
+      y += lhBase + 12;
+    }
+
+    // UPI QR Section
+    if (qrImg) {
+      dashLine(y, 2);
+      y += 14;
+      ctx.textAlign = 'center';
+      ctx.font = `900 ${fSm}px "Segoe UI", Arial, sans-serif`;
+      if (draw) {
+        ctx.fillText(
+          mode === 'kot' ? 'KOT TRACKING QR' : 'UPI SCAN & PAY',
+          cx,
+          y
+        );
+      }
+      y += lhSm + 6;
+
+      const qrSize = is58 ? 180 : 240;
+      if (draw) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(Math.round(cx - qrSize / 2) - 6, y - 6, qrSize + 12, qrSize + 12);
+        ctx.drawImage(qrImg, Math.round(cx - qrSize / 2), y, qrSize, qrSize);
+        ctx.restore();
+      }
+      y += qrSize + 16;
+
+      if (mode === 'invoice') {
+        ctx.font = `800 ${fSm}px "Segoe UI", Arial, sans-serif`;
+        if (draw) ctx.fillText(`Pay Rs.${receipt.grandTotal} · GPay / PhonePe / Paytm`, cx, y);
+        y += lhSm + 2;
+        ctx.font = `700 ${fXs}px Consolas, "Courier New", monospace`;
+        if (draw) ctx.fillText(`UPI: ${upiId}`, cx, y);
+        y += lhSm + 8;
+      }
+    }
+
+    // Code-128B Barcode (Pixel-Sharp)
+    dashLine(y, 2);
+    y += 12;
+    ctx.font = `700 ${fXs - 1}px "Segoe UI", Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    if (draw) ctx.fillText('INVOICE REFERENCE BARCODE (CODE-128)', cx, y);
+    y += lhSm;
+
+    const modPx = Math.max(1, Math.floor((contentW - 24) / encoded.totalModules));
+    const bcW = encoded.totalModules * modPx;
+    const bcH = is58 ? 58 : 74;
+    const bcX = Math.floor(cx - bcW / 2);
+    if (draw) {
+      ctx.fillStyle = '#000000';
+      for (const bar of encoded.bars) {
+        ctx.fillRect(bcX + bar.x * modPx, y, bar.width * modPx, bcH);
+      }
+    }
+    y += bcH + 8;
+
+    ctx.font = `800 ${fSm}px Consolas, "Courier New", monospace`;
+    if (draw) ctx.fillText(`*${encoded.encodedText}*`, cx, y);
+    y += lhSm + 12;
+
+    // Footer + Quote
+    dashLine(y, 2);
+    y += 12;
+    ctx.font = `800 ${fXs}px "Segoe UI", Arial, sans-serif`;
+    if (draw) ctx.fillText('100% Pure Veg & Eggless Artisanal Kitchen', cx, y);
+    y += lhSm;
+    ctx.font = `700 ${fXs}px "Segoe UI", Arial, sans-serif`;
+    for (const ln of wrapLines(
+      ctx,
+      settings.receiptFooter || `Thank You! Visit ${upiPayeeName} Again`,
+      contentW
+    )) {
+      if (draw) ctx.fillText(ln, cx, y);
+      y += lhSm - 2;
+    }
+
+    if (mode === 'invoice' && resolvedBillQuote) {
+      y += 8;
+      ctx.font = `800 ${fXs}px "Segoe UI", Arial, sans-serif`;
+      const qLines = wrapLines(ctx, `* ${resolvedBillQuote} *`, contentW - 24);
+      const qBoxH = qLines.length * lhSm + 16;
+      if (draw) {
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(padX, y, contentW, qBoxH);
+        qLines.forEach((ln, idx) => {
+          ctx.fillText(ln, cx, y + 8 + idx * lhSm);
+        });
+      }
+      y += qBoxH + 10;
+    }
+
+    return y + 18;
+  };
+
+  // Pass 1: Measure exact height
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = W;
+  probeCanvas.height = 100;
+  const probeCtx = probeCanvas.getContext('2d');
+  if (!probeCtx) throw new Error('Canvas unavailable');
+  const totalHeight = Math.max(240, Math.ceil(drawPass(probeCtx, false)));
+
+  // Pass 2: Draw at exact height
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = totalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas unavailable');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, W, totalHeight);
+  drawPass(ctx, true);
+
+  // Pass 3: Strict 1-Bit Monochrome Thermal Contrast Thresholding
+  // Eliminates all gray anti-aliasing so TVS RP3160 GOLD burns pure jet-black ink
+  const imgData = ctx.getImageData(0, 0, W, totalHeight);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const v = lum < 192 ? 0 : 255;
+    d[i] = v;
+    d[i + 1] = v;
+    d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/png', 1)
+  );
+  if (!blob) throw new Error('Could not build thermal receipt bitmap');
+  return blob;
+}
+
 export function ThermalReceipt({
   receipt,
   outlet,
@@ -1395,25 +1856,29 @@ export function ThermalReceipt({
 
   // Paper dimensions calibrated precisely for TVS RP3160 (80mm roll -> 72mm printable width), 58mm roll (-> 48mm printable), or A4
   const paperWidthStyle: React.CSSProperties = is58
-    ? { width: '54mm', maxWidth: '54mm', padding: '3mm 2.5mm', fontSize: '10px', lineHeight: '1.32' }
+    ? isPrintTarget
+      ? { width: '48mm', maxWidth: '48mm', padding: '1.5mm 1mm', fontSize: '10.5px', lineHeight: '1.3' }
+      : { width: '54mm', maxWidth: '54mm', padding: '3mm 2.5mm', fontSize: '10px', lineHeight: '1.32' }
     : isA4
       ? { width: '100%', maxWidth: '175mm', padding: '8mm 9mm', fontSize: '12.5px', lineHeight: '1.45' }
-      : { width: '76mm', maxWidth: '76mm', padding: '3.5mm 3mm', fontSize: '11px', lineHeight: '1.36' };
+      : isPrintTarget
+        ? { width: '72mm', maxWidth: '72mm', padding: '1.5mm 1.2mm', fontSize: '11.5px', lineHeight: '1.34' }
+        : { width: '76mm', maxWidth: '76mm', padding: '3.5mm 3mm', fontSize: '11px', lineHeight: '1.36' };
 
   const qrPixelSize = is58 ? '110px' : isA4 ? '164px' : '138px';
 
   return (
     <div
       className={`bg-white text-black mx-auto font-mono select-text ${
-        isPrintTarget ? '' : 'border border-neutral-300 shadow-md rounded-sm'
+        isPrintTarget ? 'thermal-jet-black-receipt' : 'border border-neutral-300 shadow-md rounded-sm'
       }`}
       style={paperWidthStyle}
     >
       {/* BRANDING & LOGO HEADER */}
       <div className="flex flex-col items-center text-center pb-2 border-b border-dashed border-black">
         <div
-          className="flex items-center justify-center mb-1.5 overflow-hidden"
-          style={{ width: is58 ? '46px' : isA4 ? '78px' : '62px', height: is58 ? '34px' : isA4 ? '56px' : '44px' }}
+          className="flex items-center justify-center mb-2 rounded-full overflow-hidden bg-white shrink-0"
+          style={{ width: is58 ? '42px' : isA4 ? '68px' : '54px', height: is58 ? '42px' : isA4 ? '68px' : '54px' }}
         >
           {!logoError ? (
             <img
@@ -1421,7 +1886,7 @@ export function ThermalReceipt({
               alt="One More Scoop"
               referrerPolicy="no-referrer"
               onError={() => setLogoError(true)}
-              className="w-full h-full object-contain thermal-logo-print"
+              className="w-full h-full object-cover scale-[1.06] rounded-full thermal-logo-print"
             />
           ) : (
             <svg viewBox="0 0 64 48" className="w-full h-full" aria-hidden="true">

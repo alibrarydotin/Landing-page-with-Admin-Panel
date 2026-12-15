@@ -15,7 +15,7 @@ import { TeamChatPanel } from '../components/TeamChatPanel';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { useTeamChat } from '../context/TeamChatContext';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../firebase';
 
 type PlannerCategory =
   | 'Production'
@@ -153,7 +153,7 @@ export function PlannerChatScreen() {
   // 1. Live Firestore Subscription for Planner Tasks
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
-    const q = query(collection(db, 'plannerTasks'), orderBy('startDate', 'asc'), limit(100));
+    const q = query(collection(db, 'plannerTasks'), orderBy('startDate', 'asc'), limit(50));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -180,11 +180,12 @@ export function PlannerChatScreen() {
       },
       (err) => {
         setTasksLoading(false);
+        if (isQuotaExceededError(err)) return;
         handleFirestoreError(err, OperationType.LIST, 'plannerTasks');
       }
     );
     return unsub;
-  }, [authReady, firebaseUser, outlets, staff, todayIso, userProfile?.displayName]);
+  }, [authReady, firebaseUser, todayIso]);
 
   const timelineDays = useMemo(
     () => Array.from({ length: 14 }, (_, i) => addDays(windowStartIso, i)),

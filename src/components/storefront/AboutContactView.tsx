@@ -141,12 +141,14 @@ export function AboutContactView({
 
             <div className="lg:col-span-6">
               <div className="rounded-3xl overflow-hidden border border-[#D7C2B9] bg-[#1D120B] aspect-[4/3] shadow-md">
-                <img
-                  src={aboutHeroImage}
-                  alt="One More Scoop dessert kitchen craft spread"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
+                {aboutHeroImage?.trim() ? (
+                  <img
+                    src={aboutHeroImage}
+                    alt="One More Scoop dessert kitchen craft spread"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : null}
               </div>
             </div>
           </div>

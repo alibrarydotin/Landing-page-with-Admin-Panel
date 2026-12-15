@@ -890,21 +890,21 @@ export function BulkEventsScreen() {
             >
               <div>
                 <div className="aspect-video w-full bg-light-surface-container-low relative overflow-hidden">
-                  {evt.videoUrl ? (
+                  {evt.videoUrl?.trim() ? (
                     <SlowMoVideoPlayer
                       src={evt.videoUrl}
                       poster={evt.image}
                       playbackRate={evt.videoSlowMoRate ?? 0.65}
                       className={`w-full h-full ${evt.published ? '' : 'opacity-45 grayscale'}`}
                     />
-                  ) : (
+                  ) : evt.image?.trim() ? (
                     <img
                       src={evt.image}
                       alt={evt.title}
                       referrerPolicy="no-referrer"
                       className={`w-full h-full object-cover ${evt.published ? '' : 'opacity-45 grayscale'}`}
                     />
-                  )}
+                  ) : null}
                   <span className="absolute top-3 right-3 px-gutter-md py-gutter-xs rounded-full bg-light-primary/90 backdrop-blur-sm text-light-on-primary font-label text-label-sm z-10">
                     {evt.categoryTag}
                   </span>
@@ -1444,8 +1444,10 @@ export function BulkEventsScreen() {
               </div>
 
               <div className="flex items-center gap-gutter-md">
-                <div className="w-28 aspect-video rounded-md overflow-hidden border border-light-outline-variant shrink-0">
-                  <img src={evtImage} alt="Event preview" className="w-full h-full object-cover" />
+                <div className="w-28 aspect-video rounded-md overflow-hidden border border-light-outline-variant shrink-0 bg-light-surface-container">
+                  {evtImage?.trim() ? (
+                    <img src={evtImage} alt="Event preview" className="w-full h-full object-cover" />
+                  ) : null}
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <button

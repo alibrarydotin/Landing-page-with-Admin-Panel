@@ -45,7 +45,14 @@ export function StorefrontHeader({
   onBackToThemeSettings,
 }: StorefrontHeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const logoSrc = settings.theme.adminLogoUrl || settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const adminLogoShape = settings.theme.adminLogoShape ?? 'rounded';
+  const headerLogoClass =
+    adminLogoShape === 'circle'
+      ? 'h-9 w-9 rounded-full object-cover border border-[#D7C2B9]/60 bg-white shrink-0'
+      : adminLogoShape === 'square'
+        ? 'h-9 w-9 rounded-md object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0'
+        : 'h-9 w-12 rounded-lg object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0';
   const displayName =
     storefrontAccount?.name?.trim().split(' ')[0] ||
     customerName?.trim().split(' ')[0] ||
@@ -69,9 +76,9 @@ export function StorefrontHeader({
         >
           <img
             src={logoSrc}
-            alt="One More Scoop"
+            alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
             referrerPolicy="no-referrer"
-            className="h-9 w-12 rounded-lg object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0"
+            className={headerLogoClass}
           />
           <span
             className="font-display text-lg sm:text-xl font-bold tracking-tight whitespace-nowrap shrink-0"
@@ -80,7 +87,7 @@ export function StorefrontHeader({
               fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
             }}
           >
-            One More Scoop
+            {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
           </span>
         </button>
 

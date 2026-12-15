@@ -140,7 +140,11 @@ export function LayoutShell({
     allowedModulesForActiveRole.includes(item.id)
   );
 
-  const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const logoSrc = settings.theme.adminLogoUrl || settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const adminLogoShape = settings.theme.adminLogoShape ?? 'rounded';
+  const showAdminLogo = settings.theme.adminShowLogo !== false;
+  const adminBrandTitle = settings.theme.adminBrandTitle?.trim() || 'OMS Admin';
+  const adminBrandSubtitle = settings.theme.adminBrandSubtitle?.trim() || 'Renukoot Flagship Sync';
   useEffect(() => {
     setLogoError(false);
   }, [logoSrc]);
@@ -148,36 +152,47 @@ export function LayoutShell({
     ? { backgroundColor: settings.theme.primaryColor }
     : undefined;
 
+  const adminLogoBoxClass =
+    adminLogoShape === 'circle'
+      ? 'w-12 h-12 rounded-full bg-light-surface-container-lowest p-1 shadow-sm ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden'
+      : adminLogoShape === 'square'
+        ? 'w-12 h-12 rounded-lg bg-light-surface-container-lowest p-1 shadow-sm flex items-center justify-center shrink-0 overflow-hidden'
+        : 'w-16 h-12 rounded-md bg-light-surface-container-lowest p-1 shadow-sm flex items-center justify-center shrink-0 overflow-hidden';
+
   const SidebarContent = (
     <div className="flex flex-col justify-between h-full">
       <div className="flex flex-col gap-gutter-xl">
         {/* Brand Identity */}
         <div className="flex items-center justify-between gap-gutter-md">
           <div className="flex items-center gap-gutter-md min-w-0">
-            <div className="w-16 h-12 rounded-md bg-light-surface-container-lowest p-1 flex items-center justify-center shrink-0 overflow-hidden">
-              {!logoError ? (
-                <img
-                  src={logoSrc}
-                  alt="One More Scoop Official Logo"
-                  referrerPolicy="no-referrer"
-                  onError={() => setLogoError(true)}
-                  className="w-full h-full object-contain"
-                />
-              ) : (
-                <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">
-                  <path d="M22 28 L32 45 L42 28 Z" fill="#D7A16B" stroke="#411902" strokeWidth="1.5" />
-                  <circle cx="32" cy="21" r="10" fill="#5C2E14" />
-                  <circle cx="38" cy="15" r="7" fill="#E86A82" />
-                  <circle cx="26" cy="16" r="6.5" fill="#FFF8F0" stroke="#5C2E14" strokeWidth="1" />
-                </svg>
-              )}
-            </div>
+            {showAdminLogo && (
+              <div className={adminLogoBoxClass}>
+                {!logoError ? (
+                  <img
+                    src={logoSrc}
+                    alt={`${adminBrandTitle} Logo`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setLogoError(true)}
+                    className={`w-full h-full object-contain ${
+                      adminLogoShape === 'circle' ? 'rounded-full' : ''
+                    }`}
+                  />
+                ) : (
+                  <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">
+                    <path d="M22 28 L32 45 L42 28 Z" fill="#D7A16B" stroke="#411902" strokeWidth="1.5" />
+                    <circle cx="32" cy="21" r="10" fill="#5C2E14" />
+                    <circle cx="38" cy="15" r="7" fill="#E86A82" />
+                    <circle cx="26" cy="16" r="6.5" fill="#FFF8F0" stroke="#5C2E14" strokeWidth="1" />
+                  </svg>
+                )}
+              </div>
+            )}
             <div className="min-w-0">
               <span className="font-title text-title-md text-light-on-primary block truncate">
-                OMS Admin
+                {adminBrandTitle}
               </span>
               <span className="font-label text-label-sm text-light-on-primary-container block truncate">
-                Renukoot Flagship Sync
+                {adminBrandSubtitle}
               </span>
             </div>
           </div>

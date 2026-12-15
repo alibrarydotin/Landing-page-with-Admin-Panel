@@ -119,14 +119,14 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
 
           {activeEvent && (
             <div className="relative rounded-3xl overflow-hidden border border-white/12 bg-[#0D0B09] aspect-[16/9] max-h-[520px] w-full">
-              {activeEvent.videoUrl ? (
+              {activeEvent.videoUrl?.trim() ? (
                 <SlowMoVideoPlayer
                   src={activeEvent.videoUrl}
                   poster={activeEvent.image}
                   playbackRate={activeEvent.videoSlowMoRate ?? 0.65}
                   className="w-full h-full"
                 />
-              ) : (
+              ) : activeEvent.image?.trim() ? (
                 <img
                   key={activeEvent.id}
                   src={activeEvent.image}
@@ -134,7 +134,7 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover animate-oms-ken-burns"
                 />
-              )}
+              ) : null}
 
               <div
                 aria-hidden="true"
@@ -193,12 +193,14 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
                     }`}
                   >
                     <div className="aspect-[16/10] bg-black overflow-hidden">
-                      <img
-                        src={evt.image}
-                        alt={evt.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                      {evt.image?.trim() ? (
+                        <img
+                          src={evt.image}
+                          alt={evt.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : null}
                     </div>
                     <div className="p-2 bg-[#1D1A15]">
                       <p className="text-[11px] font-semibold text-white truncate">
@@ -245,21 +247,21 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
                     }}
                     className="relative aspect-[4/3] overflow-hidden bg-[#15130F] cursor-pointer"
                   >
-                    {evt.videoUrl ? (
+                    {evt.videoUrl?.trim() ? (
                       <SlowMoVideoPlayer
                         src={evt.videoUrl}
                         poster={evt.image}
                         playbackRate={evt.videoSlowMoRate ?? 0.65}
                         className="w-full h-full"
                       />
-                    ) : (
+                    ) : evt.image?.trim() ? (
                       <img
                         src={evt.image}
                         alt={evt.title}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
-                    )}
+                    ) : null}
                   </div>
 
                   <div className="p-5 flex flex-col gap-2">
@@ -357,12 +359,14 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
 
           <div className="max-w-4xl w-full flex flex-col gap-4">
             <div className="rounded-2xl overflow-hidden bg-black aspect-[16/10]">
-              <img
-                src={lightboxEvent.image}
-                alt={lightboxEvent.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-contain"
-              />
+              {lightboxEvent.image?.trim() ? (
+                <img
+                  src={lightboxEvent.image}
+                  alt={lightboxEvent.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              ) : null}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-4 text-white px-2">
               <div>

@@ -380,12 +380,15 @@ export function SlowMoVideoPlayer({
     setRate(next);
   };
 
+  const cleanSrc = src?.trim() || '';
+  if (!cleanSrc) return null;
+
   return (
     <div className={`relative overflow-hidden bg-black ${className}`}>
       <video
         ref={videoRef}
-        src={src}
-        poster={poster}
+        src={cleanSrc}
+        poster={poster?.trim() || undefined}
         autoPlay
         muted
         loop

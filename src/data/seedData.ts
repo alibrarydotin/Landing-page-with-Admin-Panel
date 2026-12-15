@@ -26,8 +26,7 @@ import {
   INITIAL_THEME,
 } from './extendedSeedData';
 
-export const STITCH_LOGO_URL =
-  'https://lh3.googleusercontent.com/aida/ALJJyrD_ggGP97ZKKyFvbnMCTHrmJR1Tyeju1nU8IAN4QjAJEvMjPie5rO0G8G6DeaIWSvt_xuP9pBPIfG5at04hzVuhKVw9VufVu-F9dsTtwvbzZhIexsjz-u0rAmIQ-2Vd2CUalW5HMY9g4em2Fo6698w48Npld84fKaVMtKB6BCZxgFx1IUu5lDxmN-9Jr_NHjV45ejm3N02wuGnJrHS7Haiiiqjayo93yxFxi7Ckj0d6J7Z_r2EtsCp3yg';
+export const STITCH_LOGO_URL = '/assets/aistudio/Circular_One_More_Scoop_Logo_72ecf2f7.png';
 
 export const IMG_TRUFFLE = '/src/assets/images/product_dark_truffle_scoop_1797087065268.jpg';
 export const IMG_COFFEE = '/src/assets/images/product_hazelnut_cold_coffee_1797087069799.jpg';

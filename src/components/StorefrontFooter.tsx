@@ -37,7 +37,11 @@ export function StorefrontFooter({
   const flagship = outlets[0];
   const logoSrc = theme.brandLogoUrl || STITCH_LOGO_URL;
 
-  const baseBg = theme.primaryColor || '#4A182B';
+  const baseBgStart = (theme.footerBgStartColor || theme.primaryColor || '#4A182B').trim();
+  const baseBgEnd = (theme.footerBgEndColor || '').trim();
+  const footerBgGradient = baseBgEnd
+    ? `linear-gradient(180deg, ${baseBgStart} 0%, ${baseBgEnd} 100%)`
+    : `linear-gradient(180deg, ${baseBgStart} 0%, color-mix(in srgb, ${baseBgStart} 78%, #090406) 100%)`;
   const accentGold = theme.footerAccentColor || '#D99B52';
   const mapCtaColor = theme.footerAccentColor || theme.secondaryColor || '#C97A40';
 
@@ -113,7 +117,7 @@ export function StorefrontFooter({
     <footer
       className="mt-auto text-white relative z-[1]"
       style={{
-        background: `linear-gradient(180deg, ${baseBg} 0%, color-mix(in srgb, ${baseBg} 80%, #090406) 100%)`,
+        background: footerBgGradient,
         fontFamily: `"${theme.bodyFont}", Raleway, sans-serif`,
       }}
     >
@@ -130,12 +134,12 @@ export function StorefrontFooter({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-8 border-b border-white/12">
           <div className="flex items-center gap-3.5">
             {theme.footerShowSmallLogo !== false && (
-              <div className="w-12 h-12 rounded-full bg-white p-1 shrink-0 overflow-hidden shadow-md ring-2 ring-white/20 flex items-center justify-center">
+              <div className="w-12 h-12 rounded-full bg-white p-0 shrink-0 overflow-hidden shadow-md ring-1 ring-white/25 flex items-center justify-center">
                 <img
                   src={logoSrc}
-                  alt="One More Scoop"
+                  alt={theme.footerBrandTitle?.trim() || 'One More Scoop'}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain rounded-full"
+                  className="w-full h-full object-cover scale-[1.08] rounded-full"
                 />
               </div>
             )}
@@ -144,7 +148,7 @@ export function StorefrontFooter({
                 className="text-2xl sm:text-[26px] font-bold tracking-tight leading-none text-white"
                 style={{ fontFamily: `"${theme.displayFont}", Georgia, serif` }}
               >
-                One More Scoop
+                {theme.footerBrandTitle?.trim() || 'One More Scoop'}
               </p>
               <p
                 className="text-xs sm:text-[13px] mt-1 font-medium"

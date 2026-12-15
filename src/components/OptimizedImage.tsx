@@ -24,7 +24,8 @@ export function OptimizedImage({
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  if (!src || failed) {
+  const cleanSrc = src?.trim() || '';
+  if (!cleanSrc || failed) {
     return (
       <div
         role="img"
@@ -50,7 +51,7 @@ export function OptimizedImage({
         />
       )}
       <img
-        src={src}
+        src={cleanSrc}
         alt={alt}
         loading={priority ? 'eager' : 'lazy'}
         decoding="async"

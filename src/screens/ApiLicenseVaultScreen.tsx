@@ -173,7 +173,7 @@ export function ApiLicenseVaultScreen() {
   useEffect(() => {
     if (!authReady || !firebaseUser || !isStoreOwner || !isUnlocked) return;
 
-    const q = query(collection(db, 'integrationVault'), limit(100));
+    const q = query(collection(db, 'integrationVault'), limit(50));
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -194,6 +194,7 @@ export function ApiLicenseVaultScreen() {
         setEntries(list);
       },
       (err) => {
+        if (isQuotaExceededError(err)) return;
         handleFirestoreError(err, OperationType.LIST, 'integrationVault');
       }
     );

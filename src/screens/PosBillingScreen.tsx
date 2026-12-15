@@ -7,7 +7,9 @@ import {
   ExternalLink,
   FileText,
   MessageCircle,
+  Printer,
   Send,
+  SlidersHorizontal,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -15,8 +17,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom';
 import { MenuThumbnail } from '../components/MenuThumbnail';
 import { BarcodeStickerModal } from '../components/BarcodeStickerModal';
+import { PcPrinterManagerModal } from '../components/PcPrinterManagerModal';
 import {
   buildA4InvoicePdfArtifact,
+  buildThermalReceiptPdfArtifact,
+  renderThermalReceiptToJetBlackPngBlob,
   saveThermalReceiptPdf,
   ThermalPrintPortal,
   ThermalReceipt,
@@ -35,6 +40,20 @@ import {
   normalizePhoneKey,
   phonesMatch,
 } from '../utils/occasionCalendar';
+import {
+  fetchPcPrinters,
+  getPaperWidthMmForProfile,
+  getRenderPixelWidthForProfile,
+  getSavedDefaultPrinter,
+  getSavedKotPrinter,
+  openWindowsPrinterPreferences,
+  PcPrinterInfo,
+  printImageViaPcBridge,
+  saveDefaultPrinterLocally,
+  saveKotPrinterLocally,
+  setWindowsDefaultPcPrinter,
+  triggerWatchFolderDirectPrint,
+} from '../utils/pcPrinterBridge';
 import { renderPdfBlobFirstPageToPngBlob } from '../utils/pdfCanvasRenderer';
 import {
   buildUpiPaymentUri,
@@ -139,6 +158,29 @@ export function PosBillingScreen() {
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [barcodeSheetOpen, setBarcodeSheetOpen] = useState(false);
   const [printerConfigOpen, setPrinterConfigOpen] = useState(false);
+  const [pcPrinterModalOpen, setPcPrinterModalOpen] = useState(false);
+  const [pcBridgeConnected, setPcBridgeConnected] = useState(false);
+  const [pcPrintersScanning, setPcPrintersScanning] = useState(false);
+  const [pcPrinters, setPcPrinters] = useState<PcPrinterInfo[]>([]);
+  const [defaultPcPrinter, setDefaultPcPrinter] = useState<string>(
+    () => settings.defaultPrinterName?.trim() || getSavedDefaultPrinter()
+  );
+  const [kotPcPrinter, setKotPcPrinter] = useState<string>(
+    () => settings.kotPrinterName?.trim() || getSavedKotPrinter()
+  );
+  const [directPrintingNow, setDirectPrintingNow] = useState(false);
+  const [selectedListPrinter, setSelectedListPrinter] = useState<string>(
+    () => settings.defaultPrinterName?.trim() || getSavedDefaultPrinter()
+  );
+  const [openingPrinterPrefs, setOpeningPrinterPrefs] = useState(false);
+  const [previewRelayEnabled, setPreviewRelayEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('oms_pos_preview_relay_v23') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [printBlockedPrompt, setPrintBlockedPrompt] = useState(false);
   const [counterQrUrl, setCounterQrUrl] = useState('');
   const [modalWhatsappPhone, setModalWhatsappPhone] = useState('');
   const [whatsappSending, setWhatsappSending] = useState(false);
@@ -157,6 +199,115 @@ export function PosBillingScreen() {
     deliveredDirectly: boolean;
   } | null>(null);
   const [guestAvatarFailed, setGuestAvatarFailed] = useState(false);
+
+  const scanPcPrinters = useCallback(
+    async (silent = false) => {
+      setPcPrintersScanning(true);
+      try {
+        const result = await fetchPcPrinters();
+        setPcBridgeConnected(result.connected);
+        setPcPrinters(result.printers);
+
+        if (result.connected) {
+          const savedOrSettings =
+            defaultPcPrinter || settings.defaultPrinterName?.trim() || getSavedDefaultPrinter();
+          const hasMatch =
+            savedOrSettings &&
+            result.printers.some(
+              (p) => p.name.toLowerCase() === savedOrSettings.toLowerCase()
+            );
+
+          if (!hasMatch && result.windowsDefaultPrinter) {
+            setDefaultPcPrinter(result.windowsDefaultPrinter);
+            setSelectedListPrinter(result.windowsDefaultPrinter);
+            saveDefaultPrinterLocally(result.windowsDefaultPrinter);
+          } else if (savedOrSettings) {
+            setSelectedListPrinter(savedOrSettings);
+          } else if (result.printers.length > 0) {
+            setSelectedListPrinter(result.printers[0].name);
+          }
+
+          if (!silent) {
+            showToast(
+              `Connected to PC Print Bridge · ${result.printers.length} printer${
+                result.printers.length === 1 ? '' : 's'
+              } found`
+            );
+          }
+        } else if (!silent) {
+          showToast(
+            result.error ||
+              'PC Print Bridge not detected yet — run OMS-Print-Bridge.cmd once on your PC'
+          );
+        }
+      } finally {
+        setPcPrintersScanning(false);
+      }
+    },
+    [defaultPcPrinter, settings.defaultPrinterName, showToast]
+  );
+
+  // Auto-detect running Windows PC Print Bridge on POS screen mount
+  useEffect(() => {
+    void scanPcPrinters(true);
+  }, []);
+
+  const handleSetDefaultPcPrinter = async (printerName: string) => {
+    const clean = printerName.trim();
+    if (!clean) return;
+    setDefaultPcPrinter(clean);
+    setSelectedListPrinter(clean);
+    saveDefaultPrinterLocally(clean);
+    updateSettings({
+      ...settings,
+      defaultPrinterName: clean,
+    });
+
+    const res = await setWindowsDefaultPcPrinter(clean);
+    if (res.ok) {
+      if (res.printers) {
+        setPcPrinters(res.printers);
+      }
+      showToast(`Default printer set to "${clean}" (Windows & POS synced)`);
+    } else {
+      showToast(`Saved "${clean}" as POS Default Printer`);
+    }
+  };
+
+  const handleOpenPrinterPageSettings = async (printerName?: string) => {
+    const target = (printerName || selectedListPrinter || defaultPcPrinter || '').trim();
+    if (!target) {
+      setPcPrinterModalOpen(true);
+      void scanPcPrinters(true);
+      return;
+    }
+    setOpeningPrinterPrefs(true);
+    try {
+      const res = await openWindowsPrinterPreferences(target);
+      if (res.ok) {
+        showToast(`Opened Windows Page Settings for "${target}"`);
+      } else {
+        showToast(res.error || `Connect PC Print Bridge to open page settings for ${target}`);
+      }
+    } finally {
+      setOpeningPrinterPrefs(false);
+    }
+  };
+
+  const handleSetKotPcPrinter = (printerName: string) => {
+    const clean = printerName.trim();
+    setKotPcPrinter(clean);
+    saveKotPrinterLocally(clean);
+    updateSettings({
+      ...settings,
+      kotPrinterName: clean,
+    });
+    showToast(
+      clean
+        ? `Kitchen KOT slips assigned to "${clean}"`
+        : 'Kitchen KOT slips will use your Default Printer'
+    );
+  };
 
   useEffect(() => {
     let active = true;
@@ -244,9 +395,9 @@ export function PosBillingScreen() {
     return () => window.clearTimeout(timer);
   }, [focusSearchInput]);
 
-  // Return cursor to "Search item or SKU..." automatically after closing receipt/barcode modals
+  // Return cursor to "Search item or SKU..." automatically after closing receipt/barcode/printer modals
   useEffect(() => {
-    const anyModalOpen = receiptModalOpen || barcodeSheetOpen;
+    const anyModalOpen = receiptModalOpen || barcodeSheetOpen || pcPrinterModalOpen;
     if (prevModalOpenRef.current && !anyModalOpen) {
       focusSearchInput();
     }
@@ -1020,14 +1171,133 @@ export function PosBillingScreen() {
     lastAutoFilledRef.current = { phoneKey: '', name: '' };
 
     if (printImmediately) {
-      triggerThermalPrint(() => {
-        void handleDownloadReceiptPdf(
-          receipt,
-          'invoice',
-          'Preview restricts system print dialog —'
-        );
-      });
+      void executeSmartPrint(receipt, 'invoice');
     }
+  };
+
+  const buildReceiptPngForPrint = useCallback(
+    async (targetReceipt: ThermalReceiptData, mode: 'invoice' | 'kot'): Promise<Blob> => {
+      // For thermal rolls (TVS RP3160 80mm / 58mm), render directly onto a pure 1-bit jet-black
+      // 203-DPI canvas (576px / 384px) so thermal print heads print razor-sharp dark ink at true
+      // actual size without color-PDF dithering or shrinking.
+      if (printerProfile === '80mm-tvs' || printerProfile === '58mm-compact') {
+        return renderThermalReceiptToJetBlackPngBlob({
+          receipt: targetReceipt,
+          outlet: posOutlet,
+          settings,
+          printerProfile,
+          mode,
+        });
+      }
+      const artifact = await buildThermalReceiptPdfArtifact({
+        receipt: targetReceipt,
+        outlet: posOutlet,
+        settings,
+        printerProfile,
+        mode,
+      });
+      const renderPx = getRenderPixelWidthForProfile(printerProfile);
+      return renderPdfBlobFirstPageToPngBlob(artifact.blob, renderPx);
+    },
+    [posOutlet, printerProfile, settings]
+  );
+
+  const handlePrintSelectedPreviewOnly = (mode: 'invoice' | 'kot') => {
+    if (!activeReceipt) return;
+    flushSync(() => {
+      setReceiptMode(mode);
+    });
+    triggerThermalPrint(() => {
+      setPrintBlockedPrompt(true);
+      setPcPrinterModalOpen(true);
+      showToast(
+        'Preview iframe blocked browser print dialog — use 1-Time Silent PC Bridge or open in a full browser tab'
+      );
+    });
+  };
+
+  const executeSmartPrint = async (
+    targetReceipt: ThermalReceiptData,
+    mode: 'invoice' | 'kot'
+  ) => {
+    if (directPrintingNow) return;
+
+    const targetPrinterName =
+      mode === 'kot' && kotPcPrinter
+        ? kotPcPrinter
+        : selectedListPrinter || defaultPcPrinter || settings.defaultPrinterName || '';
+    const paperWidthMm = getPaperWidthMmForProfile(printerProfile);
+    const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+    // Tier 1: Live Silent Background PC Print Service (127.0.0.1:18181) — Zero PNG files, zero CMD popup, true actual size
+    setDirectPrintingNow(true);
+    try {
+      let bridgeReady = pcBridgeConnected;
+      if (!bridgeReady) {
+        const probe = await fetchPcPrinters();
+        if (probe.connected) {
+          bridgeReady = true;
+          setPcBridgeConnected(true);
+          setPcPrinters(probe.printers);
+          if (!defaultPcPrinter && probe.windowsDefaultPrinter) {
+            setDefaultPcPrinter(probe.windowsDefaultPrinter);
+            setSelectedListPrinter(probe.windowsDefaultPrinter);
+            saveDefaultPrinterLocally(probe.windowsDefaultPrinter);
+          }
+        }
+      }
+
+      if (bridgeReady) {
+        const pngBlob = await buildReceiptPngForPrint(targetReceipt, mode);
+        const bridgeResult = await printImageViaPcBridge({
+          printerName: targetPrinterName || undefined,
+          paperWidthMm,
+          imageBlob: pngBlob,
+          jobTitle: `OneMoreScoop-${mode === 'kot' ? 'KOT' : 'Bill'}-${targetReceipt.billNo}`,
+        });
+
+        if (bridgeResult.ok) {
+          showToast(
+            `Printed ${mode === 'kot' ? 'KOT Slip' : 'Tax Bill'} (Actual Size · Jet-Black) on ${
+              bridgeResult.printerUsed || targetPrinterName || 'Default PC Printer'
+            }`
+          );
+          return;
+        }
+        setPcBridgeConnected(false);
+      }
+
+      // Optional AI Studio Preview-Iframe Relay (only if explicitly enabled while inside preview iframe)
+      if (inIframe && previewRelayEnabled) {
+        const pngBlob = await buildReceiptPngForPrint(targetReceipt, mode);
+        triggerWatchFolderDirectPrint({
+          imageBlob: pngBlob,
+          paperWidthMm,
+          billNo: targetReceipt.billNo,
+        });
+        showToast(
+          `Sent ${mode === 'kot' ? 'KOT Slip' : 'Tax Bill'} (Actual Size · Jet-Black) to Silent Print Bridge — printing now & auto-cleaning temp file!`
+        );
+        return;
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to prepare thermal print');
+    } finally {
+      setDirectPrintingNow(false);
+    }
+
+    // Tier 2: Direct Selected-Area Preview Print (prints ONLY the crisp pure-black receipt preview via Windows Printer Driver — zero CMD, zero PNG download!)
+    if (!inIframe) {
+      triggerThermalPrint();
+      return;
+    }
+
+    // Tier 3: Sandboxed preview iframe where window.print() is blocked and Silent Bridge isn't running yet
+    triggerThermalPrint(() => {
+      setPrintBlockedPrompt(true);
+      setPcPrinterModalOpen(true);
+      showToast('Install 1-Time Silent Bridge once for automatic actual-size RP3160 printing');
+    });
   };
 
   const handlePrintMode = (mode: 'invoice' | 'kot') => {
@@ -1035,13 +1305,7 @@ export function PosBillingScreen() {
     flushSync(() => {
       setReceiptMode(mode);
     });
-    triggerThermalPrint(() => {
-      void handleDownloadReceiptPdf(
-        activeReceipt,
-        mode,
-        'Preview restricts system print dialog —'
-      );
-    });
+    void executeSmartPrint(activeReceipt, mode);
   };
 
   return (
@@ -1111,10 +1375,66 @@ export function PosBillingScreen() {
               ))}
             </div>
 
+            {pcBridgeConnected && pcPrinters.length > 0 ? (
+              <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-success/50 bg-success/10">
+                <Printer className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+                <select
+                  aria-label="Select installed PC printer"
+                  value={selectedListPrinter || defaultPcPrinter || ''}
+                  onChange={(e) => {
+                    const chosen = e.target.value;
+                    setSelectedListPrinter(chosen);
+                    void handleSetDefaultPcPrinter(chosen);
+                  }}
+                  className="max-w-[180px] bg-transparent font-label text-label-sm text-light-on-surface focus:outline-none cursor-pointer truncate"
+                >
+                  {pcPrinters.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={openingPrinterPrefs}
+                  onClick={() => void handleOpenPrinterPageSettings()}
+                  title="Open this printer's Windows Page Settings (paper size, cut, darkness)"
+                  className="p-1 rounded hover:bg-light-surface-container text-light-primary cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPcPrinterModalOpen(true);
+                    void scanPcPrinters(true);
+                  }}
+                  className="text-[11px] font-label text-light-primary hover:underline px-1 whitespace-nowrap cursor-pointer"
+                >
+                  Manage
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPcPrinterModalOpen(true);
+                  void scanPcPrinters(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-md border border-light-primary/40 bg-light-surface-container-low text-light-primary hover:bg-light-surface-container font-label text-label-sm transition-colors whitespace-nowrap cursor-pointer"
+                title="View installed PC printers, set default printer, and enable silent actual-size thermal printing"
+              >
+                <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="max-w-[170px] truncate">
+                  {defaultPcPrinter ? `Printer: ${defaultPcPrinter}` : 'PC Printers'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setPrinterConfigOpen((v) => !v)}
-              className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm text-light-primary hover:bg-light-surface-container whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm text-light-primary hover:bg-light-surface-container whitespace-nowrap cursor-pointer"
             >
               <span className="material-symbols-outlined text-body-md" aria-hidden="true">
                 receipt_long
@@ -2156,45 +2476,169 @@ export function PosBillingScreen() {
                     </div>
                   </div>
 
+                  {/* Installed PC Printers Listbox + Set as Default + Printer Page Settings */}
+                  <div className="pt-2 border-t border-light-outline-variant/40 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-label text-label-sm text-light-on-surface-variant">
+                        Installed PC Printer
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPcPrinterModalOpen(true);
+                          void scanPcPrinters(true);
+                        }}
+                        className="font-label text-label-sm text-light-primary hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        {pcBridgeConnected ? 'Manage / Refresh' : 'Setup PC Printers'}
+                      </button>
+                    </div>
+
+                    {pcBridgeConnected && pcPrinters.length > 0 ? (
+                      <div className="rounded-md border border-light-outline-variant/60 bg-light-surface-container-low p-2.5 flex flex-col gap-2">
+                        <select
+                          aria-label="Choose installed PC printer"
+                          value={selectedListPrinter || defaultPcPrinter || ''}
+                          onChange={(e) => setSelectedListPrinter(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm text-light-on-surface focus:outline-none focus:ring-2 focus:ring-light-primary"
+                        >
+                          {pcPrinters.map((p) => (
+                            <option key={p.name} value={p.name}>
+                              {p.name}
+                              {p.isDefault ? ' (Default)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSetDefaultPcPrinter(
+                                selectedListPrinter || defaultPcPrinter || ''
+                              )
+                            }
+                            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md font-label text-label-sm transition-colors cursor-pointer ${
+                              (selectedListPrinter || '').toLowerCase() ===
+                              (defaultPcPrinter || '').toLowerCase()
+                                ? 'bg-success text-on-success'
+                                : 'bg-light-primary text-light-on-primary hover:bg-light-primary-container'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {(selectedListPrinter || '').toLowerCase() ===
+                              (defaultPcPrinter || '').toLowerCase()
+                                ? 'Default Set'
+                                : 'Set as Default'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={openingPrinterPrefs}
+                            onClick={() =>
+                              void handleOpenPrinterPageSettings(
+                                selectedListPrinter || defaultPcPrinter
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md border border-light-outline-variant bg-light-surface-bright text-light-on-surface hover:border-light-primary font-label text-label-sm transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{openingPrinterPrefs ? 'Opening...' : 'Page Settings'}</span>
+                          </button>
+                        </div>
+                        <p className="font-body text-[11px] text-success">
+                          Silent Background Service Active · Actual Size Jet-Black · Zero PNG Downloads
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="rounded-md border border-light-outline-variant/60 bg-light-surface-container-low px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-label text-label-sm text-light-on-surface truncate">
+                            {defaultPcPrinter || 'Browser Selected-Area Print Ready'}
+                          </p>
+                          <p className="font-body text-[11px] text-light-on-surface-variant">
+                            Prints ONLY the preview area cleanly, or click Setup PC Printers for 1-time silent RP3160 auto-start.
+                          </p>
+                        </div>
+                        <Printer className="w-4 h-4 shrink-0 text-light-primary" aria-hidden="true" />
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex flex-col gap-2 pt-2">
                     <button
                       type="button"
+                      disabled={directPrintingNow}
                       onClick={() => handlePrintMode('invoice')}
-                      className="w-full py-gutter-sm px-gutter-lg rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container inline-flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full py-gutter-sm px-gutter-lg rounded-md bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                         print
                       </span>
-                      <span>Print Tax Bill ({PRINTER_PROFILES.find((p) => p.id === printerProfile)?.label})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadReceiptPdf(activeReceipt, receiptMode)}
-                      className="w-full py-gutter-sm px-gutter-lg rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-95 inline-flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                        picture_as_pdf
+                      <span className="truncate">
+                        {directPrintingNow
+                          ? 'Sending Jet-Black Bill...'
+                          : pcBridgeConnected && (selectedListPrinter || defaultPcPrinter)
+                            ? `Print Bill (${selectedListPrinter || defaultPcPrinter})`
+                            : `Print Tax Bill (${PRINTER_PROFILES.find((p) => p.id === printerProfile)?.label})`}
                       </span>
-                      <span>Save {receiptMode === 'kot' ? 'KOT' : 'Tax Bill'} PDF</span>
                     </button>
+
                     <button
                       type="button"
+                      onClick={() => handlePrintSelectedPreviewOnly(receiptMode)}
+                      className="w-full py-gutter-xs px-gutter-lg rounded-md border border-light-primary/60 bg-light-surface-container-low text-light-primary font-label text-label-sm hover:bg-light-surface-container inline-flex items-center justify-center gap-2 cursor-pointer"
+                      title="Prints ONLY the crisp jet-black receipt preview directly through your Windows printer driver — no CMD and no PNG download"
+                    >
+                      <Printer className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Print Selected Preview Only (Printer Driver)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={directPrintingNow}
                       onClick={() => handlePrintMode('kot')}
-                      className="w-full py-gutter-sm px-gutter-lg rounded-full border border-light-primary text-light-primary font-label text-label-md hover:bg-light-surface-container-low inline-flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full py-gutter-sm px-gutter-lg rounded-md border border-light-primary text-light-primary font-label text-label-md hover:bg-light-surface-container-low inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                         skillet
                       </span>
-                      <span>Print Kitchen KOT Slip</span>
+                      <span className="truncate">
+                        {pcBridgeConnected && kotPcPrinter
+                          ? `Print KOT (${kotPcPrinter})`
+                          : 'Print Kitchen KOT Slip'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadReceiptPdf(activeReceipt, receiptMode)}
+                      className="w-full py-gutter-xs px-gutter-lg rounded-md border border-light-outline-variant bg-light-surface-bright text-light-on-surface font-label text-label-sm hover:border-light-primary inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-title-sm" aria-hidden="true">
+                        picture_as_pdf
+                      </span>
+                      <span>Save {receiptMode === 'kot' ? 'KOT' : 'Tax Bill'} PDF Copy</span>
                     </button>
                   </div>
                 </div>
 
                 <div className="rounded-lg bg-info-container/60 text-on-info-container p-gutter-md text-body-sm">
-                  <p className="font-label text-label-md mb-1">TVS RP3160 Driver Print Tip</p>
+                  <p className="font-label text-label-md mb-1">Actual-Size Thermal Print Tip</p>
                   <p>
-                    In the print dialog, choose your <strong>TVS RP3160</strong> printer, set{' '}
-                    <strong>Margins: None</strong> and <strong>Scale: 100%</strong> for edge-to-edge crisp black printing and auto-cut.
+                    Use <strong>Print Selected Preview Only</strong> to print pure jet-black vector text directly through your printer driver, OR install the{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrintBlockedPrompt(false);
+                        setPcPrinterModalOpen(true);
+                        void scanPcPrinters(true);
+                      }}
+                      className="underline font-semibold cursor-pointer"
+                    >
+                      1-Time Silent PC Printer Service
+                    </button>{' '}
+                    to pick any PC printer from a listbox &amp; print <strong>RP3160 GOLD</strong> bills automatically with zero CMD window and zero PNG files.
                   </p>
                 </div>
               </div>
@@ -2202,6 +2646,43 @@ export function PosBillingScreen() {
           </div>
         </div>
       )}
+
+      {/* PC INSTALLED PRINTERS & DEFAULT SETUP MODAL */}
+      <PcPrinterManagerModal
+        open={pcPrinterModalOpen}
+        onClose={() => {
+          setPcPrinterModalOpen(false);
+          setPrintBlockedPrompt(false);
+        }}
+        bridgeConnected={pcBridgeConnected}
+        previewRelayEnabled={previewRelayEnabled}
+        triggeredFromBlockedPrint={printBlockedPrompt}
+        scanning={pcPrintersScanning}
+        printers={pcPrinters}
+        defaultPrinterName={defaultPcPrinter}
+        kotPrinterName={kotPcPrinter}
+        printerProfile={printerProfile}
+        outletName={posOutlet.name}
+        onRefreshPrinters={() => scanPcPrinters(false)}
+        onSilentPollPrinters={() => scanPcPrinters(true)}
+        onTogglePreviewRelay={(enabled) => {
+          setPreviewRelayEnabled(enabled);
+          try {
+            localStorage.setItem('oms_pos_preview_relay_v23', enabled ? '1' : '0');
+          } catch {
+            // ignore storage errors
+          }
+          showToast(
+            enabled
+              ? 'Preview Print Relay ON — bills print via silent background bridge & auto-delete temp file'
+              : 'Preview Print Relay turned OFF'
+          );
+        }}
+        onSetDefaultPrinter={handleSetDefaultPcPrinter}
+        onSetKotPrinter={handleSetKotPcPrinter}
+        onSelectPrinterProfile={handleSelectPrinterProfile}
+        onNotify={showToast}
+      />
 
       {/* PRODUCT SKU BARCODE & A4 STICKER PRINT DIRECTORY MODAL */}
       <BarcodeStickerModal

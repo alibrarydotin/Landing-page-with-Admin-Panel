@@ -123,6 +123,7 @@ export function SettingsRolesScreen() {
   // Landing Theme state
   const [theme, setTheme] = useState<LandingThemeSettings>(settings.theme);
   const logoFileRef = useRef<HTMLInputElement | null>(null);
+  const adminLogoFileRef = useRef<HTMLInputElement | null>(null);
   const heroUploadRef = useRef<HTMLInputElement | null>(null);
   const heroReplaceRef = useRef<HTMLInputElement | null>(null);
   const [replacingSlideId, setReplacingSlideId] = useState<string | null>(null);
@@ -334,7 +335,20 @@ export function SettingsRolesScreen() {
       return;
     }
     applyThemeAndSync((prev) => ({ ...prev, brandLogoUrl: res.dataUrl }));
-    showToast('Uploaded custom logo & synced live');
+    showToast('Website & Brand circle logo updated & synced live');
+  };
+
+  const handleAdminLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const res = await processProductImageFile(file);
+    if (!res.ok) {
+      showToast(res.error);
+      return;
+    }
+    applyThemeAndSync((prev) => ({ ...prev, adminLogoUrl: res.dataUrl }));
+    showToast('OMS Admin sidebar logo updated & synced live');
   };
 
   const handleAddHeroSlides = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1501,19 +1515,19 @@ export function SettingsRolesScreen() {
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="relative w-16 h-12 rounded overflow-hidden shrink-0 border border-light-outline-variant/60 bg-black">
-                        {ev.videoUrl ? (
+                        {ev.videoUrl?.trim() ? (
                           <video
                             src={ev.videoUrl}
-                            poster={ev.image}
+                            poster={ev.image?.trim() || undefined}
                             muted
                             loop
                             autoPlay
                             playsInline
                             className="w-full h-full object-cover"
                           />
-                        ) : (
+                        ) : ev.image?.trim() ? (
                           <img src={ev.image} alt={ev.title} className="w-full h-full object-cover" />
-                        )}
+                        ) : null}
                         {ev.videoUrl && (
                           <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[8px] font-mono text-amber-300">
                             {ev.videoSlowMoRate ?? 0.65}×
@@ -1655,35 +1669,6 @@ export function SettingsRolesScreen() {
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-2">
-                    <input
-                      ref={logoFileRef}
-                      type="file"
-                      accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-                      onChange={handleLogoUpload}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => logoFileRef.current?.click()}
-                      className="px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm"
-                    >
-                      {theme.brandLogoUrl ? 'Replace Custom Logo (PNG/JPG)' : 'Upload Brand Logo (PNG/JPG)'}
-                    </button>
-                    {theme.brandLogoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          applyThemeAndSync((prev) => ({ ...prev, brandLogoUrl: undefined }));
-                          showToast('Reset to default logo & synced live');
-                        }}
-                        className="font-label text-label-sm text-light-error hover:underline"
-                      >
-                        Reset Default Logo
-                      </button>
-                    )}
-                  </div>
-
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1698,7 +1683,213 @@ export function SettingsRolesScreen() {
                 </div>
               </div>
 
-              {/* Landing Page Bottom Footer, Small Brand Logo & Store Map Controls */}
+              {/* OMS Admin Sidebar Logo & Header Section */}
+              <div className="flex flex-col gap-gutter-md pt-4 border-t border-light-outline-variant/50">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                      admin_panel_settings
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="font-title text-title-md text-light-on-surface">
+                      OMS Admin Sidebar Logo &amp; Header Section
+                    </h3>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      Customize the logo, frame shape, title, and subtitle displayed beside OMS Admin in the left sidebar (separate from the public website circle logo)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 px-3 py-2 flex flex-wrap items-center gap-1.5 text-[11px] text-light-on-surface-variant">
+                  <span className="material-symbols-outlined text-sm text-light-primary shrink-0" aria-hidden="true">
+                    info
+                  </span>
+                  <span className="font-label font-semibold text-light-on-surface">Used on:</span>
+                  <span>
+                    OMS Admin Left Sidebar Header, Admin Login Screen, Landing Page Top Header Navbar &amp; Hero Flagship Pill Badge (falls back to Brand Circle Logo if not set).
+                  </span>
+                </div>
+
+                <input
+                  ref={adminLogoFileRef}
+                  type="file"
+                  accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                  onChange={handleAdminLogoUpload}
+                  className="hidden"
+                />
+
+                {/* Live Mini-Preview of OMS Admin Sidebar Header Strip */}
+                {(() => {
+                  const previewAdminLogoSrc =
+                    theme.adminLogoUrl || theme.brandLogoUrl || STITCH_LOGO_URL;
+                  const previewAdminShape = theme.adminLogoShape ?? 'rounded';
+                  const previewSidebarBg = theme.applyToAdmin
+                    ? theme.primaryColor || '#411902'
+                    : '#411902';
+                  const previewLogoFrameClass =
+                    previewAdminShape === 'circle'
+                      ? 'w-12 h-12 rounded-full bg-white p-1 shadow-sm ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden'
+                      : previewAdminShape === 'square'
+                        ? 'w-12 h-12 rounded-lg bg-white p-1 shadow-sm ring-1 ring-white/20 flex items-center justify-center shrink-0 overflow-hidden'
+                        : 'w-16 h-12 rounded-md bg-white p-1 shadow-sm ring-1 ring-white/20 flex items-center justify-center shrink-0 overflow-hidden';
+
+                  return (
+                    <div
+                      className="rounded-md overflow-hidden border border-black/15 shadow-sm"
+                      style={{
+                        background: `linear-gradient(180deg, ${previewSidebarBg} 0%, color-mix(in srgb, ${previewSidebarBg} 80%, #090406) 100%)`,
+                      }}
+                    >
+                      <div
+                        className="h-[3px] w-full"
+                        style={{
+                          background: `linear-gradient(90deg, ${theme.footerAccentColor || '#D99B52'} 0%, ${theme.secondaryColor || theme.footerAccentColor || '#D99B52'} 60%, ${theme.footerAccentColor || '#D99B52'} 100%)`,
+                        }}
+                      />
+                      <div className="p-gutter-md text-white flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {theme.adminShowLogo !== false && (
+                            <div className={previewLogoFrameClass}>
+                              <img
+                                src={previewAdminLogoSrc}
+                                alt="OMS Admin Sidebar Logo Preview"
+                                referrerPolicy="no-referrer"
+                                className={`w-full h-full object-contain ${
+                                  previewAdminShape === 'circle' ? 'rounded-full' : ''
+                                }`}
+                              />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-title font-bold text-base truncate leading-tight text-white">
+                              {theme.adminBrandTitle?.trim() || 'OMS Admin'}
+                            </p>
+                            <p
+                              className="text-[11px] font-medium truncate max-w-xs mt-0.5"
+                              style={{ color: theme.footerAccentColor || '#FFDCC7' }}
+                            >
+                              {theme.adminBrandSubtitle?.trim() || 'Renukoot Flagship Sync'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => adminLogoFileRef.current?.click()}
+                            className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full text-white whitespace-nowrap shadow-xs cursor-pointer hover:opacity-95 transition-opacity"
+                            style={{
+                              backgroundColor:
+                                theme.footerAccentColor || theme.secondaryColor || '#C97A40',
+                            }}
+                          >
+                            {theme.adminLogoUrl ? 'Change Admin Logo' : 'Upload Admin Logo'}
+                          </button>
+                          {theme.adminLogoUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyThemeAndSync((prev) => ({ ...prev, adminLogoUrl: undefined }));
+                                showToast('OMS Admin logo reset to brand default & synced live');
+                              }}
+                              className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white whitespace-nowrap cursor-pointer transition-colors"
+                            >
+                              Reset to Default
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-white/90 whitespace-nowrap">
+                              Using Default Logo
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-label text-label-sm text-light-on-surface-variant">
+                      Logo Frame:
+                    </span>
+                    {(
+                      [
+                        { id: 'rounded', label: 'Rounded Box' },
+                        { id: 'circle', label: 'Circle' },
+                        { id: 'square', label: 'Square' },
+                      ] as const
+                    ).map((shape) => {
+                      const active = (theme.adminLogoShape ?? 'rounded') === shape.id;
+                      return (
+                        <button
+                          key={shape.id}
+                          type="button"
+                          onClick={() => {
+                            applyThemeAndSync((prev) => ({ ...prev, adminLogoShape: shape.id }));
+                            showToast(`OMS Admin logo shape set to ${shape.label}`);
+                          }}
+                          className={`px-3 py-1 rounded-full font-label text-label-sm border transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-light-primary text-light-on-primary border-light-primary'
+                              : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant hover:border-light-primary/60'
+                          }`}
+                        >
+                          {shape.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
+                    <input
+                      type="checkbox"
+                      checked={theme.adminShowLogo !== false}
+                      onChange={(e) =>
+                        applyThemeAndSync((prev) => ({
+                          ...prev,
+                          adminShowLogo: e.target.checked,
+                        }))
+                      }
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Show Logo Beside OMS Admin</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      OMS Admin Sidebar Title
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.adminBrandTitle ?? 'OMS Admin'}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, adminBrandTitle: e.target.value }))
+                      }
+                      placeholder="OMS Admin"
+                      className="w-full px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      OMS Admin Sidebar Subtitle
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.adminBrandSubtitle ?? 'Renukoot Flagship Sync'}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, adminBrandSubtitle: e.target.value }))
+                      }
+                      placeholder="Renukoot Flagship Sync"
+                      className="w-full px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Landing Page Bottom Footer, Small Circle Brand Logo & Store Map Controls */}
               <div className="flex flex-col gap-gutter-md pt-4 border-t border-light-outline-variant/50">
                 <div className="flex items-start gap-2.5">
                   <div className="w-9 h-9 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
@@ -1708,19 +1899,46 @@ export function SettingsRolesScreen() {
                   </div>
                   <div>
                     <h3 className="font-title text-title-md text-light-on-surface">
-                      Landing Page Bottom Footer, Small Logo &amp; Map Section
+                      Landing Page Bottom Footer, Small Circle Logo &amp; Map Section
                     </h3>
                     <p className="font-body text-body-sm text-light-on-surface-variant">
-                      Customize the footer story, small brand logo, social links, and store locator map shown at the bottom of the public website
+                      Customize the public brand circle logo, title, subtitle, footer story, social links, and store locator map
                     </p>
                   </div>
                 </div>
 
-                {/* Live Mini-Preview of Bottom Footer Header Strip */}
+                <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 px-3 py-2 flex flex-wrap items-center gap-1.5 text-[11px] text-light-on-surface-variant">
+                  <span className="material-symbols-outlined text-sm text-light-primary shrink-0" aria-hidden="true">
+                    info
+                  </span>
+                  <span className="font-label font-semibold text-light-on-surface">Used on:</span>
+                  <span>
+                    Public Website Bottom Footer (Fixed Circle), Events Page, Thermal POS Bills &amp; PDF Reports.
+                  </span>
+                </div>
+
+                <input
+                  ref={logoFileRef}
+                  type="file"
+                  accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                  onChange={handleLogoUpload}
+                  className="hidden"
+                />
+
+                {/* Live Mini-Preview of Bottom Footer Header Strip (matching OMS Admin button layout) */}
+                {(() => {
+                  const previewFooterStart =
+                    (theme.footerBgStartColor || theme.primaryColor || '#4A182B').trim();
+                  const previewFooterEnd = (theme.footerBgEndColor || '').trim();
+                  const previewFooterBg = previewFooterEnd
+                    ? `linear-gradient(180deg, ${previewFooterStart} 0%, ${previewFooterEnd} 100%)`
+                    : `linear-gradient(180deg, ${previewFooterStart} 0%, color-mix(in srgb, ${previewFooterStart} 78%, #090406) 100%)`;
+
+                  return (
                 <div
                   className="rounded-md overflow-hidden border border-black/15 shadow-sm"
                   style={{
-                    background: `linear-gradient(180deg, ${theme.primaryColor || '#4A182B'} 0%, color-mix(in srgb, ${theme.primaryColor || '#4A182B'} 80%, #090406) 100%)`,
+                    background: previewFooterBg,
                   }}
                 >
                   <div
@@ -1732,12 +1950,12 @@ export function SettingsRolesScreen() {
                   <div className="p-gutter-md text-white flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       {theme.footerShowSmallLogo !== false && (
-                        <div className="w-12 h-12 rounded-full bg-white p-1 shadow-sm ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
+                        <div className="w-12 h-12 rounded-full bg-white p-0 shadow-sm ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden">
                           <img
                             src={theme.brandLogoUrl || STITCH_LOGO_URL}
-                            alt="Small Footer Logo"
+                            alt="Small Footer Circle Logo"
                             referrerPolicy="no-referrer"
-                            className="w-full h-full object-contain rounded-full"
+                            className="w-full h-full object-cover scale-[1.08] rounded-full"
                           />
                         </div>
                       )}
@@ -1746,24 +1964,60 @@ export function SettingsRolesScreen() {
                           className="font-bold text-base truncate leading-tight"
                           style={{ fontFamily: `"${theme.displayFont}", serif` }}
                         >
-                          One More Scoop
+                          {theme.footerBrandTitle?.trim() || 'One More Scoop'}
                         </p>
                         <p
                           className="text-[11px] font-medium truncate max-w-xs mt-0.5"
                           style={{ color: theme.footerAccentColor || '#D99B52' }}
                         >
-                          {theme.footerBadgeText || '100% Pure Veg · Eggless Artisanal Patisserie'}
+                          {theme.footerBadgeText?.trim() || '100% Pure Veg · Eggless Artisanal Patisserie'}
                         </p>
                       </div>
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => logoFileRef.current?.click()}
+                        className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full text-white whitespace-nowrap shadow-xs cursor-pointer hover:opacity-95 transition-opacity"
+                        style={{
+                          backgroundColor:
+                            theme.footerAccentColor || theme.secondaryColor || '#C97A40',
+                        }}
+                      >
+                        {theme.brandLogoUrl ? 'Change Brand Logo' : 'Upload Brand Logo'}
+                      </button>
+                      {theme.brandLogoUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyThemeAndSync((prev) => ({ ...prev, brandLogoUrl: undefined }));
+                            showToast('Website & Brand circle logo reset to default & synced live');
+                          }}
+                          className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          Reset to Default
+                        </button>
+                      ) : (
+                        <span className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-white/90 whitespace-nowrap">
+                          Using Default Logo
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Subtle Footer CTA Preview Bar */}
+                  <div className="px-gutter-md py-2 bg-black/15 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-white">
+                    <span className="text-[10px] font-label uppercase tracking-wider text-white/70">
+                      Footer Top Buttons Preview · Fixed Circle Logo
+                    </span>
                     {theme.footerShowTopCtas !== false ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full bg-white/10 border border-white/15 text-white whitespace-nowrap">
+                        <span className="text-[10px] font-label font-semibold px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-white whitespace-nowrap">
                           {theme.footerTopWhatsappLabel || 'Order on WhatsApp'}
                         </span>
                         <span
-                          className="text-[10px] font-label font-semibold px-3 py-1.5 rounded-full text-white whitespace-nowrap shadow-xs"
+                          className="text-[10px] font-label font-semibold px-2.5 py-1 rounded-full text-white whitespace-nowrap"
                           style={{
                             backgroundColor:
                               theme.footerAccentColor || theme.secondaryColor || '#C97A40',
@@ -1773,10 +2027,172 @@ export function SettingsRolesScreen() {
                         </span>
                       </div>
                     ) : (
-                      <span className="text-[10px] font-mono uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/15 text-white/90">
+                      <span className="text-[10px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/15 text-white/90">
                         Top Buttons Hidden
                       </span>
                     )}
+                  </div>
+                </div>
+                  );
+                })()}
+
+                {/* Footer Background Gradient Color Theme Controls */}
+                <div className="rounded-md border border-light-outline-variant/80 bg-light-surface-bright p-gutter-md flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-label text-label-md text-light-on-surface">
+                        Bottom Footer Background Color Theme (Gradient Control)
+                      </p>
+                      <p className="font-body text-[11px] text-light-on-surface-variant">
+                        Customize the bottom footer background gradient on the Live Customer Storefront &amp; Catering Portal
+                      </p>
+                    </div>
+                    {(theme.footerBgStartColor || theme.footerBgEndColor) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyThemeAndSync((prev) => ({
+                            ...prev,
+                            footerBgStartColor: undefined,
+                            footerBgEndColor: undefined,
+                          }));
+                          showToast('Footer background synced back to Primary Theme Color');
+                        }}
+                        className="px-2.5 py-1 rounded-md border border-light-outline-variant text-[11px] font-label text-light-on-surface-variant hover:text-light-primary cursor-pointer whitespace-nowrap"
+                      >
+                        Reset to Primary Color
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        { label: 'Dark Espresso', start: '#411902', end: '#1D0A01', accent: '#E2A857' },
+                        { label: 'Velvet Burgundy', start: '#4A182B', end: '#1F0811', accent: '#D99B52' },
+                        { label: 'Warm Cocoa', start: '#5C2E14', end: '#2B1306', accent: '#F2C17D' },
+                        { label: 'Midnight Slate', start: '#182433', end: '#0B111A', accent: '#E5B45B' },
+                        { label: 'Emerald Forest', start: '#113B2B', end: '#081D15', accent: '#DFB062' },
+                        { label: 'Charcoal Noir', start: '#262322', end: '#100E0E', accent: '#E3A956' },
+                      ] as const
+                    ).map((preset) => {
+                      const active =
+                        (theme.footerBgStartColor || '').toLowerCase() === preset.start.toLowerCase() &&
+                        (theme.footerBgEndColor || '').toLowerCase() === preset.end.toLowerCase();
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            applyThemeAndSync((prev) => ({
+                              ...prev,
+                              footerBgStartColor: preset.start,
+                              footerBgEndColor: preset.end,
+                              footerAccentColor: preset.accent,
+                            }));
+                            showToast(`Footer theme set to ${preset.label} & synced live`);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-label cursor-pointer transition-colors whitespace-nowrap ${
+                            active
+                              ? 'border-light-primary bg-light-primary text-light-on-primary'
+                              : 'border-light-outline-variant bg-light-surface-container-low text-light-on-surface hover:border-light-primary/60'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full border border-white/40 shrink-0"
+                            style={{
+                              background: `linear-gradient(135deg, ${preset.start} 0%, ${preset.end} 100%)`,
+                            }}
+                          />
+                          <span>{preset.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                    <div>
+                      <label className="block font-label text-label-sm mb-1">
+                        Footer Top Gradient Color
+                      </label>
+                      <div className="flex items-center gap-2 px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest">
+                        <input
+                          type="color"
+                          value={theme.footerBgStartColor || theme.primaryColor || '#4A182B'}
+                          onChange={(e) =>
+                            setTheme((prev) => ({ ...prev, footerBgStartColor: e.target.value }))
+                          }
+                          className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0 shrink-0"
+                          title="Pick Footer Top Gradient Color"
+                        />
+                        <input
+                          type="text"
+                          value={theme.footerBgStartColor ?? theme.primaryColor ?? '#4A182B'}
+                          onChange={(e) =>
+                            setTheme((prev) => ({ ...prev, footerBgStartColor: e.target.value }))
+                          }
+                          placeholder="#411902"
+                          className="w-full bg-transparent font-mono text-xs uppercase focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-label text-label-sm mb-1">
+                        Footer Bottom Gradient Color
+                      </label>
+                      <div className="flex items-center gap-2 px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-container-lowest">
+                        <input
+                          type="color"
+                          value={theme.footerBgEndColor || '#1F0811'}
+                          onChange={(e) =>
+                            setTheme((prev) => ({ ...prev, footerBgEndColor: e.target.value }))
+                          }
+                          className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent p-0 shrink-0"
+                          title="Pick Footer Bottom Gradient Color"
+                        />
+                        <input
+                          type="text"
+                          value={theme.footerBgEndColor ?? ''}
+                          onChange={(e) =>
+                            setTheme((prev) => ({ ...prev, footerBgEndColor: e.target.value }))
+                          }
+                          placeholder="Auto darker shade"
+                          className="w-full bg-transparent font-mono text-xs uppercase focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Matching Brand Title & Subtitle inputs (same layout as OMS Admin above) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Website / Footer Brand Title
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.footerBrandTitle ?? 'One More Scoop'}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerBrandTitle: e.target.value }))
+                      }
+                      placeholder="One More Scoop"
+                      className="w-full px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-sm mb-1">
+                      Website / Footer Brand Subtitle
+                    </label>
+                    <input
+                      type="text"
+                      value={theme.footerBadgeText ?? '100% Pure Veg · Eggless Artisanal Patisserie'}
+                      onChange={(e) =>
+                        setTheme((prev) => ({ ...prev, footerBadgeText: e.target.value }))
+                      }
+                      placeholder="100% Pure Veg · Eggless Artisanal Patisserie"
+                      className="w-full px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                    />
                   </div>
                 </div>
 
@@ -1786,11 +2202,14 @@ export function SettingsRolesScreen() {
                       type="checkbox"
                       checked={theme.footerShowSmallLogo !== false}
                       onChange={(e) =>
-                        setTheme((prev) => ({ ...prev, footerShowSmallLogo: e.target.checked }))
+                        applyThemeAndSync((prev) => ({
+                          ...prev,
+                          footerShowSmallLogo: e.target.checked,
+                        }))
                       }
                       className="w-4 h-4 accent-light-primary"
                     />
-                    <span>Show Small Brand Logo in Footer</span>
+                    <span>Show Small Circle Brand Logo in Footer</span>
                   </label>
                   <label className="inline-flex items-center gap-2 cursor-pointer text-label-sm font-label">
                     <input
@@ -2006,19 +2425,7 @@ export function SettingsRolesScreen() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-                  <div>
-                    <label className="block font-label text-label-sm mb-1">Footer Purity / Craft Badge</label>
-                    <input
-                      type="text"
-                      value={theme.footerBadgeText ?? ''}
-                      onChange={(e) =>
-                        setTheme((prev) => ({ ...prev, footerBadgeText: e.target.value }))
-                      }
-                      placeholder="100% Pure Veg · Eggless Artisanal Patisserie"
-                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
-                    />
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
                   <div>
                     <label className="block font-label text-label-sm mb-1">Footer WhatsApp Number</label>
                     <input
@@ -2031,9 +2438,6 @@ export function SettingsRolesScreen() {
                       className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
                     />
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
                   <div>
                     <label className="block font-label text-label-sm mb-1">
                       Top WhatsApp Button Text

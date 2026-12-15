@@ -685,11 +685,13 @@ export function FoodExhibitionAdminScreen() {
                   <span>Upload (Auto-Optimize)</span>
                 </button>
               </div>
-              <img
-                src={configDraft.heroImage}
-                alt="Exhibition Banner Preview"
-                className="w-full aspect-[16/9] object-cover rounded-lg border border-light-outline-variant/50"
-              />
+              {configDraft.heroImage?.trim() ? (
+                <img
+                  src={configDraft.heroImage}
+                  alt="Exhibition Banner Preview"
+                  className="w-full aspect-[16/9] object-cover rounded-lg border border-light-outline-variant/50"
+                />
+              ) : null}
               <input
                 ref={heroUploadRef}
                 type="file"
@@ -717,11 +719,13 @@ export function FoodExhibitionAdminScreen() {
                   <span>Upload (Auto-Optimize)</span>
                 </button>
               </div>
-              <img
-                src={configDraft.cateringHeroImage}
-                alt="Catering Banner Preview"
-                className="w-full aspect-[16/9] object-cover rounded-lg border border-light-outline-variant/50"
-              />
+              {configDraft.cateringHeroImage?.trim() ? (
+                <img
+                  src={configDraft.cateringHeroImage}
+                  alt="Catering Banner Preview"
+                  className="w-full aspect-[16/9] object-cover rounded-lg border border-light-outline-variant/50"
+                />
+              ) : null}
               <input
                 ref={cateringHeroUploadRef}
                 type="file"

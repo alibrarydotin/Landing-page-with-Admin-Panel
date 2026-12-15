@@ -10,15 +10,16 @@ interface MenuThumbnailProps {
 export function MenuThumbnail({ item, className = 'w-full h-full' }: MenuThumbnailProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  if (item.image && failedSrc !== item.image) {
+  const imgSrc = item.image?.trim() || '';
+  if (imgSrc && failedSrc !== imgSrc) {
     return (
       <img
-        src={item.image}
+        src={imgSrc}
         alt={item.name}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
-        onError={() => setFailedSrc(item.image ?? null)}
+        onError={() => setFailedSrc(imgSrc)}
         className={`${className} object-cover ${item.available ? 'opacity-100' : 'opacity-45 grayscale'}`}
       />
     );

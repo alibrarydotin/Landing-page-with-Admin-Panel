@@ -89,7 +89,8 @@ export function HomeView({
   const [hallTab, setHallTab] = useState<'ranked' | 'combos'>('ranked');
 
   const theme = settings.theme;
-  const logoSrc = theme.brandLogoUrl || STITCH_LOGO_URL;
+  const logoSrc = theme.adminLogoUrl || theme.brandLogoUrl || STITCH_LOGO_URL;
+  const adminLogoShape = theme.adminLogoShape ?? 'rounded';
   const flagship = outlets[0];
 
   const publishedEvents = organizedEvents.filter((e) => e.published).slice(0, 3);
@@ -177,7 +178,13 @@ export function HomeView({
         src={logoSrc}
         alt="One More Scoop"
         referrerPolicy="no-referrer"
-        className="h-9 w-12 rounded-md object-contain shrink-0"
+        className={
+          adminLogoShape === 'circle'
+            ? 'h-9 w-9 rounded-full object-cover shrink-0'
+            : adminLogoShape === 'square'
+              ? 'h-9 w-9 rounded-md object-contain shrink-0'
+              : 'h-9 w-12 rounded-md object-contain shrink-0'
+        }
       />
       <span className="h-5 w-px bg-[#D7C2B9]/80 shrink-0" aria-hidden="true" />
       <MapPin className="w-4 h-4 text-[#A5374F] shrink-0" />
@@ -406,12 +413,14 @@ export function HomeView({
               {activeEvent && (
                 <div className="rounded-[14px] overflow-hidden border border-white/15 bg-black/25">
                   <div className="relative h-44 sm:h-48 w-full overflow-hidden">
-                    <img
-                      src={activeEvent.image}
-                      alt={activeEvent.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
-                    />
+                    {activeEvent.image?.trim() ? (
+                      <img
+                        src={activeEvent.image}
+                        alt={activeEvent.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
+                      />
+                    ) : null}
                     <div
                       aria-hidden="true"
                       className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent"

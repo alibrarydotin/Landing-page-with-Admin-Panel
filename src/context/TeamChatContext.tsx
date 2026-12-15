@@ -13,7 +13,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../firebase';
 
 export type ChatChannel =
   | 'all-team'
@@ -73,42 +73,47 @@ export function TeamChatProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const q = query(collection(db, 'teamMessages'), orderBy('createdAt', 'asc'), limit(100));
+    const q = query(collection(db, 'teamMessages'), orderBy('createdAt', 'desc'), limit(25));
     const unsub = onSnapshot(
       q,
       (snap) => {
-        const list: TeamChatMessage[] = snap.docs.map((d) => {
-          const data = d.data();
-          const ts = data.createdAt as { toDate?: () => Date } | undefined;
-          return {
-            id: d.id,
-            channel: (data.channel as ChatChannel) ?? 'all-team',
-            senderUid: String(data.senderUid ?? ''),
-            senderName: String(data.senderName ?? 'Team Member'),
-            senderRole: String(data.senderRole ?? 'Staff'),
-            senderPhoto: data.senderPhoto ? String(data.senderPhoto) : undefined,
-            targetRecipient: String(data.targetRecipient ?? 'All Team'),
-            isDirective: Boolean(data.isDirective),
-            text: String(data.text ?? ''),
-            audioData: data.audioData ? String(data.audioData) : undefined,
-            audioDurationSec:
-              typeof data.audioDurationSec === 'number' ? data.audioDurationSec : undefined,
-            acknowledgedBy: Array.isArray(data.acknowledgedBy)
-              ? (data.acknowledgedBy as string[])
-              : [],
-            createdAtLabel: ts?.toDate
-              ? ts.toDate().toLocaleString('en-IN', {
-                  day: '2-digit',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              : 'Just now',
-          };
-        });
+        const list: TeamChatMessage[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const ts = data.createdAt as { toDate?: () => Date } | undefined;
+            return {
+              id: d.id,
+              channel: (data.channel as ChatChannel) ?? 'all-team',
+              senderUid: String(data.senderUid ?? ''),
+              senderName: String(data.senderName ?? 'Team Member'),
+              senderRole: String(data.senderRole ?? 'Staff'),
+              senderPhoto: data.senderPhoto ? String(data.senderPhoto) : undefined,
+              targetRecipient: String(data.targetRecipient ?? 'All Team'),
+              isDirective: Boolean(data.isDirective),
+              text: String(data.text ?? ''),
+              audioData: data.audioData ? String(data.audioData) : undefined,
+              audioDurationSec:
+                typeof data.audioDurationSec === 'number' ? data.audioDurationSec : undefined,
+              acknowledgedBy: Array.isArray(data.acknowledgedBy)
+                ? (data.acknowledgedBy as string[])
+                : [],
+              createdAtLabel: ts?.toDate
+                ? ts.toDate().toLocaleString('en-IN', {
+                    day: '2-digit',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'Just now',
+            };
+          })
+          .reverse();
         setMessages(list);
       },
       (err) => {
+        if (isQuotaExceededError(err)) {
+          return;
+        }
         handleFirestoreError(err, OperationType.LIST, 'teamMessages');
       }
     );
@@ -169,7 +174,9 @@ export function TeamChatProvider({ children }: { children: React.ReactNode }) {
       try {
         await setDoc(doc(db, 'teamMessages', msgId), payload);
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        if (!isQuotaExceededError(err)) {
+          handleFirestoreError(err, OperationType.CREATE, path);
+        }
       }
     },
     [firebaseUser, userProfile]
@@ -185,7 +192,9 @@ export function TeamChatProvider({ children }: { children: React.ReactNode }) {
           acknowledgedBy: arrayUnion(myLabel),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
+        if (!isQuotaExceededError(err)) {
+          handleFirestoreError(err, OperationType.UPDATE, path);
+        }
       }
     },
     [firebaseUser, myLabel]
@@ -196,7 +205,9 @@ export function TeamChatProvider({ children }: { children: React.ReactNode }) {
     try {
       await deleteDoc(doc(db, 'teamMessages', msgId));
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, path);
+      if (!isQuotaExceededError(err)) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
     }
   }, []);
 

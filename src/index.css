@@ -336,6 +336,22 @@ textarea:focus-visible {
     padding: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
+    zoom: 1 !important;
+  }
+
+  .thermal-jet-black-receipt,
+  .thermal-jet-black-receipt * {
+    color: #000000 !important;
+    border-color: #000000 !important;
+    opacity: 1 !important;
+    -webkit-font-smoothing: none !important;
+    text-shadow: none !important;
+  }
+
+  .thermal-jet-black-receipt .bg-black,
+  .thermal-jet-black-receipt .bg-black * {
+    background-color: #000000 !important;
+    color: #ffffff !important;
   }
 
   body.printing-barcode-sheet #root > * {
@@ -357,7 +373,7 @@ textarea:focus-visible {
   }
 
   .thermal-logo-print {
-    filter: grayscale(100%) contrast(165%) !important;
+    filter: grayscale(100%) contrast(240%) brightness(95%) !important;
   }
 }
 

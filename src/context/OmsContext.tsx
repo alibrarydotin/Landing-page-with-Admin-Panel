@@ -244,6 +244,16 @@ function loadInitialData(): PersistedData {
           theme: {
             ...INITIAL_THEME,
             ...(parsedTheme ?? {}),
+            brandLogoUrl:
+              parsedTheme?.brandLogoUrl?.trim() &&
+              !parsedTheme.brandLogoUrl.includes('lh3.googleusercontent.com/aida/')
+                ? parsedTheme.brandLogoUrl.trim()
+                : undefined,
+            adminLogoUrl:
+              parsedTheme?.adminLogoUrl?.trim() &&
+              !parsedTheme.adminLogoUrl.includes('lh3.googleusercontent.com/aida/')
+                ? parsedTheme.adminLogoUrl.trim()
+                : undefined,
             heroSlides:
               parsedTheme?.heroSlides && parsedTheme.heroSlides.length > 0
                 ? parsedTheme.heroSlides
@@ -1039,28 +1049,58 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               }
             });
 
-            // Recover any previously-blanked hero or menu images from local prev/seed state
+            // Recover any previously-blanked logo, hero, menu, or event images from local prev/seed state
             let recoveredSettingsImage = false;
-            if (remoteUpdates.settings?.theme?.heroSlides) {
+            if (remoteUpdates.settings?.theme) {
+              const rawLogo = (remoteUpdates.settings.theme.brandLogoUrl ?? '').trim();
+              const isExpiredAidaLogo = rawLogo.includes('lh3.googleusercontent.com/aida/');
+              const prevLogo = (prev.settings.theme.brandLogoUrl ?? '').trim();
+              const prevLogoValid =
+                prevLogo.length > 0 && !prevLogo.includes('lh3.googleusercontent.com/aida/');
+              const safeBrandLogoUrl =
+                rawLogo && !isExpiredAidaLogo
+                  ? rawLogo
+                  : prevLogoValid
+                    ? prevLogo
+                    : undefined;
+
+              const rawAdminLogo = (remoteUpdates.settings.theme.adminLogoUrl ?? '').trim();
+              const isExpiredAidaAdminLogo = rawAdminLogo.includes('lh3.googleusercontent.com/aida/');
+              const prevAdminLogo = (prev.settings.theme.adminLogoUrl ?? '').trim();
+              const prevAdminLogoValid =
+                prevAdminLogo.length > 0 && !prevAdminLogo.includes('lh3.googleusercontent.com/aida/');
+              const safeAdminLogoUrl =
+                rawAdminLogo && !isExpiredAidaAdminLogo
+                  ? rawAdminLogo
+                  : prevAdminLogoValid
+                    ? prevAdminLogo
+                    : undefined;
+
               const prevSlidesById = new Map(
                 (prev.settings.theme.heroSlides ?? []).map((s) => [s.id, s.imageUrl])
               );
               const seedSlidesById = new Map(
                 INITIAL_HERO_SLIDES.map((s) => [s.id, s.imageUrl])
               );
+              const nextSlides = (remoteUpdates.settings.theme.heroSlides ?? INITIAL_HERO_SLIDES).map(
+                (s) => {
+                  if (s.imageUrl && s.imageUrl.trim().length > 0) return s;
+                  const fallbackImg = prevSlidesById.get(s.id) || seedSlidesById.get(s.id) || '';
+                  if (fallbackImg) {
+                    recoveredSettingsImage = true;
+                    return { ...s, imageUrl: fallbackImg };
+                  }
+                  return s;
+                }
+              );
+
               remoteUpdates.settings = {
                 ...remoteUpdates.settings,
                 theme: {
                   ...remoteUpdates.settings.theme,
-                  heroSlides: remoteUpdates.settings.theme.heroSlides.map((s) => {
-                    if (s.imageUrl && s.imageUrl.trim().length > 0) return s;
-                    const fallbackImg = prevSlidesById.get(s.id) || seedSlidesById.get(s.id) || '';
-                    if (fallbackImg) {
-                      recoveredSettingsImage = true;
-                      return { ...s, imageUrl: fallbackImg };
-                    }
-                    return s;
-                  }),
+                  brandLogoUrl: safeBrandLogoUrl,
+                  adminLogoUrl: safeAdminLogoUrl,
+                  heroSlides: nextSlides,
                 },
               };
             }
@@ -1080,6 +1120,31 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               });
             }
 
+            if (remoteUpdates.organizedEvents) {
+              const prevEvById = new Map(prev.organizedEvents.map((e) => [e.id, e.image]));
+              const seedEvById = new Map(INITIAL_ORGANIZED_EVENTS.map((e) => [e.id, e.image]));
+              remoteUpdates.organizedEvents = remoteUpdates.organizedEvents.map((e) =>
+                e.image && e.image.trim().length > 0
+                  ? e
+                  : { ...e, image: prevEvById.get(e.id) || seedEvById.get(e.id) || '' }
+              );
+            }
+
+            if (remoteUpdates.foodExhibitionConfig) {
+              const cfg = remoteUpdates.foodExhibitionConfig;
+              remoteUpdates.foodExhibitionConfig = {
+                ...cfg,
+                heroImage:
+                  cfg.heroImage?.trim() ||
+                  prev.foodExhibitionConfig.heroImage ||
+                  INITIAL_FOOD_EXHIBITION_CONFIG.heroImage,
+                cateringHeroImage:
+                  cfg.cateringHeroImage?.trim() ||
+                  prev.foodExhibitionConfig.cateringHeroImage ||
+                  INITIAL_FOOD_EXHIBITION_CONFIG.cateringHeroImage,
+              };
+            }
+
             const merged: PersistedData = hasAnyRemoteChange
               ? { ...prev, ...remoteUpdates }
               : prev;
@@ -1087,8 +1152,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
             if (isInitialHydration) {
               ALL_WORKSPACE_MODULE_KEYS.forEach((k) => {
-                if (k === 'settings' && recoveredSettingsImage) return;
-                if (k === 'menu' && recoveredMenuImage) return;
+                if (!quotaPausedRef.current) {
+                  if (k === 'settings' && recoveredSettingsImage) return;
+                  if (k === 'menu' && recoveredMenuImage) return;
+                }
                 lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
               });
               lastStoreConfigHashRef.current = fingerprintPayload({
@@ -1108,8 +1175,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               cloudHydratedRef.current = true;
             } else {
               touchedRemoteKeys.forEach((k) => {
-                if (k === 'settings' && recoveredSettingsImage) return;
-                if (k === 'menu' && recoveredMenuImage) return;
+                if (!quotaPausedRef.current) {
+                  if (k === 'settings' && recoveredSettingsImage) return;
+                  if (k === 'menu' && recoveredMenuImage) return;
+                }
                 lastSyncedHashesRef.current[k] = fingerprintPayload(normalizedPayloads[k]);
               });
             }
@@ -1143,8 +1212,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
     const ordersRef = collection(db, 'orders');
     const ordersQuery = lockedOutletId
-      ? query(ordersRef, where('outletId', '==', lockedOutletId), limit(150))
-      : query(ordersRef, orderBy('updatedAt', 'desc'), limit(150));
+      ? query(ordersRef, where('outletId', '==', lockedOutletId), limit(60))
+      : query(ordersRef, orderBy('updatedAt', 'desc'), limit(60));
 
     const unsubscribeOrders = onSnapshot(
       ordersQuery,
@@ -1211,17 +1280,21 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribeOrders();
   }, [authReady, firebaseUser, isAuthorizedAdmin, lockedOutletId]);
 
-  // 1b. Live Real-Time Firestore Listener for Food Licences, Certifications & Awards (/trustCredentials)
+  // 1b. One-Time Cloud Hydration for Food Licences, Certifications & Awards (/trustCredentials)
+  // Uses one-time getDocs (instead of continuous onSnapshot on large PDF docs) to conserve Firestore quota.
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAuthorizedAdmin) return;
+    let active = true;
 
     const baselineIds = new Set(INITIAL_TRUST_CREDENTIALS.map((c) => c.id));
     const baselineOrder = new Map(INITIAL_TRUST_CREDENTIALS.map((c, idx) => [c.id, idx]));
 
-    const qCreds = query(collection(db, 'trustCredentials'), limit(50));
-    const unsubscribeCreds = onSnapshot(
-      qCreds,
-      (snapshot) => {
+    const loadTrustCredentialsOnce = async () => {
+      try {
+        const qCreds = query(collection(db, 'trustCredentials'), limit(25));
+        const snapshot = await getDocs(qCreds);
+        if (!active) return;
+
         const remoteCreds: TrustCredential[] = snapshot.docs.map((d) => {
           const v = d.data() as Record<string, unknown>;
           pendingLocalCredIdsRef.current.delete(d.id);
@@ -1255,10 +1328,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
           }
         })();
 
-        // One-time baseline migration: if Firestore is empty or only contains newly added custom docs
-        // (from before baseline seeding), restore & persist INITIAL_TRUST_CREDENTIALS without touching deleted ones.
         const missingBaseline: TrustCredential[] =
-          !hasBaselineInRemote && !alreadySeededLocally
+          !hasBaselineInRemote && !alreadySeededLocally && !quotaPausedRef.current
             ? INITIAL_TRUST_CREDENTIALS.filter(
                 (b) => !remoteIds.has(b.id) && !deletedIds.has(b.id)
               )
@@ -1281,15 +1352,12 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
         setData((prev) => {
           const mergedMap = new Map<string, TrustCredential>();
-          // 1. Remote Firestore docs are authoritative
           remoteCreds.forEach((c) => {
             if (!deletedIds.has(c.id)) mergedMap.set(c.id, c);
           });
-          // 2. Include freshly restored baseline credentials
           missingBaseline.forEach((b) => {
             if (!mergedMap.has(b.id)) mergedMap.set(b.id, b);
           });
-          // 3. Preserve any local pending/unsynced credentials so in-flight writes never vanish
           prev.trustCredentials.forEach((c) => {
             if (
               !mergedMap.has(c.id) &&
@@ -1316,14 +1384,19 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
             trustCredentials: sorted,
           };
         });
-      },
-      (error) => {
+      } catch (error) {
+        if (isQuotaExceededError(error)) {
+          quotaPausedRef.current = true;
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, 'trustCredentials');
       }
-    );
+    };
+
+    void loadTrustCredentialsOnce();
 
     return () => {
-      unsubscribeCreds();
+      active = false;
     };
   }, [authReady, firebaseUser, isAuthorizedAdmin]);
 

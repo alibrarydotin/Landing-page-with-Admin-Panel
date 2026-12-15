@@ -100,7 +100,7 @@ export function AdminLoginScreen({
   } = useAuth();
 
   const { settings } = useOms();
-  const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const logoSrc = settings.theme.adminLogoUrl || settings.theme.brandLogoUrl || STITCH_LOGO_URL;
 
   const [restoringOwner, setRestoringOwner] = useState(false);
   const [sceneIdx, setSceneIdx] = useState(0);
@@ -398,8 +398,14 @@ export function AdminLoginScreen({
                 Could Not Load Staff Profile
               </h2>
               <p className="font-body text-body-md text-light-on-surface-variant leading-relaxed mb-4">
-                Signed in as <strong className="font-mono text-xs">{firebaseUser.email}</strong>, but
-                your role profile could not be verified:
+                Signed in as{' '}
+                <strong className="font-mono text-xs">
+                  {firebaseUser.email ||
+                    firebaseUser.providerData?.find((p) => p?.email)?.email ||
+                    firebaseUser.displayName ||
+                    'this account'}
+                </strong>
+                , but your role profile could not be verified:
               </p>
               <div
                 role="alert"
@@ -449,7 +455,9 @@ export function AdminLoginScreen({
               <p className="font-body text-body-md text-light-on-surface-variant leading-relaxed mb-5">
                 We sent a verification link to{' '}
                 <strong className="font-mono text-xs text-light-primary">
-                  {firebaseUser.email}
+                  {firebaseUser.email ||
+                    firebaseUser.providerData?.find((p) => p?.email)?.email ||
+                    'your registered email'}
                 </strong>
                 . Open your inbox (or spam folder), click the link, then click{' '}
                 <strong className="text-light-on-surface">I&apos;ve Verified — Continue</strong>.
@@ -522,7 +530,7 @@ export function AdminLoginScreen({
                   <span className="material-symbols-outlined text-lg" aria-hidden="true">
                     logout
                   </span>
-                  <span>Sign Out / Use Another Email</span>
+                  <span>Sign Out &amp; Switch to Admin Account</span>
                 </button>
               </div>
             </div>

@@ -787,9 +787,17 @@ export function AccountModal({
                       )}
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#1D1B17] truncate">
-                          {userProfile?.displayName || firebaseUser.displayName || firebaseUser.email}
+                          {userProfile?.displayName ||
+                            firebaseUser.displayName ||
+                            firebaseUser.email ||
+                            firebaseUser.providerData?.find((p) => p?.email)?.email ||
+                            'Cloud Account'}
                         </p>
-                        <p className="text-xs text-[#52443D] truncate">{firebaseUser.email}</p>
+                        <p className="text-xs text-[#52443D] truncate">
+                          {firebaseUser.email ||
+                            firebaseUser.providerData?.find((p) => p?.email)?.email ||
+                            'Email not provided by sign-in method'}
+                        </p>
                       </div>
                     </div>
                     <span
@@ -807,7 +815,12 @@ export function AccountModal({
                   {!isEmailVerified && (
                     <div className="rounded-[12px] bg-[#FFF8E1] border border-[#FFE082] p-4 flex flex-col gap-3">
                       <p className="text-xs text-[#52443D] leading-relaxed">
-                        Please verify your email link sent to <strong>{firebaseUser.email}</strong>{' '}
+                        Please verify your email link sent to{' '}
+                        <strong>
+                          {firebaseUser.email ||
+                            firebaseUser.providerData?.find((p) => p?.email)?.email ||
+                            'your registered email'}
+                        </strong>{' '}
                         to enable cloud order sync.
                       </p>
                       <div className="flex flex-wrap gap-2">
@@ -871,7 +884,22 @@ export function AccountModal({
                     </div>
                   )}
 
-                  <div className="flex justify-end pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    {onEnterAdmin && !isAuthorizedAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onEnterAdmin();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FAF4EC] hover:bg-[#F3E7D8] border border-[#D7C2B9] text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#411902]" />
+                        <span>Staff / Admin Login →</span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="button"
                       disabled={authActionLoading}
@@ -1073,6 +1101,25 @@ export function AccountModal({
                         Send Password Reset Link
                       </button>
                     </form>
+                  )}
+
+                  {onEnterAdmin && (
+                    <div className="pt-3 border-t border-[#E6D6C9] flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#6E5C54]">
+                        Store Owner or Outlet Staff?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onEnterAdmin();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#FAF4EC] hover:bg-[#F3E7D8] border border-[#D7C2B9] text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>Staff / Admin Portal Login →</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

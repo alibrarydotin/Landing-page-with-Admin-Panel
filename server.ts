@@ -65,6 +65,32 @@ function pruneOldHostedInvoices(): void {
         }
       }
     });
+
+    const printEntries = fs
+      .readdirSync(INVOICE_STORE_DIR)
+      .filter((f) => f.startsWith('print_') && f.endsWith('.png'))
+      .map((f) => {
+        const fullPath = path.join(INVOICE_STORE_DIR, f);
+        const stat = fs.statSync(fullPath);
+        return { file: f, fullPath, mtimeMs: stat.mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    const PRINT_TTL_MS = 6 * 60 * 60 * 1000;
+    printEntries.forEach((entry, index) => {
+      if (index >= 120 || now - entry.mtimeMs > PRINT_TTL_MS) {
+        try {
+          fs.unlinkSync(entry.fullPath);
+        } catch {
+          // ignore
+        }
+        try {
+          fs.unlinkSync(entry.fullPath.replace(/\.png$/, '.json'));
+        } catch {
+          // ignore
+        }
+      }
+    });
   } catch {
     // non-fatal cleanup error
   }
