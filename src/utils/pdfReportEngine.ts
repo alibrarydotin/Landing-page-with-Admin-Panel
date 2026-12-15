@@ -13,6 +13,11 @@ import {
   TrustCredential,
 } from '../types/oms';
 import { pdfDataUrlToBlobUrl } from './mediaTools';
+import {
+  BusinessLedgerBundle,
+  DailyBusinessRow,
+  KpiDetailType,
+} from './businessMetricsEngine';
 
 // ============================================================================
 // Brand Palette (RGB tuples for jsPDF + Hex for HiDPI Canvas charts)
@@ -2265,4 +2270,556 @@ export async function downloadCredentialsRegisterA4Pdf(params: {
   doc.save(filename);
   return { filename, refCode };
 }
+
+// ============================================================================
+// 11. KPI DETAIL PAGES A4 REPORTS (Date-Wise Business, Monthly Revenue, Orders & AOV)
+// ============================================================================
+export async function downloadKpiDetailA4ReportPdf(params: {
+  viewType: KpiDetailType;
+  bundle: BusinessLedgerBundle;
+  filteredDailyRows: DailyBusinessRow[];
+  periodLabel: string;
+  outlets: Outlet[];
+  orders: Order[];
+  settings: StoreSettings;
+  selectedOutletId: string;
+  preparedBy?: string;
+}): Promise<{ filename: string; refCode: string }> {
+  const {
+    viewType,
+    bundle,
+    filteredDailyRows,
+    periodLabel,
+    outlets,
+    orders,
+    settings,
+    selectedOutletId,
+    preparedBy,
+  } = params;
+
+  const prefixMap: Record<KpiDetailType, string> = {
+    revenue: 'REV',
+    orders: 'ORD',
+    aov: 'AOV',
+  };
+  const refCode = generateDocRef(prefixMap[viewType]);
+  const [logoDataUrl, barcodeDataUrl] = await Promise.all([
+    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
+  ]);
+
+  const activeOutlet =
+    selectedOutletId === 'all' ? outlets[0] : outlets.find((o) => o.id === selectedOutletId) ?? outlets[0];
+  const scopeLabel = selectedOutletId === 'all' ? `All Outlets (${outlets.length})` : activeOutlet?.name || 'Outlet';
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as JsPdfWithAutoTable;
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const meta = extractCompanyMeta(settings, activeOutlet);
+
+  const ensureSpace = (currentY: number, neededMm: number): number => {
+    if (currentY + neededMm > pageH - 22) {
+      doc.addPage();
+      return 16;
+    }
+    return currentY;
+  };
+
+  const rows = filteredDailyRows.length > 0 ? filteredDailyRows : [bundle.todayRow];
+  const periodRevenue = rows.reduce((s, r) => s + r.revenue, 0);
+  const periodGst = rows.reduce((s, r) => s + r.gstAmount, 0);
+  const periodNet = rows.reduce((s, r) => s + r.netRevenue, 0);
+  const periodOrders = rows.reduce((s, r) => s + r.orders, 0);
+  const periodApp = rows.reduce((s, r) => s + r.appOrders, 0);
+  const periodWeb = rows.reduce((s, r) => s + r.webOrders, 0);
+  const periodPos = rows.reduce((s, r) => s + r.posOrders, 0);
+  const periodUpi = rows.reduce((s, r) => s + r.upiAmount, 0);
+  const periodCard = rows.reduce((s, r) => s + r.cardAmount, 0);
+  const periodCash = rows.reduce((s, r) => s + r.cashAmount, 0);
+  const periodAov = Math.round(periodRevenue / Math.max(1, periodOrders));
+  const avgDailyOrders = Math.round(periodOrders / Math.max(1, rows.length));
+
+  const titleMap: Record<KpiDetailType, { title: string; subtitle: string; filePrefix: string }> = {
+    revenue: {
+      title: 'Date-Wise Total Business & Monthly Revenue Ledger',
+      subtitle: `Period: ${sanitizeAscii(periodLabel)} | Complete Daily Settlement, GST & 12-Month Revenue Audit`,
+      filePrefix: 'DateWise_Monthly_Business_A4',
+    },
+    orders: {
+      title: 'Date-Wise Orders Volume, Channel & Fulfillment Report',
+      subtitle: `Period: ${sanitizeAscii(periodLabel)} | Order Velocity, App/Web/POS Split, Peak Hours & Live Register`,
+      filePrefix: 'Orders_Channel_Analytics_A4',
+    },
+    aov: {
+      title: 'Average Order Value (AOV) & Basket Intelligence Report',
+      subtitle: `Period: ${sanitizeAscii(periodLabel)} | Ticket Size Trend, Basket Tiers, Channel AOV & Top Menu Drivers`,
+      filePrefix: 'AOV_Basket_Intelligence_A4',
+    },
+  };
+
+  let y = drawA4BrandedHeader({
+    doc,
+    logoDataUrl,
+    barcodeDataUrl,
+    settings,
+    outlet: activeOutlet,
+    reportTitle: titleMap[viewType].title,
+    reportSubtitle: titleMap[viewType].subtitle,
+    refCode,
+    preparedBy,
+    scopeLabel,
+  });
+
+  if (viewType === 'revenue') {
+    y = drawA4KpiRow(doc, y, [
+      {
+        label: 'Selected Period Business',
+        value: formatInr(periodRevenue),
+        sub: `${rows.length} day(s) | ${periodOrders.toLocaleString('en-IN')} orders`,
+        accent: BRAND.chocolate,
+      },
+      {
+        label: `Est. GST (${settings.gstRatePercent}%)`,
+        value: formatInr(periodGst),
+        sub: `Net Ex-GST: ${formatInr(periodNet)}`,
+        accent: BRAND.berry,
+      },
+      {
+        label: `${bundle.currentMonthRow.monthLabel} MTD`,
+        value: formatInr(bundle.currentMonthRow.revenue),
+        sub: `${bundle.currentMonthRow.momGrowthPct >= 0 ? '+' : ''}${bundle.currentMonthRow.momGrowthPct}% vs prev month`,
+        accent: BRAND.success,
+      },
+      {
+        label: 'Year-to-Date Business',
+        value: formatInr(bundle.ytdRevenue),
+        sub: `Peak: ${bundle.bestMonth.monthLabel} (${formatInr(bundle.bestMonth.revenue)})`,
+        accent: BRAND.warning,
+      },
+    ]);
+
+    const monthlyChartUrl = renderGroupedBarChartDataUrl({
+      title: '12-Month Gross Business Revenue Trajectory',
+      subtitle: 'Monthly gross revenue performance across the last 12 calendar months (in Rs.)',
+      labels: bundle.monthlyRows.map((m) => m.shortMonth),
+      series: [{ name: 'Gross Revenue (Rs.)', values: bundle.monthlyRows.map((m) => m.revenue), color: BRAND.chocolateHex }],
+      valueFormatter: (v) => (v >= 100000 ? `${(v / 100000).toFixed(1)}L` : `${Math.round(v / 1000)}k`),
+      height: 390,
+    });
+    doc.addImage(monthlyChartUrl, 'PNG', 12, y, pageW - 24, 60);
+    y += 64;
+
+    y = drawSectionBanner(doc, y, '12-Month Business & GST Revenue Summary', `${bundle.monthlyRows.length} months`);
+    const total12mRev = bundle.monthlyRows.reduce((s, m) => s + m.revenue, 0);
+    const total12mGst = bundle.monthlyRows.reduce((s, m) => s + m.gstAmount, 0);
+    const total12mNet = bundle.monthlyRows.reduce((s, m) => s + m.netRevenue, 0);
+    const total12mOrd = bundle.monthlyRows.reduce((s, m) => s + m.orders, 0);
+    const total12mAov = Math.round(total12mRev / Math.max(1, total12mOrd));
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 12, right: 12, bottom: 18 },
+      head: [['Month', 'Days', 'Orders', 'Gross Business', 'Est. GST', 'Net Ex-GST', 'Avg Ticket', 'MoM %']],
+      body: [
+        ...bundle.monthlyRows.map((m) => [
+          m.isCurrentMonth ? `${m.monthLabel} (MTD)` : m.monthLabel,
+          String(m.daysCount),
+          m.orders.toLocaleString('en-IN'),
+          formatInr(m.revenue),
+          formatInr(m.gstAmount),
+          formatInr(m.netRevenue),
+          formatInr(m.aov),
+          `${m.momGrowthPct >= 0 ? '+' : ''}${m.momGrowthPct}%`,
+        ]),
+        [
+          '12-MONTH TOTAL',
+          '-',
+          total12mOrd.toLocaleString('en-IN'),
+          formatInr(total12mRev),
+          formatInr(total12mGst),
+          formatInr(total12mNet),
+          formatInr(total12mAov),
+          '-',
+        ],
+      ],
+      theme: 'grid',
+      styles: { fontSize: 7.2, cellPadding: 2.0, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      headStyles: { fillColor: BRAND.chocolate, textColor: BRAND.white, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [253, 249, 244] },
+      columnStyles: {
+        1: { halign: 'right' },
+        2: { halign: 'right' },
+        3: { halign: 'right', fontStyle: 'bold' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        7: { halign: 'right', fontStyle: 'bold' },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === bundle.monthlyRows.length) {
+          data.cell.styles.fillColor = BRAND.creamDark;
+          data.cell.styles.fontStyle = 'bold';
+        }
+      },
+    });
+
+    y = (doc.lastAutoTable?.finalY ?? y + 60) + 8;
+    y = ensureSpace(y, 45);
+    y = drawSectionBanner(
+      doc,
+      y,
+      `Date-Wise Business & Settlement Ledger (${sanitizeAscii(periodLabel)})`,
+      `${rows.length} date(s)`
+    );
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 12, right: 12, bottom: 18 },
+      head: [['Date', 'Day', 'Orders', 'App/Web/POS', 'UPI', 'Card', 'Cash', 'Gross', 'GST', 'AOV']],
+      body: [
+        ...rows.map((r) => [
+          r.dateLabel,
+          r.dayName,
+          String(r.orders),
+          `${r.appOrders}/${r.webOrders}/${r.posOrders}`,
+          formatInr(r.upiAmount),
+          formatInr(r.cardAmount),
+          formatInr(r.cashAmount),
+          formatInr(r.revenue),
+          formatInr(r.gstAmount),
+          formatInr(r.aov),
+        ]),
+        [
+          'PERIOD TOTAL',
+          `${rows.length}d`,
+          periodOrders.toLocaleString('en-IN'),
+          `${periodApp}/${periodWeb}/${periodPos}`,
+          formatInr(periodUpi),
+          formatInr(periodCard),
+          formatInr(periodCash),
+          formatInr(periodRevenue),
+          formatInr(periodGst),
+          formatInr(periodAov),
+        ],
+      ],
+      theme: 'grid',
+      styles: { fontSize: 6.8, cellPadding: 1.8, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      headStyles: { fillColor: BRAND.berry, textColor: BRAND.white, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [253, 249, 244] },
+      columnStyles: {
+        2: { halign: 'right' },
+        3: { halign: 'center' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        7: { halign: 'right', fontStyle: 'bold' },
+        8: { halign: 'right' },
+        9: { halign: 'right' },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === rows.length) {
+          data.cell.styles.fillColor = BRAND.creamDark;
+          data.cell.styles.fontStyle = 'bold';
+        }
+      },
+    });
+  } else if (viewType === 'orders') {
+    const peakSlot = bundle.hourlyOrders.reduce(
+      (best, curr) => (curr.orders > best.orders ? curr : best),
+      bundle.hourlyOrders[0]
+    );
+    const chanTotal = Math.max(1, periodApp + periodWeb + periodPos);
+
+    y = drawA4KpiRow(doc, y, [
+      {
+        label: 'Selected Period Orders',
+        value: periodOrders.toLocaleString('en-IN'),
+        sub: `${rows.length} day(s) analyzed`,
+        accent: BRAND.berry,
+      },
+      {
+        label: 'Avg Daily Volume',
+        value: `${avgDailyOrders} / day`,
+        sub: `Gross: ${formatInr(periodRevenue)}`,
+        accent: BRAND.chocolate,
+      },
+      {
+        label: 'Channel Mix (App/Web/POS)',
+        value: `${Math.round((periodApp / chanTotal) * 100)}% / ${Math.round((periodWeb / chanTotal) * 100)}% / ${Math.round((periodPos / chanTotal) * 100)}%`,
+        sub: `App ${periodApp} | Web ${periodWeb} | POS ${periodPos}`,
+        accent: BRAND.success,
+      },
+      {
+        label: 'Peak Demand Slot',
+        value: peakSlot ? peakSlot.label : '9 PM',
+        sub: peakSlot ? `${peakSlot.orders} avg orders/slot` : 'Evening rush',
+        accent: BRAND.warning,
+      },
+    ]);
+
+    const chartSlice = [...rows].slice(0, 14).reverse();
+    const ordChartUrl = renderGroupedBarChartDataUrl({
+      title: 'Date-Wise Order Volume Trend',
+      subtitle: `Daily total order volume across ${sanitizeAscii(periodLabel)}`,
+      labels: chartSlice.map((r) => r.shortDate),
+      series: [{ name: 'Orders', values: chartSlice.map((r) => r.orders), color: BRAND.berryHex }],
+      valueFormatter: (v) => String(Math.round(v)),
+      height: 360,
+    });
+    doc.addImage(ordChartUrl, 'PNG', 12, y, pageW - 24, 56);
+    y += 60;
+
+    const chanChartUrl = renderHorizontalBarChartDataUrl({
+      title: 'Order Volume Distribution by Channel',
+      subtitle: 'Selected period split across Android App, Website Storefront & Walk-in POS',
+      items: [
+        {
+          label: 'Android App',
+          value: periodApp,
+          displayValue: `${periodApp} (${Math.round((periodApp / chanTotal) * 100)}%)`,
+          color: BRAND.chocolateHex,
+        },
+        {
+          label: 'Walk-in POS Counter',
+          value: periodPos,
+          displayValue: `${periodPos} (${Math.round((periodPos / chanTotal) * 100)}%)`,
+          color: BRAND.warningHex,
+        },
+        {
+          label: 'Website Storefront',
+          value: periodWeb,
+          displayValue: `${periodWeb} (${Math.round((periodWeb / chanTotal) * 100)}%)`,
+          color: BRAND.berryHex,
+        },
+      ],
+      height: 245,
+    });
+    doc.addImage(chanChartUrl, 'PNG', 12, y, pageW - 24, 39);
+    y += 43;
+
+    y = drawSectionBanner(doc, y, 'Date-Wise Orders & Channel Breakdown', `${rows.length} date(s)`);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 12, right: 12, bottom: 18 },
+      head: [['Date', 'Day', 'Total Orders', 'Android App', 'Website', 'Walk-in POS', 'Revenue', 'Avg Ticket']],
+      body: [
+        ...rows.map((r) => [
+          r.dateLabel,
+          r.dayName,
+          String(r.orders),
+          String(r.appOrders),
+          String(r.webOrders),
+          String(r.posOrders),
+          formatInr(r.revenue),
+          formatInr(r.aov),
+        ]),
+        [
+          'PERIOD TOTAL',
+          `${rows.length}d`,
+          periodOrders.toLocaleString('en-IN'),
+          periodApp.toLocaleString('en-IN'),
+          periodWeb.toLocaleString('en-IN'),
+          periodPos.toLocaleString('en-IN'),
+          formatInr(periodRevenue),
+          formatInr(periodAov),
+        ],
+      ],
+      theme: 'grid',
+      styles: { fontSize: 7.2, cellPadding: 2.0, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      headStyles: { fillColor: BRAND.chocolate, textColor: BRAND.white, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [253, 249, 244] },
+      columnStyles: {
+        2: { halign: 'right', fontStyle: 'bold' },
+        3: { halign: 'right' },
+        4: { halign: 'right' },
+        5: { halign: 'right' },
+        6: { halign: 'right', fontStyle: 'bold' },
+        7: { halign: 'right' },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === rows.length) {
+          data.cell.styles.fillColor = BRAND.creamDark;
+          data.cell.styles.fontStyle = 'bold';
+        }
+      },
+    });
+
+    if (orders.length > 0) {
+      y = (doc.lastAutoTable?.finalY ?? y + 60) + 8;
+      y = ensureSpace(y, 45);
+      y = drawSectionBanner(doc, y, 'Live Orders Fulfillment Register', `Showing latest ${Math.min(orders.length, 15)} orders`);
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 12, right: 12, bottom: 18 },
+        head: [['Order ID', 'Customer', 'Channel', 'Items', 'Payment', 'Status', 'Total']],
+        body: orders.slice(0, 15).map((o) => [
+          sanitizeAscii(o.id),
+          sanitizeAscii(o.customerName),
+          sanitizeAscii(o.channel),
+          sanitizeAscii(o.itemsSummary).slice(0, 44),
+          sanitizeAscii(o.paymentMethod),
+          sanitizeAscii(o.status),
+          formatInr(o.total),
+        ]),
+        theme: 'grid',
+        styles: { fontSize: 7.0, cellPadding: 1.9, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+        headStyles: { fillColor: BRAND.berry, textColor: BRAND.white, fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: [253, 249, 244] },
+        columnStyles: { 6: { halign: 'right', fontStyle: 'bold' } },
+      });
+    }
+  } else {
+    // AOV & Basket Intelligence
+    const highValueTiers = bundle.basketTiers.filter((t) => t.id === 't3' || t.id === 't4');
+    const highValueShare = highValueTiers.reduce((s, t) => s + t.sharePct, 0);
+    const topDriver = bundle.topAovDrivers[0];
+
+    y = drawA4KpiRow(doc, y, [
+      {
+        label: 'Selected Period AOV',
+        value: formatInr(periodAov),
+        sub: `${periodOrders.toLocaleString('en-IN')} orders in range`,
+        accent: BRAND.success,
+      },
+      {
+        label: 'Year-to-Date AOV',
+        value: formatInr(bundle.ytdAov),
+        sub: `${bundle.currentMonthRow.monthLabel}: ${formatInr(bundle.currentMonthRow.aov)}`,
+        accent: BRAND.chocolate,
+      },
+      {
+        label: 'High-Value Baskets',
+        value: `${highValueShare}%`,
+        sub: 'Orders of Rs. 500 or above',
+        accent: BRAND.berry,
+      },
+      {
+        label: 'Top Ticket Driver',
+        value: topDriver ? formatInr(topDriver.revenue) : formatInr(periodAov),
+        sub: topDriver ? sanitizeAscii(topDriver.name).slice(0, 24) : 'Signature Desserts',
+        accent: BRAND.warning,
+      },
+    ]);
+
+    const aovMonthlyChartUrl = renderGroupedBarChartDataUrl({
+      title: '12-Month Average Order Value (AOV) Trajectory',
+      subtitle: 'Monthly average ticket size across all channels (in Rs.)',
+      labels: bundle.monthlyRows.map((m) => m.shortMonth),
+      series: [{ name: 'Avg Order Value (Rs.)', values: bundle.monthlyRows.map((m) => m.aov), color: BRAND.successHex }],
+      valueFormatter: (v) => `Rs.${Math.round(v)}`,
+      height: 360,
+    });
+    doc.addImage(aovMonthlyChartUrl, 'PNG', 12, y, pageW - 24, 56);
+    y += 60;
+
+    const tierChartUrl = renderHorizontalBarChartDataUrl({
+      title: 'Basket Value Tier Distribution',
+      subtitle: 'Order count and share across ticket size brackets',
+      items: bundle.basketTiers.map((t) => ({
+        label: `${t.label} (${sanitizeAscii(t.rangeText.replace(/₹/g, 'Rs.'))})`,
+        value: t.orders,
+        displayValue: `${t.orders} ord (${t.sharePct}%) | Avg ${formatInr(t.avgTicket)}`,
+        color: t.color,
+      })),
+      height: 270,
+    });
+    doc.addImage(tierChartUrl, 'PNG', 12, y, pageW - 24, 42);
+    y += 46;
+
+    y = drawSectionBanner(doc, y, 'Channel & Payment Method AOV Comparison', 'Blended ticket lift');
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 12, right: 12, bottom: 18 },
+      head: [['Segment Type', 'Channel / Payment Mode', 'Orders', 'Share %', 'Revenue', 'Avg Order Value']],
+      body: [
+        ...bundle.channelAov.map((c) => [
+          'Order Channel',
+          sanitizeAscii(c.channel),
+          String(c.orders),
+          `${c.sharePct}%`,
+          formatInr(c.revenue),
+          formatInr(c.aov),
+        ]),
+        ...bundle.paymentAov.map((p) => [
+          'Payment Mode',
+          sanitizeAscii(p.method),
+          String(p.orders),
+          `${p.sharePct}%`,
+          formatInr(p.revenue),
+          formatInr(p.aov),
+        ]),
+      ],
+      theme: 'grid',
+      styles: { fontSize: 7.2, cellPadding: 2.0, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      headStyles: { fillColor: BRAND.chocolate, textColor: BRAND.white, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [253, 249, 244] },
+      columnStyles: {
+        2: { halign: 'right' },
+        3: { halign: 'right' },
+        4: { halign: 'right' },
+        5: { halign: 'right', fontStyle: 'bold' },
+      },
+    });
+
+    y = (doc.lastAutoTable?.finalY ?? y + 50) + 8;
+    y = ensureSpace(y, 45);
+    y = drawSectionBanner(doc, y, 'Top High-Value Menu Drivers Lifting AOV', `Top ${bundle.topAovDrivers.length} items`);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 12, right: 12, bottom: 18 },
+      head: [['#', 'Menu Item', 'Category', 'Unit Price', 'Units Sold', 'Total Revenue', 'Share %']],
+      body: bundle.topAovDrivers.map((d, idx) => [
+        String(idx + 1),
+        sanitizeAscii(d.name),
+        sanitizeAscii(d.category),
+        formatInr(d.unitPrice),
+        String(d.unitsSold),
+        formatInr(d.revenue),
+        `${d.sharePct}%`,
+      ]),
+      theme: 'grid',
+      styles: { fontSize: 7.2, cellPadding: 2.0, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      headStyles: { fillColor: BRAND.success, textColor: BRAND.white, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [253, 249, 244] },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        3: { halign: 'right' },
+        4: { halign: 'right' },
+        5: { halign: 'right', fontStyle: 'bold' },
+        6: { halign: 'right' },
+      },
+    });
+
+    y = (doc.lastAutoTable?.finalY ?? y + 50) + 8;
+    y = ensureSpace(y, 45);
+    y = drawSectionBanner(doc, y, `Date-Wise AOV Ledger (${sanitizeAscii(periodLabel)})`, `${rows.length} date(s)`);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 12, right: 12, bottom: 18 },
+      head: [['Date', 'Day', 'Orders', 'Gross Business', 'Avg Order Value']],
+      body: rows.map((r) => [
+        r.dateLabel,
+        r.dayName,
+        String(r.orders),
+        formatInr(r.revenue),
+        formatInr(r.aov),
+      ]),
+      theme: 'grid',
+      styles: { fontSize: 7.2, cellPadding: 1.9, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      headStyles: { fillColor: BRAND.chocolate, textColor: BRAND.white, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [253, 249, 244] },
+      columnStyles: {
+        2: { halign: 'right' },
+        3: { halign: 'right' },
+        4: { halign: 'right', fontStyle: 'bold' },
+      },
+    });
+  }
+
+  addDocumentFooters(doc, refCode, meta.companyName);
+  const filename = buildSearchableFilename(titleMap[viewType].filePrefix, scopeLabel, refCode);
+  doc.save(filename);
+  return { filename, refCode };
+}
+
 
