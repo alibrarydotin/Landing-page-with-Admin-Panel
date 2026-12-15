@@ -1,6 +1,8 @@
 import { Calendar } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CinematicHeroCarousel } from '../components/CinematicHeroCarousel';
+import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
+import { OverviewAnalyticsSuite } from '../components/OverviewAnalyticsSuite';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -10,14 +12,75 @@ import {
   downloadInventoryA4ReportPdf,
 } from '../utils/pdfReportEngine';
 
+function normalizePhoneKey(phone?: string): string {
+  if (!phone) return '';
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'MS';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function MiniSparkline({
+  values,
+  stroke,
+  fill,
+}: {
+  values: number[];
+  stroke: string;
+  fill: string;
+}) {
+  if (values.length < 2) return null;
+  const max = Math.max(...values, 1);
+  const min = Math.min(...values) * 0.82;
+  const w = 88;
+  const h = 30;
+  const pts = values.map((v, i) => {
+    const x = (i / (values.length - 1)) * w;
+    const y = h - 3 - ((v - min) / Math.max(1, max - min)) * (h - 6);
+    return { x, y };
+  });
+  const lineD = pts
+    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+    .join(' ');
+  const areaD = `${lineD} L ${w} ${h} L 0 ${h} Z`;
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-20 h-7 shrink-0 overflow-visible" aria-hidden="true">
+      <path d={areaD} fill={fill} />
+      <path
+        d={lineD}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle
+        cx={pts[pts.length - 1].x}
+        cy={pts[pts.length - 1].y}
+        r="2.6"
+        fill={stroke}
+      />
+    </svg>
+  );
+}
+
 export function OverviewScreen() {
   const { userProfile } = useAuth();
   const {
     outlets,
     selectedOutletId,
+    setSelectedOutletId,
     orders,
     ingredients,
     menuItems,
+    customers,
+    campaigns,
     bulkInquiries,
     organizedEvents,
     reviews,
@@ -32,7 +95,6 @@ export function OverviewScreen() {
 
   const occasionStatus = useMemo(() => getCalendarOccasionStatus(settings), [settings]);
 
-  const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
   const [exportingExecPdf, setExportingExecPdf] = useState(false);
   const [exportingStockPdf, setExportingStockPdf] = useState(false);
 
@@ -68,6 +130,10 @@ export function OverviewScreen() {
       return { day, revenue, orders: dayOrders };
     });
 
+    const aovSeries = weekly.map((d) =>
+      d.orders > 0 ? Math.round(d.revenue / d.orders) : aov
+    );
+
     return {
       totalSales,
       totalOrders,
@@ -77,53 +143,50 @@ export function OverviewScreen() {
       avgPrep,
       aov,
       weekly,
+      aovSeries,
     };
   }, [scopedOutlets, selectedOutletId]);
 
   const recentOrders = useMemo(() => {
     return orders
       .filter((o) => selectedOutletId === 'all' || o.outletId === selectedOutletId)
-      .slice(0, 5);
+      .slice(0, 6);
   }, [orders, selectedOutletId]);
 
-  const lowStockItems = useMemo(
-    () => ingredients.filter((i) => i.stockQty < i.reorderLevel),
-    [ingredients]
+  const customerLookup = useMemo(() => {
+    const byPhone = new Map<string, string>();
+    const byName = new Map<string, string>();
+    customers.forEach((c) => {
+      if (c.avatarUrl) {
+        const key = normalizePhoneKey(c.phone);
+        if (key) byPhone.set(key, c.avatarUrl);
+        byName.set(c.name.trim().toLowerCase(), c.avatarUrl);
+      }
+    });
+    return { byPhone, byName };
+  }, [customers]);
+
+  const approvedReviews = useMemo(
+    () => reviews.filter((r) => r.approved),
+    [reviews]
   );
 
-  // SVG Chart Geometry
-  const chartPoints = useMemo(() => {
-    const maxRev = Math.max(...metrics.weekly.map((w) => w.revenue), 1);
-    const minRev = Math.min(...metrics.weekly.map((w) => w.revenue)) * 0.72;
-    const xCoords = [30, 120, 210, 300, 390, 480, 570];
-    return metrics.weekly.map((item, idx) => {
-      const ratio = (item.revenue - minRev) / Math.max(1, maxRev - minRev);
-      const y = Math.round(140 - ratio * 108);
-      return {
-        ...item,
-        x: xCoords[idx],
-        y,
-      };
-    });
-  }, [metrics.weekly]);
+  const avgReviewRating = useMemo(() => {
+    if (approvedReviews.length === 0) return '5.0';
+    return (
+      approvedReviews.reduce((s, r) => s + r.rating, 0) / approvedReviews.length
+    ).toFixed(1);
+  }, [approvedReviews]);
 
-  const polylinePoints = chartPoints.map((p) => `${p.x},${p.y}`).join(' ');
-  const areaPath = `M ${chartPoints[0].x} ${chartPoints[0].y} ${chartPoints
-    .slice(1)
-    .map((p) => `L ${p.x} ${p.y}`)
-    .join(' ')} L ${chartPoints[chartPoints.length - 1].x} 150 L ${chartPoints[0].x} 150 Z`;
-
-  // All 5 Storefront Categories (Ice Cream, Cold Coffee, Pasta, Cakes & Pastries, Waffles & Brownies)
-  const categories = [
-    { name: 'Ice Cream', pct: 34, barClass: 'bg-light-primary' },
-    { name: 'Cold Coffee', pct: 24, barClass: 'bg-light-secondary' },
-    { name: 'Pasta (Café Kitchen)', pct: 18, barClass: 'bg-warning' },
-    { name: 'Cakes & Pastries', pct: 14, barClass: 'bg-brand-chocolate/70' },
-    { name: 'Waffles & Brownies', pct: 10, barClass: 'bg-light-outline' },
-  ];
-
-  const hoveredPoint = hoveredDayIdx !== null ? chartPoints[hoveredDayIdx] : null;
-  const approvedReviews = reviews.filter((r) => r.approved);
+  const activeQueuedCount = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          (selectedOutletId === 'all' || o.outletId === selectedOutletId) &&
+          o.status === 'Queued'
+      ).length,
+    [orders, selectedOutletId]
+  );
 
   const handleExportExecutivePdf = async () => {
     setExportingExecPdf(true);
@@ -171,28 +234,28 @@ export function OverviewScreen() {
   return (
     <>
       {/* Quick Branded A4 Print & Export Bar */}
-      <section className="rounded-lg bg-light-surface-container-lowest px-gutter-lg py-gutter-md border border-light-outline-variant/60 shadow-sm flex flex-wrap items-center justify-between gap-gutter-md">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-md bg-light-surface-container-low text-light-primary border border-light-outline-variant/40 flex items-center justify-center shrink-0">
+      <section className="rounded-[14px] bg-[#FFFDF9] px-5 py-3.5 border border-[#E5D7CA] flex flex-wrap items-center justify-between gap-gutter-md">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-[10px] bg-[#2D1105] text-[#F2C978] flex items-center justify-center shrink-0">
             <span className="material-symbols-outlined text-title-md" aria-hidden="true">
               picture_as_pdf
             </span>
           </div>
-          <div>
-            <p className="font-title text-title-sm text-light-on-surface">
-              Print-Ready Branded A4 Reports (With Graphs &amp; Barcode)
+          <div className="min-w-0">
+            <p className="font-title text-title-sm text-light-on-surface truncate">
+              Print-Ready Branded A4 Executive Reports
             </p>
-            <p className="font-body text-label-sm text-light-on-surface-variant">
-              Auto-named with date &amp; document barcode for instant file search and filing
+            <p className="font-body text-label-sm text-light-on-surface-variant truncate">
+              Auto-named with date, analytical charts &amp; filing barcode
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-gutter-sm">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={exportingStockPdf}
             onClick={handleExportStockA4Pdf}
-            className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant bg-light-surface-bright text-light-on-surface font-label text-label-sm hover:bg-light-surface-container-low disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#D7C2B9] bg-white text-light-on-surface font-label text-label-sm hover:bg-[#FAF4EC] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span className="material-symbols-outlined text-body-md" aria-hidden="true">
               inventory_2
@@ -203,7 +266,7 @@ export function OverviewScreen() {
             type="button"
             disabled={exportingExecPdf}
             onClick={handleExportExecutivePdf}
-            className="inline-flex items-center gap-1.5 px-gutter-lg py-gutter-xs rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container disabled:opacity-60 whitespace-nowrap cursor-pointer shadow-sm"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[10px] bg-[#2D1105] text-[#FCE6B8] font-label text-label-sm hover:bg-[#411902] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span className="material-symbols-outlined text-body-md" aria-hidden="true">
               picture_as_pdf
@@ -215,9 +278,9 @@ export function OverviewScreen() {
 
       {/* Automatic Calendar Festival & Bill Quote Informer */}
       {(occasionStatus.activeOccasion || occasionStatus.upcomingOccasion) && (
-        <section className="rounded-lg bg-light-surface-container-low px-gutter-lg py-3 border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-3">
+        <section className="rounded-[14px] bg-[#FAF4EC] px-5 py-3 border border-[#E5D7CA] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-md bg-white text-light-secondary border border-light-outline-variant/60 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-[10px] bg-white text-[#A5374F] border border-[#E5D7CA] flex items-center justify-center shrink-0">
               <Calendar className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -253,7 +316,7 @@ export function OverviewScreen() {
                       customOccasionQuote: occasionStatus.upcomingOccasion!.occasion.quote,
                     })
                   }
-                  className="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-[10px] bg-[#411902] text-white font-label text-label-sm hover:bg-[#5C2E14] whitespace-nowrap cursor-pointer"
                 >
                   Apply Festive Quote on Bills
                 </button>
@@ -261,7 +324,7 @@ export function OverviewScreen() {
             <button
               type="button"
               onClick={() => setActiveModule('settings')}
-              className="px-3.5 py-1.5 rounded-full border border-light-outline-variant bg-white text-light-on-surface font-label text-label-sm hover:bg-light-surface-container whitespace-nowrap cursor-pointer"
+              className="px-3.5 py-1.5 rounded-[10px] border border-[#D7C2B9] bg-white text-light-on-surface font-label text-label-sm hover:bg-[#F5ECE2] whitespace-nowrap cursor-pointer"
             >
               Manage Bill Quotes
             </button>
@@ -269,115 +332,172 @@ export function OverviewScreen() {
         </section>
       )}
 
-      {/* KPI Metrics Row */}
+      {/* Executive KPI Metrics Row with Micro Sparklines */}
       <section
         aria-label="Key Performance Metrics"
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-lg items-stretch"
       >
-        <article className="rounded-lg bg-light-surface-container-lowest p-gutter-xl shadow-sm border border-light-outline-variant/50 flex flex-col justify-between gap-gutter-sm h-full">
+        <article className="rounded-[16px] bg-[#FFFDF9] p-5 border border-[#E5D7CA] flex flex-col justify-between gap-3 h-full">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="font-label text-label-md text-light-on-surface-variant">
-                Today&apos;s Sales (Demo)
+              <span className="font-label text-label-sm text-light-on-surface-variant">
+                Today&apos;s Revenue
               </span>
-              <p className="font-display text-headline-lg text-light-on-surface tabular-nums mt-1">
+              <p className="font-display text-headline-lg text-[#411902] tabular-nums mt-1">
                 ₹{metrics.totalSales.toLocaleString('en-IN')}
               </p>
             </div>
-            <div className="w-10 h-10 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+            <div className="w-9 h-9 rounded-[10px] bg-[#F7EDE2] text-[#411902] flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 payments
               </span>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 font-label text-label-sm text-success">
-            <span className="material-symbols-outlined text-body-md" aria-hidden="true">
-              trending_up
+          <div className="flex items-end justify-between gap-2">
+            <span className="inline-flex items-center gap-1 font-label text-label-sm text-[#1E6B43]">
+              <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                trending_up
+              </span>
+              +14.2% vs yesterday
             </span>
-            +14.2% vs yesterday
-          </span>
+            <MiniSparkline
+              values={metrics.weekly.map((w) => w.revenue)}
+              stroke="#1E6B43"
+              fill="rgba(30, 107, 67, 0.14)"
+            />
+          </div>
         </article>
 
-        <article className="rounded-lg bg-light-surface-container-lowest p-gutter-xl shadow-sm border border-light-outline-variant/50 flex flex-col justify-between gap-gutter-sm h-full">
+        <article className="rounded-[16px] bg-[#FFFDF9] p-5 border border-[#E5D7CA] flex flex-col justify-between gap-3 h-full">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="font-label text-label-md text-light-on-surface-variant">
-                Today&apos;s Orders (Demo)
+              <span className="font-label text-label-sm text-light-on-surface-variant">
+                Today&apos;s Orders
               </span>
               <p className="font-display text-headline-lg text-light-on-surface tabular-nums mt-1">
                 {metrics.totalOrders}
               </p>
             </div>
-            <div className="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+            <div className="w-9 h-9 rounded-[10px] bg-[#FDE8EC] text-[#A5374F] flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 shopping_bag
               </span>
             </div>
           </div>
-          <span className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
-            App: {metrics.appOrders} • Web: {metrics.webOrders} • POS: {metrics.posOrders}
-          </span>
+          <div className="flex items-end justify-between gap-2">
+            <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+              App {metrics.appOrders} · Web {metrics.webOrders} · POS {metrics.posOrders}
+            </span>
+            <MiniSparkline
+              values={metrics.weekly.map((w) => w.orders)}
+              stroke="#A5374F"
+              fill="rgba(165, 55, 79, 0.14)"
+            />
+          </div>
         </article>
 
-        <article className="rounded-lg bg-light-surface-container-lowest p-gutter-xl shadow-sm border border-light-outline-variant/50 flex flex-col justify-between gap-gutter-sm h-full">
+        <article className="rounded-[16px] bg-[#FFFDF9] p-5 border border-[#E5D7CA] flex flex-col justify-between gap-3 h-full">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="font-label text-label-md text-light-on-surface-variant">
-                Avg Order Value (Demo)
+              <span className="font-label text-label-sm text-light-on-surface-variant">
+                Average Order Value
               </span>
               <p className="font-display text-headline-lg text-light-on-surface tabular-nums mt-1">
                 ₹{metrics.aov.toLocaleString('en-IN')}
               </p>
             </div>
-            <div className="w-10 h-10 rounded-md bg-success-container text-on-success-container flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+            <div className="w-9 h-9 rounded-[10px] bg-[#E3F5EB] text-[#1E6B43] flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 calculate
               </span>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 font-label text-label-sm text-success">
-            <span className="material-symbols-outlined text-body-md" aria-hidden="true">
-              trending_up
+          <div className="flex items-end justify-between gap-2">
+            <span className="inline-flex items-center gap-1 font-label text-label-sm text-[#1E6B43]">
+              <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                trending_up
+              </span>
+              +₹28 with add-ons
             </span>
-            +₹28 with pasta &amp; add-ons
-          </span>
+            <MiniSparkline
+              values={metrics.aovSeries}
+              stroke="#C98A2E"
+              fill="rgba(201, 138, 46, 0.16)"
+            />
+          </div>
         </article>
 
         <button
           type="button"
           onClick={() => setActiveModule('orders')}
-          className="text-left rounded-lg bg-light-surface-container-lowest p-gutter-xl shadow-sm border border-light-outline-variant/50 hover:border-light-primary/40 transition-colors flex flex-col justify-between gap-gutter-sm h-full cursor-pointer"
+          className="text-left rounded-[16px] bg-[#FFFDF9] p-5 border border-[#E5D7CA] hover:border-[#C99A44] transition-colors flex flex-col justify-between gap-3 h-full cursor-pointer"
         >
           <div className="flex items-start justify-between gap-2 w-full">
             <div>
-              <span className="font-label text-label-md text-light-on-surface-variant">
-                Pending Kitchen Queue
+              <span className="font-label text-label-sm text-light-on-surface-variant">
+                Live Kitchen Queue
               </span>
               <p className="font-display text-headline-lg text-light-on-surface tabular-nums mt-1">
                 {pendingKitchenCount}
               </p>
             </div>
-            <div className="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+            <div
+              className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${
+                activeQueuedCount > 0
+                  ? 'bg-[#FFE4E6] text-[#9F1239]'
+                  : 'bg-[#FEF3C7] text-[#92400E]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 skillet
               </span>
             </div>
           </div>
-          <span className="font-label text-label-sm text-warning">
-            Avg prep time: {metrics.avgPrep} mins
-          </span>
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span
+              className={`font-label text-label-sm tabular-nums ${
+                activeQueuedCount > 0 ? 'text-[#BE123C]' : 'text-[#8C5200]'
+              }`}
+            >
+              {activeQueuedCount > 0
+                ? `${activeQueuedCount} new waiting · ${metrics.avgPrep}m prep`
+                : `Avg prep: ${metrics.avgPrep} mins`}
+            </span>
+            <span className="font-label text-[11px] text-[#411902]">Open KDS →</span>
+          </div>
         </button>
       </section>
+
+      {/* Complete Executive Interactive Data Visualization Suite (8 Detailed Graphs) */}
+      <OverviewAnalyticsSuite
+        outlets={outlets}
+        scopedOutlets={scopedOutlets}
+        selectedOutletId={selectedOutletId}
+        orders={orders}
+        ingredients={ingredients}
+        menuItems={menuItems}
+        customers={customers}
+        reviews={reviews}
+        campaigns={campaigns}
+        weekly={metrics.weekly}
+        totalSales={metrics.totalSales}
+        totalOrders={metrics.totalOrders}
+        appOrders={metrics.appOrders}
+        webOrders={metrics.webOrders}
+        posOrders={metrics.posOrders}
+        onNavigate={setActiveModule}
+        onSelectOutlet={(id) => setSelectedOutletId(id === selectedOutletId ? 'all' : id)}
+      />
 
       {/* Live Landing Page Cinematic Hero Carousel Monitor on Admin Dashboard */}
       {settings.heroBannerActive && (
         <section
           aria-label="Live Landing Page Hero Carousel"
-          className="rounded-lg bg-light-surface-container-lowest p-gutter-md border border-light-outline-variant/60 shadow-sm flex flex-col gap-2.5"
+          className="rounded-[16px] bg-[#FFFDF9] p-4 border border-[#E5D7CA] flex flex-col gap-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-[9px] bg-[#FDE8EC] text-[#A5374F] flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
                   view_carousel
                 </span>
@@ -395,17 +515,21 @@ export function OverviewScreen() {
               <button
                 type="button"
                 onClick={() => setActiveModule('settings')}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] bg-[#2D1105] text-[#FCE6B8] font-label text-label-sm hover:bg-[#411902] whitespace-nowrap cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[15px]">schedule</span>
-                <span>Manage Slides &amp; Schedule</span>
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                  schedule
+                </span>
+                <span>Manage Slides</span>
               </button>
               <button
                 type="button"
                 onClick={() => setActiveModule('storefront-preview')}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-light-outline-variant bg-light-surface-container-low text-light-on-surface font-label text-label-sm hover:bg-light-surface-container cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[10px] border border-[#D7C2B9] bg-white text-light-on-surface font-label text-label-sm hover:bg-[#FAF4EC] whitespace-nowrap cursor-pointer"
               >
-                <span className="material-symbols-outlined text-[15px]">web</span>
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                  web
+                </span>
                 <span>Open Storefront</span>
               </button>
             </div>
@@ -428,16 +552,16 @@ export function OverviewScreen() {
         <button
           type="button"
           onClick={() => setActiveModule('products')}
-          className="text-left rounded-md bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/50 px-gutter-lg py-gutter-md flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          className="text-left rounded-[14px] bg-[#FAF4EC] hover:bg-[#F4EAE0] border border-[#E5D7CA] px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-md bg-light-surface-container-lowest border border-light-outline-variant/40 text-light-primary flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-[10px] bg-white border border-[#E5D7CA] text-[#411902] flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 restaurant_menu
               </span>
             </div>
             <div className="min-w-0">
-              <span className="font-label text-label-sm text-light-secondary block truncate">
+              <span className="font-label text-label-sm text-[#A5374F] block truncate">
                 5-Category Menu
               </span>
               <span className="font-title text-title-md text-light-on-surface tabular-nums">
@@ -445,7 +569,7 @@ export function OverviewScreen() {
               </span>
             </div>
           </div>
-          <span className="material-symbols-outlined text-light-primary shrink-0" aria-hidden="true">
+          <span className="material-symbols-outlined text-[#411902] shrink-0" aria-hidden="true">
             arrow_forward
           </span>
         </button>
@@ -453,16 +577,16 @@ export function OverviewScreen() {
         <button
           type="button"
           onClick={() => setActiveModule('bulk-events')}
-          className="text-left rounded-md bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/50 px-gutter-lg py-gutter-md flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          className="text-left rounded-[14px] bg-[#FAF4EC] hover:bg-[#F4EAE0] border border-[#E5D7CA] px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-md bg-light-secondary-container/70 text-light-on-secondary-container flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-[10px] bg-[#FDE8EC] text-[#A5374F] flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 celebration
               </span>
             </div>
             <div className="min-w-0">
-              <span className="font-label text-label-sm text-light-secondary block truncate">
+              <span className="font-label text-label-sm text-[#A5374F] block truncate">
                 Bulk &amp; Party Bookings
               </span>
               <span className="font-title text-title-md text-light-on-surface tabular-nums">
@@ -470,7 +594,7 @@ export function OverviewScreen() {
               </span>
             </div>
           </div>
-          <span className="material-symbols-outlined text-light-primary shrink-0" aria-hidden="true">
+          <span className="material-symbols-outlined text-[#411902] shrink-0" aria-hidden="true">
             arrow_forward
           </span>
         </button>
@@ -478,16 +602,16 @@ export function OverviewScreen() {
         <button
           type="button"
           onClick={() => setActiveModule('bulk-events')}
-          className="text-left rounded-md bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/50 px-gutter-lg py-gutter-md flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          className="text-left rounded-[14px] bg-[#FAF4EC] hover:bg-[#F4EAE0] border border-[#E5D7CA] px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-md bg-info-container text-on-info-container flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-[10px] bg-[#D6EFFA] text-[#0B3247] flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 photo_library
               </span>
             </div>
             <div className="min-w-0">
-              <span className="font-label text-label-sm text-light-secondary block truncate">
+              <span className="font-label text-label-sm text-[#A5374F] block truncate">
                 Events Gallery Reels
               </span>
               <span className="font-title text-title-md text-light-on-surface tabular-nums">
@@ -495,7 +619,7 @@ export function OverviewScreen() {
               </span>
             </div>
           </div>
-          <span className="material-symbols-outlined text-light-primary shrink-0" aria-hidden="true">
+          <span className="material-symbols-outlined text-[#411902] shrink-0" aria-hidden="true">
             arrow_forward
           </span>
         </button>
@@ -503,306 +627,132 @@ export function OverviewScreen() {
         <button
           type="button"
           onClick={() => setActiveModule('top-picks-reviews')}
-          className="text-left rounded-md bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant/50 px-gutter-lg py-gutter-md flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          className="text-left rounded-[14px] bg-[#FAF4EC] hover:bg-[#F4EAE0] border border-[#E5D7CA] px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-md bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-[10px] bg-[#FEF3C7] text-[#92400E] flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 reviews
               </span>
             </div>
             <div className="min-w-0">
-              <span className="font-label text-label-sm text-light-secondary block truncate">
+              <span className="font-label text-label-sm text-[#A5374F] block truncate">
                 Sonbhadra Reviews
               </span>
               <span className="font-title text-title-md text-light-on-surface tabular-nums">
-                4.9 ★ ({approvedReviews.length} Approved)
+                {avgReviewRating} ★ ({approvedReviews.length} Approved)
               </span>
             </div>
           </div>
-          <span className="material-symbols-outlined text-light-primary shrink-0" aria-hidden="true">
+          <span className="material-symbols-outlined text-[#411902] shrink-0" aria-hidden="true">
             arrow_forward
           </span>
         </button>
       </section>
 
-      {/* Charts Row */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
-        {/* Sales Overview Chart */}
-        <article className="lg:col-span-8 rounded-lg bg-light-surface-container-lowest p-gutter-xl shadow-sm border border-light-outline-variant/50 flex flex-col justify-between gap-gutter-lg">
-          <div className="flex flex-wrap items-center justify-between gap-gutter-md">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                  monitoring
-                </span>
-              </div>
-              <div>
-                <h2 className="font-title text-title-lg text-light-on-surface">
-                  Weekly Revenue Trend (Demo Data)
-                </h2>
-                <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Unified App, Website &amp; Walk-in POS sales across Renukoot &amp; Sonbhadra
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-gutter-sm">
-              {hoveredPoint && (
-                <span className="px-gutter-md py-gutter-xs rounded-full bg-light-secondary-container text-light-on-secondary-container font-mono text-label-sm tabular-nums">
-                  {hoveredPoint.day}: ₹{hoveredPoint.revenue.toLocaleString('en-IN')} ({hoveredPoint.orders} orders)
-                </span>
-              )}
-              <span className="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low font-label text-label-sm text-light-on-surface-variant">
-                Last 7 Days
-              </span>
-            </div>
-          </div>
-
-          <div className="w-full h-52 relative">
-            <svg
-              viewBox="0 0 600 180"
-              className="w-full h-full overflow-visible"
-              role="img"
-              aria-label="Weekly revenue trend line chart"
-            >
-              <line x1="20" y1="150" x2="580" y2="150" stroke="#D7C2B9" strokeWidth="1" />
-              <line
-                x1="20"
-                y1="100"
-                x2="580"
-                y2="100"
-                stroke="#EDE7DF"
-                strokeWidth="1"
-                strokeDasharray="4 4"
-              />
-              <line
-                x1="20"
-                y1="50"
-                x2="580"
-                y2="50"
-                stroke="#EDE7DF"
-                strokeWidth="1"
-                strokeDasharray="4 4"
-              />
-              <path d={areaPath} fill="#FFD9DD" fillOpacity="0.45" />
-              <polyline
-                fill="none"
-                stroke="#5C2E14"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={polylinePoints}
-              />
-              {chartPoints.map((pt, idx) => {
-                const isLast = idx === chartPoints.length - 1;
-                const isHovered = hoveredDayIdx === idx;
-                return (
-                  <g
-                    key={pt.day}
-                    className="cursor-pointer"
-                    onMouseEnter={() => setHoveredDayIdx(idx)}
-                    onMouseLeave={() => setHoveredDayIdx(null)}
-                  >
-                    {isHovered && (
-                      <line
-                        x1={pt.x}
-                        y1={pt.y}
-                        x2={pt.x}
-                        y2={150}
-                        stroke="#A5374F"
-                        strokeWidth="1"
-                        strokeDasharray="3 3"
-                      />
-                    )}
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={isHovered ? 7 : isLast ? 5 : 4}
-                      fill={isLast || isHovered ? '#A5374F' : '#5C2E14'}
-                    />
-                    <circle cx={pt.x} cy={pt.y} r="18" fill="transparent" />
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-
-          <div className="grid grid-cols-7 text-center font-label text-label-sm text-light-on-surface-variant">
-            {chartPoints.map((pt, idx) => (
-              <button
-                key={pt.day}
-                type="button"
-                onMouseEnter={() => setHoveredDayIdx(idx)}
-                onMouseLeave={() => setHoveredDayIdx(null)}
-                onClick={() => setHoveredDayIdx(idx === hoveredDayIdx ? null : idx)}
-                className={`py-0.5 rounded transition-colors ${
-                  hoveredDayIdx === idx ? 'text-light-secondary font-bold' : ''
-                }`}
-              >
-                {pt.day}
-              </button>
-            ))}
-          </div>
-        </article>
-
-        {/* Category Mix & Inventory Alerts */}
-        <article className="lg:col-span-4 rounded-lg bg-light-surface-container-lowest p-gutter-xl shadow-sm border border-light-outline-variant/50 flex flex-col justify-between gap-gutter-lg">
+      {/* Recent Orders Ledger */}
+      <section aria-label="Live Orders" className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="flex items-start gap-3 mb-4">
-              <div className="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                  donut_large
-                </span>
-              </div>
-              <div>
-                <h2 className="font-title text-title-lg text-light-on-surface">
-                  Category-wise Sales (5 Categories)
-                </h2>
-                <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Includes Café Pasta bowls &amp; Desserts
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-col gap-gutter-md">
-              {categories.map((cat) => (
-                <div key={cat.name}>
-                  <div className="flex justify-between font-label text-label-sm mb-1">
-                    <span>{cat.name}</span>
-                    <span className="tabular-nums">{cat.pct}%</span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-light-surface-container">
-                    <div
-                      className={`h-2 rounded-full ${cat.barClass}`}
-                      style={{ width: `${cat.pct}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {lowStockItems.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setActiveModule('inventory')}
-              className="w-full text-left rounded-md bg-warning-container/60 hover:bg-warning-container transition-colors p-gutter-md flex items-start gap-gutter-sm cursor-pointer"
-            >
-              <span
-                className="material-symbols-outlined text-on-warning-container text-title-md shrink-0"
-                aria-hidden="true"
-              >
-                warning
-              </span>
-              <div>
-                <p className="font-label text-label-md text-on-warning-container">
-                  {lowStockItems.length} Low-Stock Ingredients
-                </p>
-                <p className="font-body text-body-sm text-on-warning-container/90">
-                  {lowStockItems
-                    .slice(0, 2)
-                    .map((i) => `${i.name.split(' (')[0]} (${i.stockQty} ${i.unit})`)
-                    .join(' & ')}
-                </p>
-              </div>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setActiveModule('inventory')}
-              className="w-full text-left rounded-md bg-success-container/70 hover:bg-success-container transition-colors p-gutter-md flex items-start gap-gutter-sm cursor-pointer"
-            >
-              <span
-                className="material-symbols-outlined text-on-success-container text-title-md shrink-0"
-                aria-hidden="true"
-              >
-                verified
-              </span>
-              <div>
-                <p className="font-label text-label-md text-on-success-container">
-                  All Ingredients Stocked
-                </p>
-                <p className="font-body text-body-sm text-on-success-container/90">
-                  Kitchen inventory above reorder thresholds
-                </p>
-              </div>
-            </button>
-          )}
-        </article>
-      </section>
-
-      {/* Recent Orders Table */}
-      <section aria-label="Live Orders" className="flex flex-col gap-gutter-md">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                receipt_long
-              </span>
-            </div>
-            <h2 className="font-title text-title-lg text-light-on-surface">
-              Recent Orders (Storefront &amp; POS Sync)
+            <h2 className="font-display text-headline-md text-light-on-surface">
+              Recent Orders Ledger
             </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Live Storefront, App &amp; Walk-in POS sync · Click any row to inspect order details
+            </p>
           </div>
           <button
             type="button"
             onClick={() => setActiveModule('orders')}
-            className="font-label text-label-md text-light-secondary hover:underline cursor-pointer"
+            className="font-label text-label-md text-[#A5374F] hover:underline whitespace-nowrap cursor-pointer"
           >
             Open Kitchen Display →
           </button>
         </div>
 
-        <div className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 overflow-x-auto">
+        <div className="w-full rounded-[16px] bg-[#FFFDF9] border border-[#E5D7CA] overflow-x-auto">
           <table className="w-full text-left border-collapse">
-            <thead className="bg-light-surface-container-low border-b border-light-outline-variant/60">
+            <thead className="bg-[#FAF4EC] border-b border-[#E5D7CA]">
               <tr>
-                <th scope="col" className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
-                  Order ID
+                <th scope="col" className="px-4 py-3 font-label text-label-sm text-light-on-surface-variant">
+                  Order ID &amp; Time
                 </th>
-                <th scope="col" className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
-                  Channel
-                </th>
-                <th scope="col" className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                <th scope="col" className="px-4 py-3 font-label text-label-sm text-light-on-surface-variant">
                   Customer
                 </th>
-                <th scope="col" className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                <th scope="col" className="px-4 py-3 font-label text-label-sm text-light-on-surface-variant">
+                  Channel
+                </th>
+                <th scope="col" className="px-4 py-3 font-label text-label-sm text-light-on-surface-variant">
                   Items
                 </th>
-                <th scope="col" className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                <th scope="col" className="px-4 py-3 font-label text-label-sm text-light-on-surface-variant text-right">
                   Total
                 </th>
-                <th scope="col" className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
+                <th scope="col" className="px-4 py-3 font-label text-label-sm text-light-on-surface-variant text-right">
                   Status
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-light-outline-variant/40">
-              {recentOrders.map((order) => (
-                <tr
-                  key={order.id}
-                  onClick={() => setSelectedOrderId(order.id)}
-                  className="hover:bg-light-surface-bright transition-colors duration-state-change cursor-pointer"
-                >
-                  <td className="px-gutter-lg py-gutter-md font-mono text-mono-md text-light-on-surface tabular-nums whitespace-nowrap">
-                    {order.id}
-                  </td>
-                  <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface-variant whitespace-nowrap">
-                    {order.channel} · {order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}
-                  </td>
-                  <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface whitespace-nowrap">
-                    {order.customerName}
-                  </td>
-                  <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface-variant">
-                    {order.itemsSummary}
-                  </td>
-                  <td className="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface tabular-nums whitespace-nowrap">
-                    ₹{order.total.toLocaleString('en-IN')}
-                  </td>
-                  <td className="px-gutter-lg py-gutter-md whitespace-nowrap">
-                    <StatusBadge status={order.status} />
-                  </td>
-                </tr>
-              ))}
+            <tbody className="divide-y divide-[#EFE5DB]">
+              {recentOrders.map((order) => {
+                const avatar =
+                  customerLookup.byPhone.get(normalizePhoneKey(order.customerPhone)) ??
+                  customerLookup.byName.get(order.customerName.trim().toLowerCase());
+                return (
+                  <tr
+                    key={order.id}
+                    onClick={() => setSelectedOrderId(order.id)}
+                    className={`transition-colors cursor-pointer ${
+                      order.status === 'Queued'
+                        ? 'bg-[#FFF5F6] hover:bg-[#FFEBEF]'
+                        : 'hover:bg-[#FAF6F1]'
+                    }`}
+                  >
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <p className="font-mono text-mono-md font-semibold text-light-on-surface tabular-nums">
+                        {order.id}
+                      </p>
+                      <OrderDateTimeBadge
+                        value={order.createdAt}
+                        recordId={order.id}
+                        className="text-[11px]"
+                      />
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-2.5">
+                        {avatar ? (
+                          <img
+                            src={avatar}
+                            alt={order.customerName}
+                            referrerPolicy="no-referrer"
+                            className="w-8 h-8 rounded-full object-cover border border-[#DFCBB8] shrink-0"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-[#F3E7DA] text-[#411902] flex items-center justify-center font-display text-[11px] font-bold shrink-0">
+                            {getInitials(order.customerName)}
+                          </div>
+                        )}
+                        <span className="font-label text-body-md text-light-on-surface">
+                          {order.customerName}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-body text-body-sm text-light-on-surface-variant whitespace-nowrap">
+                      {order.channel} · {order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}
+                    </td>
+                    <td className="px-4 py-3 font-body text-body-sm text-light-on-surface-variant max-w-xs truncate">
+                      {order.itemsSummary}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-body-md font-semibold text-[#411902] tabular-nums whitespace-nowrap text-right">
+                      ₹{order.total.toLocaleString('en-IN')}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-right">
+                      <StatusBadge status={order.status} />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

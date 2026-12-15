@@ -73,6 +73,7 @@ export function LayoutShell({
     outlets,
     selectedOutletId,
     setSelectedOutletId,
+    isOutletLocked,
     pendingKitchenCount,
     pendingBulkCount,
     lowStockCount,
@@ -399,103 +400,121 @@ export function LayoutShell({
           </div>
 
           <div className="flex flex-wrap items-center gap-gutter-md">
-            {/* Interactive Outlet Selector */}
-            <div className="relative" ref={dropdownRef}>
-              <button
-                type="button"
-                onClick={() => setOutletMenuOpen((v) => !v)}
-                aria-expanded={outletMenuOpen}
-                aria-haspopup="listbox"
-                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-outline-variant/60 font-label text-label-md text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change whitespace-nowrap shrink-0"
+            {/* Interactive Outlet Selector (Branch-Locked for Non-Owner Staff) */}
+            {isOutletLocked ? (
+              <div
+                title="Your staff account is locked to this assigned outlet by the Store Owner"
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-primary/35 font-label text-label-md text-light-on-surface whitespace-nowrap shrink-0"
               >
                 <span
                   className="material-symbols-outlined text-body-md text-light-primary"
                   aria-hidden="true"
                 >
-                  storefront
+                  lock
                 </span>
                 <span>{currentOutletLabel}</span>
-                <span
-                  className="material-symbols-outlined text-body-md text-light-on-surface-variant"
-                  aria-hidden="true"
-                >
-                  expand_more
+                <span className="ml-1 px-1.5 py-0.5 rounded bg-light-primary/10 text-light-primary text-[10px] font-semibold uppercase tracking-wide">
+                  Branch Locked
                 </span>
-              </button>
-
-              {outletMenuOpen && (
-                <div
-                  role="listbox"
-                  aria-label="Select Outlet"
-                  className="absolute right-0 mt-2 w-72 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-lg py-1 z-40"
+              </div>
+            ) : (
+              <div className="relative" ref={dropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setOutletMenuOpen((v) => !v)}
+                  aria-expanded={outletMenuOpen}
+                  aria-haspopup="listbox"
+                  className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-outline-variant/60 font-label text-label-md text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {outlets.map((outlet) => {
-                    const selected = selectedOutletId === outlet.id;
-                    return (
-                      <button
-                        key={outlet.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => {
-                          setSelectedOutletId(outlet.id);
-                          setOutletMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-gutter-lg py-gutter-sm flex items-center justify-between gap-2 hover:bg-light-surface-container-low transition-colors ${
-                          selected
-                            ? 'bg-light-surface-container-low text-light-primary font-semibold'
-                            : ''
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="font-label text-label-md text-light-on-surface truncate">
-                            {outlet.code}: {outlet.name}
-                          </p>
-                          <p className="font-body text-body-sm text-light-on-surface-variant truncate">
-                            Mgr: {outlet.manager}
-                          </p>
-                        </div>
-                        {selected && (
-                          <span
-                            className="material-symbols-outlined text-title-md text-light-primary shrink-0"
-                            aria-hidden="true"
-                          >
-                            check
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                  <div className="my-1 border-t border-light-outline-variant/40" />
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={selectedOutletId === 'all'}
-                    onClick={() => {
-                      setSelectedOutletId('all');
-                      setOutletMenuOpen(false);
-                    }}
-                    className={`w-full text-left px-gutter-lg py-gutter-sm flex items-center justify-between hover:bg-light-surface-container-low transition-colors ${
-                      selectedOutletId === 'all'
-                        ? 'bg-light-surface-container-low text-light-primary font-semibold'
-                        : ''
-                    }`}
+                  <span
+                    className="material-symbols-outlined text-body-md text-light-primary"
+                    aria-hidden="true"
                   >
-                    <span className="font-label text-label-md text-light-on-surface">
-                      All Outlets ({outlets.length} Combined)
-                    </span>
-                    {selectedOutletId === 'all' && (
-                      <span
-                        className="material-symbols-outlined text-title-md text-light-primary"
-                        aria-hidden="true"
-                      >
-                        check
+                    storefront
+                  </span>
+                  <span>{currentOutletLabel}</span>
+                  <span
+                    className="material-symbols-outlined text-body-md text-light-on-surface-variant"
+                    aria-hidden="true"
+                  >
+                    expand_more
+                  </span>
+                </button>
+
+                {outletMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Select Outlet"
+                    className="absolute right-0 mt-2 w-72 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-lg py-1 z-40"
+                  >
+                    {outlets.map((outlet) => {
+                      const selected = selectedOutletId === outlet.id;
+                      return (
+                        <button
+                          key={outlet.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          onClick={() => {
+                            setSelectedOutletId(outlet.id);
+                            setOutletMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-gutter-lg py-gutter-sm flex items-center justify-between gap-2 hover:bg-light-surface-container-low transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-light-surface-container-low text-light-primary font-semibold'
+                              : ''
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-label text-label-md text-light-on-surface truncate">
+                              {outlet.code}: {outlet.name}
+                            </p>
+                            <p className="font-body text-body-sm text-light-on-surface-variant truncate">
+                              Mgr: {outlet.manager}
+                            </p>
+                          </div>
+                          {selected && (
+                            <span
+                              className="material-symbols-outlined text-title-md text-light-primary shrink-0"
+                              aria-hidden="true"
+                            >
+                              check
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    <div className="my-1 border-t border-light-outline-variant/40" />
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selectedOutletId === 'all'}
+                      onClick={() => {
+                        setSelectedOutletId('all');
+                        setOutletMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-gutter-lg py-gutter-sm flex items-center justify-between hover:bg-light-surface-container-low transition-colors cursor-pointer ${
+                        selectedOutletId === 'all'
+                          ? 'bg-light-surface-container-low text-light-primary font-semibold'
+                          : ''
+                      }`}
+                    >
+                      <span className="font-label text-label-md text-light-on-surface">
+                        All Outlets ({outlets.length} Combined)
                       </span>
-                    )}
-                  </button>
-                </div>
-              )}
-            </div>
+                      {selectedOutletId === 'all' && (
+                        <span
+                          className="material-symbols-outlined text-title-md text-light-primary"
+                          aria-hidden="true"
+                        >
+                          check
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Quick Access: Live Landing Page & User Account Profile */}
             {allowedModulesForActiveRole.includes('storefront-preview') && (

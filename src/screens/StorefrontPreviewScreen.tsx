@@ -803,10 +803,15 @@ export function StorefrontPreviewScreen({
             reviews={mergedReviews}
             outlets={outlets}
             trustCredentials={trustCredentials}
+            organizedEvents={organizedEvents}
+            mostLoved={mostLoved}
+            lovedCombos={lovedCombos}
+            bulkPackages={bulkPackages}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
+            onAddCombo={handleAddComboToCart}
             onNavigate={navigateRoute}
             onSelectCategoryAndGoMenu={(cat) => {
               setSelectedMenuCategory(cat);

@@ -216,38 +216,82 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Customer or walk-in POS order synced between Customer Website and Kitchen/POS.",
+      "description": "Atomic per-order live document synced across multiple concurrent outlets, kitchen displays, and customer storefront.",
       "type": "object",
       "properties": {
-        "orderNumber": {
+        "orderId": {
           "type": "string",
+          "description": "Human-readable branch-unique order identifier (e.g. #OMS-01-4822).",
           "maxLength": 40
         },
-        "customerUid": {
+        "outletId": {
           "type": "string",
-          "maxLength": 128
+          "description": "Assigned outlet ID owning this order.",
+          "maxLength": 64
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["Android App", "Website", "Walk-in POS"]
+        },
+        "fulfillment": {
+          "type": "string",
+          "enum": ["delivery", "pickup"]
         },
         "customerName": {
           "type": "string",
           "maxLength": 120
         },
-        "outletId": {
+        "customerPhone": {
           "type": "string",
-          "maxLength": 64
+          "maxLength": 30
         },
-        "channel": {
+        "address": {
           "type": "string",
-          "enum": ["Walk-in POS", "WhatsApp", "Website", "Event Catering"]
+          "maxLength": 300
+        },
+        "itemsSummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of ordered menu line items (max 50 items)."
+        },
+        "promoCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "pointsRedeemed": {
+          "type": "number"
+        },
+        "loyaltyDiscount": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
         },
         "status": {
           "type": "string",
-          "enum": ["New", "Preparing", "Ready", "Out for Delivery", "Delivered", "Cancelled"]
+          "enum": ["Queued", "Preparing", "Ready", "Delivering", "Completed"]
         },
-        "totalAmount": {
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["UPI", "Card", "Cash", "Online Paid"]
+        },
+        "createdAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "prepMinutesElapsed": {
           "type": "number"
         },
-        "itemCount": {
-          "type": "number"
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
@@ -258,7 +302,23 @@
           "format": "date-time"
         }
       },
-      "required": ["orderNumber", "customerUid", "customerName", "outletId", "channel", "status", "totalAmount", "itemCount", "createdAt", "updatedAt"]
+      "required": [
+        "orderId",
+        "outletId",
+        "channel",
+        "fulfillment",
+        "customerName",
+        "itemsSummary",
+        "items",
+        "total",
+        "status",
+        "paymentMethod",
+        "createdAtIso",
+        "prepMinutesElapsed",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "CateringInquiry": {
       "title": "CateringInquiry",

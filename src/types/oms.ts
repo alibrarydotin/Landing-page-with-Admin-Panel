@@ -123,6 +123,7 @@ export interface Ingredient {
   imageUrl?: string;
   category: string;
   stockQty: number;
+  outletStocks?: Record<string, number>;
   unit: string;
   reorderLevel: number;
   supplier: string;

@@ -2,6 +2,11 @@ import React, { useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { Ingredient, MaterialSellerQuote } from '../types/oms';
+import {
+  getLowStockOutletsForIngredient,
+  isIngredientLowForScope,
+  resolveOutletStocks,
+} from '../utils/branchInventory';
 import { processMaterialPhotoFile } from '../utils/mediaTools';
 import {
   downloadInventoryA4ReportPdf,
@@ -101,6 +106,7 @@ export function InventoryRecipesScreen() {
     ingredients,
     outlets,
     selectedOutletId,
+    isOutletLocked,
     settings,
     restockIngredient,
     addIngredient,
@@ -115,13 +121,23 @@ export function InventoryRecipesScreen() {
   const [isAdding, setIsAdding] = useState(false);
   const [exportingShortlistPdf, setExportingShortlistPdf] = useState(false);
   const [exportingA4Pdf, setExportingA4Pdf] = useState(false);
+  const [restockBranchId, setRestockBranchId] = useState<string>(
+    () => outlets[0]?.id ?? 'outlet-01'
+  );
+
+  const isAllOutletsView = selectedOutletId === 'all';
+  const effectiveRestockBranchId = isAllOutletsView
+    ? outlets.some((o) => o.id === restockBranchId)
+      ? restockBranchId
+      : (outlets[0]?.id ?? 'outlet-01')
+    : selectedOutletId;
 
   const activeOutlet = useMemo(
     () =>
       selectedOutletId === 'all'
-        ? outlets[0]
+        ? outlets.find((o) => o.id === effectiveRestockBranchId) ?? outlets[0]
         : outlets.find((o) => o.id === selectedOutletId) ?? outlets[0],
-    [outlets, selectedOutletId]
+    [outlets, selectedOutletId, effectiveRestockBranchId]
   );
 
   // Quick photo replacement directly from a card
@@ -135,6 +151,7 @@ export function InventoryRecipesScreen() {
   const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
   const [category, setCategory] = useState('Dairy & Base');
   const [stockQty, setStockQty] = useState('5');
+  const [modalOutletStocks, setModalOutletStocks] = useState<Record<string, string>>({});
   const [unit, setUnit] = useState('kg');
   const [reorderLevel, setReorderLevel] = useState('3');
   const [supplier, setSupplier] = useState('');
@@ -168,7 +185,9 @@ export function InventoryRecipesScreen() {
     () =>
       ingredients.map((ing) => {
         const daysLeft = getDaysUntilExpiry(ing.expiryDate);
-        const isLow = ing.stockQty < ing.reorderLevel;
+        const branchStocks = resolveOutletStocks(ing, outlets);
+        const isLow = isIngredientLowForScope(ing, selectedOutletId, outlets);
+        const lowOutlets = getLowStockOutletsForIngredient(ing, outlets);
         const isExpired = daysLeft < 0;
         const isExpiringSoon = daysLeft >= 0 && daysLeft <= 14;
         const needsShortlist = isLow || isExpired || isExpiringSoon;
@@ -181,6 +200,8 @@ export function InventoryRecipesScreen() {
           pricedQuotes.length > 0 ? Math.min(...pricedQuotes.map((q) => q.pricePerUnit)) : activeRate;
         return {
           ...ing,
+          branchStocks,
+          lowOutlets,
           daysLeft,
           isLow,
           isExpired,
@@ -193,7 +214,7 @@ export function InventoryRecipesScreen() {
           lowestPrice,
         };
       }),
-    [ingredients]
+    [ingredients, outlets, selectedOutletId]
   );
 
   const lowCount = enriched.filter((i) => i.isLow).length;
@@ -263,6 +284,11 @@ export function InventoryRecipesScreen() {
     setImageUrl(undefined);
     setCategory('Dairy & Base');
     setStockQty('5');
+    const initBranchMap: Record<string, string> = {};
+    outlets.forEach((o) => {
+      initBranchMap[o.id] = o.id === effectiveRestockBranchId ? '5' : '0';
+    });
+    setModalOutletStocks(initBranchMap);
     setUnit('kg');
     setReorderLevel('3');
     setSupplier('');
@@ -279,12 +305,18 @@ export function InventoryRecipesScreen() {
 
   const openEdit = (ing: Ingredient) => {
     const pref = getPreferredQuote(ing);
+    const resolvedMap = resolveOutletStocks(ing, outlets);
+    const nextBranchStrings: Record<string, string> = {};
+    outlets.forEach((o) => {
+      nextBranchStrings[o.id] = String(resolvedMap[o.id] ?? 0);
+    });
     setEditingIng(ing);
     setName(ing.name);
     setBrandName(ing.brandName ?? '');
     setImageUrl(ing.imageUrl);
     setCategory(ing.category);
-    setStockQty(String(ing.stockQty));
+    setStockQty(String(resolvedMap[effectiveRestockBranchId] ?? ing.stockQty));
+    setModalOutletStocks(nextBranchStrings);
     setUnit(ing.unit);
     setReorderLevel(String(ing.reorderLevel));
     setSupplier(ing.supplier || pref.sellerName);
@@ -400,12 +432,33 @@ export function InventoryRecipesScreen() {
       ];
     }
 
+    const nextOutletStocks: Record<string, number> = {};
+    if (isAllOutletsView) {
+      outlets.forEach((o) => {
+        nextOutletStocks[o.id] = Math.max(0, Number(modalOutletStocks[o.id]) || 0);
+      });
+    } else {
+      const baseMap = editingIng ? resolveOutletStocks(editingIng, outlets) : {};
+      outlets.forEach((o) => {
+        nextOutletStocks[o.id] =
+          o.id === selectedOutletId
+            ? Math.max(0, Number(stockQty) || 0)
+            : Math.max(0, Number(baseMap[o.id]) || 0);
+      });
+    }
+    const computedTotalStock = Number(
+      Object.values(nextOutletStocks)
+        .reduce((acc, v) => acc + v, 0)
+        .toFixed(1)
+    );
+
     const payload: Omit<Ingredient, 'id'> = {
       name: name.trim(),
       brandName: brandName.trim() || undefined,
       imageUrl,
       category: category.trim() || 'General Pantry',
-      stockQty: Math.max(0, Number(stockQty) || 0),
+      stockQty: computedTotalStock,
+      outletStocks: nextOutletStocks,
       unit: unit.trim() || 'kg',
       reorderLevel: Math.max(0.5, Number(reorderLevel) || 2),
       supplier: cleanSupplier,
@@ -604,6 +657,52 @@ export function InventoryRecipesScreen() {
         className="hidden"
       />
 
+      {/* Branch-Wise Stock Scope Bar */}
+      <section className="rounded-lg bg-light-surface-container-lowest px-gutter-xl py-gutter-md border border-light-outline-variant/60 shadow-sm flex flex-wrap items-center justify-between gap-gutter-md">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-md bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0">
+            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              {isOutletLocked ? 'lock' : isAllOutletsView ? 'hub' : 'storefront'}
+            </span>
+          </div>
+          <div className="min-w-0">
+            <p className="font-title text-title-sm text-light-on-surface truncate">
+              {isAllOutletsView
+                ? `All Outlets Combined Inventory (${outlets.length} Branches Tracked Separately)`
+                : `${activeOutlet.code}: ${activeOutlet.name} — Branch Stock Ledger`}
+            </p>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              {isAllOutletsView
+                ? 'Totals combine every branch; shortages flag immediately if any single branch drops below min reorder.'
+                : 'POS & online orders punched at this branch auto-deduct strictly from this branch’s raw stock.'}
+            </p>
+          </div>
+        </div>
+
+        {isAllOutletsView && (
+          <div className="flex items-center gap-2 shrink-0">
+            <label
+              htmlFor="restock-target-branch"
+              className="font-label text-label-sm text-light-on-surface-variant whitespace-nowrap"
+            >
+              Quick Restock Target:
+            </label>
+            <select
+              id="restock-target-branch"
+              value={effectiveRestockBranchId}
+              onChange={(e) => setRestockBranchId(e.target.value)}
+              className="px-3 py-1.5 rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-label text-label-sm text-light-on-surface cursor-pointer"
+            >
+              {outlets.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.code}: {o.name.split('(')[0].trim()}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </section>
+
       {/* Top KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-lg items-stretch">
         <article className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col justify-between gap-gutter-sm">
@@ -792,8 +891,9 @@ export function InventoryRecipesScreen() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => restockIngredient(item.id, 5)}
+                  onClick={() => restockIngredient(item.id, 5, effectiveRestockBranchId)}
                   className="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm shrink-0 cursor-pointer"
+                  title={`Add +5 ${item.unit} to ${activeOutlet.code}`}
                 >
                   +5 {item.unit}
                 </button>
@@ -947,7 +1047,9 @@ export function InventoryRecipesScreen() {
                     {ing.stockQty} {ing.unit}
                   </span>
                   <span className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
-                    Min: {ing.reorderLevel} {ing.unit}
+                    {isAllOutletsView
+                      ? `Min: ${ing.reorderLevel} ${ing.unit}/branch`
+                      : `Min: ${ing.reorderLevel} ${ing.unit}`}
                   </span>
                 </div>
 
@@ -959,6 +1061,30 @@ export function InventoryRecipesScreen() {
                     style={{ width: `${fillPct}%` }}
                   />
                 </div>
+
+                {/* Per-Outlet Breakdown Strip when Store Owner views All Outlets */}
+                {isAllOutletsView && (
+                  <div className="mb-3 rounded-md bg-light-surface-container-low/70 border border-light-outline-variant/45 px-2.5 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {outlets.map((o) => {
+                      const bQty = ing.branchStocks[o.id] ?? 0;
+                      const bLow = bQty < ing.reorderLevel;
+                      return (
+                        <span
+                          key={`${ing.id}-${o.id}`}
+                          className={`font-mono text-[11px] tabular-nums inline-flex items-center gap-1 ${
+                            bLow ? 'text-warning font-semibold' : 'text-light-on-surface-variant'
+                          }`}
+                          title={`${o.code}: ${o.name} — ${bQty} ${ing.unit}`}
+                        >
+                          <span className="text-light-on-surface/75">{o.code.replace('Outlet ', '')}:</span>
+                          <span>
+                            {bQty} {ing.unit}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Preferred Seller, Rate & Rating Box */}
                 <div className="rounded-md bg-light-surface-container-low/80 border border-light-outline-variant/50 p-3 mb-3 flex flex-col gap-1.5">
@@ -1036,21 +1162,24 @@ export function InventoryRecipesScreen() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => restockIngredient(ing.id, -1)}
+                    onClick={() => restockIngredient(ing.id, -1, effectiveRestockBranchId)}
+                    title={`Deduct 1 ${ing.unit} from ${activeOutlet.code}`}
                     className="py-gutter-xs px-3 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
                   >
                     -1
                   </button>
                   <button
                     type="button"
-                    onClick={() => restockIngredient(ing.id, 5)}
+                    onClick={() => restockIngredient(ing.id, 5, effectiveRestockBranchId)}
+                    title={`Restock +5 ${ing.unit} at ${activeOutlet.code}`}
                     className="py-gutter-xs px-3 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container transition-colors cursor-pointer"
                   >
                     +5 {ing.unit}
                   </button>
                   <button
                     type="button"
-                    onClick={() => restockIngredient(ing.id, 10)}
+                    onClick={() => restockIngredient(ing.id, 10, effectiveRestockBranchId)}
+                    title={`Restock +10 ${ing.unit} at ${activeOutlet.code}`}
                     className="py-gutter-xs px-3 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
                   >
                     +10
@@ -1554,43 +1683,105 @@ export function InventoryRecipesScreen() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-gutter-md">
-                <div>
-                  <label className="block font-label text-label-md mb-1">Current Stock</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min={0}
-                    required
-                    value={stockQty}
-                    onChange={(e) => setStockQty(e.target.value)}
-                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md"
-                  />
+              {isAllOutletsView ? (
+                <div className="flex flex-col gap-3">
+                  <div className="rounded-lg bg-light-surface-container-low/60 border border-light-outline-variant/60 p-gutter-md flex flex-col gap-2.5">
+                    <p className="font-label text-label-sm text-light-primary">
+                      Per-Branch Stock Quantities ({unit || 'units'})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {outlets.map((o) => (
+                        <div key={`modal-stock-${o.id}`}>
+                          <label className="block font-label text-[11px] text-light-on-surface-variant mb-1 truncate">
+                            {o.code}: {o.name.split('(')[0].trim()}
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={0}
+                            required
+                            value={modalOutletStocks[o.id] ?? '0'}
+                            onChange={(e) =>
+                              setModalOutletStocks((prev) => ({
+                                ...prev,
+                                [o.id]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-3 py-2 rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md tabular-nums"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-gutter-md">
+                    <div>
+                      <label className="block font-label text-label-md mb-1">
+                        Min Reorder (Per Branch)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0.5}
+                        required
+                        value={reorderLevel}
+                        onChange={(e) => setReorderLevel(e.target.value)}
+                        className="w-full px-gutter-md py-gutter-sm rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-label text-label-md mb-1">Unit</label>
+                      <input
+                        type="text"
+                        required
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value)}
+                        placeholder="kg / L / pcs"
+                        className="w-full px-gutter-md py-gutter-sm rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-label text-label-md mb-1">Min Reorder</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min={0.5}
-                    required
-                    value={reorderLevel}
-                    onChange={(e) => setReorderLevel(e.target.value)}
-                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md"
-                  />
+              ) : (
+                <div className="grid grid-cols-3 gap-gutter-md">
+                  <div>
+                    <label className="block font-label text-label-md mb-1">
+                      {activeOutlet.code} Stock
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      required
+                      value={stockQty}
+                      onChange={(e) => setStockQty(e.target.value)}
+                      className="w-full px-gutter-md py-gutter-sm rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-md mb-1">Min Reorder</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0.5}
+                      required
+                      value={reorderLevel}
+                      onChange={(e) => setReorderLevel(e.target.value)}
+                      className="w-full px-gutter-md py-gutter-sm rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-label-md mb-1">Unit</label>
+                    <input
+                      type="text"
+                      required
+                      value={unit}
+                      onChange={(e) => setUnit(e.target.value)}
+                      placeholder="kg / L / pcs"
+                      className="w-full px-gutter-md py-gutter-sm rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-label text-label-md mb-1">Unit</label>
-                  <input
-                    type="text"
-                    required
-                    value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
-                    placeholder="kg / L / pcs"
-                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
-                  />
-                </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-2 gap-gutter-md">
                 <div>

@@ -1,8 +1,28 @@
-import { ArrowRight, Award, CheckCircle2, Crown, ExternalLink, MapPin, PartyPopper, Quote, ShieldCheck, Star } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowRight,
+  Award,
+  CheckCircle2,
+  Crown,
+  ExternalLink,
+  MapPin,
+  PartyPopper,
+  Plus,
+  Quote,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Star,
+  Users,
+} from 'lucide-react';
 import { STITCH_LOGO_URL } from '../../data/seedData';
 import {
+  BulkPackage,
   CustomerReview,
+  LovedCombo,
+  LovedProductRank,
   MenuItem,
+  OrganizedEvent,
   Outlet,
   StoreSettings,
   TrustCredential,
@@ -30,10 +50,15 @@ interface HomeViewProps {
   reviews: CustomerReview[];
   outlets: Outlet[];
   trustCredentials: TrustCredential[];
+  organizedEvents?: OrganizedEvent[];
+  mostLoved?: LovedProductRank[];
+  lovedCombos?: LovedCombo[];
+  bulkPackages?: BulkPackage[];
   favorites: string[];
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
+  onAddCombo?: (items: MenuItem[], comboTitle: string) => void;
   onNavigate: (route: StorefrontRoute) => void;
   onSelectCategoryAndGoMenu: (category: string) => void;
   onViewCredential: (cred: TrustCredential) => void;
@@ -46,17 +71,78 @@ export function HomeView({
   reviews,
   outlets,
   trustCredentials,
+  organizedEvents = [],
+  mostLoved = [],
+  lovedCombos = [],
+  bulkPackages = [],
   favorites,
   onToggleFavorite,
   onQuickAdd,
   onCustomize,
+  onAddCombo,
   onNavigate,
   onSelectCategoryAndGoMenu,
   onViewCredential,
 }: HomeViewProps) {
+  const [activeEventIdx, setActiveEventIdx] = useState(0);
+  const [activeTierIdx, setActiveTierIdx] = useState(0);
+  const [hallTab, setHallTab] = useState<'ranked' | 'combos'>('ranked');
+
   const theme = settings.theme;
   const logoSrc = theme.brandLogoUrl || STITCH_LOGO_URL;
   const flagship = outlets[0];
+
+  const publishedEvents = organizedEvents.filter((e) => e.published).slice(0, 3);
+  const activeEvent = publishedEvents[activeEventIdx % Math.max(1, publishedEvents.length)] ?? null;
+
+  const activePackages = bulkPackages.filter((p) => p.active).slice(0, 3);
+  const fallbackTiers = [
+    {
+      id: 'tier-50',
+      title: '50 Guests · Intimate Party',
+      savingsBadge: '10% Off',
+      startingPrice: 8500,
+      includes: ['Illuminated Gelato Cart', '4 Artisanal Flavours', 'Branded Balloons'],
+    },
+    {
+      id: 'tier-120',
+      title: '120 Guests · Grand Celebration',
+      savingsBadge: '18% Off',
+      startingPrice: 18900,
+      includes: ['6 Live Gelato Flavours', 'Custom Theme Arch', 'Live Scoop Chef'],
+    },
+    {
+      id: 'tier-250',
+      title: '250+ Guests · Royal Gala',
+      savingsBadge: '25% Off',
+      startingPrice: 36000,
+      includes: ['Dual Illuminated Carts', 'Waffle & Cake Bar', 'Full Celebration Styling'],
+    },
+  ];
+  const estimatorTiers = activePackages.length > 0 ? activePackages : fallbackTiers;
+  const selectedTier = estimatorTiers[activeTierIdx % estimatorTiers.length];
+
+  const topRankedEntries = mostLoved
+    .slice()
+    .sort((a, b) => a.rank - b.rank)
+    .map((rankEntry) => ({
+      rankEntry,
+      item: menuItems.find((m) => m.id === rankEntry.itemId),
+    }))
+    .filter((entry): entry is { rankEntry: LovedProductRank; item: MenuItem } => Boolean(entry.item))
+    .slice(0, 3);
+
+  const featuredCombos = lovedCombos
+    .filter((c) => c.active)
+    .map((combo) => {
+      const items = combo.itemIds
+        .map((id) => menuItems.find((m) => m.id === id))
+        .filter((m): m is MenuItem => Boolean(m));
+      const total = items.reduce((sum, m) => sum + m.price, 0);
+      return { combo, items, total };
+    })
+    .filter((entry) => entry.items.length > 0)
+    .slice(0, 2);
 
   const availableItems = menuItems.filter((m) => m.available);
   const bestSellers = (availableItems.filter((m) => m.popular).length >= 4
@@ -272,37 +358,163 @@ export function HomeView({
         </div>
       </section>
 
-      {/* SECTION 3: 2 EDITORIAL FEATURE CARDS */}
+      {/* SECTION 3: 2 LUXURY SMART EDITORIAL SHOWCASE FOLIOS */}
       <section className="py-14 sm:py-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+          {/* LEFT FOLIO: Velvet Catering & Live Events Atelier */}
           <article
-            className="text-white p-8 sm:p-10 flex flex-col justify-between gap-6 overflow-hidden relative shadow-sm"
+            className="text-white p-7 sm:p-8 flex flex-col justify-between gap-6 overflow-hidden relative shadow-[0_22px_50px_-28px_rgba(44,16,5,0.55)] border border-white/10"
             style={{
-              backgroundColor: theme.primaryColor,
+              background: `linear-gradient(145deg, ${theme.primaryColor} 0%, #240914 58%, #16060B 100%)`,
               borderRadius: cardRadius,
             }}
           >
-            <div className="flex flex-col gap-3">
-              <div
-                className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em]"
-                style={{ color: theme.ctaColor || '#FEB693' }}
-              >
-                <PartyPopper className="w-4 h-4" />
-                <span>Events Gallery &amp; Live Carts</span>
+            {/* Subtle top champagne-gold hairline & ambient spotlight */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#F0C46C]/80 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-[#F0C46C]/12 blur-3xl"
+            />
+
+            <div className="relative z-10 flex flex-col gap-5">
+              {/* Header */}
+              <div className="flex flex-col gap-2">
+                <div
+                  className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em]"
+                  style={{ color: theme.ctaColor || '#F2C978' }}
+                >
+                  <PartyPopper className="w-3.5 h-3.5 shrink-0" />
+                  <span>Events Gallery &amp; Live Carts</span>
+                </div>
+                <h3
+                  className="font-display text-2xl sm:text-[30px] font-bold leading-[1.18] text-balance"
+                  style={headingStyle}
+                >
+                  Illuminated Gelato Carts &amp; Celebration Styling
+                </h3>
+                <p className="text-[13.5px] text-white/80 leading-relaxed max-w-xl">
+                  From Hindalco Officer Club birthdays to royal weddings &amp; school fests—book
+                  custom illuminated gelato bars with live chefs, branded balloons, and up to 25%
+                  bulk tier savings.
+                </p>
               </div>
-              <h3 className="font-display text-2xl sm:text-3xl font-bold leading-snug" style={headingStyle}>
-                Illuminated Gelato Carts &amp; Celebration Styling
-              </h3>
-              <p className="text-sm text-white/80 leading-relaxed max-w-md">
-                Explore our birthday, wedding, corporate, and school fest photo reel—and book your
-                custom setup with up to 25% bulk tier savings and branded One More Scoop balloons.
-              </p>
+
+              {/* Live Published Event Showcase Reel */}
+              {activeEvent && (
+                <div className="rounded-[14px] overflow-hidden border border-white/15 bg-black/25">
+                  <div className="relative h-44 sm:h-48 w-full overflow-hidden">
+                    <img
+                      src={activeEvent.image}
+                      alt={activeEvent.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-mono text-[11px] text-[#F5CD7A] tabular-nums">
+                          {activeEvent.categoryTag} · {activeEvent.guestCount}
+                        </p>
+                        <p
+                          className="font-display text-base sm:text-lg font-bold text-white truncate mt-0.5"
+                          style={headingStyle}
+                        >
+                          {activeEvent.title}
+                        </p>
+                        <p className="text-xs text-white/80 truncate">{activeEvent.venue}</p>
+                      </div>
+                      {activeEvent.rating && (
+                        <span className="font-mono text-xs font-bold text-[#F5CD7A] tabular-nums shrink-0">
+                          {activeEvent.rating.toFixed(1)} ★
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {publishedEvents.length > 1 && (
+                    <div className="px-3 py-2 bg-black/30 border-t border-white/10 flex items-center justify-between gap-2 overflow-x-auto">
+                      <div className="flex items-center gap-1.5">
+                        {publishedEvents.map((ev, idx) => {
+                          const isSelected = idx === activeEventIdx % publishedEvents.length;
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              onClick={() => setActiveEventIdx(idx)}
+                              className={`px-2.5 py-1 rounded-[8px] text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#F2C978] text-[#240D04]'
+                                  : 'bg-white/10 text-white/80 hover:bg-white/20'
+                              }`}
+                            >
+                              {ev.categoryTag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-[11px] text-white/65 whitespace-nowrap shrink-0 tabular-nums">
+                        {publishedEvents.length} Live Stories
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Smart Interactive Bulk Catering Tier Estimator */}
+              {selectedTier && (
+                <div className="rounded-[14px] bg-white/[0.07] border border-white/12 p-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#F5CD7A]">
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Instant Catering Estimator</span>
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {estimatorTiers.map((tier, idx) => {
+                        const active = idx === activeTierIdx % estimatorTiers.length;
+                        return (
+                          <button
+                            key={tier.id}
+                            type="button"
+                            onClick={() => setActiveTierIdx(idx)}
+                            className={`px-2.5 py-1 rounded-[7px] text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              active
+                                ? 'bg-white text-[#240D04]'
+                                : 'bg-white/10 text-white/80 hover:bg-white/20'
+                            }`}
+                          >
+                            {tier.savingsBadge}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <p className="text-sm font-semibold text-white">{selectedTier.title}</p>
+                    <p className="font-mono text-sm font-bold text-[#F5CD7A] tabular-nums">
+                      From ₹{selectedTier.startingPrice.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+
+                  <p className="text-xs text-white/75 leading-relaxed">
+                    {selectedTier.includes.slice(0, 3).join(' · ')}
+                  </p>
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap gap-2.5">
+
+            {/* Bottom Action Bar */}
+            <div className="relative z-10 pt-2 border-t border-white/12 flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => onNavigate('catering')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold hover:opacity-95 transition-opacity cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
                 style={getButtonInlineStyle(theme, 'cta')}
               >
                 <span>Book Event Catering</span>
@@ -311,7 +523,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onNavigate('food-exhibition')}
-                className="px-4 py-2.5 border border-[#FEB693]/55 text-[#FEB693] hover:bg-[#FEB693]/15 text-xs font-semibold transition-colors cursor-pointer"
+                className="px-4 py-2.5 border border-[#F2C978]/55 text-[#F5CD7A] hover:bg-[#F2C978]/15 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 style={{ borderRadius: getButtonInlineStyle(theme, 'cta').borderRadius }}
               >
                 Food Exhibition
@@ -319,7 +531,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onNavigate('events')}
-                className="px-4 py-2.5 border border-white/25 text-white text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer"
+                className="px-4 py-2.5 border border-white/25 text-white text-xs font-semibold hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 style={{ borderRadius: getButtonInlineStyle(theme, 'cta').borderRadius }}
               >
                 Events Gallery
@@ -327,34 +539,208 @@ export function HomeView({
             </div>
           </article>
 
+          {/* RIGHT FOLIO: Porcelain Couture Hall of Fame & 1-Click Smart Combos */}
           <article
-            className={`p-8 sm:p-10 flex flex-col justify-between gap-6 ${cardCls}`}
+            className={`relative overflow-hidden p-7 sm:p-8 flex flex-col justify-between gap-6 border border-[#DFCEBE] ${cardCls}`}
             style={{
               ...cardStyle,
-              backgroundColor: '#F9F3EB',
+              background: 'linear-gradient(155deg, #FFFDF9 0%, #FAF3E8 100%)',
+              borderRadius: cardRadius,
             }}
           >
-            <div className="flex flex-col gap-3">
-              <div
-                className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em]"
-                style={{ color: theme.secondaryColor }}
-              >
-                <Crown className="w-4 h-4" />
-                <span>Most Loved Leaderboard</span>
+            {/* Subtle top antique-gold accent line */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#C98A1A]/75 to-transparent"
+            />
+
+            <div className="flex flex-col gap-5">
+              {/* Header + Smart Mode Toggle */}
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex flex-col gap-2 max-w-md">
+                  <div
+                    className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em]"
+                    style={{ color: theme.secondaryColor }}
+                  >
+                    <Crown className="w-3.5 h-3.5 shrink-0" />
+                    <span>Most Loved Leaderboard</span>
+                  </div>
+                  <h3
+                    className="font-display text-2xl sm:text-[30px] font-bold text-[#1D1B17] leading-[1.18] text-balance"
+                    style={headingStyle}
+                  >
+                    Top Picks Hall of Fame &amp; 1-Click Combos
+                  </h3>
+                </div>
+
+                {/* Interactive Switcher: Ranked Top 3 vs 1-Click Combos */}
+                <div className="flex items-center gap-1 p-1 rounded-[10px] bg-[#EFE5D8] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setHallTab('ranked')}
+                    className={`px-3 py-1.5 rounded-[7px] text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      hallTab === 'ranked'
+                        ? 'bg-[#411902] text-[#FCE6B8] shadow-xs'
+                        : 'text-[#5A4439] hover:text-[#1D1B17]'
+                    }`}
+                  >
+                    Top 3 Ranked
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHallTab('combos')}
+                    className={`px-3 py-1.5 rounded-[7px] text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      hallTab === 'combos'
+                        ? 'bg-[#411902] text-[#FCE6B8] shadow-xs'
+                        : 'text-[#5A4439] hover:text-[#1D1B17]'
+                    }`}
+                  >
+                    1-Click Combos
+                  </button>
+                </div>
               </div>
-              <h3 className="font-display text-2xl sm:text-3xl font-bold text-[#1D1B17] leading-snug" style={headingStyle}>
-                Top Picks Hall of Fame &amp; 1-Click Combos
-              </h3>
-              <p className="text-sm text-[#52443D] leading-relaxed max-w-md">
-                See what Renukoot orders most—ranked by real monthly orders and 95%–99% repeat
-                loves, paired with 1-click guest combos ready for delivery or pickup.
+
+              <p className="text-[13.5px] text-[#52443D] leading-relaxed">
+                Live Renukoot guest favourites ranked by monthly orders &amp; 95%–99% repeat love.
+                Add any bestseller or curated combo directly to your bag in one tap.
               </p>
+
+              {/* TAB A: Live Top 3 Ranked Leaderboard with Direct 1-Click + Add */}
+              {hallTab === 'ranked' && (
+                <div className="flex flex-col divide-y divide-[#E7DACB] rounded-[14px] bg-white/85 border border-[#E5D6C5] px-4">
+                  {(topRankedEntries.length > 0
+                    ? topRankedEntries
+                    : bestSellers.slice(0, 3).map((item, idx) => ({
+                        rankEntry: {
+                          rank: idx + 1,
+                          itemId: item.id,
+                          crownTitle: idx === 0 ? 'Renukoot #1' : 'Guest Favourite',
+                          ordersThisMonth: 380 - idx * 55,
+                          reorderRate: `${98 - idx}%`,
+                          rating: '4.9',
+                          whyCustomersLoveIt: item.description,
+                          bestPairNote: '',
+                          popularityTag: 'Signature',
+                        },
+                        item,
+                      }))
+                  ).map(({ rankEntry, item }, idx) => (
+                    <div
+                      key={item.id}
+                      className="py-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`font-display text-lg font-bold w-6 text-center tabular-nums shrink-0 ${
+                            idx === 0
+                              ? 'text-[#C88412]'
+                              : idx === 1
+                                ? 'text-[#7A6961]'
+                                : 'text-[#8C5332]'
+                          }`}
+                        >
+                          0{rankEntry.rank}
+                        </span>
+                        <div className="w-12 h-12 rounded-[10px] overflow-hidden bg-[#F9F3EB] border border-[#E5D6C5] shrink-0">
+                          <MenuThumbnail item={item} className="w-full h-full" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#1D1B17] truncate">
+                            {item.name}
+                          </p>
+                          <p className="text-[11.5px] text-[#6E5C53] tabular-nums truncate mt-0.5">
+                            {rankEntry.ordersThisMonth}+ orders · {rankEntry.reorderRate} repeat ·{' '}
+                            <span className="text-[#B87A14] font-semibold">
+                              {rankEntry.rating} ★
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="font-mono text-xs font-bold text-[#411902] tabular-nums">
+                          ₹{item.price}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onQuickAdd(item)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-[#FAF2E6] hover:bg-[#411902] text-[#411902] hover:text-[#FCE6B8] border border-[#DECAB5] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* TAB B: Instant 1-Click Guest Combos */}
+              {hallTab === 'combos' && (
+                <div className="flex flex-col gap-3">
+                  {featuredCombos.length > 0 ? (
+                    featuredCombos.map(({ combo, items, total }) => (
+                      <div
+                        key={combo.id}
+                        className="rounded-[14px] bg-white/90 border border-[#E5D6C5] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex -space-x-2.5 shrink-0">
+                            {items.slice(0, 3).map((m) => (
+                              <div
+                                key={m.id}
+                                className="w-11 h-11 rounded-full overflow-hidden border-2 border-white bg-[#F9F3EB] shadow-xs"
+                              >
+                                <MenuThumbnail item={m} className="w-full h-full" />
+                              </div>
+                            ))}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-[#A5374F]">
+                              {combo.comboTag} · {items.length} Items
+                            </p>
+                            <p className="text-sm font-bold text-[#1D1B17] truncate">
+                              {combo.title}
+                            </p>
+                            <p className="text-xs text-[#6E5C53] truncate">{combo.subtitle}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <span className="font-mono text-sm font-bold text-[#411902] tabular-nums">
+                            ₹{total.toLocaleString('en-IN')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAddCombo
+                                ? onAddCombo(items, combo.title)
+                                : items.forEach((m) => onQuickAdd(m))
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#411902] hover:bg-[#5C2E14] text-[#FCE6B8] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <ShoppingBag className="w-3.5 h-3.5" />
+                            <span>Add Combo</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-[14px] bg-white/85 border border-[#E5D6C5] p-5 text-center text-xs text-[#6E5C53]">
+                      <Sparkles className="w-4 h-4 mx-auto text-[#C88412] mb-1.5" />
+                      Explore our curated multi-scoop &amp; café combos inside Top Picks.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-            <div className="flex flex-wrap gap-3">
+
+            {/* Bottom Action Bar */}
+            <div className="pt-2 border-t border-[#E5D6C5] flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => onNavigate('top-picks')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold transition-all hover:opacity-95 cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold transition-all hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer"
                 style={getButtonInlineStyle(theme, 'primary')}
               >
                 <span>Explore Top Picks</span>
@@ -363,7 +749,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => onNavigate('about')}
-                className="px-5 py-2.5 border border-[#D7C2B9] bg-white text-xs font-semibold hover:bg-[#FFF8F0] transition-colors cursor-pointer"
+                className="px-5 py-2.5 border border-[#D7C2B9] bg-white text-xs font-semibold hover:bg-[#FFF8F0] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 style={{
                   color: theme.primaryColor,
                   borderRadius: getButtonInlineStyle(theme, 'primary').borderRadius,

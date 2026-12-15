@@ -201,7 +201,13 @@ interface AuthContextValue {
     outletId: string;
     active?: boolean;
   }) => Promise<void>;
-  updateCloudUserRole: (uid: string, role: AdminUserRole, customRole?: string) => Promise<void>;
+  updateCloudUserRole: (
+    uid: string,
+    role: AdminUserRole,
+    customRole?: string,
+    outletId?: string
+  ) => Promise<void>;
+  updateCloudUserOutlet: (uid: string, outletId: string) => Promise<void>;
   updateCloudUserPhoto: (uid: string, photoDataUrl: string) => Promise<void>;
   updateOwnProfilePhoto: (photoDataUrl: string) => Promise<void>;
   updateCustomerProfileDetails: (details: {
@@ -275,7 +281,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           name: String(data.name ?? ''),
           role: (data.role as CloudStaffRole) ?? 'POS Cashier',
           customRole: data.customRole ? String(data.customRole) : undefined,
-          outletId: String(data.outletId ?? 'out_renukoot'),
+          outletId: String(
+            data.outletId === 'out_renukoot' ? 'outlet-01' : (data.outletId ?? 'outlet-01')
+          ),
           active: Boolean(data.active),
         };
       });
@@ -836,7 +844,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         120
       );
       const resolvedOutletId = (
-        input.role === 'Store Owner' ? 'all' : input.outletId || 'out_renukoot'
+        input.role === 'Store Owner'
+          ? 'all'
+          : input.outletId && input.outletId !== 'out_renukoot'
+            ? input.outletId
+            : 'outlet-01'
       ).slice(0, 64);
       const cleanedCustomRole =
         input.customRole && input.customRole.trim() && input.customRole.trim() !== input.role
@@ -903,7 +915,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               matchedUsersSnap.docs.map((uDoc) =>
                 updateDoc(doc(db, 'users', uDoc.id), {
                   role: targetRole,
-                  outletId: nextActive ? resolvedOutletId : 'out_renukoot',
+                  outletId: nextActive ? resolvedOutletId : 'outlet-01',
                   inviteId: nextActive ? inviteId : deleteField(),
                   customRole: nextActive && cleanedCustomRole ? cleanedCustomRole : deleteField(),
                   updatedAt: serverTimestamp(),
@@ -917,7 +929,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                       ...u,
                       role: targetRole,
                       customRole: nextActive ? cleanedCustomRole : undefined,
-                      outletId: nextActive ? resolvedOutletId : 'out_renukoot',
+                      outletId: nextActive ? resolvedOutletId : 'outlet-01',
                     }
                   : u
               )
@@ -939,16 +951,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateCloudUserRole = useCallback(
-    async (uid: string, role: AdminUserRole, customRole?: string) => {
+    async (uid: string, role: AdminUserRole, customRole?: string, outletId?: string) => {
       const path = `users/${uid}`;
-      const nextOutletId = role === 'Store Owner' ? 'all' : 'out_renukoot';
+      const targetAccount = cloudUsers.find((u) => u.uid === uid);
+      const existingNormalizedOutlet =
+        targetAccount?.outletId &&
+        targetAccount.outletId !== 'all' &&
+        targetAccount.outletId !== 'out_renukoot'
+          ? targetAccount.outletId
+          : 'outlet-01';
+      const nextOutletId =
+        role === 'Store Owner'
+          ? 'all'
+          : (outletId && outletId !== 'out_renukoot' ? outletId : existingNormalizedOutlet).slice(
+              0,
+              64
+            );
       const cleanedCustomRole =
         customRole && customRole.trim() && customRole.trim() !== role
           ? customRole.trim().slice(0, 60)
           : undefined;
 
       try {
-        const targetAccount = cloudUsers.find((u) => u.uid === uid);
         const normalizedEmail = targetAccount?.email.trim().toLowerCase() ?? '';
         const inviteId = normalizedEmail ? emailToInviteId(normalizedEmail) : '';
 
@@ -960,7 +984,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
 
-        // Keep matching staffInvites document synchronized so sign-out -> re-login preserves role
+        // Keep matching staffInvites document synchronized so sign-out -> re-login preserves role & branch
         if (normalizedEmail && inviteId) {
           try {
             const inviteRef = doc(db, 'staffInvites', inviteId);
@@ -1007,6 +1031,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               : u
           )
         );
+        setStaffInvites((prev) =>
+          prev.map((inv) =>
+            inv.email.trim().toLowerCase() === normalizedEmail
+              ? {
+                  ...inv,
+                  role: role === 'Customer' ? inv.role : role,
+                  customRole: cleanedCustomRole,
+                  outletId: nextOutletId,
+                  active: role !== 'Customer',
+                }
+              : inv
+          )
+        );
         if (firebaseUser && uid === firebaseUser.uid) {
           setUserProfile((prev) =>
             prev
@@ -1022,6 +1059,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [cloudUsers, firebaseUser, loadOwnerCloudData]
+  );
+
+  const updateCloudUserOutlet = useCallback(
+    async (uid: string, outletId: string) => {
+      const targetAccount = cloudUsers.find((u) => u.uid === uid);
+      if (!targetAccount) return;
+      const safeOutlet =
+        targetAccount.role === 'Store Owner'
+          ? 'all'
+          : (outletId && outletId !== 'out_renukoot' ? outletId : 'outlet-01').slice(0, 64);
+      const path = `users/${uid}`;
+
+      try {
+        await updateDoc(doc(db, 'users', uid), {
+          outletId: safeOutlet,
+          updatedAt: serverTimestamp(),
+        });
+
+        const normalizedEmail = targetAccount.email.trim().toLowerCase();
+        const inviteId = normalizedEmail ? emailToInviteId(normalizedEmail) : '';
+        if (inviteId) {
+          try {
+            const inviteRef = doc(db, 'staffInvites', inviteId);
+            const inviteSnap = await getDoc(inviteRef);
+            if (inviteSnap.exists()) {
+              await updateDoc(inviteRef, {
+                outletId: safeOutlet,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } catch {
+            // Non-fatal; /users/{uid} already updated
+          }
+        }
+
+        setCloudUsers((prev) =>
+          prev.map((u) => (u.uid === uid ? { ...u, outletId: safeOutlet } : u))
+        );
+        setStaffInvites((prev) =>
+          prev.map((inv) =>
+            inv.email.trim().toLowerCase() === normalizedEmail
+              ? { ...inv, outletId: safeOutlet }
+              : inv
+          )
+        );
+        if (firebaseUser && uid === firebaseUser.uid) {
+          setUserProfile((prev) => (prev ? { ...prev, outletId: safeOutlet } : prev));
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    },
+    [cloudUsers, firebaseUser]
   );
 
   const restoreStoreOwnerRole = useCallback(async () => {
@@ -1239,6 +1329,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         recentSessions,
         inviteStaffEmail,
         updateCloudUserRole,
+        updateCloudUserOutlet,
         updateCloudUserPhoto,
         updateOwnProfilePhoto,
         updateCustomerProfileDetails,

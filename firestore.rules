@@ -50,6 +50,25 @@ service cloud.firestore {
       );
     }
 
+    function staffOutletMatches(targetOutletId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Outlet Manager', 'Kitchen Lead', 'POS Cashier'] &&
+        'outletId' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.outletId == 'all' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.outletId == targetOutletId ||
+          (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.outletId == 'out_renukoot' &&
+            targetOutletId == 'outlet-01'
+          )
+        );
+    }
+
+    function canAccessOutlet(targetOutletId) {
+      return isAdmin() || staffOutletMatches(targetOutletId);
+    }
+
     // ---------------------------------------------------------
     // Validation Blueprints (Anti-Update-Gap)
     // ---------------------------------------------------------
@@ -115,16 +134,27 @@ service cloud.firestore {
     }
 
     function isValidOrder(data) {
-      return data.keys().hasAll(['orderNumber', 'customerUid', 'customerName', 'outletId', 'channel', 'status', 'totalAmount', 'itemCount', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderNumber', 'customerUid', 'customerName', 'outletId', 'channel', 'status', 'totalAmount', 'itemCount', 'createdAt', 'updatedAt']) &&
-        data.orderNumber is string && data.orderNumber.size() >= 1 && data.orderNumber.size() <= 40 &&
-        data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+      return data.keys().hasAll(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'itemsSummary', 'items', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'customerPhone', 'address', 'itemsSummary', 'items', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 40 &&
+        data.outletId is string && data.outletId.size() >= 1 && data.outletId.size() <= 64 && isValidId(data.outletId) &&
+        data.channel is string && data.channel in ['Android App', 'Website', 'Walk-in POS'] &&
+        data.fulfillment is string && data.fulfillment in ['delivery', 'pickup'] &&
         data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
-        data.outletId is string && data.outletId.size() >= 1 && data.outletId.size() <= 64 &&
-        data.channel is string && data.channel in ['Walk-in POS', 'WhatsApp', 'Website', 'Event Catering'] &&
-        data.status is string && data.status in ['New', 'Preparing', 'Ready', 'Out for Delivery', 'Delivered', 'Cancelled'] &&
-        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 10000000 &&
-        data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 500 &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 500 &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map &&
+        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
+        (!('pointsRedeemed' in data) || (data.pointsRedeemed is number && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 1000000)) &&
+        (!('loyaltyDiscount' in data) || (data.loyaltyDiscount is number && data.loyaltyDiscount >= 0 && data.loyaltyDiscount <= 1000000)) &&
+        data.total is number && data.total >= 0 && data.total <= 10000000 &&
+        data.status is string && data.status in ['Queued', 'Preparing', 'Ready', 'Delivering', 'Completed'] &&
+        data.paymentMethod is string && data.paymentMethod in ['UPI', 'Card', 'Cash', 'Online Paid'] &&
+        data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40 &&
+        data.prepMinutesElapsed is number && data.prepMinutesElapsed >= 0 && data.prepMinutesElapsed <= 1440 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -297,38 +327,40 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // 5. Shared Orders (/orders/{orderId})
+    // 5. Atomic Multi-Outlet Live Orders (/orders/{orderId})
     // ---------------------------------------------------------
     match /orders/{orderId} {
       allow get: if isVerifiedUser() && isValidId(orderId) && (
-        existing().customerUid == request.auth.uid || isStaff()
+        existing().createdByUid == request.auth.uid || canAccessOutlet(existing().outletId)
       );
       allow list: if isVerifiedUser() && (
-        resource.data.customerUid == request.auth.uid || isStaff()
+        resource.data.createdByUid == request.auth.uid || canAccessOutlet(resource.data.outletId)
       );
 
       allow create: if isVerifiedUser() &&
         isValidId(orderId) &&
         isValidOrder(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          isStaff() ||
-          (incoming().customerUid == request.auth.uid && incoming().status == 'New')
+          canAccessOutlet(incoming().outletId) ||
+          incoming().status == 'Queued'
         );
 
       allow update: if isVerifiedUser() &&
         isValidId(orderId) &&
         isValidOrder(incoming()) &&
-        incoming().customerUid == existing().customerUid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().outletId == existing().outletId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
-            isStaff() &&
-            !(existing().status in ['Delivered', 'Cancelled']) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            canAccessOutlet(existing().outletId) &&
+            existing().status != 'Completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'prepMinutesElapsed', 'updatedByUid', 'updatedAt'])
           )
         );
 

@@ -223,6 +223,7 @@ export function OrdersKitchenScreen() {
     outlets,
     customers,
     selectedOutletId,
+    selectedOrderId,
     settings,
     advanceOrderStatus,
     setSelectedOrderId,
@@ -239,6 +240,34 @@ export function OrdersKitchenScreen() {
   const [justArrivedIds, setJustArrivedIds] = useState<string[]>([]);
 
   const seenOrderIdsRef = useRef<Set<string> | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const wasDrawerOpenRef = useRef(false);
+
+  // Immediately focus Search ID / guest / phone input when opening Orders & Kitchen Display
+  useEffect(() => {
+    const focusSearch = () => {
+      searchInputRef.current?.focus({ preventScroll: true });
+    };
+    const rafId = window.requestAnimationFrame(focusSearch);
+    const timerId = window.setTimeout(focusSearch, 80);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, []);
+
+  // Restore focus to search input when closing the Order Detail Drawer
+  useEffect(() => {
+    if (selectedOrderId) {
+      wasDrawerOpenRef.current = true;
+    } else if (wasDrawerOpenRef.current) {
+      wasDrawerOpenRef.current = false;
+      const rafId = window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [selectedOrderId]);
 
   // Detect brand-new live orders arriving from Storefront / App / POS and chime + highlight
   useEffect(() => {
@@ -762,12 +791,35 @@ export function OrdersKitchenScreen() {
               search
             </span>
             <input
+              ref={searchInputRef}
               type="text"
+              autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searchQuery) {
+                  setSearchQuery('');
+                }
+              }}
               placeholder="Search ID, guest, phone..."
-              className="h-9 pl-9 pr-3 rounded-xl border border-[#D7C2B9] bg-white font-body text-xs text-[#1D1B17] w-48 focus:outline-none focus:border-[#411902]"
+              aria-label="Search by Order ID, guest name, or phone"
+              className="h-9 pl-9 pr-8 rounded-[12px] border border-[#D7C2B9] bg-white font-body text-xs text-[#1D1B17] w-56 focus:outline-none focus:border-[#411902] focus:ring-2 focus:ring-[#411902]/15 transition-shadow"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  searchInputRef.current?.focus({ preventScroll: true });
+                }}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-[#8C7A72] hover:text-[#1D1B17] hover:bg-[#F5EFE6] flex items-center justify-center cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            )}
           </div>
 
           <button

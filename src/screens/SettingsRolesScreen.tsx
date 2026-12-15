@@ -88,6 +88,7 @@ export function SettingsRolesScreen() {
     updateOrganizedEvent,
     deleteOrganizedEvent,
     toggleEventPublished,
+    updateStaffOutlet,
     updateSettings,
     resetDemoData,
     showToast,
@@ -101,6 +102,7 @@ export function SettingsRolesScreen() {
     recentSessions,
     inviteStaffEmail,
     updateCloudUserRole,
+    updateCloudUserOutlet,
     updateCloudUserPhoto,
     updateOwnProfilePhoto,
     removeStaffInvite,
@@ -113,7 +115,9 @@ export function SettingsRolesScreen() {
   const [cloudInviteRole, setCloudInviteRole] = useState<
     'Store Owner' | 'Outlet Manager' | 'Kitchen Lead' | 'POS Cashier'
   >('Store Owner');
-  const cloudInviteOutlet = outlets[0]?.id ?? 'outlet-01';
+  const [cloudInviteOutlet, setCloudInviteOutlet] = useState<string>(
+    () => outlets[0]?.id ?? 'outlet-01'
+  );
   const [cloudBusy, setCloudBusy] = useState(false);
 
   // Landing Theme state
@@ -2532,7 +2536,64 @@ export function SettingsRolesScreen() {
                           </div>
                         </td>
                         <td className="px-gutter-lg py-gutter-md font-body text-body-sm text-light-on-surface-variant">
-                          {member.outletName}
+                          {member.role === 'Store Owner' ? (
+                            <span className="inline-flex items-center gap-1 font-label text-label-sm text-light-primary">
+                              <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                                hub
+                              </span>
+                              All Outlets
+                            </span>
+                          ) : (
+                            <select
+                              aria-label={`Assign outlet for ${member.name}`}
+                              value={member.outletName}
+                              disabled={!isStoreOwner}
+                              onChange={async (e) => {
+                                const nextOutletName = e.target.value;
+                                updateStaffOutlet(member.id, nextOutletName);
+                                if (isStoreOwner) {
+                                  const matchedOutlet = outlets.find(
+                                    (o) => o.name === nextOutletName
+                                  );
+                                  const nextOutletId =
+                                    nextOutletName === 'All Outlets'
+                                      ? 'all'
+                                      : (matchedOutlet?.id ?? outlets[0]?.id ?? 'outlet-01');
+                                  const baseCloudRole = isCloudLoginRole(member.role)
+                                    ? member.role
+                                    : 'Outlet Manager';
+                                  const customRoleLabel = isCloudLoginRole(member.role)
+                                    ? undefined
+                                    : member.role;
+                                  try {
+                                    await inviteStaffEmail({
+                                      name: member.name,
+                                      email: member.email,
+                                      role: baseCloudRole,
+                                      customRole: customRoleLabel,
+                                      outletId: nextOutletId,
+                                      active: member.active,
+                                    });
+                                  } catch (err) {
+                                    showToast(
+                                      formatCloudActionError(
+                                        err,
+                                        'Could not sync assigned branch to cloud login'
+                                      )
+                                    );
+                                  }
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-body text-body-sm text-light-on-surface disabled:opacity-70 cursor-pointer"
+                            >
+                              {outlets.map((o) => (
+                                <option key={o.id} value={o.name}>
+                                  {o.code}: {o.name}
+                                </option>
+                              ))}
+                              <option value="All Outlets">All Outlets (Unlocked)</option>
+                            </select>
+                          )}
                         </td>
                         <td className="px-gutter-lg py-gutter-md">
                           <select
@@ -2838,15 +2899,15 @@ export function SettingsRolesScreen() {
                       value={cloudInviteName}
                       onChange={(e) => setCloudInviteName(e.target.value)}
                       placeholder="Full Name"
-                      className="sm:col-span-3 px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                      className="sm:col-span-3 px-gutter-sm py-gutter-xs rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
                     />
                     <input
                       type="email"
                       required
                       value={cloudInviteEmail}
                       onChange={(e) => setCloudInviteEmail(e.target.value)}
-                      placeholder="newowner@gmail.com"
-                      className="sm:col-span-4 px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                      placeholder="staff@onemorescoop.in"
+                      className="sm:col-span-4 px-gutter-sm py-gutter-xs rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
                     />
                     <select
                       value={cloudInviteRole}
@@ -2859,9 +2920,9 @@ export function SettingsRolesScreen() {
                             | 'POS Cashier'
                         )
                       }
-                      className="sm:col-span-3 px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-sm"
+                      className="sm:col-span-3 px-gutter-sm py-gutter-xs rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-label text-label-sm"
                     >
-                      <option value="Store Owner">Store Owner (Full Access)</option>
+                      <option value="Store Owner">Store Owner (All Branches)</option>
                       <option value="Outlet Manager">Outlet Manager</option>
                       <option value="Kitchen Lead">Kitchen Lead</option>
                       <option value="POS Cashier">POS Cashier</option>
@@ -2869,10 +2930,33 @@ export function SettingsRolesScreen() {
                     <button
                       type="submit"
                       disabled={cloudBusy}
-                      className="sm:col-span-2 px-gutter-md py-gutter-xs rounded-md bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-60 cursor-pointer"
+                      className="sm:col-span-2 px-gutter-md py-gutter-xs rounded-[12px] bg-light-primary text-light-on-primary font-label text-label-sm disabled:opacity-60 cursor-pointer"
                     >
                       Authorize
                     </button>
+                    {cloudInviteRole !== 'Store Owner' && (
+                      <div className="sm:col-span-12 flex flex-wrap items-center gap-2 pt-1">
+                        <span className="inline-flex items-center gap-1 font-label text-label-sm text-light-on-surface-variant">
+                          <span className="material-symbols-outlined text-base text-light-primary" aria-hidden="true">
+                            lock
+                          </span>
+                          Lock Staff Login to Branch:
+                        </span>
+                        <select
+                          aria-label="Assign branch for invited staff"
+                          value={cloudInviteOutlet}
+                          onChange={(e) => setCloudInviteOutlet(e.target.value)}
+                          className="flex-1 min-w-[220px] px-gutter-sm py-1.5 rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-body text-body-sm cursor-pointer"
+                        >
+                          {outlets.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.code}: {o.name} (Locked)
+                            </option>
+                          ))}
+                          <option value="all">All Outlets (Unlocked Multi-Branch)</option>
+                        </select>
+                      </div>
+                    )}
                   </form>
 
                   {staffInvites.length === 0 ? (
@@ -2881,7 +2965,15 @@ export function SettingsRolesScreen() {
                     </p>
                   ) : (
                     <div className="divide-y divide-light-outline-variant/40 border border-light-outline-variant/50 rounded-md">
-                      {staffInvites.map((inv) => (
+                      {staffInvites.map((inv) => {
+                        const invOutlet = outlets.find((o) => o.id === inv.outletId);
+                        const branchBadge =
+                          inv.role === 'Store Owner' || inv.outletId === 'all'
+                            ? 'All Outlets'
+                            : invOutlet
+                              ? `${invOutlet.code}: ${invOutlet.name}`
+                              : inv.outletId;
+                        return (
                         <div
                           key={inv.id}
                           className="px-gutter-md py-gutter-sm flex items-center justify-between gap-3"
@@ -2900,7 +2992,7 @@ export function SettingsRolesScreen() {
                               </span>
                             </p>
                             <p className="font-mono text-xs text-light-on-surface-variant truncate">
-                              {inv.email}
+                              {inv.email} · {branchBadge}
                             </p>
                           </div>
                           <button
@@ -2924,7 +3016,8 @@ export function SettingsRolesScreen() {
                             Revoke
                           </button>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
@@ -2994,43 +3087,97 @@ export function SettingsRolesScreen() {
                                 </div>
                               </div>
 
-                              <select
-                                aria-label={`Change cloud role for ${account.email}`}
-                                value={account.role}
-                                disabled={cloudBusy}
-                                onChange={async (e) => {
-                                  const nextRole = e.target.value as AdminUserRole;
-                                  if (nextRole === account.role) return;
-                                  if (isOnlyOwner && nextRole === 'Customer') {
-                                    showToast(
-                                      'Promote another account to Store Owner before setting the only owner to Customer.'
-                                    );
-                                    return;
-                                  }
-                                  setCloudBusy(true);
-                                  try {
-                                    await updateCloudUserRole(account.uid, nextRole);
-                                    const matchedStaff = staff.find(
-                                      (s) =>
-                                        s.email.trim().toLowerCase() ===
-                                        account.email.trim().toLowerCase()
-                                    );
-                                    if (matchedStaff && nextRole !== 'Customer') {
-                                      updateStaffRole(matchedStaff.id, nextRole);
+                              <div className="flex flex-wrap items-center gap-2">
+                                {account.role !== 'Store Owner' && account.role !== 'Customer' && (
+                                  <select
+                                    aria-label={`Assign branch for ${account.email}`}
+                                    value={
+                                      account.outletId === 'out_renukoot'
+                                        ? (outlets[0]?.id ?? 'outlet-01')
+                                        : (account.outletId || outlets[0]?.id || 'outlet-01')
                                     }
-                                    showToast(`Updated ${account.email} to ${nextRole}`);
-                                  } finally {
-                                    setCloudBusy(false);
-                                  }
-                                }}
-                                className="px-2.5 py-1 rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-sm cursor-pointer disabled:opacity-60"
-                              >
-                                <option value="Store Owner">Store Owner</option>
-                                <option value="Outlet Manager">Outlet Manager</option>
-                                <option value="Kitchen Lead">Kitchen Lead</option>
-                                <option value="POS Cashier">POS Cashier</option>
-                                <option value="Customer">Customer (No Admin)</option>
-                              </select>
+                                    disabled={cloudBusy}
+                                    onChange={async (e) => {
+                                      const nextOutletId = e.target.value;
+                                      setCloudBusy(true);
+                                      try {
+                                        await updateCloudUserOutlet(account.uid, nextOutletId);
+                                        const matchedStaff = staff.find(
+                                          (s) =>
+                                            s.email.trim().toLowerCase() ===
+                                            account.email.trim().toLowerCase()
+                                        );
+                                        const matchedOutlet = outlets.find(
+                                          (o) => o.id === nextOutletId
+                                        );
+                                        if (matchedStaff) {
+                                          updateStaffOutlet(
+                                            matchedStaff.id,
+                                            nextOutletId === 'all'
+                                              ? 'All Outlets'
+                                              : (matchedOutlet?.name ?? 'Renukoot Flagship')
+                                          );
+                                        }
+                                        showToast(
+                                          `Locked ${account.email} to ${
+                                            nextOutletId === 'all'
+                                              ? 'All Outlets'
+                                              : (matchedOutlet?.code ?? nextOutletId)
+                                          }`
+                                        );
+                                      } finally {
+                                        setCloudBusy(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-body text-xs cursor-pointer disabled:opacity-60"
+                                  >
+                                    {outlets.map((o) => (
+                                      <option key={o.id} value={o.id}>
+                                        {o.code}: {o.name.split('(')[0].trim()}
+                                      </option>
+                                    ))}
+                                    <option value="all">All Outlets</option>
+                                  </select>
+                                )}
+
+                                <select
+                                  aria-label={`Change cloud role for ${account.email}`}
+                                  value={account.role}
+                                  disabled={cloudBusy}
+                                  onChange={async (e) => {
+                                    const nextRole = e.target.value as AdminUserRole;
+                                    if (nextRole === account.role) return;
+                                    if (isOnlyOwner && nextRole === 'Customer') {
+                                      showToast(
+                                        'Promote another account to Store Owner before setting the only owner to Customer.'
+                                      );
+                                      return;
+                                    }
+                                    setCloudBusy(true);
+                                    try {
+                                      await updateCloudUserRole(account.uid, nextRole);
+                                      const matchedStaff = staff.find(
+                                        (s) =>
+                                          s.email.trim().toLowerCase() ===
+                                          account.email.trim().toLowerCase()
+                                      );
+                                      if (matchedStaff && nextRole !== 'Customer') {
+                                        updateStaffRole(matchedStaff.id, nextRole);
+                                      }
+                                      showToast(`Updated ${account.email} to ${nextRole}`);
+                                    } finally {
+                                      setCloudBusy(false);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded-[12px] border border-light-outline-variant bg-light-surface-bright font-label text-label-sm cursor-pointer disabled:opacity-60"
+                                >
+                                  <option value="Store Owner">Store Owner</option>
+                                  <option value="Outlet Manager">Outlet Manager</option>
+                                  <option value="Kitchen Lead">Kitchen Lead</option>
+                                  <option value="POS Cashier">POS Cashier</option>
+                                  <option value="Customer">Customer (No Admin)</option>
+                                </select>
+                              </div>
                             </div>
                           );
                         })}

@@ -7,9 +7,11 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
@@ -24,6 +26,14 @@ import {
   STAFF_WRITABLE_MODULE_KEYS,
   type WorkspaceModuleKey,
 } from '../utils/cloudSync';
+import {
+  buildBranchOrderId,
+  computeTotalOutletStock,
+  isIngredientLowForScope,
+  normalizeAssignedOutletId,
+  resolveOutletStocks,
+  toFirestoreOrderDocId,
+} from '../utils/branchInventory';
 import {
   formatIndianPhoneDisplay,
   normalizeLegacyOrderTimestamp,
@@ -356,6 +366,8 @@ interface OmsContextValue {
   allowedModulesForActiveRole: ModuleId[];
   selectedOutletId: string;
   setSelectedOutletId: (id: string) => void;
+  isOutletLocked: boolean;
+  lockedOutletId: string | null;
   outlets: Outlet[];
   activeOutlet: Outlet | null;
   serviceAreas: ServiceArea[];
@@ -428,7 +440,8 @@ interface OmsContextValue {
   updateMenuItemImage: (id: string, image: string | undefined) => void;
   addMenuItem: (item: Omit<MenuItem, 'id'>) => void;
   deleteMenuItem: (id: string) => void;
-  restockIngredient: (id: string, addedQty: number) => void;
+  restockIngredient: (id: string, addedQty: number, targetOutletId?: string) => void;
+  setIngredientOutletStock: (id: string, outletId: string, nextQty: number) => void;
   addIngredient: (ing: Omit<Ingredient, 'id'>) => void;
   updateIngredient: (ing: Ingredient) => void;
   deleteIngredient: (id: string) => void;
@@ -477,6 +490,7 @@ interface OmsContextValue {
   addReview: (rev: Omit<CustomerReview, 'id'>) => void;
   deleteReview: (id: string) => void;
   updateStaffRole: (staffId: string, role: string) => void;
+  updateStaffOutlet: (staffId: string, outletName: string) => void;
   updateStaffAvatar: (staffId: string, avatarUrl: string | undefined) => void;
   toggleStaffActive: (staffId: string) => void;
   addStaffMember: (member: Omit<StaffMember, 'id'>) => void;
@@ -539,17 +553,51 @@ const STATUS_FLOW: Record<OrderStatus, OrderStatus> = {
 };
 
 export function OmsProvider({ children }: { children: React.ReactNode }) {
-  const { authReady, firebaseUser, isAuthorizedAdmin, isStoreOwner, syncStoreConfigToCloud } =
-    useAuth();
+  const {
+    authReady,
+    firebaseUser,
+    userProfile,
+    isAuthorizedAdmin,
+    isStoreOwner,
+    syncStoreConfigToCloud,
+  } = useAuth();
   const [data, setData] = useState<PersistedData>(loadInitialData);
+  const [liveCloudOrders, setLiveCloudOrders] = useState<Order[]>([]);
   const [activeModule, setActiveModuleState] = useState<ModuleId>('overview');
   const [storefrontSection, setStorefrontSection] = useState<StorefrontSection>('home');
   const [storefrontNavNonce, setStorefrontNavNonce] = useState<number>(0);
   const [activeRole, setActiveRoleState] = useState<string>('Store Owner');
-  const [selectedOutletId, setSelectedOutletId] = useState<string>('outlet-01');
+  const [selectedOutletIdState, setSelectedOutletIdState] = useState<string>('outlet-01');
   const [isCampaignModalOpen, setIsCampaignModalOpen] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Branch Locking: non-owner staff assigned to a specific branch are automatically locked to that outlet
+  const lockedOutletId = useMemo<string | null>(() => {
+    if (!isAuthorizedAdmin || isStoreOwner || !userProfile) return null;
+    const normalized = normalizeAssignedOutletId(userProfile.outletId, data.outlets);
+    return normalized === 'all' ? null : normalized;
+  }, [isAuthorizedAdmin, isStoreOwner, userProfile, data.outlets]);
+
+  const isOutletLocked = lockedOutletId !== null;
+  const selectedOutletId = lockedOutletId ?? selectedOutletIdState;
+
+  useEffect(() => {
+    if (lockedOutletId && selectedOutletIdState !== lockedOutletId) {
+      setSelectedOutletIdState(lockedOutletId);
+    }
+  }, [lockedOutletId, selectedOutletIdState]);
+
+  const setSelectedOutletId = (id: string) => {
+    if (lockedOutletId && id !== lockedOutletId) {
+      const lockedBranch = data.outlets.find((o) => o.id === lockedOutletId);
+      setToastMessage(
+        `Access locked to ${lockedBranch ? `${lockedBranch.code}: ${lockedBranch.name}` : 'your assigned branch'}`
+      );
+      return;
+    }
+    setSelectedOutletIdState(id);
+  };
 
   const clientInstanceIdRef = useRef<string>(
     `cli_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`
@@ -1085,6 +1133,84 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authReady, firebaseUser, isAuthorizedAdmin]);
 
+  // 1a. Live Real-Time Per-Order Cloud Listener (/orders/{orderId})
+  // Enables 4-6 concurrent outlets to punch orders simultaneously with zero array overwrite conflicts
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
+      setLiveCloudOrders([]);
+      return;
+    }
+
+    const ordersRef = collection(db, 'orders');
+    const ordersQuery = lockedOutletId
+      ? query(ordersRef, where('outletId', '==', lockedOutletId), limit(150))
+      : query(ordersRef, orderBy('updatedAt', 'desc'), limit(150));
+
+    const unsubscribeOrders = onSnapshot(
+      ordersQuery,
+      (snapshot) => {
+        const parsed: Order[] = snapshot.docs
+          .map((d): Order | null => {
+            const v = d.data() as Record<string, unknown>;
+            if (typeof v.orderId !== 'string' || typeof v.outletId !== 'string') return null;
+            const rawItems = Array.isArray(v.items) ? v.items : [];
+            const items: OrderItem[] = rawItems
+              .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+              .map((it) => ({
+                menuItemId: String(it.menuItemId ?? ''),
+                name: String(it.name ?? 'Menu Item'),
+                qty: Math.max(1, Number(it.qty) || 1),
+                unitPrice: Math.max(0, Number(it.unitPrice) || 0),
+                ...(typeof it.notes === 'string' && it.notes ? { notes: it.notes } : {}),
+              }));
+            return {
+              id: v.orderId,
+              outletId: v.outletId,
+              channel: (v.channel as OrderChannel) ?? 'Walk-in POS',
+              fulfillment: (v.fulfillment as FulfillmentMode) ?? 'pickup',
+              customerName: String(v.customerName ?? 'Walk-in Guest'),
+              customerPhone:
+                typeof v.customerPhone === 'string' && v.customerPhone ? v.customerPhone : undefined,
+              address: typeof v.address === 'string' && v.address ? v.address : undefined,
+              itemsSummary: String(v.itemsSummary ?? ''),
+              items,
+              promoCode: typeof v.promoCode === 'string' && v.promoCode ? v.promoCode : undefined,
+              pointsRedeemed:
+                typeof v.pointsRedeemed === 'number' && v.pointsRedeemed > 0
+                  ? v.pointsRedeemed
+                  : undefined,
+              loyaltyDiscount:
+                typeof v.loyaltyDiscount === 'number' && v.loyaltyDiscount > 0
+                  ? v.loyaltyDiscount
+                  : undefined,
+              total: Math.max(0, Number(v.total) || 0),
+              status: (v.status as OrderStatus) ?? 'Preparing',
+              createdAt:
+                typeof v.createdAtIso === 'string' && v.createdAtIso
+                  ? v.createdAtIso
+                  : new Date().toISOString(),
+              prepMinutesElapsed: Math.max(0, Number(v.prepMinutesElapsed) || 1),
+              paymentMethod:
+                (v.paymentMethod as Order['paymentMethod']) ?? 'UPI',
+            };
+          })
+          .filter((o): o is Order => Boolean(o));
+
+        setLiveCloudOrders(parsed);
+      },
+      (error) => {
+        if (isQuotaExceededError(error)) {
+          quotaPausedRef.current = true;
+          return;
+        }
+        // Gracefully stay operational on workspaceModules fallback if upgraded /orders rules are not yet published
+        console.warn('Live /orders stream waiting for updated Firestore rules:', error);
+      }
+    );
+
+    return () => unsubscribeOrders();
+  }, [authReady, firebaseUser, isAuthorizedAdmin, lockedOutletId]);
+
   // 1b. Live Real-Time Firestore Listener for Food Licences, Certifications & Awards (/trustCredentials)
   useEffect(() => {
     if (!authReady || !firebaseUser || !isAuthorizedAdmin) return;
@@ -1538,6 +1664,39 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Merge atomic live cloud /orders documents with workspace/seed orders (cloud doc wins on conflict)
+  const mergedOrders = useMemo<Order[]>(() => {
+    const byId = new Map<string, Order>();
+    data.orders.forEach((o) => {
+      byId.set(o.id, o);
+    });
+    liveCloudOrders.forEach((o) => {
+      byId.set(o.id, o);
+    });
+    return Array.from(byId.values()).sort((a, b) => {
+      const ta = new Date(a.createdAt).getTime();
+      const tb = new Date(b.createdAt).getTime();
+      if (!Number.isNaN(ta) && !Number.isNaN(tb) && tb !== ta) return tb - ta;
+      return b.id.localeCompare(a.id);
+    });
+  }, [data.orders, liveCloudOrders]);
+
+  // Normalize ingredients with complete per-outlet stock buckets across all active branches
+  const normalizedIngredients = useMemo<Ingredient[]>(() => {
+    return data.ingredients.map((ing) => {
+      const outletStocks = resolveOutletStocks(ing, data.outlets);
+      const scopedStock =
+        selectedOutletId === 'all'
+          ? computeTotalOutletStock(outletStocks, data.outlets)
+          : (outletStocks[selectedOutletId] ?? ing.stockQty);
+      return {
+        ...ing,
+        outletStocks,
+        stockQty: scopedStock,
+      };
+    });
+  }, [data.ingredients, data.outlets, selectedOutletId]);
+
   const activeOutlet = useMemo(() => {
     if (selectedOutletId === 'all') return null;
     return data.outlets.find((o) => o.id === selectedOutletId) ?? data.outlets[0];
@@ -1545,13 +1704,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   const pendingKitchenCount = useMemo(() => {
     const baseQueueOffset = selectedOutletId === 'outlet-01' ? 9 : selectedOutletId === 'all' ? 14 : 4;
-    const activeOrdersInQueue = data.orders.filter(
+    const activeOrdersInQueue = mergedOrders.filter(
       (o) =>
         (selectedOutletId === 'all' || o.outletId === selectedOutletId) &&
         (o.status === 'Queued' || o.status === 'Preparing' || o.status === 'Ready')
     ).length;
     return baseQueueOffset + activeOrdersInQueue;
-  }, [data.orders, selectedOutletId]);
+  }, [mergedOrders, selectedOutletId]);
 
   const pendingBulkCount = useMemo(
     () => data.bulkInquiries.filter((b) => b.status === 'New Inquiry' || b.status === 'Quoted').length,
@@ -1559,18 +1718,114 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const lowStockCount = useMemo(
-    () => data.ingredients.filter((i) => i.stockQty < i.reorderLevel).length,
-    [data.ingredients]
+    () =>
+      data.ingredients.filter((i) =>
+        isIngredientLowForScope(i, selectedOutletId, data.outlets)
+      ).length,
+    [data.ingredients, selectedOutletId, data.outlets]
   );
+
+  const buildOrderFirestorePayload = (order: Order, uid: string) => {
+    const cleanItems = order.items.slice(0, 50).map((it) => ({
+      menuItemId: String(it.menuItemId || 'item').slice(0, 80),
+      name: String(it.name || 'Menu Item').slice(0, 120),
+      qty: Math.max(1, Math.min(200, Math.round(Number(it.qty) || 1))),
+      unitPrice: Math.max(0, Math.min(1000000, Number(it.unitPrice) || 0)),
+      ...(it.notes ? { notes: String(it.notes).slice(0, 200) } : {}),
+    }));
+    const payload: Record<string, unknown> = {
+      orderId: order.id.slice(0, 40),
+      outletId: order.outletId.slice(0, 64),
+      channel: order.channel,
+      fulfillment: order.fulfillment,
+      customerName: (order.customerName.trim() || 'Walk-in Guest').slice(0, 120),
+      itemsSummary: (order.itemsSummary.trim() || cleanItems.map((i) => i.name).join(', ')).slice(
+        0,
+        500
+      ),
+      items: cleanItems.length > 0 ? cleanItems : [{ menuItemId: 'pos', name: 'Order Item', qty: 1, unitPrice: order.total }],
+      total: Math.max(0, Math.min(10000000, Number(order.total) || 0)),
+      status: order.status,
+      paymentMethod: order.paymentMethod,
+      createdAtIso: (order.createdAt || new Date().toISOString()).slice(0, 40),
+      prepMinutesElapsed: Math.max(0, Math.min(1440, Number(order.prepMinutesElapsed) || 1)),
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (order.customerPhone && order.customerPhone.trim()) {
+      payload.customerPhone = order.customerPhone.trim().slice(0, 30);
+    }
+    if (order.address && order.address.trim()) {
+      payload.address = order.address.trim().slice(0, 300);
+    }
+    if (order.promoCode && order.promoCode.trim()) {
+      payload.promoCode = order.promoCode.trim().slice(0, 40);
+    }
+    if (typeof order.pointsRedeemed === 'number' && order.pointsRedeemed > 0) {
+      payload.pointsRedeemed = Math.min(1000000, Math.round(order.pointsRedeemed));
+    }
+    if (typeof order.loyaltyDiscount === 'number' && order.loyaltyDiscount > 0) {
+      payload.loyaltyDiscount = Math.min(1000000, Math.round(order.loyaltyDiscount));
+    }
+    return payload;
+  };
+
+  const syncOrderDocToFirestore = (order: Order) => {
+    if (!firebaseUser || quotaPausedRef.current) return;
+    const docId = toFirestoreOrderDocId(order.id);
+    const payload = buildOrderFirestorePayload(order, firebaseUser.uid);
+    void setDoc(doc(db, 'orders', docId), payload).catch((err) => {
+      if (isQuotaExceededError(err)) {
+        quotaPausedRef.current = true;
+        return;
+      }
+      console.warn(`Atomic /orders/${docId} write skipped (using workspace sync):`, err);
+    });
+  };
+
+  const syncOrderStatusToFirestore = (order: Order, nextStatus: OrderStatus) => {
+    if (!firebaseUser || quotaPausedRef.current) return;
+    const docId = toFirestoreOrderDocId(order.id);
+    const ref = doc(db, 'orders', docId);
+    void updateDoc(ref, {
+      status: nextStatus,
+      updatedByUid: firebaseUser.uid,
+      updatedAt: serverTimestamp(),
+    }).catch((err) => {
+      if (isQuotaExceededError(err)) {
+        quotaPausedRef.current = true;
+        return;
+      }
+      // If this was a legacy/seed order not yet in /orders, promote it cleanly
+      void setDoc(ref, buildOrderFirestorePayload({ ...order, status: nextStatus }, firebaseUser.uid)).catch(
+        () => {
+          // Non-fatal fallback to workspaceModules
+        }
+      );
+    });
+  };
 
   // Orders & POS
   const advanceOrderStatus = (orderId: string, targetStatus?: OrderStatus) => {
+    const existingOrder = mergedOrders.find((o) => o.id === orderId);
+    const resolvedStatus =
+      targetStatus ?? (existingOrder ? STATUS_FLOW[existingOrder.status] : 'Preparing');
+
+    setLiveCloudOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, status: resolvedStatus } : o))
+    );
     setData((prev) => ({
       ...prev,
       orders: prev.orders.map((o) =>
-        o.id === orderId ? { ...o, status: targetStatus ?? STATUS_FLOW[o.status] } : o
+        o.id === orderId ? { ...o, status: resolvedStatus } : o
       ),
     }));
+
+    if (existingOrder) {
+      syncOrderStatusToFirestore(existingOrder, resolvedStatus);
+    }
     showToast(`Order ${orderId} status updated`);
   };
 
@@ -1646,7 +1901,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createPosOrder: OmsContextValue['createPosOrder'] = (payload) => {
-    const newId = `#OMS-${data.nextOrderSeq}`;
+    const effectiveOutletId = lockedOutletId ?? payload.outletId;
+    const newId = buildBranchOrderId(effectiveOutletId, data.outlets, data.nextOrderSeq);
     const summary = payload.items
       .map((it) => (it.qty > 1 ? `${it.name} (${it.qty})` : it.name))
       .join(', ');
@@ -1666,7 +1922,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
     const newOrder: Order = {
       id: newId,
-      outletId: payload.outletId,
+      outletId: effectiveOutletId,
       channel: payload.channel,
       fulfillment: payload.fulfillment ?? 'pickup',
       customerName: resolvedOrderCustomerName,
@@ -1683,12 +1939,47 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       paymentMethod: payload.paymentMethod,
     };
 
+    // Write individual atomic order document to Firestore (/orders/{docId}) for zero-conflict multi-outlet live sync
+    syncOrderDocToFirestore(newOrder);
+    setLiveCloudOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
+
     setData((prev) => {
       const ptsRate = Math.max(1, prev.settings.loyaltyPointsPer100 || 10);
       const earnedPoints =
         payload.total > 0 ? Math.max(1, Math.floor((payload.total / 100) * ptsRate)) : 0;
       const primaryItemName = payload.items[0]?.name || 'Artisanal Gelato';
-      const targetOutlet = prev.outlets.find((o) => o.id === payload.outletId);
+      const targetOutlet = prev.outlets.find((o) => o.id === effectiveOutletId);
+
+      // Deduct recipe raw materials strictly from the ordering branch's stock bucket
+      const orderedNamesLower = payload.items.map((it) => ({
+        name: it.name.toLowerCase(),
+        qty: Math.max(1, it.qty),
+      }));
+      const nextIngredients = prev.ingredients.map((ing) => {
+        const matchedQty = orderedNamesLower.reduce((acc, ordered) => {
+          const matchesRecipe = ing.usedIn.some((u) => {
+            const recipeLower = u.toLowerCase();
+            return ordered.name.includes(recipeLower) || recipeLower.includes(ordered.name);
+          });
+          return matchesRecipe ? acc + ordered.qty : acc;
+        }, 0);
+        if (matchedQty <= 0) return ing;
+        const currentStocks = resolveOutletStocks(ing, prev.outlets);
+        const deduction = Number((matchedQty * 0.15).toFixed(1));
+        const nextBranchQty = Math.max(
+          0,
+          Number(((currentStocks[effectiveOutletId] ?? 0) - deduction).toFixed(1))
+        );
+        const nextOutletStocks = {
+          ...currentStocks,
+          [effectiveOutletId]: nextBranchQty,
+        };
+        return {
+          ...ing,
+          outletStocks: nextOutletStocks,
+          stockQty: computeTotalOutletStock(nextOutletStocks, prev.outlets),
+        };
+      });
 
       let nextCustomers = prev.customers;
       if (phoneKey.length === 10 && formattedPhone) {
@@ -1739,9 +2030,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         nextOrderSeq: prev.nextOrderSeq + 1,
         orders: [newOrder, ...prev.orders],
+        ingredients: nextIngredients,
         customers: nextCustomers,
         outlets: prev.outlets.map((o) => {
-          if (o.id !== payload.outletId) return o;
+          if (o.id !== effectiveOutletId) return o;
           const nextChannelSplit = { ...o.channelSplit };
           if (payload.channel === 'Android App') nextChannelSplit.app += 1;
           else if (payload.channel === 'Website') nextChannelSplit.web += 1;
@@ -1761,7 +2053,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         }),
       };
     });
-    showToast(`Created ${newId} (₹${payload.total.toLocaleString('en-IN')}) & saved guest record`);
+    showToast(`Created ${newId} (₹${payload.total.toLocaleString('en-IN')}) & synced live`);
     return newOrder;
   };
 
@@ -1870,25 +2162,87 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast(target ? `Deleted "${target.name}"` : 'Deleted menu item');
   };
 
-  // Inventory & Raw Materials
-  const restockIngredient = (id: string, addedQty: number) => {
+  // Inventory & Raw Materials (Per-Outlet Stock Buckets)
+  const restockIngredient = (id: string, addedQty: number, targetOutletId?: string) => {
+    const resolvedBranchId =
+      lockedOutletId ??
+      (targetOutletId && targetOutletId !== 'all'
+        ? targetOutletId
+        : selectedOutletId !== 'all'
+          ? selectedOutletId
+          : (data.outlets[0]?.id ?? 'outlet-01'));
+    const branchObj = data.outlets.find((o) => o.id === resolvedBranchId);
+
     setData((prev) => ({
       ...prev,
-      ingredients: prev.ingredients.map((ing) =>
-        ing.id === id
-          ? {
-              ...ing,
-              stockQty: Math.max(0, Number((ing.stockQty + addedQty).toFixed(1))),
-              lastRestocked: addedQty >= 0 ? 'Just now' : ing.lastRestocked,
-            }
-          : ing
-      ),
+      ingredients: prev.ingredients.map((ing) => {
+        if (ing.id !== id) return ing;
+        const currentMap = resolveOutletStocks(ing, prev.outlets);
+        const currentBranchQty = currentMap[resolvedBranchId] ?? 0;
+        const nextBranchQty = Math.max(0, Number((currentBranchQty + addedQty).toFixed(1)));
+        const nextOutletStocks = {
+          ...currentMap,
+          [resolvedBranchId]: nextBranchQty,
+        };
+        return {
+          ...ing,
+          outletStocks: nextOutletStocks,
+          stockQty: computeTotalOutletStock(nextOutletStocks, prev.outlets),
+          lastRestocked: addedQty >= 0 ? 'Just now' : ing.lastRestocked,
+        };
+      }),
     }));
-    showToast(addedQty >= 0 ? `Restocked +${addedQty} units` : `Deducted ${Math.abs(addedQty)} units`);
+    const branchLabel = branchObj ? ` (${branchObj.code})` : '';
+    showToast(
+      addedQty >= 0
+        ? `Restocked +${addedQty} units${branchLabel}`
+        : `Deducted ${Math.abs(addedQty)} units${branchLabel}`
+    );
+  };
+
+  const setIngredientOutletStock = (id: string, outletId: string, nextQty: number) => {
+    const resolvedBranchId = lockedOutletId ?? outletId;
+    const cleanQty = Math.max(0, Number(nextQty.toFixed(1)));
+    const branchObj = data.outlets.find((o) => o.id === resolvedBranchId);
+
+    setData((prev) => ({
+      ...prev,
+      ingredients: prev.ingredients.map((ing) => {
+        if (ing.id !== id) return ing;
+        const currentMap = resolveOutletStocks(ing, prev.outlets);
+        const nextOutletStocks = {
+          ...currentMap,
+          [resolvedBranchId]: cleanQty,
+        };
+        return {
+          ...ing,
+          outletStocks: nextOutletStocks,
+          stockQty: computeTotalOutletStock(nextOutletStocks, prev.outlets),
+          lastRestocked: 'Just now',
+        };
+      }),
+    }));
+    showToast(`Updated ${branchObj?.code ?? 'branch'} stock to ${cleanQty}`);
   };
 
   const addIngredient = (ing: Omit<Ingredient, 'id'>) => {
-    const created: Ingredient = { ...ing, id: `ing-${Date.now()}` };
+    const targetBranchId =
+      lockedOutletId ??
+      (selectedOutletId !== 'all' ? selectedOutletId : (data.outlets[0]?.id ?? 'outlet-01'));
+    const initialMap: Record<string, number> = {};
+    data.outlets.forEach((o) => {
+      if (ing.outletStocks && typeof ing.outletStocks[o.id] === 'number') {
+        initialMap[o.id] = Math.max(0, Number(ing.outletStocks[o.id].toFixed(1)));
+      } else {
+        initialMap[o.id] = o.id === targetBranchId ? Math.max(0, Number(ing.stockQty) || 0) : 0;
+      }
+    });
+    const created: Ingredient = {
+      ...ing,
+      id: `ing-${Date.now()}`,
+      outletStocks: initialMap,
+      stockQty: computeTotalOutletStock(initialMap, data.outlets),
+    };
     setData((prev) => ({ ...prev, ingredients: [created, ...prev.ingredients] }));
     showToast(`Added raw material "${ing.name}"`);
   };
@@ -1896,7 +2250,31 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const updateIngredient = (ing: Ingredient) => {
     setData((prev) => ({
       ...prev,
-      ingredients: prev.ingredients.map((item) => (item.id === ing.id ? ing : item)),
+      ingredients: prev.ingredients.map((item) => {
+        if (item.id !== ing.id) return item;
+        const currentMap = resolveOutletStocks(item, prev.outlets);
+        let nextOutletStocks: Record<string, number>;
+        if (ing.outletStocks && Object.keys(ing.outletStocks).length > 0) {
+          nextOutletStocks = { ...currentMap };
+          prev.outlets.forEach((o) => {
+            if (typeof ing.outletStocks?.[o.id] === 'number') {
+              nextOutletStocks[o.id] = Math.max(0, Number(ing.outletStocks[o.id].toFixed(1)));
+            }
+          });
+        } else if (selectedOutletId !== 'all') {
+          nextOutletStocks = {
+            ...currentMap,
+            [selectedOutletId]: Math.max(0, Number(ing.stockQty.toFixed(1))),
+          };
+        } else {
+          nextOutletStocks = currentMap;
+        }
+        return {
+          ...ing,
+          outletStocks: nextOutletStocks,
+          stockQty: computeTotalOutletStock(nextOutletStocks, prev.outlets),
+        };
+      }),
     }));
     showToast(`Updated "${ing.name}"`);
   };
@@ -2053,8 +2431,24 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         { day: 'Sun', revenue: 0, orders: 0 },
       ],
     };
-    setData((prev) => ({ ...prev, outlets: [...prev.outlets, created] }));
-    showToast(`Added branch "${outlet.name}"`);
+    setData((prev) => {
+      const nextOutlets = [...prev.outlets, created];
+      const nextIngredients = prev.ingredients.map((ing) => {
+        const currentMap = resolveOutletStocks(ing, prev.outlets);
+        const nextOutletStocks = { ...currentMap, [created.id]: 0 };
+        return {
+          ...ing,
+          outletStocks: nextOutletStocks,
+          stockQty: computeTotalOutletStock(nextOutletStocks, nextOutlets),
+        };
+      });
+      return {
+        ...prev,
+        outlets: nextOutlets,
+        ingredients: nextIngredients,
+      };
+    });
+    showToast(`Added branch "${outlet.name}" with independent inventory tracking`);
   };
 
   const updateOutlet = (outlet: Outlet) => {
@@ -2565,6 +2959,14 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast('Staff role permissions updated');
   };
 
+  const updateStaffOutlet = (staffId: string, outletName: string) => {
+    setData((prev) => ({
+      ...prev,
+      staff: prev.staff.map((s) => (s.id === staffId ? { ...s, outletName } : s)),
+    }));
+    showToast(`Assigned staff branch → ${outletName}`);
+  };
+
   const updateStaffAvatar = (staffId: string, avatarUrl: string | undefined) => {
     const target = data.staff.find((s) => s.id === staffId);
     setData((prev) => ({
@@ -2986,14 +3388,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         allowedModulesForActiveRole,
         selectedOutletId,
         setSelectedOutletId,
+        isOutletLocked,
+        lockedOutletId,
         outlets: data.outlets,
         activeOutlet,
         serviceAreas: data.serviceAreas,
         menuCategories: data.menuCategories,
         dietaryTags: data.dietaryTags,
         menuItems: data.menuItems,
-        orders: data.orders,
-        ingredients: data.ingredients,
+        orders: mergedOrders,
+        ingredients: normalizedIngredients,
         customers: data.customers,
         birthdayConfig: data.birthdayConfig,
         birthdayLogs: data.birthdayLogs,
@@ -3040,6 +3444,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         addMenuItem,
         deleteMenuItem,
         restockIngredient,
+        setIngredientOutletStock,
         addIngredient,
         updateIngredient,
         deleteIngredient,
@@ -3086,6 +3491,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         addReview,
         deleteReview,
         updateStaffRole,
+        updateStaffOutlet,
         updateStaffAvatar,
         toggleStaffActive,
         addStaffMember,
