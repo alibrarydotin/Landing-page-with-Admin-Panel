@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Clock,
   Globe,
@@ -7,15 +8,25 @@ import {
   MessageCircle,
   Phone,
   ShieldCheck,
+  Youtube,
 } from 'lucide-react';
-import { Outlet, StoreSettings, StorefrontSection } from '../types/oms';
+import {
+  Outlet,
+  SeoSocialConfig,
+  SocialChannel,
+  StoreSettings,
+  StorefrontSection,
+} from '../types/oms';
 import { STORE_LOCATION, StorefrontRoute } from '../types/storefront';
 import { resolveSlotLogoSrc } from '../utils/logoResolver';
+import { getOutletOperatingStatus } from '../utils/outletHours';
+import { normalizeSocialUrl } from '../utils/socialLinks';
 import { buildDirectionsUrl } from './StoreLocationMap';
 
 interface StorefrontFooterProps {
   settings: StoreSettings;
   outlets: Outlet[];
+  seoSocial?: SeoSocialConfig;
   iconCls?: string;
   onNavigateSection?: (section: StorefrontSection) => void;
   onNavigateRoute?: (route: StorefrontRoute) => void;
@@ -24,9 +35,23 @@ interface StorefrontFooterProps {
   onBrandCopyrightTap?: () => void;
 }
 
+function FacebookGlyph() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className="w-3.5 h-3.5 shrink-0"
+      aria-hidden="true"
+    >
+      <path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z" />
+    </svg>
+  );
+}
+
 export function StorefrontFooter({
   settings,
   outlets,
+  seoSocial,
   onNavigateSection,
   onNavigateRoute,
   onJumpToMap,
@@ -37,6 +62,17 @@ export function StorefrontFooter({
   const flagship = outlets[0];
   const logoSrc = resolveSlotLogoSrc(theme, 'landingFooter');
 
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const flagshipStatus = getOutletOperatingStatus(
+    flagship ?? { hours: STORE_LOCATION.hours, onlineOrderingOpen: true },
+    nowMs
+  );
+
   const baseBgStart = (theme.footerBgStartColor || theme.primaryColor || '#4A182B').trim();
   const baseBgEnd = (theme.footerBgEndColor || '').trim();
   const footerBgGradient = baseBgEnd
@@ -45,11 +81,50 @@ export function StorefrontFooter({
   const accentGold = theme.footerAccentColor || '#D99B52';
   const mapCtaColor = theme.footerAccentColor || theme.secondaryColor || '#C97A40';
 
+  const channels = seoSocial?.socialChannels ?? [];
+  const igChannel = channels.find((c) => c.platform === 'Instagram');
+  const fbChannel = channels.find((c) => c.platform === 'Facebook');
+  const ytChannel = channels.find((c) => c.platform === 'YouTube');
+  const gmbChannel = channels.find((c) => c.platform === 'Google Business');
+  const waChannel = channels.find((c) => c.platform === 'WhatsApp Channel');
+
   const whatsappRaw = (theme.footerWhatsappNumber || flagship?.phone || STORE_LOCATION.phone).trim();
-  const whatsappDigits = whatsappRaw.replace(/[^\d]/g, '');
+  const rawDigits = whatsappRaw.replace(/[^\d]/g, '');
+  const whatsappDigits = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
   const contactEmail = (theme.footerEmail || STORE_LOCATION.email).trim();
-  const instagramUrl = theme.footerInstagramUrl?.trim();
-  const facebookUrl = theme.footerFacebookUrl?.trim();
+
+  // Resolve normalized live URLs from connected Social Hub channels OR footer theme settings
+  const rawIgSource = igChannel
+    ? igChannel.connected
+      ? igChannel.url
+      : ''
+    : theme.footerInstagramUrl;
+  const instagramUrl = normalizeSocialUrl(rawIgSource, 'Instagram', igChannel?.handle);
+
+  const rawFbSource = fbChannel
+    ? fbChannel.connected
+      ? fbChannel.url
+      : ''
+    : theme.footerFacebookUrl;
+  const facebookUrl = normalizeSocialUrl(rawFbSource, 'Facebook', fbChannel?.handle);
+
+  const youtubeUrl =
+    ytChannel && ytChannel.connected
+      ? normalizeSocialUrl(ytChannel.url, 'YouTube', ytChannel.handle)
+      : '';
+
+  const googleBusinessUrl =
+    gmbChannel && gmbChannel.connected
+      ? normalizeSocialUrl(gmbChannel.url, 'Google Business', gmbChannel.handle)
+      : '';
+
+  const extraWaHref =
+    waChannel && waChannel.connected
+      ? normalizeSocialUrl(waChannel.url, 'WhatsApp Channel', waChannel.handle)
+      : '';
+  const whatsappHref = whatsappDigits
+    ? `https://wa.me/${whatsappDigits}`
+    : extraWaHref;
 
   const showTopCtas = theme.footerShowTopCtas !== false;
   const showFssaiBadge = theme.footerShowFssaiBadge !== false;
@@ -113,6 +188,16 @@ export function StorefrontFooter({
 
   const directionsHref = flagship ? buildDirectionsUrl(flagship) : STORE_LOCATION.mapsUrl;
 
+  const customOtherChannels: SocialChannel[] = channels.filter(
+    (c) =>
+      c.connected &&
+      c.platform !== 'Instagram' &&
+      c.platform !== 'Facebook' &&
+      c.platform !== 'YouTube' &&
+      c.platform !== 'Google Business' &&
+      c.platform !== 'WhatsApp Channel'
+  );
+
   return (
     <footer
       className="mt-auto text-white relative z-[1]"
@@ -161,9 +246,9 @@ export function StorefrontFooter({
 
           {showTopCtas && (
             <div className="flex flex-wrap items-center gap-2.5">
-              {whatsappDigits && topWhatsappLabel && (
+              {whatsappHref && topWhatsappLabel && (
                 <a
-                  href={`https://wa.me/${whatsappDigits}`}
+                  href={whatsappHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-semibold text-white transition-colors whitespace-nowrap"
@@ -248,10 +333,35 @@ export function StorefrontFooter({
                 <MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: accentGold }} />
                 <span>{flagship?.address ?? STORE_LOCATION.address}</span>
               </p>
-              <p className="flex items-center gap-2 font-mono text-xs text-white/80 tabular-nums">
-                <Clock className="w-4 h-4 shrink-0" style={{ color: accentGold }} />
-                <span>{flagship?.hours ?? STORE_LOCATION.hours}</span>
-              </p>
+              <div className="flex flex-col gap-1">
+                <p className="flex items-center gap-2 font-mono text-xs text-white/80 tabular-nums">
+                  <Clock className="w-4 h-4 shrink-0" style={{ color: accentGold }} />
+                  <span>{flagship?.hours ?? STORE_LOCATION.hours}</span>
+                </p>
+                <div className="flex items-center gap-2 pl-6 text-[11px] font-medium">
+                  <span
+                    className={`inline-block w-2 h-2 rounded-full ${
+                      flagshipStatus.isOpen
+                        ? 'bg-emerald-400'
+                        : flagshipStatus.state === 'closed'
+                          ? 'bg-rose-400'
+                          : 'bg-amber-400'
+                    }`}
+                  />
+                  <span
+                    className={
+                      flagshipStatus.isOpen
+                        ? 'text-emerald-300'
+                        : flagshipStatus.state === 'closed'
+                          ? 'text-rose-200'
+                          : 'text-amber-200'
+                    }
+                  >
+                    {flagshipStatus.statusText}
+                    {flagshipStatus.nextChangeText ? ` · ${flagshipStatus.nextChangeText}` : ''}
+                  </span>
+                </div>
+              </div>
               <p className="flex items-center gap-2 font-mono text-xs text-white tabular-nums">
                 <Phone className="w-4 h-4 shrink-0" style={{ color: accentGold }} />
                 <a
@@ -281,6 +391,7 @@ export function StorefrontFooter({
             >
               CONNECT WITH US
             </h4>
+
             <div className="flex flex-wrap items-center gap-2">
               {instagramUrl && (
                 <a
@@ -289,7 +400,7 @@ export function StorefrontFooter({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
                 >
-                  <Instagram className="w-3.5 h-3.5" />
+                  <Instagram className="w-3.5 h-3.5 shrink-0" />
                   <span>Instagram</span>
                 </a>
               )}
@@ -300,21 +411,59 @@ export function StorefrontFooter({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
                 >
-                  <Globe className="w-3.5 h-3.5" />
+                  <FacebookGlyph />
                   <span>Facebook</span>
                 </a>
               )}
-              {whatsappDigits && (
+              {whatsappHref && (
                 <a
-                  href={`https://wa.me/${whatsappDigits}`}
+                  href={whatsappHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
                 >
-                  <MessageCircle className="w-3.5 h-3.5" />
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>WhatsApp</span>
                 </a>
               )}
+              {youtubeUrl && (
+                <a
+                  href={youtubeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
+                >
+                  <Youtube className="w-3.5 h-3.5 shrink-0" />
+                  <span>YouTube</span>
+                </a>
+              )}
+              {googleBusinessUrl && (
+                <a
+                  href={googleBusinessUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
+                >
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span>Google Profile</span>
+                </a>
+              )}
+              {customOtherChannels.map((ch) => {
+                const href = normalizeSocialUrl(ch.url, ch.platform, ch.handle);
+                if (!href) return null;
+                return (
+                  <a
+                    key={ch.id}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-white transition-colors"
+                  >
+                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <span>{ch.platform}</span>
+                  </a>
+                );
+              })}
             </div>
 
             {contactEmail && (

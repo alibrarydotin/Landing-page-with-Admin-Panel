@@ -4,6 +4,7 @@ import { useOms } from '../context/OmsContext';
 import { SeoKeyword, SocialChannel, SocialPost } from '../types/oms';
 import { processProductImageFile } from '../utils/imageUpload';
 import { downloadAnalyticsA4ReportPdf } from '../utils/pdfReportEngine';
+import { extractDisplayDomain, normalizeSocialUrl } from '../utils/socialLinks';
 
 type AnalyticsTab = 'sales' | 'social' | 'seo';
 
@@ -75,6 +76,15 @@ export function ReportsAnalyticsScreen() {
   const [newChanHandle, setNewChanHandle] = useState('');
   const [newChanUrl, setNewChanUrl] = useState('');
   const [newChanFollowers, setNewChanFollowers] = useState('1200');
+
+  // Edit Social Channel state
+  const [editingChannelId, setEditingChannelId] = useState<string | null>(null);
+  const [editChanPlatform, setEditChanPlatform] = useState<SocialChannel['platform']>('Instagram');
+  const [editChanHandle, setEditChanHandle] = useState('');
+  const [editChanUrl, setEditChanUrl] = useState('');
+  const [editChanFollowers, setEditChanFollowers] = useState('0');
+  const [editChanReach, setEditChanReach] = useState('0');
+  const [editChanConnected, setEditChanConnected] = useState(true);
 
   // Add Social Post modal state
   const [postModalOpen, setPostModalOpen] = useState(false);
@@ -290,11 +300,15 @@ export function ReportsAnalyticsScreen() {
   const handleAddChannel = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newChanHandle.trim()) return;
+    const normalizedUrl =
+      normalizeSocialUrl(newChanUrl, newChanPlatform, newChanHandle) ||
+      newChanUrl.trim() ||
+      'https://onemorescoop.in';
     const created: SocialChannel = {
       id: `soc-${Date.now()}`,
       platform: newChanPlatform,
       handle: newChanHandle.trim(),
-      url: newChanUrl.trim() || 'https://onemorescoop.in',
+      url: normalizedUrl,
       followers: Math.max(0, Number(newChanFollowers) || 0),
       monthlyReach: Math.max(0, (Number(newChanFollowers) || 100) * 6),
       connected: true,
@@ -307,7 +321,47 @@ export function ReportsAnalyticsScreen() {
     setNewChanUrl('');
   };
 
+  const startEditChannel = (ch: SocialChannel) => {
+    setEditingChannelId(ch.id);
+    setEditChanPlatform(ch.platform);
+    setEditChanHandle(ch.handle);
+    setEditChanUrl(ch.url);
+    setEditChanFollowers(String(ch.followers));
+    setEditChanReach(String(ch.monthlyReach));
+    setEditChanConnected(ch.connected);
+  };
+
+  const handleSaveEditChannel = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingChannelId || !editChanHandle.trim()) return;
+    const resolvedUrl =
+      normalizeSocialUrl(editChanUrl, editChanPlatform, editChanHandle) ||
+      editChanUrl.trim();
+    if (!resolvedUrl) {
+      showToast('Please enter a valid profile URL or @handle');
+      return;
+    }
+    updateSeoSocial({
+      ...seoSocial,
+      socialChannels: seoSocial.socialChannels.map((c) =>
+        c.id === editingChannelId
+          ? {
+              ...c,
+              platform: editChanPlatform,
+              handle: editChanHandle.trim(),
+              url: resolvedUrl,
+              followers: Math.max(0, Number(editChanFollowers) || 0),
+              monthlyReach: Math.max(0, Number(editChanReach) || 0),
+              connected: editChanConnected,
+            }
+          : c
+      ),
+    });
+    setEditingChannelId(null);
+  };
+
   const handleDeleteChannel = (id: string) => {
+    if (editingChannelId === id) setEditingChannelId(null);
     updateSeoSocial({
       ...seoSocial,
       socialChannels: seoSocial.socialChannels.filter((c) => c.id !== id),
@@ -721,7 +775,111 @@ export function ReportsAnalyticsScreen() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
-              {seoSocial.socialChannels.map((ch) => (
+              {seoSocial.socialChannels.map((ch) => {
+                const resolvedHref =
+                  normalizeSocialUrl(ch.url, ch.platform, ch.handle) || ch.url;
+                const isEditing = editingChannelId === ch.id;
+
+                if (isEditing) {
+                  return (
+                    <form
+                      key={ch.id}
+                      onSubmit={handleSaveEditChannel}
+                      className="rounded-md bg-light-surface-container-lowest border-2 border-light-primary p-gutter-md flex flex-col gap-2.5 shadow-sm"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-label text-label-sm text-light-primary">
+                          Edit Social Account
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 font-label text-label-sm text-light-on-surface cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editChanConnected}
+                            onChange={(e) => setEditChanConnected(e.target.checked)}
+                            className="accent-light-primary"
+                          />
+                          <span>Connected</span>
+                        </label>
+                      </div>
+
+                      <select
+                        value={editChanPlatform}
+                        onChange={(e) =>
+                          setEditChanPlatform(e.target.value as SocialChannel['platform'])
+                        }
+                        className="px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-label-md"
+                      >
+                        <option value="Instagram">Instagram</option>
+                        <option value="Facebook">Facebook</option>
+                        <option value="Google Business">Google Business</option>
+                        <option value="WhatsApp Channel">WhatsApp Channel</option>
+                        <option value="YouTube">YouTube</option>
+                      </select>
+
+                      <input
+                        type="text"
+                        required
+                        value={editChanHandle}
+                        onChange={(e) => setEditChanHandle(e.target.value)}
+                        placeholder="@handle or Page Name"
+                        className="px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                      />
+
+                      <input
+                        type="text"
+                        value={editChanUrl}
+                        onChange={(e) => setEditChanUrl(e.target.value)}
+                        placeholder="https://... or @handle"
+                        className="px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
+                      />
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block font-label text-[10px] text-light-on-surface-variant mb-0.5">
+                            Followers
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={editChanFollowers}
+                            onChange={(e) => setEditChanFollowers(e.target.value)}
+                            className="w-full px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-label text-[10px] text-light-on-surface-variant mb-0.5">
+                            Monthly Reach
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={editChanReach}
+                            onChange={(e) => setEditChanReach(e.target.value)}
+                            className="w-full px-gutter-sm py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingChannelId(null)}
+                          className="px-3 py-1.5 rounded-md border border-light-outline-variant font-label text-label-sm text-light-on-surface hover:bg-light-surface-container-low cursor-pointer whitespace-nowrap"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-3 py-1.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container cursor-pointer whitespace-nowrap"
+                        >
+                          Save Link
+                        </button>
+                      </div>
+                    </form>
+                  );
+                }
+
+                return (
                 <div
                   key={ch.id}
                   className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 p-gutter-md flex flex-col justify-between gap-3"
@@ -745,7 +903,7 @@ export function ReportsAnalyticsScreen() {
                     <button
                       type="button"
                       onClick={() => handleToggleChannel(ch.id)}
-                      className={`px-2.5 py-0.5 rounded-full font-label text-label-sm shrink-0 ${
+                      className={`px-2.5 py-0.5 rounded-full font-label text-label-sm shrink-0 cursor-pointer ${
                         ch.connected
                           ? 'bg-success-container text-on-success-container'
                           : 'bg-light-surface-container text-light-on-surface-variant'
@@ -772,25 +930,43 @@ export function ReportsAnalyticsScreen() {
                       </p>
                     </div>
                   </div>
+                  {resolvedHref && (
+                    <p
+                      className="font-mono text-[11px] text-light-on-surface-variant truncate"
+                      title={resolvedHref}
+                    >
+                      {extractDisplayDomain(resolvedHref)}
+                    </p>
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <a
-                      href={ch.url}
+                      href={resolvedHref}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="font-label text-label-sm text-light-primary hover:underline truncate"
                     >
                       Open Profile ↗
                     </a>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteChannel(ch.id)}
-                      className="font-label text-label-sm text-light-error hover:underline"
-                    >
-                      Remove
-                    </button>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditChannel(ch)}
+                        className="font-label text-label-sm text-light-on-surface hover:text-light-primary hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteChannel(ch.id)}
+                        className="font-label text-label-sm text-light-error hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <form
@@ -817,10 +993,10 @@ export function ReportsAnalyticsScreen() {
                 className="md:col-span-3 px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <input
-                type="url"
+                type="text"
                 value={newChanUrl}
                 onChange={(e) => setNewChanUrl(e.target.value)}
-                placeholder="https://profile-url"
+                placeholder="https://profile-url or @handle"
                 className="md:col-span-4 px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <input

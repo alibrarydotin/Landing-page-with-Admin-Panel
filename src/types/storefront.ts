@@ -1,8 +1,9 @@
-import { OrderStatus } from './oms';
+import { LockedCakeDesign, OrderStatus } from './oms';
 
 export type StorefrontRoute =
   | 'home'
   | 'menu'
+  | 'cake-studio'
   | 'top-picks'
   | 'catering'
   | 'food-exhibition'
@@ -36,7 +37,9 @@ export interface CartItem {
   giftNote?: string;
   qty: number;
   unitPrice: number;
-  kind: 'menu' | 'decor';
+  kind: 'menu' | 'decor' | 'custom-cake';
+  customCakeLockCode?: string;
+  customCakeSpec?: LockedCakeDesign;
 }
 
 export interface CustomerProfile {
@@ -74,6 +77,11 @@ export interface OrderRecord {
   cancelReason?: string;
   lastEditedAtIso?: string;
   reprintCount?: number;
+  outletId?: string;
+  modifyWindowMinutes?: number;
+  modifyDeadlineIso?: string;
+  modifyLocked?: boolean;
+  modifyLockedAtIso?: string;
 }
 
 export interface BulkPrefillState {

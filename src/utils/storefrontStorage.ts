@@ -240,9 +240,16 @@ export function mapOmsOrderToOrderRecord(
     cancelReason: order.cancelReason,
     lastEditedAtIso: order.lastEditedAtIso,
     reprintCount: order.reprintCount,
+    outletId: order.outletId,
+    ...(order.modifyWindowMinutes !== undefined
+      ? { modifyWindowMinutes: order.modifyWindowMinutes }
+      : {}),
+    ...(order.modifyDeadlineIso ? { modifyDeadlineIso: order.modifyDeadlineIso } : {}),
+    ...(order.modifyLocked ? { modifyLocked: true } : {}),
+    ...(order.modifyLockedAtIso ? { modifyLockedAtIso: order.modifyLockedAtIso } : {}),
     fulfillment: order.fulfillment,
     customerName: order.customerName,
-    customerPhone: order.customerPhone || '+91 8417990890',
+    customerPhone: order.customerPhone || '',
     address: order.address || 'Shop No.2 Hindalco Shopping Mall, Renukoot',
     items: order.items.map((item, idx) => ({
       cartItemId: `${order.id}-${item.menuItemId}-${idx}`,

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Award,
+  Cake,
   CheckCircle2,
   Crown,
   ExternalLink,
@@ -16,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
+import { getOutletOperatingStatus } from '../../utils/outletHours';
 import {
   BulkPackage,
   CustomerReview,
@@ -93,6 +95,15 @@ export function HomeView({
   const logoSrc = resolvedHeroLogo.src;
   const heroLogoShape = resolvedHeroLogo.shape;
   const flagship = outlets[0];
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const flagshipStatus = getOutletOperatingStatus(
+    flagship ?? { hours: STORE_LOCATION.hours, onlineOrderingOpen: true },
+    nowMs
+  );
 
   const publishedEvents = organizedEvents.filter((e) => e.published).slice(0, 3);
   const activeEvent = publishedEvents[activeEventIdx % Math.max(1, publishedEvents.length)] ?? null;
@@ -192,6 +203,17 @@ export function HomeView({
       <span className="font-title text-xs sm:text-[13px] font-semibold text-[#411902] whitespace-nowrap">
         {STORE_LOCATION.shortTag}
       </span>
+      <span
+        className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+          flagshipStatus.isOpen
+            ? 'bg-[#ECFDF5] text-[#1E6B43]'
+            : flagshipStatus.state === 'closed'
+              ? 'bg-[#FFF1F2] text-[#9F1239]'
+              : 'bg-[#FEF3C7] text-[#92400E]'
+        }`}
+      >
+        {flagshipStatus.statusText}
+      </span>
     </div>
   );
 
@@ -209,6 +231,15 @@ export function HomeView({
       >
         <span>Order Online</span>
         <ArrowRight className="w-4 h-4 shrink-0" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => onNavigate('cake-studio')}
+        className="inline-flex items-center gap-2 rounded-full px-6 py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-white/35 backdrop-blur-sm text-white font-title text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      >
+        <Cake className="w-4 h-4 text-[#FEB693] shrink-0" />
+        <span>Custom Cake Studio</span>
       </button>
 
       <button
@@ -362,6 +393,44 @@ export function HomeView({
                 onCustomize={onCustomize}
               />
             ))}
+          </div>
+
+          {/* Bespoke Birthday & Celebration Cake Studio Callout */}
+          <div className="rounded-3xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-xs">
+            <div className="flex items-start gap-4 max-w-2xl">
+              <div
+                className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 text-white"
+                style={{ backgroundColor: theme.secondaryColor }}
+              >
+                <Cake className="w-6 h-6" />
+              </div>
+              <div>
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-[0.16em]"
+                  style={{ color: theme.secondaryColor }}
+                >
+                  Pre-Book Custom Birthday &amp; Wedding Cakes
+                </p>
+                <h3
+                  className="font-display text-xl sm:text-2xl font-bold text-[#1D1B17] mt-0.5"
+                  style={headingStyle}
+                >
+                  Upload Your Dream Cake Design, Choose Luxury Brands &amp; Lock #OMS Code
+                </h3>
+                <p className="text-xs sm:text-sm text-[#52443D] mt-1 leading-relaxed">
+                  Share any reference photo, customise weight &amp; multi-tier shape, write your piped celebration name, and inspect every certified pure veg brand (Valrhona, Callebaut, Lotus Biscoff, Philadelphia, Swarna 24K Gold).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('cake-studio')}
+              className="inline-flex items-center justify-center gap-2 px-6 py-3 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              style={getButtonInlineStyle(theme, 'primary')}
+            >
+              <span>Design &amp; Lock Custom Cake</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </section>

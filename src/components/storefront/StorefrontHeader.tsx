@@ -22,6 +22,7 @@ interface StorefrontHeaderProps {
 const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
   { route: 'home', label: 'Home' },
   { route: 'menu', label: 'Menu' },
+  { route: 'cake-studio', label: 'Cake Studio' },
   { route: 'top-picks', label: 'Top Picks' },
   { route: 'catering', label: 'Catering' },
   { route: 'food-exhibition', label: 'Exhibition' },
@@ -94,7 +95,7 @@ export function StorefrontHeader({
         {/* Center: Single-Line Navigation Links */}
         <nav
           aria-label="Primary storefront navigation"
-          className="hidden lg:flex items-center gap-3.5 xl:gap-5"
+          className="hidden lg:flex items-center gap-3 xl:gap-4"
         >
           {NAV_LINKS.map((item) => {
             const active =

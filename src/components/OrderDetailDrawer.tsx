@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Lock, Timer } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { Customer, Order, OrderStatus, PrinterProfile } from '../types/oms';
+import { normalizeBellVolumePercent, playOrderLockSound } from '../utils/kitchenSounds';
+import { getEffectiveNowMs, getOrderLockState } from '../utils/orderLockTimer';
 import { buildMenuSkuMap, buildThermalReceiptDataFromOrder } from '../utils/orderReceiptBuilder';
 import {
   fetchPcPrinters,
@@ -178,6 +181,15 @@ export function OrderDetailDrawer() {
   const matchedCustomer = order ? findMatchedCustomer(order, customers) : undefined;
   const customerAvatarUrl = matchedCustomer?.avatarUrl;
   const skuById = useMemo(() => buildMenuSkuMap(menuItems), [menuItems]);
+  const [nowMs, setNowMs] = useState(() => getEffectiveNowMs());
+  const wasOpenBeforeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedOrderId) return;
+    setNowMs(getEffectiveNowMs());
+    const id = window.setInterval(() => setNowMs(getEffectiveNowMs()), 1000);
+    return () => window.clearInterval(id);
+  }, [selectedOrderId]);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -186,7 +198,24 @@ export function OrderDetailDrawer() {
     setBillModalOpen(false);
     setBillMode('invoice');
     setPcPrinterModalOpen(false);
+    wasOpenBeforeRef.current = null;
   }, [selectedOrderId, customerAvatarUrl]);
+
+  const lockState = order ? getOrderLockState(order, settings, nowMs) : null;
+
+  useEffect(() => {
+    if (!order || !lockState) return;
+    if (!lockState.isLocked) {
+      wasOpenBeforeRef.current = order.id;
+    } else if (
+      lockState.reason === 'expired' &&
+      wasOpenBeforeRef.current === order.id
+    ) {
+      wasOpenBeforeRef.current = null;
+      playOrderLockSound(normalizeBellVolumePercent(settings.newOrderBellVolume));
+      showToast(`${order.id} modify timer ended — Bill is now Locked (View, Print & Track only)`);
+    }
+  }, [order, lockState, settings.newOrderBellVolume, showToast]);
 
   useEffect(() => {
     if (!selectedOrderId) return;
@@ -203,7 +232,7 @@ export function OrderDetailDrawer() {
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedOrderId, billModalOpen, setSelectedOrderId]);
 
-  if (!selectedOrderId || !order) return null;
+  if (!selectedOrderId || !order || !lockState) return null;
 
   const outlet = outlets.find((o) => o.id === order.outletId) ?? outlets[0];
   const theme = STAGE_THEME[order.status];
@@ -707,15 +736,32 @@ export function OrderDetailDrawer() {
           <section className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 p-4 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-bold text-[#411902]">
-                  {order.status === 'Cancelled'
-                    ? 'Cancelled Bill Audit Record'
-                    : 'POS Bill & #OMS Controls'}
-                </p>
-                <p className="text-[11px] text-[#7A6961]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-bold text-[#411902]">
+                    {order.status === 'Cancelled'
+                      ? 'Cancelled Bill Audit Record'
+                      : 'POS Bill & #OMS Controls'}
+                  </p>
+                  {order.status !== 'Cancelled' && (
+                    lockState.isLocked ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F5EFE6] border border-[#D7C2B9] text-[10.5px] font-semibold text-[#52443D]">
+                        <Lock className="w-3 h-3 text-[#7A6961] shrink-0" />
+                        <span>Bill Locked</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF8EB] border border-[#C98A1A]/40 text-[10.5px] font-mono font-bold text-[#92400E] tabular-nums">
+                        <Timer className="w-3 h-3 text-[#B45309] shrink-0" />
+                        <span>{lockState.formattedCountdown} left</span>
+                      </span>
+                    )
+                  )}
+                </div>
+                <p className="text-[11px] text-[#7A6961] mt-0.5">
                   {order.status === 'Cancelled'
                     ? 'Retained permanently for tracking & audit PDF reprints.'
-                    : 'Generate thermal/A4 bill directly, reprint lost copy, or add items to this bill.'}
+                    : lockState.isLocked
+                      ? 'Modify timer ended — Bill view, Print, PDF & Live Tracking remain available.'
+                      : 'Generate thermal/A4 bill or POS Admin can add items before timer ends.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -730,21 +776,31 @@ export function OrderDetailDrawer() {
                   <span>{order.status === 'Cancelled' ? 'Audit Bill / PDF' : 'Generate Bill'}</span>
                 </button>
                 {order.status !== 'Cancelled' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPosTargetMode('edit');
-                      setPosTargetOrderId(order.id);
-                      setSelectedOrderId(null);
-                      setActiveModule('pos');
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] text-[#411902] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                  >
-                    <span className="material-symbols-outlined text-sm" aria-hidden="true">
-                      edit_note
+                  lockState.isLocked ? (
+                    <span
+                      title="Bill modify timer ended — order is locked against edits"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[#D7C2B9] bg-[#F5EFE6] text-[#7A6961] text-[11px] font-semibold whitespace-nowrap"
+                    >
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Locked</span>
                     </span>
-                    <span>Add Items</span>
-                  </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPosTargetMode('edit');
+                        setPosTargetOrderId(order.id);
+                        setSelectedOrderId(null);
+                        setActiveModule('pos');
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] text-[#411902] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                        edit_note
+                      </span>
+                      <span>Add Items</span>
+                    </button>
+                  )
                 )}
               </div>
             </div>
@@ -901,7 +957,7 @@ export function OrderDetailDrawer() {
           aria-modal="true"
           aria-label={`Generated Bill for ${order.id}`}
         >
-          <div className="bg-[#FFFDF9] rounded-2xl border border-[#D7C2B9] shadow-2xl w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col">
+          <div className="bg-[#FFFDF9] rounded-2xl border border-[#D7C2B9] shadow-2xl w-full max-w-5xl max-h-[95vh] overflow-hidden flex flex-col">
             <div className="px-5 py-3.5 border-b border-[#D7C2B9]/60 bg-[#FAF4EC] flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -973,14 +1029,16 @@ export function OrderDetailDrawer() {
                   </div>
                 </div>
 
-                <div className="w-full rounded-xl bg-[#EFE9DF] border border-[#D7C2B9]/70 p-4 flex justify-center items-start overflow-auto max-h-[64vh]">
-                  <ThermalReceipt
-                    receipt={generatedReceipt}
-                    outlet={outlet}
-                    settings={settings}
-                    printerProfile={billPaperProfile}
-                    mode={billMode}
-                  />
+                <div className="w-full rounded-xl bg-[#EFE9DF] border border-[#D7C2B9]/80 px-4 py-5 flex justify-center items-start overflow-auto max-h-[76vh] min-h-[440px]">
+                  <div className="shadow-[0_14px_34px_-14px_rgba(29,27,23,0.3)] rounded-sm">
+                    <ThermalReceipt
+                      receipt={generatedReceipt}
+                      outlet={outlet}
+                      settings={settings}
+                      printerProfile={billPaperProfile}
+                      mode={billMode}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1058,22 +1116,31 @@ export function OrderDetailDrawer() {
 
                 <div className="pt-2 border-t border-[#D7C2B9]/60 flex flex-col gap-2">
                   {order.status !== 'Cancelled' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBillModalOpen(false);
-                        setPosTargetMode('edit');
-                        setPosTargetOrderId(order.id);
-                        setSelectedOrderId(null);
-                        setActiveModule('pos');
-                      }}
-                      className="w-full py-2 px-4 rounded-xl border border-[#C98A1A]/50 bg-[#FFF8EB] hover:bg-[#FCEFD7] text-[#411902] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-base" aria-hidden="true">
-                        edit_note
-                      </span>
-                      <span>Add / Edit Items on Same {order.id}</span>
-                    </button>
+                    lockState.isLocked ? (
+                      <div className="w-full py-2.5 px-3.5 rounded-xl border border-[#D7C2B9] bg-[#F5EFE6] text-[#52443D] text-xs font-semibold flex items-center justify-center gap-2">
+                        <Lock className="w-4 h-4 text-[#7A6961] shrink-0" />
+                        <span>Bill Locked · Timer Ended (View, Print &amp; PDF Active)</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBillModalOpen(false);
+                          setPosTargetMode('edit');
+                          setPosTargetOrderId(order.id);
+                          setSelectedOrderId(null);
+                          setActiveModule('pos');
+                        }}
+                        className="w-full py-2 px-4 rounded-xl border border-[#C98A1A]/50 bg-[#FFF8EB] hover:bg-[#FCEFD7] text-[#411902] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-base" aria-hidden="true">
+                          edit_note
+                        </span>
+                        <span>
+                          Add / Edit Items on Same {order.id} ({lockState.formattedCountdown})
+                        </span>
+                      </button>
+                    )
                   )}
 
                   <button

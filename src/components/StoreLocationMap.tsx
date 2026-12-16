@@ -12,6 +12,7 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps';
 import { Outlet } from '../types/oms';
+import { getOutletOperatingStatus } from '../utils/outletHours';
 
 const GOOGLE_MAPS_API_KEY =
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
@@ -355,6 +356,7 @@ function OutletMarker({
   onSelect,
   primaryColor,
   secondaryColor,
+  nowMs,
 }: {
   outlet: Outlet;
   position: { lat: number; lng: number };
@@ -362,10 +364,12 @@ function OutletMarker({
   onSelect: () => void;
   primaryColor: string;
   secondaryColor: string;
+  nowMs: number;
 }) {
   const [markerRef, marker] = useAdvancedMarkerRef();
   const [infoOpen, setInfoOpen] = useState(isSelected);
   const wasSelectedRef = useRef(isSelected);
+  const opStatus = getOutletOperatingStatus(outlet, nowMs);
 
   useEffect(() => {
     if (isSelected && !wasSelectedRef.current) {
@@ -411,8 +415,17 @@ function OutletMarker({
               >
                 {outlet.code}
               </span>
-              <span className="text-[10px] font-semibold text-emerald-700">
-                {outlet.onlineOrderingOpen ? 'Open Now' : 'Temporarily Paused'}
+              <span
+                className={`text-[10px] font-semibold ${
+                  opStatus.isOpen
+                    ? 'text-emerald-700'
+                    : opStatus.state === 'closed'
+                      ? 'text-rose-700'
+                      : 'text-amber-700'
+                }`}
+              >
+                {opStatus.statusText}
+                {opStatus.nextChangeText ? ` · ${opStatus.nextChangeText}` : ''}
               </span>
             </div>
             <p className="text-sm font-bold leading-snug" style={{ color: primaryColor }}>
@@ -491,6 +504,13 @@ export function StoreLocationMap({
         ),
     [visibleOutlets]
   );
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [selectedOutletId, setSelectedOutletId] = useState<string>(
     mappedOutlets[0]?.outlet.id ?? visibleOutlets[0]?.id ?? ''
@@ -639,6 +659,7 @@ export function StoreLocationMap({
                       onSelect={() => setSelectedOutletId(outlet.id)}
                       primaryColor={primaryColor}
                       secondaryColor={secondaryColor}
+                      nowMs={nowMs}
                     />
                   ))}
                 </GoogleMap>
@@ -660,7 +681,9 @@ export function StoreLocationMap({
         </div>
 
         {/* Attached Active Store Pin Details Strip (Always visible right beneath the live map) */}
-        {activeOutlet && (
+        {activeOutlet && (() => {
+          const activeStatus = getOutletOperatingStatus(activeOutlet, nowMs);
+          return (
           <div
             className="px-4 py-3.5 border-t flex flex-wrap items-center justify-between gap-3 bg-[#FFFDF9]"
             style={{ borderColor: `${primaryColor}1A` }}
@@ -676,9 +699,27 @@ export function StoreLocationMap({
                 <span aria-hidden="true" className="opacity-35">
                   ·
                 </span>
-                <span className="font-semibold text-[#1E6B43]">
-                  {activeOutlet.onlineOrderingOpen ? 'Open Now' : 'Temporarily Paused'}
+                <span
+                  className={`font-semibold ${
+                    activeStatus.isOpen
+                      ? 'text-[#1E6B43]'
+                      : activeStatus.state === 'closed'
+                        ? 'text-[#9F1239]'
+                        : 'text-[#92400E]'
+                  }`}
+                >
+                  {activeStatus.statusText}
                 </span>
+                {activeStatus.nextChangeText && (
+                  <>
+                    <span aria-hidden="true" className="opacity-35">
+                      ·
+                    </span>
+                    <span className="text-[#6B5A52]">
+                      {activeStatus.nextChangeText}
+                    </span>
+                  </>
+                )}
                 {activeEntry?.coords && (
                   <>
                     <span aria-hidden="true" className="opacity-35">
@@ -732,7 +773,8 @@ export function StoreLocationMap({
               </a>
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Store Address Directory & Quick Actions */}
@@ -777,13 +819,18 @@ export function StoreLocationMap({
                     </h4>
                   </div>
                   <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
-                      outlet.onlineOrderingOpen
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                      (() => {
+                        const cardStatus = getOutletOperatingStatus(outlet, nowMs);
+                        return cardStatus.isOpen
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : cardStatus.state === 'closed'
+                            ? 'bg-rose-50 text-rose-800 border border-rose-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200';
+                      })()
                     }`}
                   >
-                    {outlet.onlineOrderingOpen ? 'Open' : 'Paused'}
+                    {getOutletOperatingStatus(outlet, nowMs).shortBadge}
                   </span>
                 </div>
 

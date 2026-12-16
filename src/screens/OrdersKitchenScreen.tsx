@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Lock, Timer, Volume2 } from 'lucide-react';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { Customer, Order, OrderChannel, OrderStatus } from '../types/oms';
+import { Customer, NewOrderBellSound, Order, OrderChannel, OrderStatus } from '../types/oms';
+import {
+  NEW_ORDER_BELL_OPTIONS,
+  normalizeBellVolumePercent,
+  playNewOrderBell,
+  playOrderLockSound,
+} from '../utils/kitchenSounds';
+import { getEffectiveNowMs, getOrderLockState } from '../utils/orderLockTimer';
 import { downloadOrdersA4ReportPdf } from '../utils/pdfReportEngine';
 
 const STATUS_TABS: ('All' | OrderStatus)[] = [
@@ -150,36 +158,6 @@ function getNextStepForOrder(
   }
 }
 
-function playKitchenChime(): void {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const notes = [880, 1174.66];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.11, now + idx * 0.14 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.14);
-      osc.stop(now + idx * 0.14 + 0.3);
-    });
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, 800);
-  } catch {
-    // Ignore Web Audio autoplay restrictions until first user interaction
-  }
-}
-
 function CustomerMiniAvatar({
   name,
   avatarUrl,
@@ -232,6 +210,7 @@ export function OrdersKitchenScreen() {
     setPosTargetOrderId,
     setPosTargetMode,
     setActiveModule,
+    updateSettings,
     showToast,
   } = useOms();
 
@@ -240,10 +219,23 @@ export function OrdersKitchenScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'priority' | 'board'>('priority');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [bellMenuOpen, setBellMenuOpen] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [justArrivedIds, setJustArrivedIds] = useState<string[]>([]);
+  const [nowMs, setNowMs] = useState(() => getEffectiveNowMs());
+
+  const activeBellSound: NewOrderBellSound = settings.newOrderBellSound ?? 'dual-chime';
+  const activeBellVolume = normalizeBellVolumePercent(settings.newOrderBellVolume);
+  const [draftBellVolume, setDraftBellVolume] = useState<number>(activeBellVolume);
+
+  useEffect(() => {
+    setDraftBellVolume(activeBellVolume);
+  }, [activeBellVolume]);
 
   const seenOrderIdsRef = useRef<Set<string> | null>(null);
+  const openModifyIdsRef = useRef<Set<string>>(new Set());
+  const lockSoundedIdsRef = useRef<Set<string>>(new Set());
+  const bellPopoverRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const wasDrawerOpenRef = useRef(false);
 
@@ -273,6 +265,55 @@ export function OrdersKitchenScreen() {
     }
   }, [selectedOrderId]);
 
+  // Live 1-second timer tick & pleasant auto-lock chime when an active order's window hits 00:00
+  useEffect(() => {
+    const tickId = window.setInterval(() => {
+      setNowMs(getEffectiveNowMs());
+    }, 1000);
+    return () => window.clearInterval(tickId);
+  }, []);
+
+  useEffect(() => {
+    if (!bellMenuOpen) return;
+    const handleClickOutside = (ev: MouseEvent) => {
+      if (bellPopoverRef.current && !bellPopoverRef.current.contains(ev.target as Node)) {
+        setBellMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [bellMenuOpen]);
+
+  useEffect(() => {
+    const nextOpenIds = new Set<string>();
+    const newlyExpiredIds: string[] = [];
+
+    orders.forEach((o) => {
+      if (o.status === 'Cancelled' || o.status === 'Completed') return;
+      const st = getOrderLockState(o, settings, nowMs);
+      if (!st.isLocked) {
+        nextOpenIds.add(o.id);
+      } else if (
+        st.reason === 'expired' &&
+        openModifyIdsRef.current.has(o.id) &&
+        !lockSoundedIdsRef.current.has(o.id)
+      ) {
+        lockSoundedIdsRef.current.add(o.id);
+        newlyExpiredIds.push(o.id);
+      }
+    });
+
+    openModifyIdsRef.current = nextOpenIds;
+    if (newlyExpiredIds.length > 0) {
+      if (soundEnabled) {
+        playOrderLockSound(activeBellVolume);
+      }
+      showToast(
+        `${newlyExpiredIds[0]} modify window ended — Bill is now Locked (View & Print only)`
+      );
+    }
+  }, [orders, settings, nowMs, soundEnabled, activeBellVolume, showToast]);
+
   // Detect brand-new live orders arriving from Storefront / App / POS and chime + highlight
   useEffect(() => {
     const currentIds = new Set(orders.map((o) => o.id));
@@ -292,14 +333,14 @@ export function OrdersKitchenScreen() {
       const freshIds = newlyArrived.map((o) => o.id);
       setJustArrivedIds((prev) => Array.from(new Set([...freshIds, ...prev])));
       if (soundEnabled) {
-        playKitchenChime();
+        playNewOrderBell(activeBellSound, activeBellVolume);
       }
       const timer = window.setTimeout(() => {
         setJustArrivedIds((prev) => prev.filter((id) => !freshIds.includes(id)));
       }, 45000);
       return () => window.clearTimeout(timer);
     }
-  }, [orders, soundEnabled]);
+  }, [orders, soundEnabled, activeBellSound, activeBellVolume]);
 
   const scopedOrders = useMemo(
     () => orders.filter((o) => selectedOutletId === 'all' || o.outletId === selectedOutletId),
@@ -375,6 +416,7 @@ export function OrdersKitchenScreen() {
     const nextStep = getNextStepForOrder(order);
     const isFreshArrival = justArrivedIds.includes(order.id);
     const totalQty = order.items.reduce((sum, it) => sum + it.qty, 0);
+    const lockState = getOrderLockState(order, settings, nowMs);
 
     const progressSteps: OrderStatus[] =
       order.fulfillment === 'delivery'
@@ -447,6 +489,24 @@ export function OrdersKitchenScreen() {
                 )}
               </div>
               <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
+            </div>
+
+            {/* Live Bill Modify Countdown / Cute Security Lock Strip */}
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              {lockState.isLocked ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F5EFE6] border border-[#D7C2B9] text-[#52443D] font-semibold">
+                  <Lock className="w-3 h-3 text-[#7A6961] shrink-0" />
+                  <span>Bill Locked</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF8EB] border border-[#C98A1A]/40 text-[#92400E] font-mono font-bold tabular-nums">
+                  <Timer className="w-3 h-3 text-[#B45309] shrink-0" />
+                  <span>Modify {lockState.formattedCountdown}</span>
+                </span>
+              )}
+              <span className="text-[10.5px] text-[#7A6961] truncate">
+                {lockState.isLocked ? 'View · Print · Track only' : 'POS Admin edit open'}
+              </span>
             </div>
 
             {/* Customer Row with Real Profile Photo */}
@@ -758,26 +818,123 @@ export function OrdersKitchenScreen() {
             </button>
           </div>
 
-          {/* Kitchen Bell Sound Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !soundEnabled;
-              setSoundEnabled(next);
-              if (next) playKitchenChime();
-            }}
-            title={soundEnabled ? 'Mute incoming order chime' : 'Enable incoming order chime'}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              soundEnabled
-                ? 'border-[#1E6B43]/35 bg-[#ECFDF5] text-[#1E6B43]'
-                : 'border-[#D7C2B9] bg-white text-[#7A6961]'
-            }`}
-          >
-            <span className="material-symbols-outlined text-base" aria-hidden="true">
-              {soundEnabled ? 'volume_up' : 'volume_off'}
-            </span>
-            <span>{soundEnabled ? 'Bell On' : 'Muted'}</span>
-          </button>
+          {/* Kitchen Bell Sound Toggle + Tone & Volume Selector */}
+          <div className="relative flex items-center gap-1.5" ref={bellPopoverRef}>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                if (next) playNewOrderBell(activeBellSound, activeBellVolume);
+              }}
+              title={soundEnabled ? 'Mute incoming order chime' : 'Enable incoming order chime'}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                soundEnabled
+                  ? 'border-[#1E6B43]/35 bg-[#ECFDF5] text-[#1E6B43]'
+                  : 'border-[#D7C2B9] bg-white text-[#7A6961]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                {soundEnabled ? 'volume_up' : 'volume_off'}
+              </span>
+              <span>{soundEnabled ? `Bell · ${draftBellVolume}%` : 'Muted'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBellMenuOpen((prev) => !prev)}
+              title="Choose new-order attention chime and adjust volume"
+              aria-expanded={bellMenuOpen}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] text-xs font-semibold text-[#411902] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-[#411902]" />
+              <span>Tone</span>
+            </button>
+
+            {bellMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 z-40 w-72 rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9] shadow-xl p-3.5 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <p className="font-label text-xs font-bold text-[#411902]">
+                    Order Bell Tone &amp; Volume
+                  </p>
+                  <span className="font-mono text-xs font-bold text-[#1E6B43] tabular-nums">
+                    {draftBellVolume}%
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={draftBellVolume}
+                    aria-label="Kitchen bell volume"
+                    onChange={(e) => setDraftBellVolume(Number(e.target.value))}
+                    onMouseUp={(e) => {
+                      const vol = Number((e.target as HTMLInputElement).value);
+                      setSoundEnabled(true);
+                      updateSettings({ ...settings, newOrderBellVolume: vol });
+                      playNewOrderBell(activeBellSound, vol);
+                    }}
+                    onTouchEnd={(e) => {
+                      const vol = Number((e.target as HTMLInputElement).value);
+                      setSoundEnabled(true);
+                      updateSettings({ ...settings, newOrderBellVolume: vol });
+                      playNewOrderBell(activeBellSound, vol);
+                    }}
+                    onKeyUp={(e) => {
+                      const vol = Number((e.target as HTMLInputElement).value);
+                      setSoundEnabled(true);
+                      updateSettings({ ...settings, newOrderBellVolume: vol });
+                      playNewOrderBell(activeBellSound, vol);
+                    }}
+                    className="flex-1 accent-[#411902] cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  {NEW_ORDER_BELL_OPTIONS.map((opt) => {
+                    const selected = activeBellSound === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setSoundEnabled(true);
+                          updateSettings({
+                            ...settings,
+                            newOrderBellSound: opt.id,
+                            newOrderBellVolume: draftBellVolume,
+                          });
+                          playNewOrderBell(opt.id, draftBellVolume);
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-[#411902] text-white border-[#411902]'
+                            : 'bg-white text-[#1D1B17] border-[#D7C2B9]/80 hover:bg-[#FAF4EC]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold truncate">{opt.label}</p>
+                          <p
+                            className={`text-[10.5px] truncate ${
+                              selected ? 'text-white/80' : 'text-[#7A6961]'
+                            }`}
+                          >
+                            {opt.hint}
+                          </p>
+                        </div>
+                        <span className="material-symbols-outlined text-base shrink-0" aria-hidden="true">
+                          {selected ? 'graphic_eq' : 'play_circle'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
           <select
             value={channelFilter}
@@ -1052,7 +1209,23 @@ export function OrdersKitchenScreen() {
                         </span>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <StatusBadge status={order.status} />
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge status={order.status} />
+                          {(() => {
+                            const rowLock = getOrderLockState(order, settings, nowMs);
+                            return rowLock.isLocked ? (
+                              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#7A6961]">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>Locked</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold text-[#92400E] tabular-nums">
+                                <Timer className="w-3 h-3 shrink-0" />
+                                <span>{rowLock.formattedCountdown}</span>
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </td>
                       <td
                         className="px-4 py-3 text-right whitespace-nowrap"

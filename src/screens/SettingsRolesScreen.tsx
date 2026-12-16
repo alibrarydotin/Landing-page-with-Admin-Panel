@@ -1,4 +1,4 @@
-import { Calendar } from 'lucide-react';
+import { Calendar, Lock, Phone, ShieldCheck, Timer, Volume2 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildOverlayGradient,
@@ -44,11 +44,21 @@ import {
   OCCASION_QUICK_PRESETS,
   resolveFeedbackUrl,
 } from '../utils/occasionCalendar';
+import { normalizeSocialUrl } from '../utils/socialLinks';
 import {
   DEFAULT_LOGO_PLACEMENTS,
   LOGO_SLOT_DESCRIPTORS,
   resolveLogoSlotSource,
 } from '../utils/logoResolver';
+import {
+  DEFAULT_BILL_MODIFY_MINUTES,
+  getBillModifyFloorMinutes,
+} from '../utils/orderLockTimer';
+import {
+  NEW_ORDER_BELL_OPTIONS,
+  normalizeBellVolumePercent,
+  playNewOrderBell,
+} from '../utils/kitchenSounds';
 
 type SettingsTab = 'theme' | 'roles' | 'pos';
 
@@ -58,6 +68,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   products: 'Products & Pricing',
   pos: 'Billing & POS',
   'bulk-events': 'Bulk & Events',
+  'cake-studio': 'Cake Studio & Brands',
   'food-exhibition': 'Food Exhibition & Partners',
   'top-picks-reviews': 'Top Picks & Reviews',
   customers: 'Customers & Loyalty',
@@ -95,6 +106,7 @@ export function SettingsRolesScreen() {
     deleteOrganizedEvent,
     toggleEventPublished,
     updateStaffOutlet,
+    updateStaffPhone,
     updateSettings,
     resetDemoData,
     showToast,
@@ -162,8 +174,18 @@ export function SettingsRolesScreen() {
   const [targetEventIdForMedia, setTargetEventIdForMedia] = useState<string | null>(null);
 
   // Store & POS state
+  const billModifyFloor = getBillModifyFloorMinutes(settings.billModifyTimerMinutes);
   const [gstRate, setGstRate] = useState(String(settings.gstRatePercent));
   const [kdsMins, setKdsMins] = useState(String(settings.kdsAlertMinutes));
+  const [billModifyMins, setBillModifyMins] = useState(
+    String(settings.billModifyTimerMinutes ?? billModifyFloor)
+  );
+  const [bellSoundDraft, setBellSoundDraft] = useState(
+    settings.newOrderBellSound ?? 'dual-chime'
+  );
+  const [bellVolumeDraft, setBellVolumeDraft] = useState(
+    normalizeBellVolumePercent(settings.newOrderBellVolume)
+  );
   const [loyaltyPts, setLoyaltyPts] = useState(String(settings.loyaltyPointsPer100));
   const [packagingFee, setPackagingFee] = useState(String(settings.packagingFeeInr));
   const [heroHeadline, setHeroHeadline] = useState(settings.heroHeadline);
@@ -185,6 +207,12 @@ export function SettingsRolesScreen() {
   const [feedbackQrUrlDraft, setFeedbackQrUrlDraft] = useState(
     settings.feedbackQrUrl ?? ''
   );
+  const [posCashierNameDraft, setPosCashierNameDraft] = useState(
+    settings.posCashierName ?? 'Deepak Keshari'
+  );
+  const [posCashierPhoneDraft, setPosCashierPhoneDraft] = useState(
+    settings.posCashierPhone ?? '+91 97952 40890'
+  );
 
   // Add Custom Role state
   const [newRoleName, setNewRoleName] = useState('');
@@ -192,6 +220,7 @@ export function SettingsRolesScreen() {
   // Add Staff state
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffPhone, setNewStaffPhone] = useState('');
   const [newStaffRole, setNewStaffRole] = useState('Outlet Manager');
   const [newStaffOutlet, setNewStaffOutlet] = useState(outlets[0]?.name ?? 'Renukoot Flagship');
   const [newStaffAvatarUrl, setNewStaffAvatarUrl] = useState<string | undefined>(undefined);
@@ -265,6 +294,22 @@ export function SettingsRolesScreen() {
     if (settings.feedbackQrUrl !== prev.feedbackQrUrl) {
       setFeedbackQrUrlDraft(settings.feedbackQrUrl ?? '');
     }
+    if (settings.billModifyTimerMinutes !== prev.billModifyTimerMinutes) {
+      const nextFloor = getBillModifyFloorMinutes(settings.billModifyTimerMinutes);
+      setBillModifyMins(String(settings.billModifyTimerMinutes ?? nextFloor));
+    }
+    if (settings.newOrderBellSound !== prev.newOrderBellSound) {
+      setBellSoundDraft(settings.newOrderBellSound ?? 'dual-chime');
+    }
+    if (settings.newOrderBellVolume !== prev.newOrderBellVolume) {
+      setBellVolumeDraft(normalizeBellVolumePercent(settings.newOrderBellVolume));
+    }
+    if (settings.posCashierName !== prev.posCashierName) {
+      setPosCashierNameDraft(settings.posCashierName ?? 'Deepak Keshari');
+    }
+    if (settings.posCashierPhone !== prev.posCashierPhone) {
+      setPosCashierPhoneDraft(settings.posCashierPhone ?? '');
+    }
   }, [settings]);
 
   const draftOccasionStatus = useMemo(
@@ -322,13 +367,25 @@ export function SettingsRolesScreen() {
         }
       : currentTheme;
 
-    themeRef.current = nextTheme;
-    setTheme(nextTheme);
+    const normalizedTheme: LandingThemeSettings = {
+      ...nextTheme,
+      footerInstagramUrl: nextTheme.footerInstagramUrl
+        ? normalizeSocialUrl(nextTheme.footerInstagramUrl, 'Instagram') ||
+          nextTheme.footerInstagramUrl.trim()
+        : '',
+      footerFacebookUrl: nextTheme.footerFacebookUrl
+        ? normalizeSocialUrl(nextTheme.footerFacebookUrl, 'Facebook') ||
+          nextTheme.footerFacebookUrl.trim()
+        : '',
+    };
+
+    themeRef.current = normalizedTheme;
+    setTheme(normalizedTheme);
 
     updateSettings({
       ...latestSettings,
       heroHeadline: heroHeadline.trim() || latestSettings.heroHeadline,
-      theme: nextTheme,
+      theme: normalizedTheme,
     });
   };
 
@@ -592,12 +649,30 @@ export function SettingsRolesScreen() {
     (ev) => ev.published && Boolean(ev.videoUrl)
   );
 
+  const canConfigureBillTimer = isStoreOwner && activeRole === 'Store Owner';
+
   const handleSavePosSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const activeFloor = getBillModifyFloorMinutes(settings.billModifyTimerMinutes);
+    const requestedModify = Math.floor(Number(billModifyMins) || activeFloor);
+    let resolvedModify = activeFloor;
+    if (canConfigureBillTimer) {
+      if (requestedModify < activeFloor) {
+        setBillModifyMins(String(activeFloor));
+        showToast(`Security Lock: Bill Modify timer cannot be reduced below ${activeFloor} min`);
+        return;
+      }
+      resolvedModify = Math.min(180, Math.max(DEFAULT_BILL_MODIFY_MINUTES, requestedModify));
+    } else {
+      setBillModifyMins(String(activeFloor));
+    }
     updateSettings({
       ...settings,
       gstRatePercent: Math.max(0, Number(gstRate) || 5),
       kdsAlertMinutes: Math.max(2, Number(kdsMins) || 8),
+      billModifyTimerMinutes: resolvedModify,
+      newOrderBellSound: bellSoundDraft,
+      newOrderBellVolume: bellVolumeDraft,
       loyaltyPointsPer100: Math.max(1, Number(loyaltyPts) || 10),
       packagingFeeInr: Math.max(0, Number(packagingFee) || 30),
       heroHeadline: heroHeadline.trim(),
@@ -609,6 +684,8 @@ export function SettingsRolesScreen() {
       showOccasionQuoteOnBill: showOccasionQuote,
       showFeedbackQrOnBill: showFeedbackQr,
       feedbackQrUrl: feedbackQrUrlDraft.trim(),
+      posCashierName: posCashierNameDraft.trim() || 'POS Cashier',
+      posCashierPhone: posCashierPhoneDraft.trim(),
       theme,
     });
   };
@@ -666,6 +743,7 @@ export function SettingsRolesScreen() {
     addStaffMember({
       name: trimmedName,
       email: trimmedEmail,
+      ...(newStaffPhone.trim() ? { phone: newStaffPhone.trim() } : {}),
       role: newStaffRole,
       outletName: matchedOutlet?.name ?? newStaffOutlet,
       active: true,
@@ -674,6 +752,7 @@ export function SettingsRolesScreen() {
 
     setNewStaffName('');
     setNewStaffEmail('');
+    setNewStaffPhone('');
     setNewStaffAvatarUrl(undefined);
 
     if (isStoreOwner) {
@@ -2697,26 +2776,30 @@ export function SettingsRolesScreen() {
                     />
                   </div>
                   <div>
-                    <label className="block font-label text-label-sm mb-1">Instagram Link</label>
+                    <label className="block font-label text-label-sm mb-1">
+                      Instagram Link / @handle
+                    </label>
                     <input
-                      type="url"
+                      type="text"
                       value={theme.footerInstagramUrl ?? ''}
                       onChange={(e) =>
                         setTheme((prev) => ({ ...prev, footerInstagramUrl: e.target.value }))
                       }
-                      placeholder="https://instagram.com/..."
+                      placeholder="https://instagram.com/... or @handle"
                       className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block font-label text-label-sm mb-1">Facebook Link</label>
+                    <label className="block font-label text-label-sm mb-1">
+                      Facebook Link / Page
+                    </label>
                     <input
-                      type="url"
+                      type="text"
                       value={theme.footerFacebookUrl ?? ''}
                       onChange={(e) =>
                         setTheme((prev) => ({ ...prev, footerFacebookUrl: e.target.value }))
                       }
-                      placeholder="https://facebook.com/..."
+                      placeholder="https://facebook.com/... or page name"
                       className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
                     />
                   </div>
@@ -3151,6 +3234,32 @@ export function SettingsRolesScreen() {
                               <p className="font-body text-body-sm text-light-on-surface-variant truncate">
                                 {member.email}
                               </p>
+                              <div className="mt-1.5 flex items-center gap-1.5 max-w-[240px]">
+                                <Phone className="w-3 h-3 text-light-primary shrink-0" aria-hidden="true" />
+                                <input
+                                  type="tel"
+                                  defaultValue={member.phone ?? ''}
+                                  key={`${member.id}-${member.phone ?? ''}`}
+                                  aria-label={`Mobile number for ${member.name}`}
+                                  placeholder={
+                                    member.role === 'POS Cashier'
+                                      ? 'POS Desk No. (+91...)'
+                                      : 'Add mobile no.'
+                                  }
+                                  onBlur={(e) => {
+                                    const nextVal = e.target.value.trim();
+                                    if (nextVal !== (member.phone ?? '').trim()) {
+                                      updateStaffPhone(member.id, nextVal);
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  className="w-full px-2 py-0.5 rounded border border-light-outline-variant/60 bg-light-surface-bright font-mono text-[11px] text-light-on-surface focus:outline-none focus:ring-1 focus:ring-light-primary"
+                                />
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -3371,7 +3480,14 @@ export function SettingsRolesScreen() {
                 value={newStaffEmail}
                 onChange={(e) => setNewStaffEmail(e.target.value)}
                 placeholder="email@onemorescoop.in"
-                className="flex-1 min-w-[180px] px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                className="flex-1 min-w-[170px] px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+              />
+              <input
+                type="tel"
+                value={newStaffPhone}
+                onChange={(e) => setNewStaffPhone(e.target.value)}
+                placeholder="Mobile (+91...)"
+                className="w-[140px] px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
               />
               <select
                 value={newStaffRole}
@@ -3916,6 +4032,213 @@ export function SettingsRolesScreen() {
                   onChange={(e) => setLoyaltyPts(e.target.value)}
                   className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md tabular-nums"
                 />
+              </div>
+            </div>
+
+            {/* BILL MODIFY TIMER & TAMPER-PROOF AUTO-LOCK SECURITY */}
+            <div className="rounded-lg bg-[#FFF8EB] border border-[#C98A1A]/45 p-gutter-lg flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-md bg-[#411902] text-white flex items-center justify-center shrink-0">
+                    <Timer className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-title text-title-sm text-[#1D1B17]">
+                      Bill Modify Window &amp; Auto-Lock Security
+                    </h3>
+                    <p className="font-body text-[11px] text-[#6B5A52]">
+                      POS Admin only · Auto-locks with chime at 00:00 (View, Print, PDF &amp; Tracking remain open)
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#C98A1A]/40 font-label text-[10.5px] font-semibold text-[#411902] whitespace-nowrap">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#1E6B43]" />
+                  Non-Reducible Floor: {billModifyFloor} min
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                <div className="sm:col-span-6">
+                  <label className="block font-label text-label-sm text-[#411902] mb-1">
+                    POS Bill Modify Timer (Minutes)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={billModifyFloor}
+                      max={180}
+                      disabled={!canConfigureBillTimer}
+                      value={billModifyMins}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setBillModifyMins('');
+                          return;
+                        }
+                        const num = Math.floor(Number(raw));
+                        if (Number.isFinite(num) && num < billModifyFloor) {
+                          setBillModifyMins(String(billModifyFloor));
+                          showToast(
+                            `Security Lock: Timer cannot be reduced below ${billModifyFloor} min`
+                          );
+                          return;
+                        }
+                        setBillModifyMins(raw);
+                      }}
+                      onBlur={() => {
+                        const num = Math.floor(Number(billModifyMins) || billModifyFloor);
+                        if (num < billModifyFloor) {
+                          setBillModifyMins(String(billModifyFloor));
+                        }
+                      }}
+                      className="w-full px-gutter-md py-gutter-sm rounded-md border border-[#C98A1A]/50 bg-white font-mono text-mono-md font-bold text-[#411902] tabular-nums disabled:opacity-70 disabled:bg-[#FAF4EC]"
+                    />
+                    {canConfigureBillTimer && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBillModifyMins(
+                            String(
+                              Math.min(
+                                180,
+                                Math.max(billModifyFloor, Math.floor(Number(billModifyMins) || billModifyFloor)) + 5
+                              )
+                            )
+                          )
+                        }
+                        className="px-3 py-2 rounded-md border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] font-mono text-xs font-bold text-[#411902] whitespace-nowrap shrink-0 cursor-pointer"
+                        title="Increase modify window by +5 minutes"
+                      >
+                        +5m
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="sm:col-span-6 rounded-md bg-white/90 border border-[#D7C2B9]/70 px-3 py-2 text-[11px] text-[#52443D] flex items-start gap-2">
+                  <Lock className="w-3.5 h-3.5 text-[#92400E] shrink-0 mt-0.5" />
+                  <span>
+                    {canConfigureBillTimer
+                      ? `Monotonic clock guard active. Neither system time rollback nor settings can reduce the ${billModifyFloor}m floor or unlock expired bills.`
+                      : `Locked by Store Owner (${billModifyFloor} min). Only Store Owner can adjust.`}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* NEW ORDER BELL SOUND & VOLUME DEFAULTS */}
+            <div className="rounded-lg bg-light-surface-container-low border border-light-outline-variant/60 p-gutter-lg flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-[#411902] shrink-0" />
+                  <div>
+                    <h3 className="font-title text-title-sm text-light-on-surface">
+                      New Order Attention Bell &amp; Volume
+                    </h3>
+                    <p className="font-body text-[11px] text-light-on-surface-variant">
+                      Plays crisp attention chimes on Orders &amp; Kitchen Display (synced with toolbar controls)
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono text-xs font-bold text-[#411902] tabular-nums">
+                  {bellVolumeDraft}% Volume
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {NEW_ORDER_BELL_OPTIONS.map((opt) => {
+                  const selected = bellSoundDraft === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setBellSoundDraft(opt.id);
+                        playNewOrderBell(opt.id, bellVolumeDraft);
+                      }}
+                      className={`p-2 rounded-md border text-left transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#411902] text-white border-[#411902]'
+                          : 'bg-white text-[#1D1B17] border-[#D7C2B9] hover:bg-[#FAF4EC]'
+                      }`}
+                    >
+                      <p className="font-label text-[11px] font-bold truncate">{opt.label}</p>
+                      <p
+                        className={`text-[10px] truncate mt-0.5 ${
+                          selected ? 'text-white/80' : 'text-[#7A6961]'
+                        }`}
+                      >
+                        {opt.hint}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={bellVolumeDraft}
+                  aria-label="New order bell volume percent"
+                  onChange={(e) => setBellVolumeDraft(Number(e.target.value))}
+                  onMouseUp={() => playNewOrderBell(bellSoundDraft, bellVolumeDraft)}
+                  onTouchEnd={() => playNewOrderBell(bellSoundDraft, bellVolumeDraft)}
+                  className="flex-1 accent-[#411902] cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => playNewOrderBell(bellSoundDraft, bellVolumeDraft)}
+                  className="px-3 py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] font-label text-[11px] font-semibold text-[#411902] whitespace-nowrap cursor-pointer"
+                >
+                  Test Bell
+                </button>
+              </div>
+            </div>
+
+            {/* POS CASHIER DESK CONTACT (DISPLAYED ON CUSTOMER TRACK YOUR ORDER PAGE) */}
+            <div className="rounded-lg bg-light-surface-container-low border border-light-outline-variant/70 p-gutter-lg flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+                    <Phone className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-title text-title-sm text-light-on-surface">
+                      POS Cashier Desk Contact (Order Tracking Calls)
+                    </h3>
+                    <p className="font-body text-[11px] text-light-on-surface-variant">
+                      Customers see this POS Cashier number on Track Your Order to call for bill edits or pickup help (synced with Billing &amp; POS).
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-label text-label-sm mb-1">
+                    POS Cashier Name
+                  </label>
+                  <input
+                    type="text"
+                    value={posCashierNameDraft}
+                    onChange={(e) => setPosCashierNameDraft(e.target.value)}
+                    placeholder="e.g. Deepak Keshari"
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-label-sm mb-1">
+                    POS Cashier Mobile No.
+                  </label>
+                  <input
+                    type="tel"
+                    value={posCashierPhoneDraft}
+                    onChange={(e) => setPosCashierPhoneDraft(e.target.value)}
+                    placeholder="+91 97952 40890"
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-mono-md tabular-nums"
+                  />
+                </div>
               </div>
             </div>
 

@@ -11,7 +11,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { Campaign, Customer } from '../../types/oms';
+import { Campaign, Customer, LandingThemeSettings, Outlet } from '../../types/oms';
 import {
   CartItem,
   CustomerProfile,
@@ -19,7 +19,9 @@ import {
   STORE_LOCATION,
 } from '../../types/storefront';
 import { normalizePhoneKey, phonesMatch } from '../../utils/occasionCalendar';
+import { OutletOperatingStatus } from '../../utils/outletHours';
 import { validatePromoForCart } from '../../utils/storefrontStorage';
+import { StoreClosedNoticeCard } from './StoreClosedNoticeCard';
 
 interface CartDrawerProps {
   open: boolean;
@@ -29,6 +31,9 @@ interface CartDrawerProps {
   profile: CustomerProfile;
   customers?: Customer[];
   packagingFeeInr?: number;
+  outlet?: Outlet | null;
+  outletStatus?: OutletOperatingStatus;
+  theme?: LandingThemeSettings;
   onClose: () => void;
   onUpdateQty: (cartItemId: string, delta: number) => void;
   onRemoveItem: (cartItemId: string) => void;
@@ -67,6 +72,9 @@ export function CartDrawer({
   profile,
   customers = [],
   packagingFeeInr = 30,
+  outlet,
+  outletStatus,
+  theme,
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -108,6 +116,8 @@ export function CartDrawer({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const isOutletOpenForOrders = outletStatus ? outletStatus.isOpen : true;
 
   const subtotal = items.reduce((sum, entry) => sum + entry.unitPrice * entry.qty, 0);
   const promoResult = validatePromoForCart(promoCode, items, campaigns);
@@ -156,6 +166,12 @@ export function CartDrawer({
   const handleCheckout = (e: React.FormEvent) => {
     e.preventDefault();
     setCheckoutError(null);
+    if (!isOutletOpenForOrders) {
+      setCheckoutError(
+        `Sorry for the inconvenience — online orders are closed right now (${outletStatus?.reopenDateTimeLabel || `Opens at ${outletStatus?.openLabel || '10:30 AM'}`}).`
+      );
+      return;
+    }
     if (items.length === 0) return;
     if (!customerName.trim() || !customerPhone.trim()) {
       setCheckoutError('Please enter your name and phone number to confirm your order.');
@@ -226,6 +242,14 @@ export function CartDrawer({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5">
+          {!isOutletOpenForOrders && outletStatus && (
+            <StoreClosedNoticeCard
+              outlet={outlet}
+              status={outletStatus}
+              theme={theme}
+              compact
+            />
+          )}
           {items.length === 0 ? (
             <div className="my-auto py-12 text-center flex flex-col items-center gap-4">
               <div className="w-16 h-16 rounded-full bg-[#F9F3EB] border border-[#D7C2B9] text-[#411902] flex items-center justify-center">
@@ -299,6 +323,14 @@ export function CartDrawer({
                             ? ` · + ${item.selectedAddons.map((a) => a.name).join(', ')}`
                             : ''}
                         </p>
+                        {item.customCakeLockCode && (
+                          <p className="text-[11px] font-mono font-semibold text-[#1E6B43] mt-0.5">
+                            Locked Design {item.customCakeLockCode}
+                            {item.customCakeSpec?.inscriptionText
+                              ? ` · “${item.customCakeSpec.inscriptionText}”`
+                              : ''}
+                          </p>
+                        )}
                         {item.giftNote && (
                           <p className="text-[11px] italic text-[#A5374F] mt-0.5">
                             Note: &ldquo;{item.giftNote}&rdquo;
@@ -646,13 +678,23 @@ export function CartDrawer({
               </div>
             </div>
 
-            <button
-              type="submit"
-              form="oms-cart-checkout-form"
-              className="w-full py-3 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
-            >
-              Confirm Order &amp; Track Live →
-            </button>
+            {!isOutletOpenForOrders && outletStatus ? (
+              <button
+                type="button"
+                disabled
+                className="w-full py-3 px-4 rounded-full bg-[#D7C2B9]/55 text-[#52443D] text-xs font-semibold cursor-not-allowed text-center"
+              >
+                Online Orders Closed · Reopens {outletStatus.reopenDateTimeLabel || outletStatus.openLabel}
+              </button>
+            ) : (
+              <button
+                type="submit"
+                form="oms-cart-checkout-form"
+                className="w-full py-3 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+              >
+                Confirm Order &amp; Track Live →
+              </button>
+            )}
           </div>
         )}
       </div>

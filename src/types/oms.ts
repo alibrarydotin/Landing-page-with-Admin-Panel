@@ -15,6 +15,7 @@ export type ModuleId =
   | 'api-vault'
   | 'certifications'
   | 'settings'
+  | 'cake-studio'
   | 'storefront-preview';
 
 export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';
@@ -41,6 +42,14 @@ export type MenuCategory = string;
 
 export type DietaryTag = string;
 
+export interface OutletScheduledClosure {
+  enabled: boolean;
+  reason: string;
+  customMessage?: string;
+  closedFromIso: string; // YYYY-MM-DDTHH:mm
+  reopenAtIso: string; // YYYY-MM-DDTHH:mm
+}
+
 export interface Outlet {
   id: string;
   code: string;
@@ -54,6 +63,7 @@ export interface Outlet {
   landmark?: string;
   showOnMap?: boolean;
   onlineOrderingOpen: boolean;
+  scheduledClosure?: OutletScheduledClosure;
   staffOnDuty: number;
   dailyTarget: number;
   baseSales: number;
@@ -107,6 +117,10 @@ export interface Order {
   lastEditedBy?: string;
   reprintCount?: number;
   editHistory?: OrderEditEntry[];
+  modifyWindowMinutes?: number;
+  modifyDeadlineIso?: string;
+  modifyLocked?: boolean;
+  modifyLockedAtIso?: string;
 }
 
 export interface MenuItem {
@@ -434,6 +448,7 @@ export interface StaffMember {
   id: string;
   name: string;
   email: string;
+  phone?: string;
   role: string;
   outletName: string;
   active: boolean;
@@ -663,9 +678,20 @@ export interface GoogleBucketConfig {
   folder?: string;
 }
 
+export type NewOrderBellSound =
+  | 'cafe-bell'
+  | 'dual-chime'
+  | 'counter-ping'
+  | 'kitchen-ding';
+
 export interface StoreSettings {
   gstRatePercent: number;
   kdsAlertMinutes: number;
+  billModifyTimerMinutes?: number;
+  posCashierName?: string;
+  posCashierPhone?: string;
+  newOrderBellSound?: NewOrderBellSound;
+  newOrderBellVolume?: number;
   autoPrintPosReceipt: boolean;
   loyaltyPointsPer100: number;
   packagingFeeInr: number;
@@ -733,3 +759,61 @@ export interface StorefrontCustomerAccount {
   avatarUrl?: string;
   createdAt: string;
 }
+
+export type CakeMaterialCategory = 'base' | 'filling' | 'frosting' | 'decor' | 'topper';
+
+export interface CakeMaterialItem {
+  id: string;
+  category: CakeMaterialCategory;
+  name: string;
+  brandName: string;
+  originNote: string;
+  gradeLabel: string;
+  purityTag: string;
+  priceDelta: number;
+  swatchColor: string;
+  description: string;
+  available: boolean;
+}
+
+export type CakeDesignStatus =
+  | 'Locked by Guest'
+  | 'Chef Approved'
+  | 'In Baking'
+  | 'Ready'
+  | 'Pushed to Order';
+
+export interface LockedCakeDesign {
+  id: string;
+  lockCode: string;
+  title: string;
+  occasion: string;
+  weightKg: number;
+  shape: 'Round' | 'Heart' | 'Square' | 'Hexagon';
+  tiers: 1 | 2 | 3;
+  baseMaterialId: string;
+  fillingMaterialId: string;
+  frostingMaterialId: string;
+  decorMaterialIds: string[];
+  topperMaterialId?: string;
+  materialsSnapshot: CakeMaterialItem[];
+  frostingColorHex: string;
+  accentColorHex: string;
+  inscriptionText: string;
+  inscriptionStyle: 'Royal Script' | 'Classic Serif' | 'Modern Clean';
+  referenceImageUrl?: string;
+  referenceImageName?: string;
+  dietaryPreference: string;
+  eventDate: string;
+  eventSlot: string;
+  chefNotes: string;
+  estimatedTotal: number;
+  locked: boolean;
+  lockedAtIso: string;
+  status: CakeDesignStatus;
+  source: 'Website' | 'Admin Studio';
+  customerName?: string;
+  customerPhone?: string;
+  linkedOrderId?: string;
+}
+

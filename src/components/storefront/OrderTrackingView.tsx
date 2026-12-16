@@ -1,23 +1,33 @@
 import {
+  Check,
   CheckCircle2,
   ChefHat,
   Clock,
-  MapPin,
+  Copy,
+  Lock,
+  MessageCircle,
   Package,
   Phone,
   ShoppingBag,
   Sparkles,
   Store,
+  Timer,
   Truck,
 } from 'lucide-react';
-import { Outlet } from '../../types/oms';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Order, Outlet, StaffMember, StoreSettings } from '../../types/oms';
 import { OrderRecord, STORE_LOCATION, StorefrontRoute } from '../../types/storefront';
+import { playOrderLockSound } from '../../utils/kitchenSounds';
+import { normalizeIndianPhoneForWhatsapp } from '../../utils/occasionCalendar';
+import { getEffectiveNowMs, getOrderLockState } from '../../utils/orderLockTimer';
 import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
 interface OrderTrackingViewProps {
   orders: OrderRecord[];
   activeOrderId: string | null;
   outlets?: Outlet[];
+  settings?: StoreSettings;
+  staff?: StaffMember[];
   isAdminPreview?: boolean;
   onSelectOrder: (orderId: string) => void;
   onSimulateNextStage: (orderId: string) => void;
@@ -38,22 +48,128 @@ const PICKUP_STAGES = [
   { step: 4, title: 'Picked Up', desc: 'Completed — thank you for visiting', icon: Sparkles },
 ] as const;
 
+function buildSyntheticOmsOrder(order: OrderRecord): Order {
+  const status =
+    order.status ??
+    (order.statusStep >= 4
+      ? 'Completed'
+      : order.statusStep === 3
+        ? order.fulfillment === 'pickup'
+          ? 'Ready'
+          : 'Delivering'
+        : order.statusStep === 2
+          ? 'Preparing'
+          : 'Queued');
+  return {
+    id: order.id.startsWith('#') ? order.id : `#${order.id}`,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone,
+    outletId: order.outletId || 'outlet-01',
+    channel: order.channel || 'Website',
+    fulfillment: order.fulfillment,
+    status,
+    paymentMethod: order.paymentMethod,
+    total: order.total,
+    createdAt: order.createdAt,
+    items: [],
+    itemsSummary: order.items.map((i) => `${i.qty}× ${i.name}`).join(', '),
+    prepMinutesElapsed: 0,
+    modifyWindowMinutes: order.modifyWindowMinutes,
+    modifyDeadlineIso: order.modifyDeadlineIso,
+    modifyLocked: order.modifyLocked,
+    modifyLockedAtIso: order.modifyLockedAtIso,
+  };
+}
+
 export function OrderTrackingView({
   orders,
   activeOrderId,
   outlets = [],
+  settings,
+  staff = [],
   isAdminPreview = false,
   onSelectOrder,
   onSimulateNextStage,
   onNavigate,
 }: OrderTrackingViewProps) {
   const flagship = outlets[0];
-  const flagshipPhone = flagship?.phone || STORE_LOCATION.phone;
   const flagshipAddress = flagship?.address || STORE_LOCATION.address;
-  const activeOrder =
-    orders.find((o) => o.id === activeOrderId) ?? orders[0] ?? null;
+  const activeOrder = orders.find((o) => o.id === activeOrderId) ?? orders[0] ?? null;
 
-  if (!activeOrder) {
+  const [nowMs, setNowMs] = useState<number>(() => getEffectiveNowMs());
+  const [copiedCashier, setCopiedCashier] = useState(false);
+  const prevLockMapRef = useRef<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(getEffectiveNowMs());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const lockState = useMemo(() => {
+    if (!activeOrder) return null;
+    return getOrderLockState(buildSyntheticOmsOrder(activeOrder), settings, nowMs);
+  }, [activeOrder, settings, nowMs]);
+
+  useEffect(() => {
+    if (!activeOrder || !lockState) return;
+    const prevLocked = prevLockMapRef.current[activeOrder.id];
+    if (prevLocked === false && lockState.isLocked && lockState.reason === 'expired') {
+      playOrderLockSound(settings?.newOrderBellVolume ?? 80);
+    }
+    prevLockMapRef.current[activeOrder.id] = lockState.isLocked;
+  }, [activeOrder, lockState, settings?.newOrderBellVolume]);
+
+  // Resolve POS Cashier Name & Mobile Number (independent of Flagship Owner desk number)
+  const cashierDesk = useMemo(() => {
+    const activeOutletName =
+      outlets.find((o) => o.id === activeOrder?.outletId)?.name ?? flagship?.name;
+    const outletCashier = staff.find(
+      (s) =>
+        s.role === 'POS Cashier' &&
+        s.active &&
+        activeOutletName &&
+        s.outletName === activeOutletName
+    );
+    const anyActiveCashier =
+      outletCashier ??
+      staff.find((s) => s.role === 'POS Cashier' && s.active) ??
+      staff.find((s) => s.role === 'POS Cashier');
+
+    const phone =
+      settings?.posCashierPhone?.trim() || anyActiveCashier?.phone?.trim() || '';
+    const name =
+      settings?.posCashierName?.trim() || anyActiveCashier?.name || 'POS Cashier';
+    const waDigits = phone ? normalizeIndianPhoneForWhatsapp(phone) : '';
+    const initials = name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('');
+
+    return {
+      name,
+      phone,
+      waDigits,
+      avatarUrl: anyActiveCashier?.avatarUrl,
+      initials: initials || 'PC',
+    };
+  }, [staff, outlets, activeOrder?.outletId, flagship?.name, settings?.posCashierName, settings?.posCashierPhone]);
+
+  const handleCopyCashierPhone = async () => {
+    if (!cashierDesk.phone) return;
+    try {
+      await navigator.clipboard.writeText(cashierDesk.phone);
+      setCopiedCashier(true);
+      window.setTimeout(() => setCopiedCashier(false), 2000);
+    } catch {
+      // Ignore clipboard failure in constrained contexts
+    }
+  };
+
+  if (!activeOrder || !lockState) {
     return (
       <div className="py-20 relative z-[1]">
         <div className="max-w-xl mx-auto px-4 text-center flex flex-col items-center gap-4">
@@ -81,6 +197,11 @@ export function OrderTrackingView({
   }
 
   const stages = activeOrder.fulfillment === 'pickup' ? PICKUP_STAGES : DELIVERY_STAGES;
+  const totalWindowMs = Math.max(1, lockState.totalWindowMinutes) * 60_000;
+  const progressPct = lockState.isLocked
+    ? 0
+    : Math.min(100, Math.max(2, (lockState.remainingMs / totalWindowMs) * 100));
+  const isUrgentWindow = !lockState.isLocked && lockState.remainingMs <= 3 * 60_000;
 
   return (
     <div className="py-12 sm:py-16 relative z-[1]">
@@ -99,7 +220,7 @@ export function OrderTrackingView({
             <button
               type="button"
               onClick={() => onSimulateNextStage(activeOrder.id)}
-              className="px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+              className="px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Simulate Next Stage →
             </button>
@@ -116,7 +237,7 @@ export function OrderTrackingView({
                   key={ord.id}
                   type="button"
                   onClick={() => onSelectOrder(ord.id)}
-                  className={`px-4 py-2 rounded-full font-mono text-xs font-semibold border transition-colors cursor-pointer ${
+                  className={`px-4 py-2 rounded-full font-mono text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                     selected
                       ? 'bg-[#411902] text-white border-[#411902]'
                       : 'bg-white text-[#411902] border-[#D7C2B9] hover:bg-[#F9F3EB]'
@@ -129,7 +250,7 @@ export function OrderTrackingView({
           </div>
         )}
 
-        {/* 4-Stage Stepper Card */}
+        {/* 4-Stage Stepper Card + Live Bill Modify Timer */}
         <section className="rounded-3xl bg-white border border-[#D7C2B9] p-6 sm:p-8 shadow-sm flex flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#D7C2B9]/55">
             <div>
@@ -144,7 +265,7 @@ export function OrderTrackingView({
                 )}
               </div>
               <p className="text-xs text-[#85746C] mt-0.5 flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5" />
+                <Clock className="w-3.5 h-3.5 shrink-0" />
                 <span className="inline-flex flex-wrap items-baseline gap-x-1">
                   <span>Placed</span>
                   <OrderDateTimeBadge
@@ -158,12 +279,13 @@ export function OrderTrackingView({
                 </span>
               </p>
             </div>
+
             {activeOrder.status === 'Cancelled' ? (
-              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#FEE2E2] text-[#991B1B]">
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#FEE2E2] text-[#991B1B] whitespace-nowrap">
                 Cancelled · Audit Retained
               </span>
             ) : (
-              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#F9F3EB] text-[#1E6B43]">
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#F9F3EB] text-[#1E6B43] whitespace-nowrap">
                 {stages[activeOrder.statusStep - 1]?.title}
               </span>
             )}
@@ -224,6 +346,89 @@ export function OrderTrackingView({
                 );
               })}
             </div>
+          )}
+
+          {/* Customer Live Bill-Modify Timer & Auto-Lock Strip (POS Counter Only) */}
+          {activeOrder.status !== 'Cancelled' && (
+            !lockState.isLocked ? (
+              <div
+                className={`rounded-2xl border p-4 sm:p-5 flex flex-col gap-3 transition-colors ${
+                  isUrgentWindow
+                    ? 'bg-[#FFF5EE] border-[#C2410C]/35'
+                    : 'bg-[#FFFBF4] border-[#C98A1A]/35'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                        isUrgentWindow
+                          ? 'bg-[#FFEDD5] text-[#9A3412]'
+                          : 'bg-[#FEF3C7] text-[#92400E]'
+                      }`}
+                    >
+                      <Timer className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#1D1B17]">
+                        Bill Modify Window Open ({lockState.totalWindowMinutes} min)
+                      </p>
+                      <p className="text-xs text-[#52443D] leading-relaxed mt-0.5">
+                        Need to add scoops or update items on{' '}
+                        <span className="font-mono font-semibold text-[#411902]">
+                          #{activeOrder.id}
+                        </span>
+                        ? Call our POS Cashier before this timer reaches 00:00.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`px-4 py-2 rounded-xl font-mono text-sm sm:text-base font-bold tabular-nums inline-flex items-center gap-2 shrink-0 ${
+                      isUrgentWindow
+                        ? 'bg-[#9A3412] text-white'
+                        : 'bg-[#411902] text-white'
+                    }`}
+                    aria-live="polite"
+                  >
+                    <Clock className="w-4 h-4 shrink-0 text-[#FEB693]" />
+                    <span>{lockState.formattedCountdown} left</span>
+                  </div>
+                </div>
+
+                <div className="h-1.5 w-full rounded-full bg-[#EFE4D6] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-700 ${
+                      isUrgentWindow ? 'bg-[#C2410C]' : 'bg-[#C98A1A]'
+                    }`}
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[#F9F3EB] border border-[#D7C2B9] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#411902] text-white flex items-center justify-center shrink-0">
+                    <Lock className="w-4 h-4 text-[#FEB693]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#1D1B17]">
+                      Order Bill Locked
+                    </p>
+                    <p className="text-xs text-[#52443D] leading-relaxed mt-0.5">
+                      {lockState.reason === 'completed'
+                        ? 'Order completed — itemized receipt & history remain available below.'
+                        : `${lockState.totalWindowMinutes}-minute POS edit window ended. Bill total is sealed while live tracking & receipt view remain active.`}
+                    </p>
+                  </div>
+                </div>
+
+                <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white border border-[#D7C2B9] font-mono text-xs font-bold text-[#411902] whitespace-nowrap shrink-0">
+                  <Lock className="w-3.5 h-3.5 text-[#A5374F]" />
+                  <span>Locked · 00:00</span>
+                </span>
+              </div>
+            )
           )}
         </section>
 
@@ -300,7 +505,7 @@ export function OrderTrackingView({
             </div>
           </section>
 
-          {/* Delivery / Pickup Details Card */}
+          {/* Delivery / Pickup & POS Cashier Counter Desk */}
           <section className="lg:col-span-5 rounded-3xl bg-[#F9F3EB] border border-[#D7C2B9] p-6 sm:p-7 flex flex-col justify-between gap-5">
             <div className="flex flex-col gap-4">
               <h2 className="font-display text-xl font-bold text-[#1D1B17]">
@@ -315,8 +520,8 @@ export function OrderTrackingView({
                 </div>
                 <div>
                   <span className="text-[#85746C] block">Contact Phone</span>
-                  <span className="font-mono text-sm font-semibold text-[#1D1B17]">
-                    {activeOrder.customerPhone}
+                  <span className="font-mono text-sm font-semibold text-[#1D1B17] tabular-nums">
+                    {activeOrder.customerPhone || 'Walk-in Guest'}
                   </span>
                 </div>
                 <div>
@@ -332,18 +537,95 @@ export function OrderTrackingView({
               </div>
             </div>
 
-            <div className="rounded-2xl bg-white border border-[#D7C2B9]/75 p-4 flex flex-col gap-2">
-              <p className="text-xs font-bold text-[#411902] flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#A5374F]" />
-                <span>Need order assistance?</span>
+            {/* Dedicated POS Cashier Contact Card */}
+            <div className="rounded-2xl bg-white border border-[#D7C2B9] p-4 sm:p-5 flex flex-col gap-3.5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A5374F]">
+                  Billing &amp; POS Counter Desk
+                </p>
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#F9F3EB] border border-[#D7C2B9]/70 text-[#411902] whitespace-nowrap">
+                  POS Cashier
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                {cashierDesk.avatarUrl ? (
+                  <img
+                    src={cashierDesk.avatarUrl}
+                    alt={cashierDesk.name}
+                    referrerPolicy="no-referrer"
+                    className="w-11 h-11 rounded-full object-cover border border-[#D7C2B9] shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-[#411902] text-white flex items-center justify-center font-mono text-xs font-bold shrink-0">
+                    {cashierDesk.initials}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#1D1B17] truncate">
+                    {cashierDesk.name}
+                  </p>
+                  {cashierDesk.phone ? (
+                    <p className="font-mono text-sm font-bold text-[#411902] tabular-nums mt-0.5">
+                      {cashierDesk.phone}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-[#85746C] mt-0.5">
+                      POS Cashier number will appear once updated by store counter
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-xs text-[#52443D] leading-relaxed">
+                {activeOrder.status !== 'Cancelled' && !lockState.isLocked
+                  ? 'Call POS Cashier directly to add items on your same #OMS bill, update delivery notes, or check counter status.'
+                  : 'Need bill reprint, PDF copy, or delivery assistance? Reach our Billing & POS desk directly.'}
               </p>
-              <a
-                href={`tel:${flagshipPhone.replace(/\s+/g, '')}`}
-                className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#411902] hover:underline"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>Call Flagship Desk · {flagshipPhone}</span>
-              </a>
+
+              {cashierDesk.phone && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <a
+                    href={`tel:${cashierDesk.phone.replace(/\s+/g, '')}`}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Phone className="w-3.5 h-3.5 shrink-0" />
+                    <span>Call POS Cashier</span>
+                  </a>
+
+                  {cashierDesk.waDigits && (
+                    <a
+                      href={`https://wa.me/${cashierDesk.waDigits}?text=${encodeURIComponent(
+                        `Hello ${cashierDesk.name}, regarding my order #${activeOrder.id}`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full border border-[#1E6B43]/35 bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#1E6B43] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCashierPhone()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D7C2B9] bg-[#FAF4EC] hover:bg-[#F3E7D8] text-[#411902] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {copiedCashier ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#1E6B43] shrink-0" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 shrink-0" />
+                        <span>Copy No.</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
           </section>
         </div>

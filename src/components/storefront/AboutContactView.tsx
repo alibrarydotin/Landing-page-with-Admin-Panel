@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -25,6 +25,7 @@ import {
   STORE_LOCATION,
   StorefrontRoute,
 } from '../../types/storefront';
+import { getOutletOperatingStatus } from '../../utils/outletHours';
 import { downloadCredentialPdf } from '../../utils/pdfReportEngine';
 import { PdfThumbnailPreview } from '../PdfThumbnailPreview';
 import { StoreLocationMap, buildDirectionsUrl, buildPlaceUrl } from '../StoreLocationMap';
@@ -68,6 +69,15 @@ export function AboutContactView({
 }: AboutContactViewProps) {
   const theme = settings.theme;
   const flagship = outlets[0];
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const flagshipStatus = getOutletOperatingStatus(
+    flagship ?? { hours: STORE_LOCATION.hours, onlineOrderingOpen: true },
+    nowMs
+  );
   const aboutHeroImage =
     theme.heroSlides?.find((s) => s.active && s.imageUrl)?.imageUrl ||
     HERO_SIGNATURE_FEAST_IMAGE;
@@ -366,13 +376,30 @@ export function AboutContactView({
                 <Clock className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#85746C]">
-                  Parlour Hours
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#85746C]">
+                    Parlour Hours
+                  </p>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${
+                      flagshipStatus.isOpen
+                        ? 'bg-[#ECFDF5] text-[#1E6B43]'
+                        : flagshipStatus.state === 'closed'
+                          ? 'bg-[#FFF1F2] text-[#9F1239]'
+                          : 'bg-[#FEF3C7] text-[#92400E]'
+                    }`}
+                  >
+                    {flagshipStatus.statusText}
+                  </span>
+                </div>
                 <p className="font-mono text-sm font-bold text-[#1D1B17] mt-1">
                   {flagship?.hours || STORE_LOCATION.hours}
                 </p>
-                <p className="text-xs text-[#52443D] mt-0.5">Open all 7 days · Dine-in &amp; Delivery</p>
+                <p className="text-xs text-[#52443D] mt-0.5">
+                  {flagshipStatus.nextChangeText
+                    ? `${flagshipStatus.nextChangeText} · Dine-in & Delivery`
+                    : 'Open all 7 days · Dine-in & Delivery'}
+                </p>
               </div>
             </div>
 

@@ -15,6 +15,7 @@ import { AdminLoginScreen } from './screens/AdminLoginScreen';
 import { ApiLicenseVaultScreen } from './screens/ApiLicenseVaultScreen';
 import { BranchesScreen } from './screens/BranchesScreen';
 import { BulkEventsScreen } from './screens/BulkEventsScreen';
+import { CakeStudioAdminScreen } from './screens/CakeStudioAdminScreen';
 import { CertificationsAwardsScreen } from './screens/CertificationsAwardsScreen';
 import { CustomersLoyaltyScreen } from './screens/CustomersLoyaltyScreen';
 import { FoodExhibitionAdminScreen } from './screens/FoodExhibitionAdminScreen';
@@ -44,6 +45,8 @@ function ActiveScreenRouter() {
       return <PosBillingScreen />;
     case 'bulk-events':
       return <BulkEventsScreen />;
+    case 'cake-studio':
+      return <CakeStudioAdminScreen />;
     case 'food-exhibition':
       return <FoodExhibitionAdminScreen />;
     case 'top-picks-reviews':

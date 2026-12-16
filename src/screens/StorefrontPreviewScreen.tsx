@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PdfCredentialViewerModal } from '../components/PdfCredentialViewerModal';
 import { StorefrontFooter } from '../components/StorefrontFooter';
+import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
 import { AboutContactView } from '../components/storefront/AboutContactView';
 import { AccountModal } from '../components/storefront/AccountModal';
 import { CartDrawer } from '../components/storefront/CartDrawer';
@@ -13,6 +14,7 @@ import { MostLovedView } from '../components/storefront/MostLovedView';
 import { OffersView } from '../components/storefront/OffersView';
 import { OrderTrackingView } from '../components/storefront/OrderTrackingView';
 import { ProductModal } from '../components/storefront/ProductModal';
+import { StoreClosedNoticeCard } from '../components/storefront/StoreClosedNoticeCard';
 import { StorefrontHeader } from '../components/storefront/StorefrontHeader';
 import { TestimonialsView } from '../components/storefront/TestimonialsView';
 import { useAuth } from '../context/AuthContext';
@@ -21,6 +23,7 @@ import {
   BulkInquiry,
   CustomerReview,
   EventDecorItem,
+  LockedCakeDesign,
   MenuItem,
   StorefrontSection,
   TrustCredential,
@@ -36,6 +39,7 @@ import {
   normalizePhoneKey,
   phonesMatch,
 } from '../utils/occasionCalendar';
+import { getStorefrontOrderingStatus } from '../utils/outletHours';
 import {
   DEFAULT_CUSTOMER_PROFILE,
   LS_CART_KEY,
@@ -59,6 +63,7 @@ import {
 const STOREFRONT_ROUTES: StorefrontRoute[] = [
   'home',
   'menu',
+  'cake-studio',
   'top-picks',
   'catering',
   'food-exhibition',
@@ -122,15 +127,20 @@ export function StorefrontPreviewScreen({
     campaigns,
     bulkPackages,
     outlets,
+    staff,
     orders: contextOrders,
     customers,
     trustCredentials,
+    seoSocial,
     foodExhibitionConfig,
     exhibitionPresenters,
     cateringPartnerBrands,
     masterChefs,
     eventOrganisers,
     exhibitionRegistrations,
+    cakeMaterials,
+    saveLockedCakeDesign,
+    updateLockedCakeDesignStatus,
     voteExhibitionPresenter,
     addExhibitionRegistration,
     storefrontAccount,
@@ -190,6 +200,17 @@ export function StorefrontPreviewScreen({
   );
   const [viewingCredential, setViewingCredential] = useState<TrustCredential | null>(null);
   const [localToast, setLocalToast] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const storefrontOutletStatus = useMemo(
+    () => getStorefrontOrderingStatus(outlets, nowMs),
+    [outlets, nowMs]
+  );
 
   const footerTapRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
   const prevNavRef = useRef<{ section: StorefrontSection; nonce: number }>({
@@ -480,6 +501,8 @@ export function StorefrontPreviewScreen({
         existing.status !== mapped.status ||
         existing.lastEditedAtIso !== mapped.lastEditedAtIso ||
         existing.paymentMethod !== mapped.paymentMethod ||
+        existing.modifyDeadlineIso !== mapped.modifyDeadlineIso ||
+        Boolean(existing.modifyLocked) !== Boolean(mapped.modifyLocked) ||
         (existing.promoCode || '') !== (mapped.promoCode || '') ||
         existingSig !== mappedSig;
 
@@ -496,6 +519,11 @@ export function StorefrontPreviewScreen({
         cancelReason: mapped.cancelReason,
         lastEditedAtIso: mapped.lastEditedAtIso,
         reprintCount: mapped.reprintCount,
+        outletId: mapped.outletId,
+        modifyWindowMinutes: mapped.modifyWindowMinutes,
+        modifyDeadlineIso: mapped.modifyDeadlineIso,
+        modifyLocked: mapped.modifyLocked,
+        modifyLockedAtIso: mapped.modifyLockedAtIso,
         paymentMethod: mapped.paymentMethod,
         items: mapped.items,
         subtotal: mapped.subtotal,
@@ -528,6 +556,11 @@ export function StorefrontPreviewScreen({
   };
 
   const handleAddConfiguredCartItem = (incoming: CartItem) => {
+    if (!storefrontOutletStatus.status.isOpen) {
+      const reopen = storefrontOutletStatus.status.reopenDateTimeLabel || storefrontOutletStatus.status.openLabel;
+      notify(`Sorry for the inconvenience — online orders are closed (${reopen}).`);
+      return;
+    }
     setCart((prev) => {
       const match = prev.find((c) => c.cartItemId === incoming.cartItemId);
       if (match) {
@@ -538,6 +571,39 @@ export function StorefrontPreviewScreen({
       return [...prev, incoming];
     });
     notify(`Added ${incoming.name} to cart`);
+  };
+
+  const handleAddLockedCakeToCart = (design: LockedCakeDesign) => {
+    if (!storefrontOutletStatus.status.isOpen) {
+      const reopen =
+        storefrontOutletStatus.status.reopenDateTimeLabel || storefrontOutletStatus.status.openLabel;
+      notify(`Online ordering is currently closed (${reopen}). Use "Confirm Quote with Bakery Desk" instead.`);
+      return;
+    }
+    const brandsSummary = design.materialsSnapshot
+      .map((m) => `${m.name} (${m.brandName})`)
+      .slice(0, 4)
+      .join(' · ');
+    handleAddConfiguredCartItem({
+      cartItemId: `custom-cake::${design.lockCode}`,
+      menuItemId: `cake-${design.lockCode}`,
+      name: `Custom Cake · ${design.title}`,
+      category: 'Bespoke Cakes',
+      image: design.referenceImageUrl,
+      basePrice: design.estimatedTotal,
+      selectedVariant: {
+        label: `${design.weightKg}kg · ${design.tiers}-Tier · ${design.shape}`,
+        priceDelta: 0,
+      },
+      selectedAddons: [],
+      giftNote: `Name: "${design.inscriptionText}" · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
+      qty: 1,
+      unitPrice: design.estimatedTotal,
+      kind: 'custom-cake',
+      customCakeLockCode: design.lockCode,
+      customCakeSpec: design,
+    });
+    setCartOpen(true);
   };
 
   const handleQuickAddMenu = (item: MenuItem) => {
@@ -574,6 +640,11 @@ export function StorefrontPreviewScreen({
   };
 
   const handleAddComboToCart = (items: MenuItem[], comboTitle: string) => {
+    if (!storefrontOutletStatus.status.isOpen) {
+      const reopen = storefrontOutletStatus.status.reopenDateTimeLabel || storefrontOutletStatus.status.openLabel;
+      notify(`Sorry for the inconvenience — online orders are closed (${reopen}).`);
+      return;
+    }
     items.forEach((item) => {
       const variant = {
         label: item.unitLabel.split('/')[0]?.trim() || 'Standard',
@@ -634,6 +705,13 @@ export function StorefrontPreviewScreen({
     subtotal: number;
     total: number;
   }) => {
+    if (!storefrontOutletStatus.status.isOpen) {
+      const reopen =
+        storefrontOutletStatus.status.reopenDateTimeLabel ||
+        storefrontOutletStatus.status.openLabel;
+      notify(`Online ordering is currently closed — reopens ${reopen}.`);
+      return;
+    }
     const omsOrder = createPosOrder({
       outletId: outlets[0]?.id ?? 'outlet-01',
       channel: 'Website',
@@ -645,11 +723,13 @@ export function StorefrontPreviewScreen({
       items: cart.map((c) => ({
         menuItemId: c.menuItemId,
         name:
-          c.kind === 'decor'
-            ? `[Decor] ${c.name}`
-            : c.selectedVariant.priceDelta > 0
-              ? `${c.name} (${c.selectedVariant.label})`
-              : c.name,
+          c.kind === 'custom-cake'
+            ? `Custom Cake [${c.customCakeLockCode || 'BESPOKE'}] (${c.selectedVariant.label})`
+            : c.kind === 'decor'
+              ? `[Decor] ${c.name}`
+              : c.selectedVariant.priceDelta > 0
+                ? `${c.name} (${c.selectedVariant.label})`
+                : c.name,
         qty: c.qty,
         unitPrice: c.unitPrice,
         notes: c.giftNote,
@@ -662,6 +742,12 @@ export function StorefrontPreviewScreen({
             loyaltyDiscount: payload.loyaltyDiscount,
           }
         : {}),
+    });
+
+    cart.forEach((c) => {
+      if (c.kind === 'custom-cake' && c.customCakeSpec?.id) {
+        updateLockedCakeDesignStatus(c.customCakeSpec.id, 'Pushed to Order');
+      }
     });
 
     const cleanId = omsOrder.id.replace(/^#/, '');
@@ -687,6 +773,17 @@ export function StorefrontPreviewScreen({
       promoCode: payload.promoCode,
       total: payload.total,
       paymentMethod: payload.paymentMethod,
+      outletId: omsOrder.outletId,
+      ...(omsOrder.modifyWindowMinutes !== undefined
+        ? { modifyWindowMinutes: omsOrder.modifyWindowMinutes }
+        : {}),
+      ...(omsOrder.modifyDeadlineIso
+        ? { modifyDeadlineIso: omsOrder.modifyDeadlineIso }
+        : {}),
+      ...(omsOrder.modifyLocked ? { modifyLocked: true } : {}),
+      ...(omsOrder.modifyLockedAtIso
+        ? { modifyLockedAtIso: omsOrder.modifyLockedAtIso }
+        : {}),
     };
 
     const ptsPer100 = Math.max(1, settings.loyaltyPointsPer100 || 10);
@@ -880,6 +977,17 @@ export function StorefrontPreviewScreen({
       />
 
       <main className="flex-1 flex flex-col">
+        {!storefrontOutletStatus.status.isOpen &&
+          ['home', 'menu', 'cake-studio', 'top-picks', 'offers'].includes(activeRoute) && (
+            <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5">
+              <StoreClosedNoticeCard
+                outlet={storefrontOutletStatus.outlet}
+                status={storefrontOutletStatus.status}
+                theme={activeTheme}
+              />
+            </div>
+          )}
+
         {activeRoute === 'home' && (
           <HomeView
             settings={settings}
@@ -920,6 +1028,25 @@ export function StorefrontPreviewScreen({
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
             onQuickAddDecor={handleQuickAddDecor}
+            onOpenCakeStudio={() => navigateRoute('cake-studio')}
+          />
+        )}
+
+        {activeRoute === 'cake-studio' && (
+          <CakeDesignStudio
+            mode="storefront"
+            theme={activeTheme}
+            materials={cakeMaterials}
+            customerName={profile.name}
+            customerPhone={profile.phone}
+            isStoreOpen={storefrontOutletStatus.status.isOpen}
+            storeClosedReopenLabel={
+              storefrontOutletStatus.status.reopenDateTimeLabel ||
+              storefrontOutletStatus.status.openLabel
+            }
+            onLockDesign={saveLockedCakeDesign}
+            onAddLockedCakeToCart={handleAddLockedCakeToCart}
+            onNotify={notify}
           />
         )}
 
@@ -1025,6 +1152,8 @@ export function StorefrontPreviewScreen({
             orders={mergedOrders}
             activeOrderId={activeOrderId}
             outlets={outlets}
+            settings={settings}
+            staff={staff}
             isAdminPreview={!isPublic}
             onSelectOrder={setActiveOrderId}
             onSimulateNextStage={handleSimulateNextStage}
@@ -1036,6 +1165,7 @@ export function StorefrontPreviewScreen({
       <StorefrontFooter
         settings={settings}
         outlets={outlets}
+        seoSocial={seoSocial}
         onNavigateRoute={navigateRoute}
         onNavigateSection={(sec) => {
           setStorefrontSection(sec);
@@ -1061,6 +1191,9 @@ export function StorefrontPreviewScreen({
         profile={profile}
         customers={customers}
         packagingFeeInr={settings.packagingFeeInr}
+        outlet={storefrontOutletStatus.outlet}
+        outletStatus={storefrontOutletStatus.status}
+        theme={activeTheme}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateCartQty}
         onRemoveItem={handleRemoveCartItem}

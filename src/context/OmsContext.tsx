@@ -47,6 +47,16 @@ import {
   phonesMatch,
 } from '../utils/occasionCalendar';
 import {
+  DEFAULT_BILL_MODIFY_MINUTES,
+  getBillModifyFloorMinutes,
+  getEffectiveNowMs,
+  getOrderLockState,
+  hydrateOrderLockMetadata,
+  lockBillModifyFloorMinutes,
+  saveOrderLockSnapshot,
+} from '../utils/orderLockTimer';
+import { normalizeSocialUrl } from '../utils/socialLinks';
+import {
   ALL_MODULE_IDS,
   FLAGSHIP_GOOGLE_MAPS_URL,
   INITIAL_BIRTHDAY_CONFIG,
@@ -87,10 +97,16 @@ import {
   INITIAL_MASTER_CHEFS,
 } from '../data/foodExhibitionSeed';
 import {
+  INITIAL_CAKE_MATERIALS,
+  INITIAL_LOCKED_CAKE_DESIGNS,
+} from '../data/cakeStudioSeed';
+import {
   BirthdayWishConfig,
   BirthdayWishLog,
   BulkInquiry,
   BulkPackage,
+  CakeDesignStatus,
+  CakeMaterialItem,
   Campaign,
   CateringPartnerBrand,
   Customer,
@@ -102,6 +118,7 @@ import {
   FoodExhibitionConfig,
   FulfillmentMode,
   Ingredient,
+  LockedCakeDesign,
   LovedCombo,
   LovedProductRank,
   MasterChefProfile,
@@ -139,6 +156,8 @@ interface PersistedData {
   bulkInquiries: BulkInquiry[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
+  cakeMaterials: CakeMaterialItem[];
+  lockedCakeDesigns: LockedCakeDesign[];
   foodExhibitionConfig: FoodExhibitionConfig;
   exhibitionPresenters: ExhibitionPresenter[];
   cateringPartnerBrands: CateringPartnerBrand[];
@@ -177,6 +196,8 @@ function buildDefaultData(): PersistedData {
     bulkInquiries: INITIAL_BULK_INQUIRIES,
     organizedEvents: INITIAL_ORGANIZED_EVENTS,
     decorItems: INITIAL_DECOR_ITEMS,
+    cakeMaterials: INITIAL_CAKE_MATERIALS,
+    lockedCakeDesigns: INITIAL_LOCKED_CAKE_DESIGNS,
     foodExhibitionConfig: INITIAL_FOOD_EXHIBITION_CONFIG,
     exhibitionPresenters: INITIAL_EXHIBITION_PRESENTERS,
     cateringPartnerBrands: INITIAL_CATERING_PARTNER_BRANDS,
@@ -268,6 +289,18 @@ function loadInitialData(): PersistedData {
             heroAutoplaySeconds: parsedTheme?.heroAutoplaySeconds ?? INITIAL_THEME.heroAutoplaySeconds,
             heroOverlayPreset: parsedTheme?.heroOverlayPreset ?? INITIAL_THEME.heroOverlayPreset,
             heroOverlayOpacity: parsedTheme?.heroOverlayOpacity ?? INITIAL_THEME.heroOverlayOpacity,
+            footerInstagramUrl:
+              parsedTheme?.footerInstagramUrl === 'https://instagram.com/onemorescooprenukoot'
+                ? INITIAL_THEME.footerInstagramUrl
+                : parsedTheme?.footerInstagramUrl !== undefined
+                  ? normalizeSocialUrl(parsedTheme.footerInstagramUrl, 'Instagram') ||
+                    parsedTheme.footerInstagramUrl.trim()
+                  : INITIAL_THEME.footerInstagramUrl,
+            footerFacebookUrl:
+              parsedTheme?.footerFacebookUrl !== undefined
+                ? normalizeSocialUrl(parsedTheme.footerFacebookUrl, 'Facebook') ||
+                  parsedTheme.footerFacebookUrl.trim()
+                : INITIAL_THEME.footerFacebookUrl,
           },
         };
 
@@ -295,11 +328,16 @@ function loadInitialData(): PersistedData {
         const hydratedSeoSocial: SeoSocialConfig = Array.isArray(rawSeoSocial.socialChannels)
           ? {
               ...rawSeoSocial,
-              socialChannels: rawSeoSocial.socialChannels.map((ch) =>
-                ch.id === 'soc-gmb' && ch.url === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL
-                  ? { ...ch, url: FLAGSHIP_GOOGLE_MAPS_URL }
-                  : ch
-              ),
+              socialChannels: rawSeoSocial.socialChannels.map((ch) => {
+                const baseUrl =
+                  ch.id === 'soc-gmb' && ch.url === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL
+                    ? FLAGSHIP_GOOGLE_MAPS_URL
+                    : ch.url;
+                return {
+                  ...ch,
+                  url: normalizeSocialUrl(baseUrl, ch.platform, ch.handle) || baseUrl,
+                };
+              }),
             }
           : rawSeoSocial;
 
@@ -325,6 +363,14 @@ function loadInitialData(): PersistedData {
           })),
           organizedEvents: hydratedEvents,
           decorItems: parsed.decorItems ?? defaults.decorItems,
+          cakeMaterials:
+            Array.isArray(parsed.cakeMaterials) && parsed.cakeMaterials.length > 0
+              ? parsed.cakeMaterials
+              : defaults.cakeMaterials,
+          lockedCakeDesigns:
+            Array.isArray(parsed.lockedCakeDesigns) && parsed.lockedCakeDesigns.length > 0
+              ? parsed.lockedCakeDesigns
+              : defaults.lockedCakeDesigns,
           foodExhibitionConfig: {
             ...defaults.foodExhibitionConfig,
             ...(parsed.foodExhibitionConfig ?? {}),
@@ -401,6 +447,8 @@ interface OmsContextValue {
   bulkInquiries: BulkInquiry[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
+  cakeMaterials: CakeMaterialItem[];
+  lockedCakeDesigns: LockedCakeDesign[];
   foodExhibitionConfig: FoodExhibitionConfig;
   exhibitionPresenters: ExhibitionPresenter[];
   cateringPartnerBrands: CateringPartnerBrand[];
@@ -518,6 +566,15 @@ interface OmsContextValue {
   updateDecorItem: (item: EventDecorItem) => void;
   deleteDecorItem: (id: string) => void;
   toggleDecorItemAvailable: (id: string) => void;
+  addCakeMaterial: (item: Omit<CakeMaterialItem, 'id'>) => void;
+  updateCakeMaterial: (item: CakeMaterialItem) => void;
+  deleteCakeMaterial: (id: string) => void;
+  toggleCakeMaterialAvailable: (id: string) => void;
+  saveLockedCakeDesign: (design: LockedCakeDesign) => void;
+  updateLockedCakeDesignStatus: (id: string, status: CakeDesignStatus) => void;
+  deleteLockedCakeDesign: (id: string) => void;
+  pushLockedCakeToOrder: (designId: string) => Order | null;
+  refreshSubmittedCakeDesigns: () => Promise<void>;
   updateLovedOrderCount: (itemId: string, ordersThisMonth: number) => void;
   toggleComboActive: (comboId: string) => void;
   addLovedCombo: (combo: Omit<LovedCombo, 'id'>) => void;
@@ -529,6 +586,7 @@ interface OmsContextValue {
   deleteReview: (id: string) => void;
   updateStaffRole: (staffId: string, role: string) => void;
   updateStaffOutlet: (staffId: string, outletName: string) => void;
+  updateStaffPhone: (staffId: string, phone: string) => void;
   updateStaffAvatar: (staffId: string, avatarUrl: string | undefined) => void;
   toggleStaffActive: (staffId: string) => void;
   addStaffMember: (member: Omit<StaffMember, 'id'>) => void;
@@ -768,6 +826,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       bulkInquiries: state.bulkInquiries,
       organizedEvents: state.organizedEvents,
       decorItems: state.decorItems,
+      cakeMaterials: state.cakeMaterials,
+      lockedCakeDesigns: state.lockedCakeDesigns,
       foodExhibitionConfig: state.foodExhibitionConfig,
       exhibitionPresenters: state.exhibitionPresenters,
       cateringPartnerBrands: state.cateringPartnerBrands,
@@ -1020,6 +1080,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
                   remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                if (Array.isArray(p.cakeMaterials) && p.cakeMaterials.length > 0)
+                  remoteUpdates.cakeMaterials = p.cakeMaterials as CakeMaterialItem[];
+                if (Array.isArray(p.lockedCakeDesigns))
+                  remoteUpdates.lockedCakeDesigns = p.lockedCakeDesigns as LockedCakeDesign[];
                 if (p.foodExhibitionConfig && typeof p.foodExhibitionConfig === 'object')
                   remoteUpdates.foodExhibitionConfig = {
                     ...INITIAL_FOOD_EXHIBITION_CONFIG,
@@ -1059,11 +1123,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.seoSocial = Array.isArray(rawSeo.socialChannels)
                     ? {
                         ...rawSeo,
-                        socialChannels: rawSeo.socialChannels.map((ch) =>
-                          ch.id === 'soc-gmb' && ch.url === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL
-                            ? { ...ch, url: FLAGSHIP_GOOGLE_MAPS_URL }
-                            : ch
-                        ),
+                        socialChannels: rawSeo.socialChannels.map((ch) => {
+                          const baseUrl =
+                            ch.id === 'soc-gmb' && ch.url === LEGACY_FLAGSHIP_GOOGLE_MAPS_URL
+                              ? FLAGSHIP_GOOGLE_MAPS_URL
+                              : ch.url;
+                          return {
+                            ...ch,
+                            url: normalizeSocialUrl(baseUrl, ch.platform, ch.handle) || baseUrl,
+                          };
+                        }),
                       }
                     : rawSeo;
                 }
@@ -1071,15 +1140,28 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               case 'settings':
                 if (p.settings && typeof p.settings === 'object') {
                   const remoteSettings = p.settings as StoreSettings;
+                  const rTheme = remoteSettings.theme;
                   remoteUpdates.settings = {
                     ...INITIAL_SETTINGS,
                     ...remoteSettings,
                     theme: {
                       ...INITIAL_THEME,
-                      ...(remoteSettings.theme ?? {}),
-                      heroSlides: Array.isArray(remoteSettings.theme?.heroSlides)
-                        ? remoteSettings.theme.heroSlides
+                      ...(rTheme ?? {}),
+                      heroSlides: Array.isArray(rTheme?.heroSlides)
+                        ? rTheme.heroSlides
                         : INITIAL_HERO_SLIDES,
+                      footerInstagramUrl:
+                        rTheme?.footerInstagramUrl === 'https://instagram.com/onemorescooprenukoot'
+                          ? INITIAL_THEME.footerInstagramUrl
+                          : rTheme?.footerInstagramUrl !== undefined
+                            ? normalizeSocialUrl(rTheme.footerInstagramUrl, 'Instagram') ||
+                              rTheme.footerInstagramUrl.trim()
+                            : INITIAL_THEME.footerInstagramUrl,
+                      footerFacebookUrl:
+                        rTheme?.footerFacebookUrl !== undefined
+                          ? normalizeSocialUrl(rTheme.footerFacebookUrl, 'Facebook') ||
+                            rTheme.footerFacebookUrl.trim()
+                          : INITIAL_THEME.footerFacebookUrl,
                     },
                   };
                 }
@@ -1543,6 +1625,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
                   remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                if (Array.isArray(p.cakeMaterials) && p.cakeMaterials.length > 0)
+                  remoteUpdates.cakeMaterials = p.cakeMaterials as CakeMaterialItem[];
+                if (Array.isArray(p.lockedCakeDesigns))
+                  remoteUpdates.lockedCakeDesigns = p.lockedCakeDesigns as LockedCakeDesign[];
                 if (p.foodExhibitionConfig && typeof p.foodExhibitionConfig === 'object')
                   remoteUpdates.foodExhibitionConfig = {
                     ...INITIAL_FOOD_EXHIBITION_CONFIG,
@@ -1851,6 +1937,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       return {
         ...current,
         ...incoming,
+        modifyWindowMinutes: current.modifyWindowMinutes ?? incoming.modifyWindowMinutes,
+        modifyDeadlineIso: current.modifyDeadlineIso ?? incoming.modifyDeadlineIso,
+        modifyLocked: Boolean(current.modifyLocked || incoming.modifyLocked) || undefined,
+        modifyLockedAtIso: current.modifyLockedAtIso ?? incoming.modifyLockedAtIso,
         reprintCount: Math.max(current.reprintCount ?? 0, incoming.reprintCount ?? 0) || undefined,
       };
     };
@@ -1862,13 +1952,15 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     liveCloudOrders.forEach((o) => {
       byId.set(o.id, pickNewerOrder(byId.get(o.id), o));
     });
-    return Array.from(byId.values()).sort((a, b) => {
-      const ta = new Date(a.createdAt).getTime();
-      const tb = new Date(b.createdAt).getTime();
-      if (!Number.isNaN(ta) && !Number.isNaN(tb) && tb !== ta) return tb - ta;
-      return b.id.localeCompare(a.id);
-    });
-  }, [data.orders, liveCloudOrders]);
+    return Array.from(byId.values())
+      .map((o) => hydrateOrderLockMetadata(o, data.settings))
+      .sort((a, b) => {
+        const ta = new Date(a.createdAt).getTime();
+        const tb = new Date(b.createdAt).getTime();
+        if (!Number.isNaN(ta) && !Number.isNaN(tb) && tb !== ta) return tb - ta;
+        return b.id.localeCompare(a.id);
+      });
+  }, [data.orders, liveCloudOrders, data.settings]);
 
   // Normalize ingredients with complete per-outlet stock buckets across all active branches
   const normalizedIngredients = useMemo<Ingredient[]>(() => {
@@ -2223,6 +2315,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
     const safePointsRedeemed = Math.max(0, Math.floor(payload.pointsRedeemed ?? 0));
     const safeLoyaltyDiscount = Math.max(0, Math.round(payload.loyaltyDiscount ?? 0));
+    const createdNowMs = getEffectiveNowMs();
+    const modifyWindowMinutes = getBillModifyFloorMinutes(data.settings.billModifyTimerMinutes);
+    const modifyDeadlineIso = new Date(
+      createdNowMs + modifyWindowMinutes * 60_000
+    ).toISOString();
+
+    saveOrderLockSnapshot(newId, {
+      modifyWindowMinutes,
+      modifyDeadlineIso,
+    });
 
     const newOrder: Order = {
       id: newId,
@@ -2240,9 +2342,11 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         : {}),
       total: payload.total,
       status: 'Preparing',
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(createdNowMs).toISOString(),
       prepMinutesElapsed: 1,
       paymentMethod: payload.paymentMethod,
+      modifyWindowMinutes,
+      modifyDeadlineIso,
     };
 
     // Write individual atomic order document to Firestore (/orders/{docId}) for zero-conflict multi-outlet live sync
@@ -2365,6 +2469,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateExistingOrder: OmsContextValue['updateExistingOrder'] = (payload) => {
+    if (!isAuthorizedAdmin) {
+      showToast('Security Lock: Only POS Admin can add or edit items on a bill');
+      return null;
+    }
     const prevOrder = mergedOrders.find((o) => o.id === payload.orderId);
     if (!prevOrder) {
       showToast(`Bill ${payload.orderId} not found`);
@@ -2372,6 +2480,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }
     if (prevOrder.status === 'Cancelled') {
       showToast(`${prevOrder.id} was cancelled and is locked for audit tracking`);
+      return null;
+    }
+    const lockState = getOrderLockState(prevOrder, data.settings);
+    if (lockState.isLocked) {
+      showToast(
+        `${prevOrder.id} is locked (${lockState.totalWindowMinutes} min timer ended) — View, Print & Tracking only`
+      );
       return null;
     }
 
@@ -3223,6 +3338,149 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast('Decoration item visibility updated');
   };
 
+  // Bespoke Cake Studio: Materials, Luxury Brands & Locked Custom Cake Blueprints
+  const addCakeMaterial = (item: Omit<CakeMaterialItem, 'id'>) => {
+    const created: CakeMaterialItem = { ...item, id: `mat-${Date.now()}` };
+    setData((prev) => ({ ...prev, cakeMaterials: [created, ...prev.cakeMaterials] }));
+    showToast(`Added cake material "${item.name}" (${item.brandName})`);
+  };
+
+  const updateCakeMaterial = (item: CakeMaterialItem) => {
+    setData((prev) => ({
+      ...prev,
+      cakeMaterials: prev.cakeMaterials.map((m) => (m.id === item.id ? item : m)),
+    }));
+    showToast(`Updated material "${item.name}"`);
+  };
+
+  const deleteCakeMaterial = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cakeMaterials: prev.cakeMaterials.filter((m) => m.id !== id),
+    }));
+    showToast('Removed cake material');
+  };
+
+  const toggleCakeMaterialAvailable = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cakeMaterials: prev.cakeMaterials.map((m) =>
+        m.id === id ? { ...m, available: !m.available } : m
+      ),
+    }));
+    showToast('Cake material availability updated');
+  };
+
+  const refreshSubmittedCakeDesigns = async () => {
+    try {
+      const res = await fetch('/api/cake-designs/submissions');
+      if (!res.ok) return;
+      const json = (await res.json()) as { ok?: boolean; designs?: LockedCakeDesign[] };
+      if (!Array.isArray(json.designs) || json.designs.length === 0) return;
+      setData((prev) => {
+        const byCode = new Map<string, LockedCakeDesign>();
+        json.designs!.forEach((d) => {
+          if (d?.lockCode) byCode.set(d.lockCode, d);
+        });
+        const merged = [...prev.lockedCakeDesigns];
+        let changed = false;
+        byCode.forEach((remoteDesign, code) => {
+          const exists = merged.some((m) => m.lockCode === code || m.id === remoteDesign.id);
+          if (!exists) {
+            merged.unshift(remoteDesign);
+            changed = true;
+          }
+        });
+        return changed ? { ...prev, lockedCakeDesigns: merged } : prev;
+      });
+    } catch {
+      // Ignore offline relay fetch errors
+    }
+  };
+
+  useEffect(() => {
+    void refreshSubmittedCakeDesigns();
+  }, []);
+
+  const saveLockedCakeDesign = (design: LockedCakeDesign) => {
+    setData((prev) => {
+      const withoutDup = prev.lockedCakeDesigns.filter(
+        (d) => d.id !== design.id && d.lockCode !== design.lockCode
+      );
+      return {
+        ...prev,
+        lockedCakeDesigns: [design, ...withoutDup],
+      };
+    });
+    void fetch('/api/cake-designs/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ design }),
+    }).catch(() => {
+      // Ignore if offline; saved in local state & cloud module
+    });
+    showToast(`Locked custom cake blueprint ${design.lockCode}`);
+  };
+
+  const updateLockedCakeDesignStatus = (id: string, status: CakeDesignStatus) => {
+    setData((prev) => ({
+      ...prev,
+      lockedCakeDesigns: prev.lockedCakeDesigns.map((d) =>
+        d.id === id ? { ...d, status } : d
+      ),
+    }));
+    showToast(`Cake blueprint status updated to ${status}`);
+  };
+
+  const deleteLockedCakeDesign = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      lockedCakeDesigns: prev.lockedCakeDesigns.filter((d) => d.id !== id),
+    }));
+    showToast('Removed locked cake blueprint');
+  };
+
+  const pushLockedCakeToOrder = (designId: string): Order | null => {
+    const target = data.lockedCakeDesigns.find((d) => d.id === designId);
+    if (!target) return null;
+    const brandsSummary = target.materialsSnapshot
+      .map((m) => `${m.name} (${m.brandName})`)
+      .slice(0, 6)
+      .join(' · ');
+    const createdOrder = createPosOrder({
+      outletId:
+        selectedOutletId === 'all' ? (data.outlets[0]?.id ?? 'outlet-01') : selectedOutletId,
+      channel: target.source === 'Admin Studio' ? 'Walk-in POS' : 'Website',
+      fulfillment: 'pickup',
+      customerName: target.customerName || 'Custom Cake Guest',
+      customerPhone: target.customerPhone,
+      address: `Custom Cake Pre-Order · Event: ${target.eventDate} (${target.eventSlot})`,
+      items: [
+        {
+          menuItemId: `cake-${target.lockCode}`,
+          name: `Custom Cake [${target.lockCode}] ${target.weightKg}kg ${target.tiers}-Tier (${target.shape})`,
+          qty: 1,
+          unitPrice: target.estimatedTotal,
+          notes: `Name: "${target.inscriptionText || 'None'}" · Brands: ${brandsSummary}${
+            target.chefNotes ? ` · Chef: ${target.chefNotes}` : ''
+          }`,
+        },
+      ],
+      total: target.estimatedTotal,
+      paymentMethod: 'UPI',
+    });
+    setData((prev) => ({
+      ...prev,
+      lockedCakeDesigns: prev.lockedCakeDesigns.map((d) =>
+        d.id === designId
+          ? { ...d, status: 'Pushed to Order', linkedOrderId: createdOrder.id }
+          : d
+      ),
+    }));
+    showToast(`Pushed ${target.lockCode} to Kitchen Order ${createdOrder.id}`);
+    return createdOrder;
+  };
+
   // Food Exhibition, Partner Brands, Master Chefs & Event Organisers
   const updateFoodExhibitionConfig = (next: FoodExhibitionConfig) => {
     setData((prev) => ({ ...prev, foodExhibitionConfig: next }));
@@ -3542,6 +3800,35 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast(`Assigned staff branch → ${outletName}`);
   };
 
+  const updateStaffPhone = (staffId: string, phone: string) => {
+    const cleaned = phone.trim();
+    const target = data.staff.find((s) => s.id === staffId);
+    setData((prev) => {
+      const updatedStaff = prev.staff.map((s) =>
+        s.id === staffId ? { ...s, phone: cleaned || undefined } : s
+      );
+      const isActiveCashier = target?.role === 'POS Cashier' && target?.active;
+      return {
+        ...prev,
+        staff: updatedStaff,
+        ...(isActiveCashier
+          ? {
+              settings: {
+                ...prev.settings,
+                posCashierPhone: cleaned,
+                posCashierName: prev.settings.posCashierName || target?.name || 'POS Cashier',
+              },
+            }
+          : {}),
+      };
+    });
+    showToast(
+      cleaned
+        ? `Saved mobile number for ${target?.name ?? 'staff member'}`
+        : `Cleared mobile number for ${target?.name ?? 'staff member'}`
+    );
+  };
+
   const updateStaffAvatar = (staffId: string, avatarUrl: string | undefined) => {
     const target = data.staff.find((s) => s.id === staffId);
     setData((prev) => ({
@@ -3579,6 +3866,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               ? {
                   ...s,
                   name: member.name || s.name,
+                  phone: member.phone !== undefined ? member.phone : s.phone,
                   role: member.role,
                   outletName: member.outletName || s.outletName,
                   active: member.active,
@@ -3589,7 +3877,19 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         };
       }
       const created: StaffMember = { ...member, id: `staff-${Date.now()}` };
-      return { ...prev, staff: [...prev.staff, created] };
+      return {
+        ...prev,
+        staff: [...prev.staff, created],
+        ...(created.role === 'POS Cashier' && created.phone
+          ? {
+              settings: {
+                ...prev.settings,
+                posCashierName: created.name,
+                posCashierPhone: created.phone,
+              },
+            }
+          : {}),
+      };
     });
     showToast(
       updatedExisting
@@ -3652,15 +3952,192 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateSeoSocial = (next: SeoSocialConfig) => {
-    setData((prev) => ({ ...prev, seoSocial: next }));
+    const normalizedChannels = (next.socialChannels ?? []).map((ch) => ({
+      ...ch,
+      url: normalizeSocialUrl(ch.url, ch.platform, ch.handle) || ch.url.trim(),
+    }));
+    const normalizedSeo: SeoSocialConfig = {
+      ...next,
+      socialChannels: normalizedChannels,
+    };
+
+    setData((prev) => {
+      const hasIgEntry = normalizedChannels.some((c) => c.platform === 'Instagram');
+      const connectedIg = normalizedChannels.find((c) => c.platform === 'Instagram' && c.connected);
+      const hasFbEntry = normalizedChannels.some((c) => c.platform === 'Facebook');
+      const connectedFb = normalizedChannels.find((c) => c.platform === 'Facebook' && c.connected);
+
+      const nextFooterIg = hasIgEntry
+        ? connectedIg
+          ? normalizeSocialUrl(connectedIg.url, connectedIg.platform, connectedIg.handle)
+          : ''
+        : prev.settings.theme.footerInstagramUrl;
+      const nextFooterFb = hasFbEntry
+        ? connectedFb
+          ? normalizeSocialUrl(connectedFb.url, connectedFb.platform, connectedFb.handle)
+          : ''
+        : prev.settings.theme.footerFacebookUrl;
+
+      return {
+        ...prev,
+        seoSocial: normalizedSeo,
+        settings: {
+          ...prev.settings,
+          theme: {
+            ...prev.settings.theme,
+            footerInstagramUrl: nextFooterIg,
+            footerFacebookUrl: nextFooterFb,
+          },
+        },
+      };
+    });
     showToast('SEO & Social Media configuration saved');
   };
 
   const updateSettings = (next: StoreSettings) => {
-    setData((prev) => ({
-      ...prev,
-      settings: next,
-    }));
+    let blockedDecreaseFloor: number | null = null;
+    let blockedNonOwner = false;
+
+    setData((prev) => {
+      const currentFloor = getBillModifyFloorMinutes(prev.settings.billModifyTimerMinutes);
+      const requestedRaw =
+        typeof next.billModifyTimerMinutes === 'number' &&
+        Number.isFinite(next.billModifyTimerMinutes)
+          ? Math.floor(next.billModifyTimerMinutes)
+          : currentFloor;
+
+      let resolvedTimer = currentFloor;
+      if (requestedRaw !== currentFloor) {
+        if (!isStoreOwner || activeRole !== 'Store Owner') {
+          blockedNonOwner = true;
+          resolvedTimer = currentFloor;
+        } else if (requestedRaw < currentFloor) {
+          blockedDecreaseFloor = currentFloor;
+          resolvedTimer = currentFloor;
+        } else {
+          resolvedTimer = lockBillModifyFloorMinutes(
+            Math.max(DEFAULT_BILL_MODIFY_MINUTES, requestedRaw)
+          );
+        }
+      }
+
+      const nextCashierPhone =
+        next.posCashierPhone !== undefined
+          ? next.posCashierPhone.trim()
+          : prev.settings.posCashierPhone;
+      const nextCashierName =
+        next.posCashierName !== undefined
+          ? next.posCashierName.trim()
+          : prev.settings.posCashierName;
+      const cashierSettingsChanged =
+        next.posCashierPhone !== undefined &&
+        next.posCashierPhone.trim() !== (prev.settings.posCashierPhone ?? '').trim();
+
+      const syncedStaff = cashierSettingsChanged
+        ? (() => {
+            const activeCashierIdx = prev.staff.findIndex(
+              (s) => s.role === 'POS Cashier' && s.active
+            );
+            if (activeCashierIdx < 0) return prev.staff;
+            return prev.staff.map((s, idx) =>
+              idx === activeCashierIdx
+                ? {
+                    ...s,
+                    phone: nextCashierPhone || undefined,
+                    ...(nextCashierName ? { name: nextCashierName } : {}),
+                  }
+                : s
+            );
+          })()
+        : prev.staff;
+
+      const normalizedIg =
+        next.theme.footerInstagramUrl !== undefined
+          ? normalizeSocialUrl(next.theme.footerInstagramUrl, 'Instagram') || ''
+          : prev.settings.theme.footerInstagramUrl || '';
+      const normalizedFb =
+        next.theme.footerFacebookUrl !== undefined
+          ? normalizeSocialUrl(next.theme.footerFacebookUrl, 'Facebook') || ''
+          : prev.settings.theme.footerFacebookUrl || '';
+
+      const igChanged = normalizedIg !== (prev.settings.theme.footerInstagramUrl || '');
+      const fbChanged = normalizedFb !== (prev.settings.theme.footerFacebookUrl || '');
+
+      let nextChannels = prev.seoSocial.socialChannels;
+      if (igChanged) {
+        const idx = nextChannels.findIndex((c) => c.platform === 'Instagram');
+        if (idx >= 0) {
+          nextChannels = nextChannels.map((c, i) =>
+            i === idx ? { ...c, url: normalizedIg || c.url, connected: Boolean(normalizedIg) } : c
+          );
+        } else if (normalizedIg) {
+          nextChannels = [
+            ...nextChannels,
+            {
+              id: `soc-ig-${Date.now()}`,
+              platform: 'Instagram',
+              handle: `@${normalizedIg.split('/').filter(Boolean).pop() || 'onemorescoop'}`,
+              url: normalizedIg,
+              followers: 0,
+              monthlyReach: 0,
+              connected: true,
+            },
+          ];
+        }
+      }
+      if (fbChanged) {
+        const idx = nextChannels.findIndex((c) => c.platform === 'Facebook');
+        if (idx >= 0) {
+          nextChannels = nextChannels.map((c, i) =>
+            i === idx ? { ...c, url: normalizedFb || c.url, connected: Boolean(normalizedFb) } : c
+          );
+        } else if (normalizedFb) {
+          nextChannels = [
+            ...nextChannels,
+            {
+              id: `soc-fb-${Date.now()}`,
+              platform: 'Facebook',
+              handle: normalizedFb.split('/').filter(Boolean).pop() || 'One More Scoop',
+              url: normalizedFb,
+              followers: 0,
+              monthlyReach: 0,
+              connected: true,
+            },
+          ];
+        }
+      }
+
+      return {
+        ...prev,
+        staff: syncedStaff,
+        seoSocial:
+          nextChannels !== prev.seoSocial.socialChannels
+            ? { ...prev.seoSocial, socialChannels: nextChannels }
+            : prev.seoSocial,
+        settings: {
+          ...next,
+          billModifyTimerMinutes: resolvedTimer,
+          theme: {
+            ...next.theme,
+            footerInstagramUrl: normalizedIg,
+            footerFacebookUrl: normalizedFb,
+          },
+          ...(nextCashierName !== undefined ? { posCashierName: nextCashierName } : {}),
+          ...(nextCashierPhone !== undefined ? { posCashierPhone: nextCashierPhone } : {}),
+        },
+      };
+    });
+
+    if (blockedNonOwner) {
+      showToast('Security Lock: Only Store Owner can modify the Bill Modify timer');
+      return;
+    }
+    if (blockedDecreaseFloor !== null) {
+      showToast(
+        `Security Lock: Bill Modify timer (${blockedDecreaseFloor} min) cannot be decreased`
+      );
+      return;
+    }
     showToast('Store, Theme & POS settings saved');
   };
 
@@ -4009,6 +4486,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         bulkInquiries: data.bulkInquiries,
         organizedEvents: data.organizedEvents,
         decorItems: data.decorItems,
+        cakeMaterials: data.cakeMaterials,
+        lockedCakeDesigns: data.lockedCakeDesigns,
         foodExhibitionConfig: data.foodExhibitionConfig,
         exhibitionPresenters: data.exhibitionPresenters,
         cateringPartnerBrands: data.cateringPartnerBrands,
@@ -4092,6 +4571,15 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         updateDecorItem,
         deleteDecorItem,
         toggleDecorItemAvailable,
+        addCakeMaterial,
+        updateCakeMaterial,
+        deleteCakeMaterial,
+        toggleCakeMaterialAvailable,
+        saveLockedCakeDesign,
+        updateLockedCakeDesignStatus,
+        deleteLockedCakeDesign,
+        pushLockedCakeToOrder,
+        refreshSubmittedCakeDesigns,
         updateLovedOrderCount,
         toggleComboActive,
         addLovedCombo,
@@ -4103,6 +4591,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         deleteReview,
         updateStaffRole,
         updateStaffOutlet,
+        updateStaffPhone,
         updateStaffAvatar,
         toggleStaffActive,
         addStaffMember,

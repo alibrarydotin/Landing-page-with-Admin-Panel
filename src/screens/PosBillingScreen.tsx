@@ -3,6 +3,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -10,6 +11,7 @@ import {
   FileText,
   Lock,
   MessageCircle,
+  Phone,
   Printer,
   RotateCcw,
   Search,
@@ -66,6 +68,8 @@ import {
   generateThermalQrDataUrl,
   getProductSkuBarcode,
 } from '../utils/thermalCodes';
+import { normalizeBellVolumePercent, playOrderLockSound } from '../utils/kitchenSounds';
+import { getEffectiveNowMs, getOrderLockState } from '../utils/orderLockTimer';
 
 interface CartLine {
   item: MenuItem;
@@ -126,6 +130,7 @@ export function PosBillingScreen() {
     menuItems,
     menuCategories,
     outlets,
+    staff,
     orders,
     customers,
     storefrontAccount,
@@ -182,6 +187,7 @@ export function PosBillingScreen() {
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [barcodeSheetOpen, setBarcodeSheetOpen] = useState(false);
   const [printerConfigOpen, setPrinterConfigOpen] = useState(false);
+  const [cashierDeskOpen, setCashierDeskOpen] = useState(false);
   const [pcPrinterModalOpen, setPcPrinterModalOpen] = useState(false);
   const [pcBridgeConnected, setPcBridgeConnected] = useState(false);
   const [pcPrintersScanning, setPcPrintersScanning] = useState(false);
@@ -367,11 +373,24 @@ export function PosBillingScreen() {
     };
   }, []);
 
+  const activeCashierStaff = useMemo(
+    () =>
+      staff.find((s) => s.role === 'POS Cashier' && s.active) ??
+      staff.find((s) => s.role === 'POS Cashier'),
+    [staff]
+  );
+
   // Editable billing metadata state
   const [gstinDraft, setGstinDraft] = useState(settings.gstin ?? '09AAACO1289F1Z5');
   const [fssaiDraft, setFssaiDraft] = useState(settings.fssaiNo ?? '12724055000482');
   const [upiIdDraft, setUpiIdDraft] = useState(settings.upiId ?? 'onemorescoop.renukoot@upi');
   const [upiNameDraft, setUpiNameDraft] = useState(settings.upiPayeeName ?? 'One More Scoop');
+  const [cashierNameDraft, setCashierNameDraft] = useState(
+    settings.posCashierName ?? activeCashierStaff?.name ?? 'Deepak Keshari'
+  );
+  const [cashierPhoneDraft, setCashierPhoneDraft] = useState(
+    settings.posCashierPhone ?? activeCashierStaff?.phone ?? '+91 97952 40890'
+  );
 
   const lastSyncedPosSettingsRef = useRef(settings);
   useEffect(() => {
@@ -393,7 +412,17 @@ export function PosBillingScreen() {
     if (settings.upiPayeeName !== prev.upiPayeeName) {
       setUpiNameDraft(settings.upiPayeeName ?? 'One More Scoop');
     }
-  }, [settings]);
+    if (settings.posCashierName !== prev.posCashierName) {
+      setCashierNameDraft(
+        settings.posCashierName ?? activeCashierStaff?.name ?? 'Deepak Keshari'
+      );
+    }
+    if (settings.posCashierPhone !== prev.posCashierPhone) {
+      setCashierPhoneDraft(
+        settings.posCashierPhone ?? activeCashierStaff?.phone ?? ''
+      );
+    }
+  }, [settings, activeCashierStaff]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
@@ -747,10 +776,42 @@ export function PosBillingScreen() {
     );
   };
 
+  const [nowMs, setNowMs] = useState(() => getEffectiveNowMs());
+  const wasEditingOpenOrderRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(getEffectiveNowMs()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const editingOrder = useMemo(
     () => (editingOrderId ? orders.find((o) => o.id === editingOrderId) ?? null : null),
     [editingOrderId, orders]
   );
+
+  const editingOrderLockState = useMemo(
+    () => (editingOrder ? getOrderLockState(editingOrder, settings, nowMs) : null),
+    [editingOrder, settings, nowMs]
+  );
+
+  useEffect(() => {
+    if (!editingOrder || !editingOrderLockState) {
+      wasEditingOpenOrderRef.current = null;
+      return;
+    }
+    if (!editingOrderLockState.isLocked) {
+      wasEditingOpenOrderRef.current = editingOrder.id;
+    } else if (
+      editingOrderLockState.reason === 'expired' &&
+      wasEditingOpenOrderRef.current === editingOrder.id
+    ) {
+      wasEditingOpenOrderRef.current = null;
+      playOrderLockSound(normalizeBellVolumePercent(settings.newOrderBellVolume));
+      showToast(
+        `${editingOrder.id} modify timer ended — Order is now Locked (View, Print & PDF only)`
+      );
+    }
+  }, [editingOrder, editingOrderLockState, settings.newOrderBellVolume, showToast]);
 
   // Reset loyalty redemption whenever guest mobile changes (unless loading an existing #OMS order)
   useEffect(() => {
@@ -919,6 +980,14 @@ export function PosBillingScreen() {
         openExistingOrderReceipt(order, { isReprint: true });
         return;
       }
+      const lockState = getOrderLockState(order, settings);
+      if (lockState.isLocked) {
+        showToast(
+          `${order.id} is locked (${lockState.totalWindowMinutes} min timer ended) — Print, PDF & WhatsApp only`
+        );
+        openExistingOrderReceipt(order, { isReprint: true });
+        return;
+      }
 
       const loadedLines: CartLine[] = order.items.map((it, idx) => {
         const matchedItem =
@@ -1026,6 +1095,7 @@ export function PosBillingScreen() {
       skuById,
       enteredPhoneKey,
       showToast,
+      settings,
       openExistingOrderReceipt,
       buildReceiptFromOrder,
       focusSearchInput,
@@ -1140,6 +1210,18 @@ export function PosBillingScreen() {
       printerProfile,
     });
     setPrinterConfigOpen(false);
+  };
+
+  const handleSaveCashierDesk = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedPhone = cashierPhoneDraft.trim();
+    const cleanedName = cashierNameDraft.trim() || activeCashierStaff?.name || 'POS Cashier';
+    updateSettings({
+      ...settings,
+      posCashierName: cleanedName,
+      posCashierPhone: cleanedPhone,
+    });
+    setCashierDeskOpen(false);
   };
 
   const handleDownloadReceiptPdf = async (
@@ -1464,6 +1546,15 @@ export function PosBillingScreen() {
 
     // Same-Bill Update Mode (Zero Duplicate Order Creation)
     if (editingOrderId) {
+      if (editingOrder) {
+        const liveLock = getOrderLockState(editingOrder, settings);
+        if (liveLock.isLocked) {
+          showToast(
+            `${editingOrder.id} is locked (${liveLock.totalWindowMinutes} min timer ended) — modifications disabled`
+          );
+          return;
+        }
+      }
       const resolvedPromoCode =
         carriedOrderDiscount && subtotal === carriedOrderDiscount.baseSubtotal
           ? editingOrder?.promoCode ||
@@ -1861,7 +1952,29 @@ export function PosBillingScreen() {
 
             <button
               type="button"
-              onClick={() => setPrinterConfigOpen((v) => !v)}
+              onClick={() => {
+                setCashierDeskOpen((v) => !v);
+                setPrinterConfigOpen(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-md border font-label text-label-sm whitespace-nowrap cursor-pointer transition-colors ${
+                cashierDeskOpen
+                  ? 'border-light-primary bg-light-primary text-light-on-primary'
+                  : 'border-light-outline-variant bg-light-surface-container-low text-light-primary hover:bg-light-surface-container'
+              }`}
+              title="Set live POS Cashier mobile number shown to customers on Track Your Order"
+            >
+              <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="font-mono tabular-nums">
+                Cashier: {cashierPhoneDraft.trim() || 'Set Mobile'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPrinterConfigOpen((v) => !v);
+                setCashierDeskOpen(false);
+              }}
               className="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm text-light-primary hover:bg-light-surface-container whitespace-nowrap cursor-pointer"
             >
               <span className="material-symbols-outlined text-body-md" aria-hidden="true">
@@ -1971,6 +2084,54 @@ export function PosBillingScreen() {
             >
               Save Bill Branding
             </button>
+          </form>
+        )}
+
+        {/* Inline POS Cashier Desk Mobile Number Editor (Shown on Customer Order Tracking) */}
+        {cashierDeskOpen && (
+          <form
+            onSubmit={handleSaveCashierDesk}
+            className="pt-gutter-md border-t border-light-outline-variant/50 grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-end"
+          >
+            <div className="sm:col-span-4">
+              <label className="block font-label text-label-sm mb-1">
+                POS Cashier Name
+              </label>
+              <input
+                type="text"
+                value={cashierNameDraft}
+                onChange={(e) => setCashierNameDraft(e.target.value)}
+                placeholder="e.g. Deepak Keshari"
+                className="w-full px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+              />
+            </div>
+            <div className="sm:col-span-5">
+              <label className="block font-label text-label-sm mb-1">
+                POS Cashier Desk Mobile No. (Customer Track Order Call)
+              </label>
+              <input
+                type="tel"
+                value={cashierPhoneDraft}
+                onChange={(e) => setCashierPhoneDraft(e.target.value)}
+                placeholder="+91 97952 40890"
+                className="w-full px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm tabular-nums"
+              />
+            </div>
+            <div className="sm:col-span-3 flex items-center gap-2">
+              <button
+                type="submit"
+                className="flex-1 py-gutter-xs px-gutter-md rounded-md bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container whitespace-nowrap cursor-pointer"
+              >
+                Save Cashier No.
+              </button>
+              <button
+                type="button"
+                onClick={() => setCashierDeskOpen(false)}
+                className="py-gutter-xs px-3 rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm text-light-on-surface whitespace-nowrap cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </form>
         )}
       </section>
@@ -2143,20 +2304,45 @@ export function PosBillingScreen() {
 
         {/* Right: Current POS Ticket */}
         <aside className="lg:col-span-5 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-xl flex flex-col gap-gutter-lg sticky top-20">
-          {editingOrder && (
-            <div className="rounded-lg border border-amber-700/35 bg-amber-50 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          {editingOrder && editingOrderLockState && (
+            <div
+              className={`rounded-lg border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+                editingOrderLockState.isLocked
+                  ? 'border-[#D7C2B9] bg-[#F5EFE6]'
+                  : 'border-amber-700/35 bg-amber-50'
+              }`}
+            >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <FilePenLine className="w-4 h-4 text-amber-900 shrink-0" />
+                  {editingOrderLockState.isLocked ? (
+                    <Lock className="w-4 h-4 text-[#7A6961] shrink-0" />
+                  ) : (
+                    <FilePenLine className="w-4 h-4 text-amber-900 shrink-0" />
+                  )}
                   <span className="font-mono text-xs font-bold text-amber-950">
-                    Editing {editingOrder.id}
+                    {editingOrderLockState.isLocked
+                      ? `Locked ${editingOrder.id}`
+                      : `Editing ${editingOrder.id}`}
                   </span>
                   <span className="px-1.5 py-0.5 rounded bg-amber-900/10 text-amber-950 font-label text-[10px] font-semibold">
                     {editingOrder.channel}
                   </span>
+                  {editingOrderLockState.isLocked ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-[#D7C2B9] font-label text-[10px] font-semibold text-[#52443D]">
+                      <Lock className="w-2.5 h-2.5" />
+                      Timer Ended
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-amber-700/30 font-mono text-[10.5px] font-bold text-amber-950 tabular-nums">
+                      <Clock className="w-2.5 h-2.5 text-amber-800" />
+                      {editingOrderLockState.formattedCountdown}
+                    </span>
+                  )}
                 </div>
                 <p className="font-body text-[11px] text-amber-900 mt-0.5">
-                  Same-Bill Mode: Updates this exact #OMS record across Admin &amp; Customer Account (Zero Duplicate)
+                  {editingOrderLockState.isLocked
+                    ? 'Bill Modify timer expired — item edits are locked. Exit edit to View, Print, PDF or WhatsApp.'
+                    : 'Same-Bill Mode: POS Admin updates this exact #OMS record across Admin & Customer Account'}
                 </p>
               </div>
               <button
@@ -2419,12 +2605,17 @@ export function PosBillingScreen() {
                     {matchedGuest.pastOrders.slice(0, 4).map((ord) => {
                       const isCancelled = ord.status === 'Cancelled';
                       const isEditingThis = editingOrderId === ord.id;
+                      const chipLock = getOrderLockState(ord, settings, nowMs);
                       return (
                         <button
                           key={ord.id}
                           type="button"
                           onClick={() => openExistingOrderReceipt(ord, { isReprint: true })}
-                          title={`Click to open ${ord.id} (${ord.channel}) — Print Bill, Save PDF, or Add/Edit Items without duplicate`}
+                          title={
+                            chipLock.isLocked
+                              ? `${ord.id} is Locked (Print, Save PDF & WhatsApp active)`
+                              : `Click to open ${ord.id} (${ord.channel}) — Print Bill, Save PDF, or Add/Edit Items (${chipLock.formattedCountdown} left)`
+                          }
                           className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-mono text-[10.5px] transition-all cursor-pointer ${
                             isEditingThis
                               ? 'bg-amber-100 border-amber-700 text-amber-950 font-bold ring-1 ring-amber-600'
@@ -2438,14 +2629,16 @@ export function PosBillingScreen() {
                           <span>₹{ord.total.toLocaleString('en-IN')}</span>
                           <span>·</span>
                           <span>{ord.channel}</span>
-                          {isCancelled && (
+                          {isCancelled ? (
                             <span className="ml-0.5 px-1 py-0.2 rounded bg-red-700 text-white text-[9px] font-label uppercase">
                               Cancelled
                             </span>
-                          )}
-                          {!isCancelled && ord.lastEditedAtIso && (
-                            <span className="ml-0.5 px-1 py-0.2 rounded bg-amber-800/15 text-amber-950 text-[9px] font-label">
-                              Edited
+                          ) : chipLock.isLocked ? (
+                            <Lock className="w-3 h-3 ml-0.5 text-[#7A6961] shrink-0" />
+                          ) : (
+                            <span className="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-amber-800/15 text-amber-950 text-[9px] font-mono font-bold tabular-nums">
+                              <Clock className="w-2.5 h-2.5" />
+                              {chipLock.formattedCountdown}
                             </span>
                           )}
                         </button>
@@ -2803,28 +2996,56 @@ export function PosBillingScreen() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
               <button
                 type="button"
+                disabled={Boolean(editingOrderLockState?.isLocked)}
                 onClick={() => handleCheckout(true)}
-                className={`inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full bg-light-primary text-light-on-primary font-label text-label-md transition-colors cursor-pointer ${
-                  cart.length === 0 ? 'opacity-55 hover:opacity-75' : 'hover:bg-light-primary-container'
+                className={`inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full bg-light-primary text-light-on-primary font-label text-label-md transition-colors ${
+                  editingOrderLockState?.isLocked
+                    ? 'opacity-50 cursor-not-allowed'
+                    : cart.length === 0
+                      ? 'opacity-55 hover:opacity-75 cursor-pointer'
+                      : 'hover:bg-light-primary-container cursor-pointer'
                 }`}
               >
-                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                  print
+                {editingOrderLockState?.isLocked ? (
+                  <Lock className="w-4 h-4 shrink-0" />
+                ) : (
+                  <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                    print
+                  </span>
+                )}
+                <span>
+                  {editingOrder
+                    ? editingOrderLockState?.isLocked
+                      ? `Bill Locked (${editingOrder.id})`
+                      : `Update & Print ${editingOrder.id}`
+                    : 'Bill & Print'}
                 </span>
-                <span>{editingOrder ? `Update & Print ${editingOrder.id}` : 'Bill & Print'}</span>
               </button>
               <button
                 type="button"
+                disabled={Boolean(editingOrderLockState?.isLocked)}
                 onClick={() => handleCheckout(false)}
-                className={`inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full border border-light-primary text-light-primary font-label text-label-md transition-colors cursor-pointer ${
-                  cart.length === 0 ? 'opacity-55 hover:opacity-80' : 'hover:bg-light-surface-container-low'
+                className={`inline-flex items-center justify-center gap-1.5 py-gutter-md px-gutter-md rounded-full border border-light-primary text-light-primary font-label text-label-md transition-colors ${
+                  editingOrderLockState?.isLocked
+                    ? 'opacity-50 cursor-not-allowed'
+                    : cart.length === 0
+                      ? 'opacity-55 hover:opacity-80 cursor-pointer'
+                      : 'hover:bg-light-surface-container-low cursor-pointer'
                 }`}
               >
-                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                  receipt_long
-                </span>
+                {editingOrderLockState?.isLocked ? (
+                  <Lock className="w-4 h-4 shrink-0" />
+                ) : (
+                  <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                    receipt_long
+                  </span>
+                )}
                 <span>
-                  {editingOrder ? `Save Changes (${editingOrder.id})` : 'Generate Preview'}
+                  {editingOrder
+                    ? editingOrderLockState?.isLocked
+                      ? 'Modify Time Ended'
+                      : `Save Changes (${editingOrder.id})`
+                    : 'Generate Preview'}
                 </span>
               </button>
             </div>
@@ -2843,23 +3064,23 @@ export function PosBillingScreen() {
       {/* THERMAL RECEIPT PRINT PREVIEW MODAL (TVS RP3160 / 58mm / A4) */}
       {receiptModalOpen && activeReceipt && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-light-on-surface/55 p-4 no-print"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-light-on-surface/60 p-3 sm:p-4 no-print"
           role="dialog"
           aria-modal="true"
           aria-label="Thermal Bill Print Preview"
         >
-          <div className="w-full max-w-3xl max-h-[92vh] rounded-lg bg-light-surface-container-lowest border border-light-outline-variant shadow-2xl flex flex-col overflow-hidden">
+          <div className="w-full max-w-5xl max-h-[95vh] rounded-2xl bg-light-surface-container-lowest border border-light-outline-variant shadow-2xl flex flex-col overflow-hidden">
             {/* Modal Header */}
-            <div className="px-gutter-xl py-gutter-md bg-light-primary text-light-on-primary flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+            <div className="px-5 py-3 bg-light-primary text-light-on-primary flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-title-lg shrink-0" aria-hidden="true">
                   print
                 </span>
-                <div>
-                  <h3 className="font-headline text-title-lg">
+                <div className="min-w-0">
+                  <h3 className="font-headline text-title-md sm:text-title-lg truncate">
                     Branded Thermal Receipt · {activeReceipt.billNo}
                   </h3>
-                  <p className="font-body text-label-sm text-light-on-primary-container">
+                  <p className="font-body text-[11px] sm:text-label-sm text-light-on-primary-container truncate">
                     Calibrated for TVS RP3160 (80mm), 58mm Thermal &amp; A4 Printers · Includes UPI QR &amp; Code-128 Barcode
                   </p>
                 </div>
@@ -2867,7 +3088,7 @@ export function PosBillingScreen() {
               <button
                 type="button"
                 onClick={() => setReceiptModalOpen(false)}
-                className="p-1.5 rounded-full hover:bg-light-primary-container cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-light-primary-container shrink-0 cursor-pointer"
                 aria-label="Close receipt preview"
               >
                 <span className="material-symbols-outlined">close</span>
@@ -2875,22 +3096,24 @@ export function PosBillingScreen() {
             </div>
 
             {/* Modal Body: Controls + Realistic Thermal Paper Preview */}
-            <div className="flex-1 overflow-y-auto p-gutter-xl grid grid-cols-1 md:grid-cols-12 gap-gutter-xl bg-light-surface-container-low">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 bg-light-surface-container-low items-start">
               {/* Left: Live Thermal Roll Preview */}
-              <div className="md:col-span-7 flex flex-col items-center justify-start">
-                <div className="w-full rounded-xl bg-[#EFE9DF] border border-[#D7C2B9]/70 p-4 flex justify-center items-start overflow-auto max-h-[64vh]">
-                  <ThermalReceipt
-                    receipt={activeReceipt}
-                    outlet={posOutlet}
-                    settings={settings}
-                    printerProfile={printerProfile}
-                    mode={receiptMode}
-                  />
+              <div className="lg:col-span-7 flex flex-col items-center justify-start min-w-0">
+                <div className="w-full rounded-xl bg-[#EFE9DF] border border-[#D7C2B9]/80 px-4 py-5 flex justify-center items-start overflow-auto max-h-[79vh] min-h-[460px]">
+                  <div className="shadow-[0_14px_34px_-14px_rgba(29,27,23,0.3)] rounded-sm">
+                    <ThermalReceipt
+                      receipt={activeReceipt}
+                      outlet={posOutlet}
+                      settings={settings}
+                      printerProfile={printerProfile}
+                      mode={receiptMode}
+                    />
+                  </div>
                 </div>
               </div>
 
               {/* Right: Existing #OMS Actions + WhatsApp Digital Bill + Printer Controls */}
-              <div className="md:col-span-5 flex flex-col gap-gutter-md">
+              <div className="lg:col-span-5 flex flex-col gap-gutter-md min-w-0">
                 {linkedModalOrder && (
                   <div
                     className={`rounded-lg p-gutter-lg border flex flex-col gap-2.5 ${
@@ -2934,14 +3157,29 @@ export function PosBillingScreen() {
                       </div>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        <button
-                          type="button"
-                          onClick={() => loadOrderIntoCartForEdit(linkedModalOrder)}
-                          className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-amber-900 hover:bg-amber-950 text-white font-label text-label-sm cursor-pointer"
-                        >
-                          <FilePenLine className="w-3.5 h-3.5 shrink-0" />
-                          <span>Add / Edit Items in {linkedModalOrder.id}</span>
-                        </button>
+                        {(() => {
+                          const modalLock = getOrderLockState(linkedModalOrder, settings, nowMs);
+                          return modalLock.isLocked ? (
+                            <div className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md border border-[#D7C2B9] bg-[#F5EFE6] text-[#52443D] font-label text-[11px] font-semibold">
+                              <Lock className="w-3.5 h-3.5 text-[#7A6961] shrink-0" />
+                              <span>
+                                Bill Locked · Timer Ended (Print, PDF &amp; WhatsApp Active)
+                              </span>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => loadOrderIntoCartForEdit(linkedModalOrder)}
+                              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-amber-900 hover:bg-amber-950 text-white font-label text-label-sm cursor-pointer"
+                            >
+                              <FilePenLine className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Add / Edit Items in {linkedModalOrder.id} (
+                                {modalLock.formattedCountdown})
+                              </span>
+                            </button>
+                          );
+                        })()}
 
                         {linkedModalOrder.editHistory && linkedModalOrder.editHistory.length > 0 && (
                           <p className="text-[10.5px] text-light-on-surface-variant">

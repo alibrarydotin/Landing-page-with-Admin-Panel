@@ -605,6 +605,115 @@ async function startServer() {
     }
   );
 
+  // Store & serve customer uploaded reference cake design photos securely (no paid AI API needed)
+  const CAKE_DIR = path.resolve(__dirname, '.tmp_cake_designs');
+  const CAKE_SUBMISSIONS_FILE = path.join(CAKE_DIR, 'submissions.json');
+  const ensureCakeDir = () => {
+    if (!fs.existsSync(CAKE_DIR)) {
+      fs.mkdirSync(CAKE_DIR, { recursive: true });
+    }
+  };
+
+  app.post(
+    '/api/cake-designs/host-image',
+    express.json({ limit: '4mb' }),
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { dataUrl?: unknown; filename?: unknown };
+        const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl.trim() : '';
+        const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
+        if (!match) {
+          res.status(400).json({ ok: false, error: 'Please upload a valid PNG, JPG, or WEBP cake image.' });
+          return;
+        }
+        const mime = match[1].toLowerCase();
+        const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+        const imgBuffer = Buffer.from(match[2], 'base64');
+        if (imgBuffer.length < 100 || imgBuffer.length > 3 * 1024 * 1024) {
+          res.status(400).json({ ok: false, error: 'Cake image size must be under 3 MB.' });
+          return;
+        }
+        ensureCakeDir();
+        const token = crypto.randomBytes(16).toString('hex');
+        const safeName = `cake_${token}.${ext}`;
+        fs.writeFileSync(path.join(CAKE_DIR, safeName), imgBuffer);
+        res.json({
+          ok: true,
+          imageUrl: `/api/cake-designs/image/${safeName}`,
+        });
+      } catch (err) {
+        console.error('Cake reference image upload error:', err);
+        res.status(500).json({ ok: false, error: 'Unable to save cake reference image.' });
+      }
+    }
+  );
+
+  app.get('/api/cake-designs/image/:filename', (req: Request, res: Response) => {
+    const rawName = String(req.params.filename || '').trim();
+    if (!/^cake_[a-f0-9]{16,64}\.(png|jpg|webp)$/i.test(rawName)) {
+      res.status(400).send('Invalid cake image filename.');
+      return;
+    }
+    const filePath = path.join(CAKE_DIR, rawName);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).send('Cake image not found.');
+      return;
+    }
+    const ext = path.extname(rawName).toLowerCase();
+    const mime =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(filePath);
+  });
+
+  app.get('/api/cake-designs/submissions', (_req: Request, res: Response) => {
+    try {
+      ensureCakeDir();
+      if (!fs.existsSync(CAKE_SUBMISSIONS_FILE)) {
+        res.json({ ok: true, designs: [] });
+        return;
+      }
+      const raw = fs.readFileSync(CAKE_SUBMISSIONS_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as unknown[];
+      res.json({ ok: true, designs: Array.isArray(parsed) ? parsed : [] });
+    } catch {
+      res.json({ ok: true, designs: [] });
+    }
+  });
+
+  app.post(
+    '/api/cake-designs/submissions',
+    express.json({ limit: '4mb' }),
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { design?: Record<string, unknown> };
+        const design = body?.design;
+        if (!design || typeof design !== 'object' || typeof design.id !== 'string' || typeof design.lockCode !== 'string') {
+          res.status(400).json({ ok: false, error: 'Invalid cake design payload.' });
+          return;
+        }
+        ensureCakeDir();
+        let existing: Array<Record<string, unknown>> = [];
+        if (fs.existsSync(CAKE_SUBMISSIONS_FILE)) {
+          try {
+            const raw = JSON.parse(fs.readFileSync(CAKE_SUBMISSIONS_FILE, 'utf8'));
+            if (Array.isArray(raw)) existing = raw;
+          } catch {
+            existing = [];
+          }
+        }
+        const filtered = existing.filter((entry) => entry.id !== design.id && entry.lockCode !== design.lockCode);
+        const nextList = [design, ...filtered].slice(0, 80);
+        fs.writeFileSync(CAKE_SUBMISSIONS_FILE, JSON.stringify(nextList));
+        res.json({ ok: true, design });
+      } catch (err) {
+        console.error('Cake design submission error:', err);
+        res.status(500).json({ ok: false, error: 'Unable to save cake blueprint.' });
+      }
+    }
+  );
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({

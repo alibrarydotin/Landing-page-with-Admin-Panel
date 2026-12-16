@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { PartyPopper, Search, X } from 'lucide-react';
+import { Cake, PartyPopper, Search, X } from 'lucide-react';
 import { EventDecorItem, LandingThemeSettings, MenuItem } from '../../types/oms';
 import {
   getButtonInlineStyle,
@@ -21,6 +21,7 @@ interface MenuViewProps {
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
   onQuickAddDecor: (item: EventDecorItem) => void;
+  onOpenCakeStudio?: () => void;
 }
 
 export function MenuView({
@@ -36,6 +37,7 @@ export function MenuView({
   onQuickAdd,
   onCustomize,
   onQuickAddDecor,
+  onOpenCakeStudio,
 }: MenuViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDietary, setSelectedDietary] = useState<string>('All');
@@ -199,6 +201,35 @@ export function MenuView({
             </div>
           )}
         </div>
+
+        {/* Custom Birthday Cake Design Upload & Brand Studio Strip */}
+        {onOpenCakeStudio && (
+          <div className="rounded-2xl bg-gradient-to-r from-[#411902] to-[#6B2737] text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                <Cake className="w-5 h-5 text-[#FEB693]" />
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#FEB693]">
+                  Pre-Book Bespoke Celebration Cakes
+                </p>
+                <p className="font-display text-base sm:text-lg font-bold">
+                  Want to Upload Your Own Cake Design &amp; Choose Chocolate Brands?
+                </p>
+                <p className="text-xs text-white/80">
+                  Upload any photo, write the exact piped name, select Callebaut / Valrhona / Lotus Biscoff &amp; lock your #OMS-CAKE code.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCakeStudio}
+              className="px-5 py-2.5 rounded-full bg-[#FEB693] hover:bg-white text-[#411902] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open Custom Cake Studio →
+            </button>
+          </div>
+        )}
 
         {/* Party & Event Decor Kits View (when toggled) */}
         {showDecorSection ? (
