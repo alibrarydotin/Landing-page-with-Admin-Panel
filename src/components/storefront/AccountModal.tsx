@@ -121,6 +121,7 @@ export function AccountModal({
   const [signupPassword, setSignupPassword] = useState('');
   const [showAuthPassword, setShowAuthPassword] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   useEffect(() => {
     setName(profile.name);
@@ -973,9 +974,35 @@ export function AccountModal({
                   </div>
 
                   {authError && (
-                    <p className="text-xs font-semibold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-[12px] px-3.5 py-2.5">
-                      {authError}
-                    </p>
+                    <div className="text-xs font-semibold text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-[12px] px-3.5 py-2.5 flex flex-col gap-2">
+                      <p>{authError}</p>
+                      {(authError.includes('Authorized domains') ||
+                        authError.includes('Sign-in method') ||
+                        authError.includes('configuration-not-found')) &&
+                        typeof window !== 'undefined' && (
+                          <div className="rounded-lg bg-white border border-[#FECACA] p-2.5 text-[#411902] font-normal flex flex-col gap-1.5">
+                            <p className="font-semibold">
+                              Domain not yet added in Firebase Auth:
+                            </p>
+                            <div className="flex items-center justify-between gap-2 bg-[#FAF6F0] border border-[#D7C2B9] rounded px-2 py-1">
+                              <code className="font-mono text-[11px] truncate">
+                                {window.location.hostname}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(window.location.hostname);
+                                  setCopiedDomain(true);
+                                  window.setTimeout(() => setCopiedDomain(false), 2000);
+                                }}
+                                className="px-2 py-0.5 rounded bg-[#411902] text-white text-[10px] font-semibold shrink-0 cursor-pointer"
+                              >
+                                {copiedDomain ? 'Copied' : 'Copy Domain'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                    </div>
                   )}
                   {authNotice && (
                     <p className="text-xs font-semibold text-[#1E6B43] bg-[#ECFDF5] border border-[#A7F3D0] rounded-[12px] px-3.5 py-2.5">

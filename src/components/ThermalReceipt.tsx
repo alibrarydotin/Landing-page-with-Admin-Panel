@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { STITCH_LOGO_URL } from '../data/seedData';
 import { Outlet, PrinterProfile, StoreSettings } from '../types/oms';
+import { resolveSlotLogoInfo } from '../utils/logoResolver';
 import { getCalendarOccasionStatus } from '../utils/occasionCalendar';
 import { buildUpiPaymentUri, encodeCode128B, generateThermalQrDataUrl } from '../utils/thermalCodes';
 
@@ -227,8 +228,12 @@ function drawReceiptFallbackLogoDataUrl(): string {
   return canvas.toDataURL('image/png');
 }
 
-async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
-  const cacheKey = (customLogoUrl || '').trim() || STITCH_LOGO_URL;
+async function loadReceiptLogoDataUrl(
+  customLogoUrl?: string,
+  shape: 'circle' | 'rounded' | 'square' = 'circle'
+): Promise<string> {
+  const baseUrl = (customLogoUrl || '').trim() || STITCH_LOGO_URL;
+  const cacheKey = `${baseUrl}::${shape}`;
   const cached = cachedReceiptLogoByUrl.get(cacheKey);
   if (cached) return cached;
 
@@ -256,24 +261,34 @@ async function loadReceiptLogoDataUrl(customLogoUrl?: string): Promise<string> {
             const ctx = canvas.getContext('2d');
             if (!ctx) return reject(new Error('no-ctx'));
 
-            const c = size / 2;
-            const r = size / 2 - 2;
-            ctx.fillStyle = '#FFFFFF';
-            ctx.beginPath();
-            ctx.arc(c, c, r, 0, Math.PI * 2);
-            ctx.fill();
+            if (shape === 'circle') {
+              const c = size / 2;
+              const r = size / 2 - 2;
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.arc(c, c, r, 0, Math.PI * 2);
+              ctx.fill();
 
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(c, c, r - 1, 0, Math.PI * 2);
-            ctx.clip();
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(c, c, r - 1, 0, Math.PI * 2);
+              ctx.clip();
 
-            // Tight edge-to-edge circular fill with zero double-ring gap
-            const scale = Math.max(size / img.width, size / img.height) * 1.04;
-            const dw = img.width * scale;
-            const dh = img.height * scale;
-            ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
-            ctx.restore();
+              // Tight edge-to-edge circular fill with zero double-ring gap
+              const scale = Math.max(size / img.width, size / img.height) * 1.04;
+              const dw = img.width * scale;
+              const dh = img.height * scale;
+              ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+              ctx.restore();
+            } else {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, size, size);
+              const pad = 16;
+              const scale = Math.min((size - pad * 2) / img.width, (size - pad * 2) / img.height);
+              const dw = img.width * scale;
+              const dh = img.height * scale;
+              ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+            }
 
             resolve(canvas.toDataURL('image/png'));
           } catch (err) {
@@ -427,9 +442,10 @@ export async function buildThermalReceiptPdfArtifact(params: {
           billNo: receipt.billNo,
         });
 
+  const resolvedBillLogo = resolveSlotLogoInfo(settings.theme, 'thermalBills');
   const [upiQr, logoDataUrl] = await Promise.all([
     generateThermalQrDataUrl(qrPayload, 240),
-    loadReceiptLogoDataUrl(settings.theme.brandLogoUrl),
+    loadReceiptLogoDataUrl(resolvedBillLogo.src, resolvedBillLogo.shape),
   ]);
 
   const cleanBarcodeId = receipt.billNo.replace(/^#/, '');
@@ -1365,9 +1381,10 @@ export async function renderThermalReceiptToJetBlackPngBlob(params: {
           billNo: receipt.billNo,
         });
 
+  const resolvedBillLogo = resolveSlotLogoInfo(settings.theme, 'thermalBills');
   const [upiQrUrl, logoUrl] = await Promise.all([
     generateThermalQrDataUrl(qrPayload, is58 ? 200 : 260),
-    loadReceiptLogoDataUrl(settings.theme.brandLogoUrl),
+    loadReceiptLogoDataUrl(resolvedBillLogo.src, resolvedBillLogo.shape),
   ]);
 
   const loadImg = (src: string): Promise<HTMLImageElement | null> =>
@@ -1810,7 +1827,9 @@ export function ThermalReceipt({
   const upiPayeeName = settings.upiPayeeName?.trim() || 'One More Scoop';
   const gstin = settings.gstin?.trim() || '09AAACO1289F1Z5';
   const fssaiNo = settings.fssaiNo?.trim() || '12724055000482';
-  const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const resolvedBillLogo = resolveSlotLogoInfo(settings.theme, 'thermalBills');
+  const logoSrc = resolvedBillLogo.src;
+  const billLogoShape = resolvedBillLogo.shape;
 
   const cleanBarcodeId = receipt.billNo.replace(/^#/, '');
   const { resolvedBillQuote } = useMemo(
@@ -1877,8 +1896,16 @@ export function ThermalReceipt({
       {/* BRANDING & LOGO HEADER */}
       <div className="flex flex-col items-center text-center pb-2 border-b border-dashed border-black">
         <div
-          className="flex items-center justify-center mb-2 rounded-full overflow-hidden bg-white shrink-0"
-          style={{ width: is58 ? '42px' : isA4 ? '68px' : '54px', height: is58 ? '42px' : isA4 ? '68px' : '54px' }}
+          className={`flex items-center justify-center mb-2 overflow-hidden bg-white shrink-0 ${
+            billLogoShape === 'circle' ? 'rounded-full' : 'rounded-md border border-neutral-300 p-1'
+          }`}
+          style={{
+            width:
+              billLogoShape === 'circle'
+                ? is58 ? '42px' : isA4 ? '68px' : '54px'
+                : is58 ? '64px' : isA4 ? '96px' : '78px',
+            height: is58 ? '42px' : isA4 ? '68px' : '54px',
+          }}
         >
           {!logoError ? (
             <img
@@ -1886,7 +1913,11 @@ export function ThermalReceipt({
               alt="One More Scoop"
               referrerPolicy="no-referrer"
               onError={() => setLogoError(true)}
-              className="w-full h-full object-cover scale-[1.06] rounded-full thermal-logo-print"
+              className={
+                billLogoShape === 'circle'
+                  ? 'w-full h-full object-cover scale-[1.06] rounded-full thermal-logo-print'
+                  : 'w-full h-full object-contain thermal-logo-print'
+              }
             />
           ) : (
             <svg viewBox="0 0 64 48" className="w-full h-full" aria-hidden="true">

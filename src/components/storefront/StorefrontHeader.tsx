@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Menu, ShoppingBag, User, X } from 'lucide-react';
-import { STITCH_LOGO_URL } from '../../data/seedData';
 import { StorefrontCustomerAccount, StoreSettings } from '../../types/oms';
 import { StorefrontRoute } from '../../types/storefront';
+import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { getButtonInlineStyle, getHeaderStyles } from '../../utils/themeEffects';
 
 interface StorefrontHeaderProps {
@@ -45,12 +45,12 @@ export function StorefrontHeader({
   onBackToThemeSettings,
 }: StorefrontHeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const logoSrc = settings.theme.adminLogoUrl || settings.theme.brandLogoUrl || STITCH_LOGO_URL;
-  const adminLogoShape = settings.theme.adminLogoShape ?? 'rounded';
+  const resolvedHeaderLogo = resolveSlotLogoInfo(settings.theme, 'landingHeader');
+  const logoSrc = resolvedHeaderLogo.src;
   const headerLogoClass =
-    adminLogoShape === 'circle'
+    resolvedHeaderLogo.shape === 'circle'
       ? 'h-9 w-9 rounded-full object-cover border border-[#D7C2B9]/60 bg-white shrink-0'
-      : adminLogoShape === 'square'
+      : resolvedHeaderLogo.shape === 'square'
         ? 'h-9 w-9 rounded-md object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0'
         : 'h-9 w-12 rounded-lg object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0';
   const displayName =

@@ -3,8 +3,8 @@ import { TeamChatPanel } from './TeamChatPanel';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { useTeamChat } from '../context/TeamChatContext';
-import { STITCH_LOGO_URL } from '../data/seedData';
 import { ModuleId } from '../types/oms';
+import { resolveSlotLogoInfo } from '../utils/logoResolver';
 import { formatSecondsClock } from '../utils/mediaTools';
 
 interface NavItem {
@@ -140,8 +140,9 @@ export function LayoutShell({
     allowedModulesForActiveRole.includes(item.id)
   );
 
-  const logoSrc = settings.theme.adminLogoUrl || settings.theme.brandLogoUrl || STITCH_LOGO_URL;
-  const adminLogoShape = settings.theme.adminLogoShape ?? 'rounded';
+  const resolvedAdminLogo = resolveSlotLogoInfo(settings.theme, 'adminSidebar');
+  const logoSrc = resolvedAdminLogo.src;
+  const adminLogoShape = resolvedAdminLogo.shape;
   const showAdminLogo = settings.theme.adminShowLogo !== false;
   const adminBrandTitle = settings.theme.adminBrandTitle?.trim() || 'OMS Admin';
   const adminBrandSubtitle = settings.theme.adminBrandSubtitle?.trim() || 'Renukoot Flagship Sync';
@@ -154,7 +155,7 @@ export function LayoutShell({
 
   const adminLogoBoxClass =
     adminLogoShape === 'circle'
-      ? 'w-12 h-12 rounded-full bg-light-surface-container-lowest p-1 shadow-sm ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden'
+      ? 'w-12 h-12 rounded-full bg-light-surface-container-lowest p-0 shadow-sm ring-1 ring-white/25 flex items-center justify-center shrink-0 overflow-hidden'
       : adminLogoShape === 'square'
         ? 'w-12 h-12 rounded-lg bg-light-surface-container-lowest p-1 shadow-sm flex items-center justify-center shrink-0 overflow-hidden'
         : 'w-16 h-12 rounded-md bg-light-surface-container-lowest p-1 shadow-sm flex items-center justify-center shrink-0 overflow-hidden';
@@ -173,9 +174,11 @@ export function LayoutShell({
                     alt={`${adminBrandTitle} Logo`}
                     referrerPolicy="no-referrer"
                     onError={() => setLogoError(true)}
-                    className={`w-full h-full object-contain ${
-                      adminLogoShape === 'circle' ? 'rounded-full' : ''
-                    }`}
+                    className={
+                      adminLogoShape === 'circle'
+                        ? 'w-full h-full object-cover rounded-full'
+                        : 'w-full h-full object-contain'
+                    }
                   />
                 ) : (
                   <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">

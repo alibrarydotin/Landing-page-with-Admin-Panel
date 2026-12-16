@@ -9,9 +9,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { STITCH_LOGO_URL } from '../../data/seedData';
 import { OrganizedEvent, StoreSettings } from '../../types/oms';
 import { BulkPrefillState } from '../../types/storefront';
+import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { SlowMoVideoPlayer } from '../CinematicHeroCarousel';
 
 interface EventsViewProps {
@@ -35,7 +35,8 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
   const [isPlaying, setIsPlaying] = useState(true);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
-  const logoSrc = settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const resolvedEventsLogo = resolveSlotLogoInfo(settings.theme, 'eventsPage');
+  const logoSrc = resolvedEventsLogo.src;
 
   const safeReelIdx = publishedEvents.length > 0 ? reelIdx % publishedEvents.length : 0;
   const activeEvent = publishedEvents[safeReelIdx];
@@ -77,12 +78,24 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-14 h-10 rounded-lg bg-white p-1 shrink-0 overflow-hidden">
+              <div
+                className={`bg-white shrink-0 overflow-hidden flex items-center justify-center ${
+                  resolvedEventsLogo.shape === 'circle'
+                    ? 'w-11 h-11 rounded-full p-0'
+                    : resolvedEventsLogo.shape === 'square'
+                      ? 'w-11 h-11 rounded-lg p-1'
+                      : 'w-14 h-10 rounded-lg p-1'
+                }`}
+              >
                 <img
                   src={logoSrc}
                   alt="One More Scoop Events"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
+                  className={
+                    resolvedEventsLogo.shape === 'circle'
+                      ? 'w-full h-full object-cover rounded-full'
+                      : 'w-full h-full object-contain'
+                  }
                 />
               </div>
               <div>

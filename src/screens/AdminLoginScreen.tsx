@@ -4,7 +4,7 @@ import darkTruffleImg from '../assets/images/product_dark_truffle_scoop_17970870
 import waffleSundaeImg from '../assets/images/product_waffle_brownie_sundae_1797087067336.jpg';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { STITCH_LOGO_URL } from '../data/seedData';
+import { resolveSlotLogoInfo } from '../utils/logoResolver';
 
 const EDITORIAL_SCENES = [
   {
@@ -100,11 +100,13 @@ export function AdminLoginScreen({
   } = useAuth();
 
   const { settings } = useOms();
-  const logoSrc = settings.theme.adminLogoUrl || settings.theme.brandLogoUrl || STITCH_LOGO_URL;
+  const resolvedLoginLogo = resolveSlotLogoInfo(settings.theme, 'adminLogin');
+  const logoSrc = resolvedLoginLogo.src;
 
   const [restoringOwner, setRestoringOwner] = useState(false);
   const [sceneIdx, setSceneIdx] = useState(0);
   const [logoError, setLogoError] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   useEffect(() => {
     setLogoError(false);
@@ -230,14 +232,26 @@ export function AdminLoginScreen({
 
         <div className="relative z-10 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="h-12 w-16 rounded-lg bg-white/95 border border-[#D7C2B9]/60 p-1 flex items-center justify-center shadow-sm overflow-hidden shrink-0">
+            <div
+              className={`bg-white/95 border border-[#D7C2B9]/60 flex items-center justify-center shadow-sm overflow-hidden shrink-0 ${
+                resolvedLoginLogo.shape === 'circle'
+                  ? 'h-12 w-12 rounded-full p-0'
+                  : resolvedLoginLogo.shape === 'square'
+                    ? 'h-12 w-12 rounded-lg p-1'
+                    : 'h-12 w-16 rounded-lg p-1'
+              }`}
+            >
               {!logoError ? (
                 <img
                   src={logoSrc}
                   alt="One More Scoop"
                   referrerPolicy="no-referrer"
                   onError={() => setLogoError(true)}
-                  className="w-full h-full object-contain"
+                  className={
+                    resolvedLoginLogo.shape === 'circle'
+                      ? 'w-full h-full object-cover rounded-full'
+                      : 'w-full h-full object-contain'
+                  }
                 />
               ) : (
                 <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">
@@ -334,14 +348,26 @@ export function AdminLoginScreen({
 
         <div className="flex lg:hidden items-center justify-between pb-6 border-b border-light-outline-variant/50">
           <div className="flex items-center gap-3">
-            <div className="h-9 w-12 rounded-lg bg-white border border-[#D7C2B9]/60 p-0.5 flex items-center justify-center overflow-hidden shrink-0">
+            <div
+              className={`bg-white border border-[#D7C2B9]/60 flex items-center justify-center overflow-hidden shrink-0 ${
+                resolvedLoginLogo.shape === 'circle'
+                  ? 'h-9 w-9 rounded-full p-0'
+                  : resolvedLoginLogo.shape === 'square'
+                    ? 'h-9 w-9 rounded-lg p-0.5'
+                    : 'h-9 w-12 rounded-lg p-0.5'
+              }`}
+            >
               {!logoError ? (
                 <img
                   src={logoSrc}
                   alt="One More Scoop"
                   referrerPolicy="no-referrer"
                   onError={() => setLogoError(true)}
-                  className="w-full h-full object-contain"
+                  className={
+                    resolvedLoginLogo.shape === 'circle'
+                      ? 'w-full h-full object-cover rounded-full'
+                      : 'w-full h-full object-contain'
+                  }
                 />
               ) : (
                 <svg viewBox="0 0 64 48" className="w-full h-full" aria-label="One More Scoop Emblem">
@@ -695,30 +721,64 @@ export function AdminLoginScreen({
                 {displayError && (
                   <div
                     role="alert"
-                    className="mb-4 p-3.5 rounded-xl bg-light-error-container text-light-on-error-container flex items-start justify-between gap-3"
+                    className="mb-4 p-3.5 rounded-xl bg-light-error-container text-light-on-error-container flex flex-col gap-2.5"
                   >
-                    <div className="flex items-start gap-2.5 text-body-sm leading-snug">
-                      <span
-                        className="material-symbols-outlined text-lg shrink-0 mt-0.5"
-                        aria-hidden="true"
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5 text-body-sm leading-snug">
+                        <span
+                          className="material-symbols-outlined text-lg shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        >
+                          error
+                        </span>
+                        <span>{displayError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLocalError(null);
+                          clearAuthError();
+                        }}
+                        aria-label="Dismiss error"
+                        className="p-0.5 rounded hover:bg-black/5 shrink-0 cursor-pointer"
                       >
-                        error
-                      </span>
-                      <span>{displayError}</span>
+                        <span className="material-symbols-outlined text-base" aria-hidden="true">
+                          close
+                        </span>
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLocalError(null);
-                        clearAuthError();
-                      }}
-                      aria-label="Dismiss error"
-                      className="p-0.5 rounded hover:bg-black/5 shrink-0 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-base" aria-hidden="true">
-                        close
-                      </span>
-                    </button>
+                    {(displayError.includes('Authorized domains') ||
+                      displayError.includes('Sign-in method') ||
+                      displayError.includes('configuration-not-found')) &&
+                      typeof window !== 'undefined' && (
+                        <div className="rounded-lg bg-white/80 border border-black/10 p-2.5 text-xs text-[#411902] flex flex-col gap-1.5">
+                          <p className="font-semibold">
+                            GitHub / Multi-Account Firebase Setup Checklist:
+                          </p>
+                          <p className="leading-snug">
+                            1. Open <strong>Firebase Console → Authentication → Settings → Authorized domains</strong> and add this domain:
+                          </p>
+                          <div className="flex items-center justify-between gap-2 bg-[#FAF6F0] border border-[#D7C2B9] rounded px-2 py-1">
+                            <code className="font-mono text-[11px] truncate">
+                              {window.location.hostname}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(window.location.hostname);
+                                setCopiedDomain(true);
+                                window.setTimeout(() => setCopiedDomain(false), 2000);
+                              }}
+                              className="px-2 py-0.5 rounded bg-[#411902] text-white text-[10px] font-semibold shrink-0 cursor-pointer"
+                            >
+                              {copiedDomain ? 'Copied' : 'Copy Domain'}
+                            </button>
+                          </div>
+                          <p className="leading-snug">
+                            2. Under <strong>Sign-in method</strong>, ensure both <strong>Google</strong> and <strong>Email/Password</strong> are enabled.
+                          </p>
+                        </div>
+                      )}
                   </div>
                 )}
 

@@ -515,6 +515,18 @@ export interface HeroBannerSlide {
   scheduleEnd?: string; // YYYY-MM-DDTHH:mm
 }
 
+export type LogoSlotSource = 'admin' | 'circle';
+
+export type LogoSlotKey =
+  | 'landingHeader'
+  | 'landingHeroBadge'
+  | 'landingFooter'
+  | 'eventsPage'
+  | 'adminSidebar'
+  | 'adminLogin'
+  | 'thermalBills'
+  | 'pdfReports';
+
 export interface LandingThemeSettings {
   presetName: string;
   primaryColor: string;
@@ -544,6 +556,7 @@ export interface LandingThemeSettings {
   adminBrandTitle?: string;
   adminBrandSubtitle?: string;
   adminShowLogo?: boolean;
+  logoPlacements?: Partial<Record<LogoSlotKey, LogoSlotSource>>;
   applyToAdmin?: boolean;
   heroSlides?: HeroBannerSlide[];
   heroAutoplaySeconds?: number;

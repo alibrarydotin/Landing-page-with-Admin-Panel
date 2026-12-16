@@ -12,6 +12,7 @@ import {
   StoreSettings,
   TrustCredential,
 } from '../types/oms';
+import { resolveSlotLogoInfo } from './logoResolver';
 import { pdfDataUrlToBlobUrl } from './mediaTools';
 import {
   BusinessLedgerBundle,
@@ -216,14 +217,22 @@ function drawFallbackLogoDataUrl(): string {
   return canvas.toDataURL('image/png');
 }
 
-// Dedicated Circular Logo used EXCLUSIVELY inside generated PDF documents
+// Dedicated Circular Logo used as fallback inside generated PDF documents
 const PDF_EXCLUSIVE_LOGO_URL = '/assets/aistudio/Circular_One_More_Scoop_Logo_72ecf2f7.png';
-let cachedPdfLogoDataUrl: string | null = null;
+const cachedPdfLogoByKey = new Map<string, string>();
 
-async function loadBrandLogoDataUrl(_customUrl?: string): Promise<string> {
-  if (cachedPdfLogoDataUrl) return cachedPdfLogoDataUrl;
+async function loadBrandLogoDataUrl(
+  customUrl?: string,
+  shape: 'circle' | 'rounded' | 'square' = 'circle'
+): Promise<string> {
+  const resolvedCustom = (customUrl || '').trim();
+  const cacheKey = `${resolvedCustom || PDF_EXCLUSIVE_LOGO_URL}::${shape}`;
+  const cached = cachedPdfLogoByKey.get(cacheKey);
+  if (cached) return cached;
 
-  const candidates = [PDF_EXCLUSIVE_LOGO_URL, STITCH_LOGO_URL].filter(Boolean) as string[];
+  const candidates = Array.from(
+    new Set([resolvedCustom, PDF_EXCLUSIVE_LOGO_URL, STITCH_LOGO_URL].filter(Boolean) as string[])
+  );
   for (const url of candidates) {
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -242,26 +251,50 @@ async function loadBrandLogoDataUrl(_customUrl?: string): Promise<string> {
             const ctx = canvas.getContext('2d');
             if (!ctx) return reject(new Error('no-ctx'));
 
-            const center = size / 2;
-            const outerR = size / 2 - 2;
+            if (shape === 'circle') {
+              const center = size / 2;
+              const outerR = size / 2 - 2;
 
-            // Crisp circular white seal backdrop so monochrome circular logo pops on dark & light headers
-            ctx.fillStyle = '#FFFFFF';
-            ctx.beginPath();
-            ctx.arc(center, center, outerR, 0, Math.PI * 2);
-            ctx.fill();
+              // Crisp circular white seal backdrop so monochrome circular logo pops on dark & light headers
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.arc(center, center, outerR, 0, Math.PI * 2);
+              ctx.fill();
 
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(center, center, outerR - 4, 0, Math.PI * 2);
-            ctx.clip();
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(center, center, outerR - 4, 0, Math.PI * 2);
+              ctx.clip();
 
-            const pad = 10;
-            const scale = Math.min((size - pad * 2) / img.width, (size - pad * 2) / img.height);
-            const drawW = img.width * scale;
-            const drawH = img.height * scale;
-            ctx.drawImage(img, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
-            ctx.restore();
+              const pad = 10;
+              const scale = Math.min((size - pad * 2) / img.width, (size - pad * 2) / img.height);
+              const drawW = img.width * scale;
+              const drawH = img.height * scale;
+              ctx.drawImage(img, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
+              ctx.restore();
+            } else {
+              // Crisp rounded white seal backdrop for rectangular / square OMS Admin logo
+              const r = 38;
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.moveTo(r, 4);
+              ctx.lineTo(size - r, 4);
+              ctx.quadraticCurveTo(size - 4, 4, size - 4, r);
+              ctx.lineTo(size - 4, size - r);
+              ctx.quadraticCurveTo(size - 4, size - 4, size - r, size - 4);
+              ctx.lineTo(r, size - 4);
+              ctx.quadraticCurveTo(4, size - 4, 4, size - r);
+              ctx.lineTo(4, r);
+              ctx.quadraticCurveTo(4, 4, r, 4);
+              ctx.closePath();
+              ctx.fill();
+
+              const pad = 18;
+              const scale = Math.min((size - pad * 2) / img.width, (size - pad * 2) / img.height);
+              const drawW = img.width * scale;
+              const drawH = img.height * scale;
+              ctx.drawImage(img, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
+            }
 
             resolve(canvas.toDataURL('image/png'));
           } catch (err) {
@@ -275,9 +308,7 @@ async function loadBrandLogoDataUrl(_customUrl?: string): Promise<string> {
         img.src = url;
       });
       if (dataUrl) {
-        if (url === PDF_EXCLUSIVE_LOGO_URL) {
-          cachedPdfLogoDataUrl = dataUrl;
-        }
+        cachedPdfLogoByKey.set(cacheKey, dataUrl);
         return dataUrl;
       }
     } catch {
@@ -808,7 +839,10 @@ export async function downloadPurchaseShortlistReceiptPdf(params: {
   const { ingredients, settings, outlet, preparedBy } = params;
   const refCode = generateDocRef('PO');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -1026,7 +1060,10 @@ export async function downloadInventoryA4ReportPdf(params: {
   const { ingredients, settings, outlet, preparedBy } = params;
   const refCode = generateDocRef('INV');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -1327,7 +1364,10 @@ export async function downloadExecutiveA4ReportPdf(params: {
 
   const refCode = generateDocRef('OVR');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -1447,7 +1487,10 @@ export async function downloadAnalyticsA4ReportPdf(params: {
   const { outlets, orders, settings, peakHours, channelTotals, totalRevenue, estimatedGst, preparedBy } = params;
   const refCode = generateDocRef('SLS');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -1572,7 +1615,10 @@ export async function downloadOrdersA4ReportPdf(params: {
   const { orders, outlets, settings, selectedOutletId, preparedBy } = params;
   const refCode = generateDocRef('ORD');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -1659,7 +1705,10 @@ export async function downloadBulkEventsA4ReportPdf(params: {
   const { inquiries, decorItems, settings, outlet, preparedBy } = params;
   const refCode = generateDocRef('EVT');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -1779,7 +1828,10 @@ export async function downloadMenuCatalogA4ReportPdf(params: {
   const { menuItems, categories, settings, outlet, preparedBy } = params;
   const refCode = generateDocRef('MNU');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -1874,7 +1926,10 @@ async function buildGeneratedCredentialDoc(params: {
   const cleanReg = sanitizeAscii(credential.registrationNo).replace(/[^a-zA-Z0-9-]/g, '').slice(0, 18);
   const refCode = cleanReg ? `OMS-CRT-${cleanReg}` : generateDocRef('CRT');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -2193,7 +2248,10 @@ export async function downloadCredentialsRegisterA4Pdf(params: {
   const { credentials, settings, outlet, preparedBy } = params;
   const refCode = generateDocRef('LIC');
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 
@@ -2304,7 +2362,10 @@ export async function downloadKpiDetailA4ReportPdf(params: {
   };
   const refCode = generateDocRef(prefixMap[viewType]);
   const [logoDataUrl, barcodeDataUrl] = await Promise.all([
-    loadBrandLogoDataUrl(settings.theme.brandLogoUrl),
+    (() => {
+      const pdfLogo = resolveSlotLogoInfo(settings.theme, 'pdfReports');
+      return loadBrandLogoDataUrl(pdfLogo.src, pdfLogo.shape);
+    })(),
     Promise.resolve(renderCode128BarcodeDataUrl(refCode)),
   ]);
 

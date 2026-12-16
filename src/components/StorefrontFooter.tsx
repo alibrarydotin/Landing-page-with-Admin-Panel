@@ -8,9 +8,9 @@ import {
   Phone,
   ShieldCheck,
 } from 'lucide-react';
-import { STITCH_LOGO_URL } from '../data/seedData';
 import { Outlet, StoreSettings, StorefrontSection } from '../types/oms';
 import { STORE_LOCATION, StorefrontRoute } from '../types/storefront';
+import { resolveSlotLogoSrc } from '../utils/logoResolver';
 import { buildDirectionsUrl } from './StoreLocationMap';
 
 interface StorefrontFooterProps {
@@ -35,7 +35,7 @@ export function StorefrontFooter({
 }: StorefrontFooterProps) {
   const theme = settings.theme;
   const flagship = outlets[0];
-  const logoSrc = theme.brandLogoUrl || STITCH_LOGO_URL;
+  const logoSrc = resolveSlotLogoSrc(theme, 'landingFooter');
 
   const baseBgStart = (theme.footerBgStartColor || theme.primaryColor || '#4A182B').trim();
   const baseBgEnd = (theme.footerBgEndColor || '').trim();

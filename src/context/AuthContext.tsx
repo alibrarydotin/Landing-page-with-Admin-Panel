@@ -27,12 +27,14 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
-  BOOTSTRAPPED_OWNER_EMAIL,
   db,
   emailToInviteId,
   googleProvider,
   handleFirestoreError,
+  isBootstrappedOwnerEmail,
+  isPermissionOrSetupError,
   isQuotaExceededError,
+  logFirestoreError,
   OperationType,
 } from '../firebase';
 import type { HeroOverlayPreset } from '../types/oms';
@@ -129,6 +131,13 @@ function mapFirebaseAuthError(error: unknown, fallback: string): string {
       return 'This email is already registered with a different sign-in method. Please sign in using that method.';
     case 'auth/requires-recent-login':
       return 'Please sign out and sign in again to complete this security action.';
+    case 'auth/configuration-not-found':
+      return 'Firebase Authentication is not initialized yet for this Firebase project. Open Firebase Console → Authentication → Get Started and enable Google & Email/Password sign-in.';
+    case 'auth/invalid-api-key':
+    case 'auth/app-not-authorized':
+      return 'Firebase API key or Web App config does not match this project. Check your .env (VITE_FIREBASE_*) or firebase-applet-config.json.';
+    case 'auth/network-request-failed':
+      return 'Network request to Firebase failed. Check your internet connection or ad-blocker and retry.';
     default:
       if (error instanceof Error && error.message) {
         return error.message;
@@ -299,7 +308,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setCloudUsers(users);
     } catch (error) {
-      if (!isQuotaExceededError(error)) {
+      logFirestoreError(error, OperationType.LIST, 'users');
+      if (!isQuotaExceededError(error) && !isPermissionOrSetupError(error)) {
         handleFirestoreError(error, OperationType.LIST, 'users');
       }
     }
@@ -323,7 +333,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setStaffInvites(invites);
     } catch (error) {
-      if (!isQuotaExceededError(error)) {
+      logFirestoreError(error, OperationType.LIST, 'staffInvites');
+      if (!isQuotaExceededError(error) && !isPermissionOrSetupError(error)) {
         handleFirestoreError(error, OperationType.LIST, 'staffInvites');
       }
     }
@@ -349,7 +360,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       setRecentSessions(sessions);
     } catch (error) {
-      if (!isQuotaExceededError(error)) {
+      logFirestoreError(error, OperationType.LIST, 'adminSessions');
+      if (!isQuotaExceededError(error) && !isPermissionOrSetupError(error)) {
         handleFirestoreError(error, OperationType.LIST, 'adminSessions');
       }
     }
@@ -406,7 +418,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const userPath = `users/${user.uid}`;
       const userRef = doc(db, 'users', user.uid);
-      const isBootstrappedOwner = normalizedEmail === BOOTSTRAPPED_OWNER_EMAIL;
+      const isBootstrappedOwner = isBootstrappedOwnerEmail(normalizedEmail);
 
       const checkInviteRecord = async (): Promise<{
         active: boolean;
@@ -437,37 +449,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return null;
       };
 
-      let existingSnap;
-      try {
-        existingSnap = await getDoc(userRef);
-      } catch (error) {
-        if (isQuotaExceededError(error)) {
-          if (isBootstrappedOwner) {
-            const ownerFallback: CloudUserProfile = {
-              uid: user.uid,
-              email: normalizedEmail,
-              displayName: safeName,
-              photoURL: safePhoto,
-              phone: pendingExtras?.phone,
-              birthday: pendingExtras?.birthday,
-              locality: pendingExtras?.locality,
-              role: 'Store Owner',
-              outletId: 'all',
-              emailVerified: true,
-            };
-            writeCachedUserProfile(ownerFallback);
-            return ownerFallback;
-          }
-          const cached = readCachedUserProfile(user.uid);
-          if (cached && cached.emailVerified) {
-            return {
-              ...cached,
-              email: normalizedEmail || cached.email,
-              displayName: safeName || cached.displayName,
-              photoURL: safePhoto || cached.photoURL,
-            };
-          }
-          return {
+      const buildGracefulFallbackProfile = (): CloudUserProfile => {
+        if (isBootstrappedOwner) {
+          const ownerFallback: CloudUserProfile = {
             uid: user.uid,
             email: normalizedEmail,
             displayName: safeName,
@@ -475,10 +459,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             phone: pendingExtras?.phone,
             birthday: pendingExtras?.birthday,
             locality: pendingExtras?.locality,
-            role: 'Customer',
-            outletId: 'out_renukoot',
+            role: 'Store Owner',
+            outletId: 'all',
             emailVerified: true,
           };
+          writeCachedUserProfile(ownerFallback);
+          return ownerFallback;
+        }
+        const cached = readCachedUserProfile(user.uid);
+        if (cached && cached.emailVerified) {
+          return {
+            ...cached,
+            email: normalizedEmail || cached.email,
+            displayName: safeName || cached.displayName,
+            photoURL: safePhoto || cached.photoURL,
+          };
+        }
+        return {
+          uid: user.uid,
+          email: normalizedEmail,
+          displayName: safeName,
+          photoURL: safePhoto,
+          phone: pendingExtras?.phone,
+          birthday: pendingExtras?.birthday,
+          locality: pendingExtras?.locality,
+          role: 'Customer',
+          outletId: 'out_renukoot',
+          emailVerified: true,
+        };
+      };
+
+      let existingSnap;
+      try {
+        existingSnap = await getDoc(userRef);
+      } catch (error) {
+        logFirestoreError(error, OperationType.GET, userPath);
+        if (isQuotaExceededError(error) || isPermissionOrSetupError(error) || isBootstrappedOwner) {
+          return buildGracefulFallbackProfile();
         }
         handleFirestoreError(error, OperationType.GET, userPath);
       }
@@ -528,7 +545,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             });
           } catch (error) {
-            if (!isQuotaExceededError(error)) {
+            logFirestoreError(error, OperationType.UPDATE, userPath);
+            if (!isQuotaExceededError(error) && !isPermissionOrSetupError(error) && !isBootstrappedOwner) {
               handleFirestoreError(error, OperationType.UPDATE, userPath);
             }
           }
@@ -557,7 +575,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             });
           } catch (error) {
-            if (!isQuotaExceededError(error)) {
+            logFirestoreError(error, OperationType.UPDATE, userPath);
+            if (!isQuotaExceededError(error) && !isPermissionOrSetupError(error)) {
               handleFirestoreError(error, OperationType.UPDATE, userPath);
             }
           }
@@ -580,7 +599,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               updatedAt: serverTimestamp(),
             });
           } catch (error) {
-            if (!isQuotaExceededError(error)) {
+            logFirestoreError(error, OperationType.UPDATE, userPath);
+            if (!isQuotaExceededError(error) && !isPermissionOrSetupError(error)) {
               handleFirestoreError(error, OperationType.UPDATE, userPath);
             }
           }
@@ -656,7 +676,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await setDoc(userRef, payload);
       } catch (error) {
-        if (!isQuotaExceededError(error)) {
+        logFirestoreError(error, OperationType.CREATE, userPath);
+        if (!isQuotaExceededError(error) && !isPermissionOrSetupError(error) && !isBootstrappedOwner) {
           handleFirestoreError(error, OperationType.CREATE, userPath);
         }
       }
@@ -1205,7 +1226,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await updateCloudUserRole(firebaseUser.uid, 'Store Owner');
     } catch (error) {
-      if (ownerEmail === BOOTSTRAPPED_OWNER_EMAIL && isQuotaExceededError(error)) {
+      if (isBootstrappedOwnerEmail(ownerEmail) && (isQuotaExceededError(error) || isPermissionOrSetupError(error))) {
         const fallbackOwner: CloudUserProfile = {
           uid: firebaseUser.uid,
           email: ownerEmail,
@@ -1324,7 +1345,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await deleteDoc(doc(db, 'staffInvites', inviteId));
         setStaffInvites((prev) => prev.filter((item) => item.id !== inviteId));
 
-        if (targetEmail && targetEmail !== BOOTSTRAPPED_OWNER_EMAIL) {
+        if (targetEmail && !isBootstrappedOwnerEmail(targetEmail)) {
           try {
             const matchedUsersSnap = await getDocs(
               query(collection(db, 'users'), where('email', '==', targetEmail), limit(5))
@@ -1404,7 +1425,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isStoreOwner = Boolean(isEmailVerified) && userProfile?.role === 'Store Owner';
   const isPrimaryOwnerAccount =
     Boolean(firebaseUser?.emailVerified) &&
-    resolveFirebaseEmail(firebaseUser) === BOOTSTRAPPED_OWNER_EMAIL;
+    isBootstrappedOwnerEmail(resolveFirebaseEmail(firebaseUser));
 
   return (
     <AuthContext.Provider

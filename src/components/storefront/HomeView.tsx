@@ -15,7 +15,7 @@ import {
   Star,
   Users,
 } from 'lucide-react';
-import { STITCH_LOGO_URL } from '../../data/seedData';
+import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import {
   BulkPackage,
   CustomerReview,
@@ -89,8 +89,9 @@ export function HomeView({
   const [hallTab, setHallTab] = useState<'ranked' | 'combos'>('ranked');
 
   const theme = settings.theme;
-  const logoSrc = theme.adminLogoUrl || theme.brandLogoUrl || STITCH_LOGO_URL;
-  const adminLogoShape = theme.adminLogoShape ?? 'rounded';
+  const resolvedHeroLogo = resolveSlotLogoInfo(theme, 'landingHeroBadge');
+  const logoSrc = resolvedHeroLogo.src;
+  const heroLogoShape = resolvedHeroLogo.shape;
   const flagship = outlets[0];
 
   const publishedEvents = organizedEvents.filter((e) => e.published).slice(0, 3);
@@ -179,9 +180,9 @@ export function HomeView({
         alt="One More Scoop"
         referrerPolicy="no-referrer"
         className={
-          adminLogoShape === 'circle'
+          heroLogoShape === 'circle'
             ? 'h-9 w-9 rounded-full object-cover shrink-0'
-            : adminLogoShape === 'square'
+            : heroLogoShape === 'square'
               ? 'h-9 w-9 rounded-md object-contain shrink-0'
               : 'h-9 w-12 rounded-md object-contain shrink-0'
         }

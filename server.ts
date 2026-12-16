@@ -22,7 +22,16 @@ interface WhatsAppCloudConfig {
   templateLang: string;
 }
 
-const BOOTSTRAPPED_OWNER_EMAIL = 'alibrary.in@gmail.com';
+const DEFAULT_BOOTSTRAPPED_OWNERS = ['alibrary.in@gmail.com', 'hashcracker444@gmail.com'];
+const BOOTSTRAPPED_OWNER_EMAILS = Array.from(
+  new Set([
+    ...DEFAULT_BOOTSTRAPPED_OWNERS,
+    ...(process.env.FIREBASE_OWNER_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean),
+  ])
+);
 const STAFF_ROLES = new Set(['Store Owner', 'Outlet Manager', 'Kitchen Lead', 'POS Cashier']);
 const MAX_PDF_BYTES = 8 * 1024 * 1024; // 8 MB
 const INVOICE_STORE_DIR = path.resolve(__dirname, '.tmp_invoices');
@@ -178,9 +187,28 @@ async function verifyStaffRequest(req: Request): Promise<
     return { ok: false, status: 401, error: 'Authentication required. Please sign in to the POS console.' };
   }
 
-  const apiKey = (process.env.FIREBASE_API_KEY || firebaseConfig.apiKey || '').trim();
-  const projectId = (firebaseConfig.projectId || '').trim();
-  const databaseId = (firebaseConfig.firestoreDatabaseId || '(default)').trim();
+  const apiKey = (
+    process.env.FIREBASE_API_KEY ||
+    process.env.VITE_FIREBASE_API_KEY ||
+    firebaseConfig.apiKey ||
+    ''
+  ).trim();
+  const envProjectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  ).trim();
+  const projectId = (envProjectId || firebaseConfig.projectId || '').trim();
+  const envDbId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.VITE_FIREBASE_DATABASE_ID ||
+    ''
+  ).trim();
+  const databaseId =
+    envDbId ||
+    (envProjectId && envProjectId !== firebaseConfig.projectId
+      ? '(default)'
+      : (firebaseConfig.firestoreDatabaseId || '(default)').trim());
 
   if (!apiKey || !projectId) {
     return { ok: false, status: 500, error: 'Firebase authentication configuration is unavailable on server.' };
@@ -208,7 +236,7 @@ async function verifyStaffRequest(req: Request): Promise<
   }
 
   const email = (user.email || '').trim().toLowerCase();
-  if (email === BOOTSTRAPPED_OWNER_EMAIL && user.emailVerified) {
+  if (BOOTSTRAPPED_OWNER_EMAILS.includes(email) && user.emailVerified) {
     return { ok: true, uid: user.localId, email };
   }
 

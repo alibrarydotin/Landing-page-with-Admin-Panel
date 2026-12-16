@@ -43,6 +43,11 @@ import {
   OCCASION_QUICK_PRESETS,
   resolveFeedbackUrl,
 } from '../utils/occasionCalendar';
+import {
+  DEFAULT_LOGO_PLACEMENTS,
+  LOGO_SLOT_DESCRIPTORS,
+  resolveLogoSlotSource,
+} from '../utils/logoResolver';
 
 type SettingsTab = 'theme' | 'roles' | 'pos';
 
@@ -1705,9 +1710,9 @@ export function SettingsRolesScreen() {
                   <span className="material-symbols-outlined text-sm text-light-primary shrink-0" aria-hidden="true">
                     info
                   </span>
-                  <span className="font-label font-semibold text-light-on-surface">Used on:</span>
+                  <span className="font-label font-semibold text-light-on-surface">Logo #1 (Admin Logo):</span>
                   <span>
-                    OMS Admin Left Sidebar Header, Admin Login Screen, Landing Page Top Header Navbar &amp; Hero Flagship Pill Badge (falls back to Brand Circle Logo if not set).
+                    Independent rectangular/square/circle emblem for OMS Admin and any Website/Bill/PDF slots assigned to OMS Admin below.
                   </span>
                 </div>
 
@@ -1721,8 +1726,7 @@ export function SettingsRolesScreen() {
 
                 {/* Live Mini-Preview of OMS Admin Sidebar Header Strip */}
                 {(() => {
-                  const previewAdminLogoSrc =
-                    theme.adminLogoUrl || theme.brandLogoUrl || STITCH_LOGO_URL;
+                  const previewAdminLogoSrc = theme.adminLogoUrl || STITCH_LOGO_URL;
                   const previewAdminShape = theme.adminLogoShape ?? 'rounded';
                   const previewSidebarBg = theme.applyToAdmin
                     ? theme.primaryColor || '#411902'
@@ -1911,9 +1915,9 @@ export function SettingsRolesScreen() {
                   <span className="material-symbols-outlined text-sm text-light-primary shrink-0" aria-hidden="true">
                     info
                   </span>
-                  <span className="font-label font-semibold text-light-on-surface">Used on:</span>
+                  <span className="font-label font-semibold text-light-on-surface">Logo #2 (Circle Brand Logo):</span>
                   <span>
-                    Public Website Bottom Footer (Fixed Circle), Events Page, Thermal POS Bills &amp; PDF Reports.
+                    Dedicated circular emblem for Public Website Bottom Footer and any Website/Bills/PDF slots assigned to Circle Logo below.
                   </span>
                 </div>
 
@@ -2035,6 +2039,144 @@ export function SettingsRolesScreen() {
                 </div>
                   );
                 })()}
+
+                {/* LOGO PLACEMENT CONTROL MATRIX (Choose OMS Admin Logo vs Bottom Circle Logo for every spot) */}
+                <div className="rounded-md border border-light-outline-variant/80 bg-light-surface-bright p-gutter-md flex flex-col gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-base" aria-hidden="true">
+                          tune
+                        </span>
+                      </div>
+                      <div>
+                        <p className="font-label text-label-md text-light-on-surface">
+                          Logo Assignment Control (Which Logo Appears Where)
+                        </p>
+                        <p className="font-body text-[11px] text-light-on-surface-variant">
+                          Pick anytime whether each Website, Admin, POS Bill, or PDF area displays Logo #1 (OMS Admin) or Logo #2 (Circle Brand Logo)
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyThemeAndSync((prev) => ({
+                          ...prev,
+                          logoPlacements: { ...DEFAULT_LOGO_PLACEMENTS },
+                        }));
+                        showToast('All logo placements reset to recommended defaults & synced live');
+                      }}
+                      className="px-2.5 py-1 rounded-md border border-light-outline-variant text-[11px] font-label text-light-on-surface-variant hover:text-light-primary hover:border-light-primary/50 cursor-pointer whitespace-nowrap"
+                    >
+                      Reset Recommended
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {LOGO_SLOT_DESCRIPTORS.map((slot) => {
+                      const activeSource = resolveLogoSlotSource(theme, slot.key);
+                      const adminThumb = theme.adminLogoUrl || STITCH_LOGO_URL;
+                      const circleThumb = theme.brandLogoUrl || STITCH_LOGO_URL;
+                      const activeThumb = activeSource === 'admin' ? adminThumb : circleThumb;
+
+                      return (
+                        <div
+                          key={slot.key}
+                          className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-lowest p-2.5 flex flex-col gap-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div
+                                className={`w-8 h-8 bg-white border border-light-outline-variant/60 flex items-center justify-center overflow-hidden shrink-0 ${
+                                  activeSource === 'circle' || slot.key === 'landingFooter'
+                                    ? 'rounded-full p-0'
+                                    : 'rounded-md p-0.5'
+                                }`}
+                              >
+                                <img
+                                  src={activeThumb}
+                                  alt={slot.label}
+                                  referrerPolicy="no-referrer"
+                                  className={
+                                    activeSource === 'circle' || slot.key === 'landingFooter'
+                                      ? 'w-full h-full object-cover rounded-full'
+                                      : 'w-full h-full object-contain'
+                                  }
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-label text-xs font-semibold text-light-on-surface truncate">
+                                  {slot.label}
+                                </p>
+                                <p className="font-body text-[10px] text-light-on-surface-variant truncate">
+                                  {slot.area} · {slot.description}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyThemeAndSync((prev) => ({
+                                  ...prev,
+                                  logoPlacements: {
+                                    ...DEFAULT_LOGO_PLACEMENTS,
+                                    ...(prev.logoPlacements ?? {}),
+                                    [slot.key]: 'admin',
+                                  },
+                                }));
+                                showToast(`${slot.label} switched to OMS Admin Logo`);
+                              }}
+                              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-label cursor-pointer transition-colors whitespace-nowrap ${
+                                activeSource === 'admin'
+                                  ? 'bg-light-primary text-light-on-primary border-light-primary font-semibold'
+                                  : 'bg-light-surface-bright text-light-on-surface border-light-outline-variant hover:border-light-primary/50'
+                              }`}
+                            >
+                              <img
+                                src={adminThumb}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="w-3.5 h-3.5 rounded-xs bg-white object-contain shrink-0"
+                              />
+                              <span>OMS Admin</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                applyThemeAndSync((prev) => ({
+                                  ...prev,
+                                  logoPlacements: {
+                                    ...DEFAULT_LOGO_PLACEMENTS,
+                                    ...(prev.logoPlacements ?? {}),
+                                    [slot.key]: 'circle',
+                                  },
+                                }));
+                                showToast(`${slot.label} switched to Circle Logo`);
+                              }}
+                              className={`inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-label cursor-pointer transition-colors whitespace-nowrap ${
+                                activeSource === 'circle'
+                                  ? 'bg-light-primary text-light-on-primary border-light-primary font-semibold'
+                                  : 'bg-light-surface-bright text-light-on-surface border-light-outline-variant hover:border-light-primary/50'
+                              }`}
+                            >
+                              <img
+                                src={circleThumb}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="w-3.5 h-3.5 rounded-full bg-white object-cover shrink-0"
+                              />
+                              <span>Circle Logo</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {/* Footer Background Gradient Color Theme Controls */}
                 <div className="rounded-md border border-light-outline-variant/80 bg-light-surface-bright p-gutter-md flex flex-col gap-3">
