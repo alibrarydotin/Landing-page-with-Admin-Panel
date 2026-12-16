@@ -1,13 +1,18 @@
 import {
+  Ban,
   Calendar,
   Check,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
+  FilePenLine,
   FileText,
+  Lock,
   MessageCircle,
   Printer,
+  RotateCcw,
+  Search,
   Send,
   SlidersHorizontal,
   UserPlus,
@@ -31,7 +36,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { auth } from '../firebase';
-import { MenuCategory, MenuItem, PrinterProfile } from '../types/oms';
+import { MenuCategory, MenuItem, Order, PrinterProfile } from '../types/oms';
 import {
   formatIndianPhoneDisplay,
   formatOrderDateTimeParts,
@@ -55,6 +60,7 @@ import {
   triggerWatchFolderDirectPrint,
 } from '../utils/pcPrinterBridge';
 import { renderPdfBlobFirstPageToPngBlob } from '../utils/pdfCanvasRenderer';
+import { buildThermalReceiptDataFromOrder } from '../utils/orderReceiptBuilder';
 import {
   buildUpiPaymentUri,
   generateThermalQrDataUrl,
@@ -126,13 +132,21 @@ export function PosBillingScreen() {
     selectedOutletId,
     settings,
     activeRole,
+    posTargetOrderId,
+    setPosTargetOrderId,
+    posTargetMode,
+    setPosTargetMode,
+    canCancelOrders,
     updateSettings,
     createPosOrder,
+    updateExistingOrder,
+    cancelOrder,
+    recordOrderReprint,
     upsertPosCustomer,
     setActiveModule,
     showToast,
   } = useOms();
-  const { cloudUsers } = useAuth();
+  const { cloudUsers, userProfile } = useAuth();
 
   const categories = ['All', ...menuCategories];
 
@@ -140,11 +154,21 @@ export function PosBillingScreen() {
   const [search, setSearch] = useState('');
   const [highlightedMenuIdx, setHighlightedMenuIdx] = useState<number>(0);
   const [barcodeInput, setBarcodeInput] = useState('');
+  const [omsLookupInput, setOmsLookupInput] = useState('');
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [cancelReasonInput, setCancelReasonInput] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Card' | 'Cash'>('UPI');
   const [discountPercent, setDiscountPercent] = useState<number>(0);
+  const [carriedOrderDiscount, setCarriedOrderDiscount] = useState<{
+    baseSubtotal: number;
+    amount: number;
+    label: string;
+    percent: number;
+  } | null>(null);
   const [redeemPointsEnabled, setRedeemPointsEnabled] = useState<boolean>(false);
   const [redeemPointsInput, setRedeemPointsInput] = useState<number>(0);
 
@@ -376,6 +400,8 @@ export function PosBillingScreen() {
   const guestPhoneInputRef = useRef<HTMLInputElement | null>(null);
   const lastAutoFilledRef = useRef<{ phoneKey: string; name: string }>({ phoneKey: '', name: '' });
   const prevModalOpenRef = useRef<boolean>(false);
+  const suppressNextPhonePointsResetRef = useRef<boolean>(false);
+  const preservedReceiptSyncRef = useRef<{ billNo: string; lastEditedAtIso?: string } | null>(null);
 
   const focusSearchInput = useCallback(() => {
     const focusNow = () => {
@@ -419,6 +445,7 @@ export function PosBillingScreen() {
         : null;
 
     const pastOrders = orders.filter((o) => phonesMatch(o.customerPhone, customerPhone));
+    const activePastOrders = pastOrders.filter((o) => o.status !== 'Cancelled');
 
     if (!cloudUser && !crmCustomer && !localAcc && pastOrders.length === 0) {
       return null;
@@ -445,7 +472,7 @@ export function PosBillingScreen() {
         (crmCustomer?.email && crmCustomer.email.includes('@'))
     );
 
-    const pastOrdersTotal = pastOrders.reduce((sum, o) => sum + o.total, 0);
+    const pastOrdersTotal = activePastOrders.reduce((sum, o) => sum + o.total, 0);
 
     return {
       name,
@@ -456,7 +483,7 @@ export function PosBillingScreen() {
       birthday,
       tier: crmCustomer?.tier || 'Bronze',
       points: crmCustomer?.points ?? 0,
-      visits: Math.max(crmCustomer?.visits ?? 0, pastOrders.length),
+      visits: Math.max(crmCustomer?.visits ?? 0, activePastOrders.length),
       lifetimeSpend: Math.max(crmCustomer?.lifetimeSpend ?? 0, pastOrdersTotal),
       favoriteItem: crmCustomer?.favoriteItem || '',
       lastVisit:
@@ -720,8 +747,17 @@ export function PosBillingScreen() {
     );
   };
 
-  // Reset loyalty redemption whenever guest mobile changes
+  const editingOrder = useMemo(
+    () => (editingOrderId ? orders.find((o) => o.id === editingOrderId) ?? null : null),
+    [editingOrderId, orders]
+  );
+
+  // Reset loyalty redemption whenever guest mobile changes (unless loading an existing #OMS order)
   useEffect(() => {
+    if (suppressNextPhonePointsResetRef.current) {
+      suppressNextPhonePointsResetRef.current = false;
+      return;
+    }
     setRedeemPointsEnabled(false);
     setRedeemPointsInput(0);
   }, [enteredPhoneKey]);
@@ -730,9 +766,25 @@ export function PosBillingScreen() {
     () => cart.reduce((sum, l) => sum + (l.item.price + l.addonPrice) * l.qty, 0),
     [cart]
   );
-  const discountAmount = Math.round((subtotal * discountPercent) / 100);
+  const discountAmount = carriedOrderDiscount
+    ? subtotal === carriedOrderDiscount.baseSubtotal
+      ? Math.min(subtotal, carriedOrderDiscount.amount)
+      : discountPercent > 0
+        ? Math.round((subtotal * discountPercent) / 100)
+        : Math.min(subtotal, carriedOrderDiscount.amount)
+    : Math.round((subtotal * discountPercent) / 100);
+  const effectiveDiscountPercent =
+    discountPercent > 0
+      ? discountPercent
+      : subtotal > 0 && discountAmount > 0
+        ? Math.round((discountAmount / subtotal) * 100)
+        : 0;
   const afterPromoAmount = Math.max(0, subtotal - discountAmount);
-  const guestAvailablePoints = matchedGuest?.points ?? 0;
+  const guestAvailablePoints =
+    (matchedGuest?.points ?? 0) +
+    (editingOrder && phonesMatch(editingOrder.customerPhone, customerPhone)
+      ? (editingOrder.pointsRedeemed ?? 0)
+      : 0);
   const maxRedeemablePoints = Math.min(
     Math.floor(guestAvailablePoints / 2) * 2,
     afterPromoAmount * 2
@@ -776,10 +828,16 @@ export function PosBillingScreen() {
     };
   }, [grandTotal, settings.upiId, settings.upiPayeeName]);
 
-  const buildReceiptFromCart = (billNo: string): ThermalReceiptData => ({
+  const buildReceiptFromCart = (
+    billNo: string,
+    override?: Partial<ThermalReceiptData>
+  ): ThermalReceiptData => ({
     billNo,
     dateTime: formatReceiptTimestamp(new Date()),
-    cashierName: activeRole === 'Store Owner' ? 'Prabhat J.' : activeRole,
+    cashierName:
+      activeRole === 'Store Owner'
+        ? (userProfile?.displayName?.trim() || 'Store Owner')
+        : activeRole,
     customerName: customerName.trim() || 'Walk-in Guest',
     customerPhone: customerPhone.trim() || undefined,
     paymentMethod,
@@ -792,7 +850,7 @@ export function PosBillingScreen() {
       unitPrice: l.item.price + l.addonPrice,
     })),
     subtotal,
-    discountPercent,
+    discountPercent: effectiveDiscountPercent,
     discountAmount,
     ...(appliedRedeemPoints > 0
       ? { pointsRedeemed: appliedRedeemPoints, loyaltyDiscount }
@@ -802,7 +860,266 @@ export function PosBillingScreen() {
     grandTotal,
     pointsEarned,
     upiQrDataUrl: counterQrUrl || undefined,
+    ...override,
   });
+
+  const linkedModalOrder = useMemo(() => {
+    if (!activeReceipt || activeReceipt.billNo === '#OMS-DRAFT') return null;
+    const clean = activeReceipt.billNo.replace(/^#/, '').toUpperCase();
+    return orders.find((o) => o.id.replace(/^#/, '').toUpperCase() === clean) ?? null;
+  }, [activeReceipt, orders]);
+
+  const buildReceiptFromOrder = useCallback(
+    (order: Order, opts?: { isReprint?: boolean }): ThermalReceiptData => {
+      return buildThermalReceiptDataFromOrder({
+        order,
+        skuById,
+        settings,
+        cashierLabel:
+          activeRole === 'Store Owner'
+            ? (userProfile?.displayName?.trim() || 'Store Owner')
+            : activeRole,
+        isReprint: opts?.isReprint ?? true,
+      });
+    },
+    [skuById, settings, activeRole, userProfile]
+  );
+
+  const openExistingOrderReceipt = useCallback(
+    (order: Order, opts?: { isReprint?: boolean }) => {
+      preservedReceiptSyncRef.current = null;
+      const receipt = buildReceiptFromOrder(order, { isReprint: opts?.isReprint ?? true });
+      setCancelConfirmOpen(false);
+      setCancelReasonInput('');
+      setActiveReceipt(receipt);
+      setLastCompletedReceipt(receipt);
+      setReceiptMode('invoice');
+      setModalWhatsappPhone(order.customerPhone ?? '');
+      setReceiptModalOpen(true);
+
+      if (order.customerPhone && !customerPhone.trim()) {
+        setCustomerPhone(order.customerPhone);
+        if (order.customerName && !customerName.trim()) {
+          setCustomerName(order.customerName);
+        }
+      }
+      showToast(
+        order.status === 'Cancelled'
+          ? `Loaded Cancelled Audit Bill ${order.id}`
+          : `Loaded ${order.id} (${order.channel}) — Print, Save PDF, WhatsApp or Add Items`
+      );
+    },
+    [buildReceiptFromOrder, customerPhone, customerName, showToast]
+  );
+
+  const loadOrderIntoCartForEdit = useCallback(
+    (order: Order) => {
+      if (order.status === 'Cancelled') {
+        showToast(`${order.id} was cancelled and is locked for audit tracking`);
+        openExistingOrderReceipt(order, { isReprint: true });
+        return;
+      }
+
+      const loadedLines: CartLine[] = order.items.map((it, idx) => {
+        const matchedItem =
+          menuItems.find((m) => m.id === it.menuItemId) ||
+          menuItems.find((m) => m.name.toLowerCase() === it.name.toLowerCase());
+
+        if (matchedItem) {
+          const addonPrefix = `${matchedItem.name} + `;
+          if (it.name.startsWith(addonPrefix)) {
+            const addonName = it.name.slice(addonPrefix.length).trim();
+            return {
+              item: matchedItem,
+              sku: skuById.get(matchedItem.id) ?? getProductSkuBarcode(matchedItem, idx),
+              qty: Math.max(1, it.qty),
+              addonName,
+              addonPrice: Math.max(0, it.unitPrice - matchedItem.price),
+            };
+          }
+          const exactItem =
+            it.unitPrice === matchedItem.price && it.name === matchedItem.name
+              ? matchedItem
+              : { ...matchedItem, name: it.name, price: it.unitPrice };
+          return {
+            item: exactItem,
+            sku: skuById.get(matchedItem.id) ?? getProductSkuBarcode(matchedItem, idx),
+            qty: Math.max(1, it.qty),
+            addonPrice: 0,
+          };
+        }
+
+        const customItem: MenuItem = {
+          id: it.menuItemId || `custom-${idx}`,
+          name: it.name,
+          category: 'Signature',
+          price: it.unitPrice,
+          unitLabel: '1 Serving',
+          description: `Linked from ${order.id}`,
+          dietary: ['Pure Veg'],
+          available: true,
+          prepMins: 5,
+          popular: false,
+        };
+        return {
+          item: customItem,
+          sku: `OMS${1001 + idx}`,
+          qty: Math.max(1, it.qty),
+          addonPrice: 0,
+        };
+      });
+
+      const receiptMeta = buildReceiptFromOrder(order, { isReprint: true });
+      const normalizedPromo = (order.promoCode || '').trim().toUpperCase();
+      const restoredDiscountPercent =
+        normalizedPromo === 'SCOOP20' ||
+        (receiptMeta.discountPercent >= 18 && receiptMeta.discountPercent <= 22)
+          ? 20
+          : normalizedPromo === 'BREW15' ||
+              (receiptMeta.discountPercent >= 13 && receiptMeta.discountPercent <= 17)
+            ? 15
+            : 0;
+
+      const targetPhoneKey = normalizePhoneKey(order.customerPhone);
+      if (targetPhoneKey !== enteredPhoneKey) {
+        suppressNextPhonePointsResetRef.current = true;
+      }
+
+      setCart(loadedLines);
+      setEditingOrderId(order.id);
+      setCustomerName(order.customerName);
+      setCustomerPhone(order.customerPhone ?? '');
+      lastAutoFilledRef.current = {
+        phoneKey: targetPhoneKey,
+        name: order.customerName,
+      };
+      setPaymentMethod(order.paymentMethod === 'Online Paid' ? 'UPI' : order.paymentMethod);
+      setDiscountPercent(restoredDiscountPercent);
+      if (receiptMeta.discountAmount > 0) {
+        setCarriedOrderDiscount({
+          baseSubtotal: receiptMeta.subtotal,
+          amount: receiptMeta.discountAmount,
+          label:
+            order.promoCode?.trim() ||
+            (receiptMeta.discountPercent > 0
+              ? `${receiptMeta.discountPercent}%`
+              : 'Bill Discount'),
+          percent: restoredDiscountPercent || receiptMeta.discountPercent,
+        });
+      } else {
+        setCarriedOrderDiscount(null);
+      }
+      if ((order.pointsRedeemed ?? 0) > 0) {
+        setRedeemPointsEnabled(true);
+        setRedeemPointsInput(order.pointsRedeemed ?? 0);
+      } else {
+        setRedeemPointsEnabled(false);
+        setRedeemPointsInput(0);
+      }
+      setReceiptModalOpen(false);
+      setCancelConfirmOpen(false);
+      showToast(`Editing ${order.id} — add dishes & update SAME bill (Zero duplicate)`);
+      focusSearchInput();
+    },
+    [
+      menuItems,
+      skuById,
+      enteredPhoneKey,
+      showToast,
+      openExistingOrderReceipt,
+      buildReceiptFromOrder,
+      focusSearchInput,
+    ]
+  );
+
+  // Open target order when redirected from Kitchen Drawer ("Generate Bill" or "Edit / Add Items")
+  useEffect(() => {
+    if (!posTargetOrderId) return;
+    const found = orders.find((o) => o.id === posTargetOrderId);
+    const mode = posTargetMode;
+    setPosTargetOrderId(null);
+    setPosTargetMode('edit');
+    if (found) {
+      if (mode === 'bill' || found.status === 'Cancelled') {
+        openExistingOrderReceipt(found, { isReprint: true });
+      } else {
+        loadOrderIntoCartForEdit(found);
+      }
+    }
+  }, [
+    posTargetOrderId,
+    posTargetMode,
+    orders,
+    setPosTargetOrderId,
+    setPosTargetMode,
+    loadOrderIntoCartForEdit,
+    openExistingOrderReceipt,
+  ]);
+
+  // Keep active receipt live-synced if cancelled or modified externally (without overwriting freshly saved POS receipt)
+  useEffect(() => {
+    if (!receiptModalOpen) {
+      preservedReceiptSyncRef.current = null;
+      return;
+    }
+    if (!linkedModalOrder) return;
+    const preserved = preservedReceiptSyncRef.current;
+    if (
+      preserved &&
+      preserved.billNo === linkedModalOrder.id &&
+      preserved.lastEditedAtIso === linkedModalOrder.lastEditedAtIso &&
+      linkedModalOrder.status !== 'Cancelled' &&
+      (linkedModalOrder.reprintCount ?? 0) === (activeReceipt?.reprintCount ?? 0)
+    ) {
+      return;
+    }
+    preservedReceiptSyncRef.current = null;
+    setActiveReceipt((prev) => ({
+      ...buildReceiptFromOrder(linkedModalOrder, {
+        isReprint: prev?.isReprint ?? true,
+      }),
+      ...(prev?.upiQrDataUrl ? { upiQrDataUrl: prev.upiQrDataUrl } : {}),
+    }));
+  }, [linkedModalOrder, receiptModalOpen, buildReceiptFromOrder]);
+
+  const findOrderByCode = useCallback(
+    (rawCode: string): Order | undefined => {
+      const cleaned = rawCode.trim().replace(/^#/, '').toUpperCase();
+      if (!cleaned) return undefined;
+      const exact = orders.find((o) => o.id.replace(/^#/, '').toUpperCase() === cleaned);
+      if (exact) return exact;
+      return orders.find((o) => o.id.replace(/^#/, '').toUpperCase().endsWith(cleaned));
+    },
+    [orders]
+  );
+
+  const handleOmsCodeLookupSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = omsLookupInput.trim();
+    if (!raw) {
+      showToast('Enter an #OMS bill code (e.g. OMS-01-48422) to recover or print a bill');
+      return;
+    }
+    const found = findOrderByCode(raw);
+    if (!found) {
+      showToast(`No bill found matching "${raw}". Check the #OMS code or enter guest mobile.`);
+      return;
+    }
+    openExistingOrderReceipt(found, { isReprint: true });
+  };
+
+  const exitEditOrderMode = () => {
+    setEditingOrderId(null);
+    setCart([]);
+    setCustomerName('');
+    setCustomerPhone('');
+    setDiscountPercent(0);
+    setCarriedOrderDiscount(null);
+    setRedeemPointsEnabled(false);
+    setRedeemPointsInput(0);
+    lastAutoFilledRef.current = { phoneKey: '', name: '' };
+    focusSearchInput();
+  };
 
   const handleSelectPrinterProfile = (profile: PrinterProfile) => {
     setPrinterProfile(profile);
@@ -838,6 +1155,9 @@ export function PosBillingScreen() {
         printerProfile,
         mode,
       });
+      if (targetReceipt.billNo !== '#OMS-DRAFT') {
+        recordOrderReprint(targetReceipt.billNo);
+      }
       showToast(
         prefixMessage ? `${prefixMessage} Saved ${filename}` : `Saved ${filename}`
       );
@@ -1066,6 +1386,9 @@ export function PosBillingScreen() {
         settings,
       });
       artifact.save();
+      if (receipt.billNo !== '#OMS-DRAFT') {
+        recordOrderReprint(receipt.billNo);
+      }
       showToast(`Saved A4 Tax Invoice PDF (${artifact.filename})`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to generate A4 PDF bill');
@@ -1075,7 +1398,12 @@ export function PosBillingScreen() {
   const handleQuickSendFromPanel = () => {
     const targetReceipt =
       cart.length > 0
-        ? buildReceiptFromCart('#OMS-DRAFT')
+        ? buildReceiptFromCart(editingOrderId || '#OMS-DRAFT', {
+            channel: editingOrder?.channel ?? 'Walk-in POS',
+            dateTime: editingOrder
+              ? formatOrderDateTimeParts(editingOrder.createdAt, editingOrder.id).combined
+              : formatReceiptTimestamp(new Date()),
+          })
         : lastCompletedReceipt;
     if (!targetReceipt) {
       showToast('Add dishes to the bill first, then enter guest phone to send A4 PDF on WhatsApp');
@@ -1092,7 +1420,12 @@ export function PosBillingScreen() {
       focusSearchInput();
       return;
     }
-    const draft = buildReceiptFromCart('#OMS-DRAFT');
+    const draft = buildReceiptFromCart(editingOrderId || '#OMS-DRAFT', {
+      channel: editingOrder?.channel ?? 'Walk-in POS',
+      dateTime: editingOrder
+        ? formatOrderDateTimeParts(editingOrder.createdAt, editingOrder.id).combined
+        : formatReceiptTimestamp(new Date()),
+    });
     setReceiptMode('invoice');
     setActiveReceipt(draft);
     setModalWhatsappPhone(draft.customerPhone ?? '');
@@ -1122,18 +1455,101 @@ export function PosBillingScreen() {
       });
     }
 
+    const lineItemsPayload = cart.map((l) => ({
+      menuItemId: l.item.id,
+      name: l.addonName ? `${l.item.name} + ${l.addonName}` : l.item.name,
+      qty: l.qty,
+      unitPrice: l.item.price + l.addonPrice,
+    }));
+
+    // Same-Bill Update Mode (Zero Duplicate Order Creation)
+    if (editingOrderId) {
+      const resolvedPromoCode =
+        carriedOrderDiscount && subtotal === carriedOrderDiscount.baseSubtotal
+          ? editingOrder?.promoCode ||
+            (discountPercent === 20
+              ? 'SCOOP20'
+              : discountPercent === 15
+                ? 'BREW15'
+                : carriedOrderDiscount.label)
+          : discountPercent === 20
+            ? 'SCOOP20'
+            : discountPercent === 15
+              ? 'BREW15'
+              : '';
+
+      const updated = updateExistingOrder({
+        orderId: editingOrderId,
+        customerName: resolvedName,
+        customerPhone: customerPhone.trim() || undefined,
+        items: lineItemsPayload,
+        total: grandTotal,
+        paymentMethod,
+        promoCode: resolvedPromoCode,
+        ...(appliedRedeemPoints > 0
+          ? { pointsRedeemed: appliedRedeemPoints, loyaltyDiscount }
+          : { pointsRedeemed: 0, loyaltyDiscount: 0 }),
+      });
+
+      if (!updated) return;
+
+      const updatedReceipt = buildReceiptFromCart(updated.id, {
+        dateTime: formatOrderDateTimeParts(updated.createdAt, updated.id).combined,
+        customerName: updated.customerName,
+        customerPhone: updated.customerPhone,
+        channel: updated.channel,
+        status: updated.status,
+        isReprint: false,
+        lastEditedAt: updated.lastEditedAtIso
+          ? formatOrderDateTimeParts(updated.lastEditedAtIso, updated.id).combined
+          : undefined,
+        lastEditedBy: updated.lastEditedBy,
+      });
+
+      preservedReceiptSyncRef.current = {
+        billNo: updated.id,
+        lastEditedAtIso: updated.lastEditedAtIso,
+      };
+
+      if (printImmediately) {
+        flushSync(() => {
+          setActiveReceipt(updatedReceipt);
+          setLastCompletedReceipt(updatedReceipt);
+          setReceiptMode('invoice');
+          setModalWhatsappPhone(updatedReceipt.customerPhone ?? '');
+          setReceiptModalOpen(true);
+        });
+      } else {
+        setActiveReceipt(updatedReceipt);
+        setLastCompletedReceipt(updatedReceipt);
+        setReceiptMode('invoice');
+        setModalWhatsappPhone(updatedReceipt.customerPhone ?? '');
+        setReceiptModalOpen(true);
+      }
+
+      setEditingOrderId(null);
+      setCart([]);
+      setCustomerName('');
+      setCustomerPhone('');
+      setDiscountPercent(0);
+      setCarriedOrderDiscount(null);
+      setRedeemPointsEnabled(false);
+      setRedeemPointsInput(0);
+      lastAutoFilledRef.current = { phoneKey: '', name: '' };
+
+      if (printImmediately) {
+        void executeSmartPrint(updatedReceipt, 'invoice');
+      }
+      return;
+    }
+
     const created = createPosOrder({
       outletId: posOutlet.id,
       channel: 'Walk-in POS',
       fulfillment: 'pickup',
       customerName: resolvedName,
       customerPhone: customerPhone.trim() || undefined,
-      items: cart.map((l) => ({
-        menuItemId: l.item.id,
-        name: l.addonName ? `${l.item.name} + ${l.addonName}` : l.item.name,
-        qty: l.qty,
-        unitPrice: l.item.price + l.addonPrice,
-      })),
+      items: lineItemsPayload,
       total: grandTotal,
       paymentMethod,
       ...(appliedRedeemPoints > 0
@@ -1146,6 +1562,11 @@ export function PosBillingScreen() {
       customerName: resolvedName,
       customerPhone: created.customerPhone,
     };
+    preservedReceiptSyncRef.current = {
+      billNo: created.id,
+      lastEditedAtIso: created.lastEditedAtIso,
+    };
+
     if (printImmediately) {
       flushSync(() => {
         setActiveReceipt(receipt);
@@ -1166,6 +1587,7 @@ export function PosBillingScreen() {
     setCustomerName('');
     setCustomerPhone('');
     setDiscountPercent(0);
+    setCarriedOrderDiscount(null);
     setRedeemPointsEnabled(false);
     setRedeemPointsInput(0);
     lastAutoFilledRef.current = { phoneKey: '', name: '' };
@@ -1204,6 +1626,9 @@ export function PosBillingScreen() {
 
   const handlePrintSelectedPreviewOnly = (mode: 'invoice' | 'kot') => {
     if (!activeReceipt) return;
+    if (activeReceipt.billNo !== '#OMS-DRAFT') {
+      recordOrderReprint(activeReceipt.billNo);
+    }
     flushSync(() => {
       setReceiptMode(mode);
     });
@@ -1302,6 +1727,9 @@ export function PosBillingScreen() {
 
   const handlePrintMode = (mode: 'invoice' | 'kot') => {
     if (!activeReceipt) return;
+    if (activeReceipt.billNo !== '#OMS-DRAFT') {
+      recordOrderReprint(activeReceipt.billNo);
+    }
     flushSync(() => {
       setReceiptMode(mode);
     });
@@ -1460,6 +1888,39 @@ export function PosBillingScreen() {
             )}
           </div>
         </div>
+
+        {/* Lost Bill Recovery, Website-to-POS Bill Lookup & Reprint Strip (#OMS-Code) */}
+        <form
+          onSubmit={handleOmsCodeLookupSubmit}
+          className="pt-gutter-sm border-t border-light-outline-variant/45 flex flex-wrap items-center justify-between gap-gutter-sm"
+        >
+          <div className="flex items-center gap-2 text-body-sm text-light-on-surface-variant">
+            <Search className="w-4 h-4 text-light-primary shrink-0" />
+            <span className="font-label text-label-sm text-light-on-surface">
+              Find / Reprint Lost Bill (#OMS-Code):
+            </span>
+            <span className="hidden sm:inline text-[11px]">
+              Retrieve any Walk-in or Website bill to print, save PDF, or add more items without duplicate entry
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 w-full sm:w-auto sm:min-w-[330px]">
+            <input
+              type="text"
+              value={omsLookupInput}
+              onChange={(e) => setOmsLookupInput(e.target.value)}
+              placeholder="Enter #OMS code (e.g. OMS-01-48422)"
+              aria-label="Lookup bill by OMS code"
+              className="flex-1 min-w-0 px-3 py-1.5 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm focus:outline-none focus:ring-2 focus:ring-light-primary"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm hover:bg-light-primary-container whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span>Find &amp; Print / Edit</span>
+            </button>
+          </div>
+        </form>
 
         {/* Inline Bill Header & UPI/GSTIN Setup Drawer */}
         {printerConfigOpen && (
@@ -1682,6 +2143,33 @@ export function PosBillingScreen() {
 
         {/* Right: Current POS Ticket */}
         <aside className="lg:col-span-5 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm p-gutter-xl flex flex-col gap-gutter-lg sticky top-20">
+          {editingOrder && (
+            <div className="rounded-lg border border-amber-700/35 bg-amber-50 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <FilePenLine className="w-4 h-4 text-amber-900 shrink-0" />
+                  <span className="font-mono text-xs font-bold text-amber-950">
+                    Editing {editingOrder.id}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-900/10 text-amber-950 font-label text-[10px] font-semibold">
+                    {editingOrder.channel}
+                  </span>
+                </div>
+                <p className="font-body text-[11px] text-amber-900 mt-0.5">
+                  Same-Bill Mode: Updates this exact #OMS record across Admin &amp; Customer Account (Zero Duplicate)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={exitEditOrderMode}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-800/30 bg-white text-amber-950 font-label text-[11px] hover:bg-amber-100 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>Exit Edit</span>
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center justify-between border-b border-light-outline-variant/50 pb-gutter-md">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-md bg-light-surface-container-low text-light-primary flex items-center justify-center shrink-0">
@@ -1690,7 +2178,9 @@ export function PosBillingScreen() {
                 </span>
               </div>
               <div>
-                <h2 className="font-title text-title-lg text-light-on-surface">Current Walk-in Bill</h2>
+                <h2 className="font-title text-title-lg text-light-on-surface">
+                  {editingOrder ? `Update Bill ${editingOrder.id}` : 'Current Walk-in Bill'}
+                </h2>
                 <p className="font-body text-body-sm text-light-on-surface-variant">
                   {posOutlet.name} ·{' '}
                   {PRINTER_PROFILES.find((p) => p.id === printerProfile)?.label}
@@ -1711,12 +2201,16 @@ export function PosBillingScreen() {
                 <button
                   type="button"
                   onClick={() => {
-                    setCart([]);
-                    focusSearchInput();
+                    if (editingOrderId) {
+                      exitEditOrderMode();
+                    } else {
+                      setCart([]);
+                      focusSearchInput();
+                    }
                   }}
                   className="font-label text-label-sm text-light-error hover:underline cursor-pointer"
                 >
-                  Clear
+                  {editingOrder ? 'Cancel Edit' : 'Clear'}
                 </button>
               )}
             </div>
@@ -1912,16 +2406,52 @@ export function PosBillingScreen() {
               </div>
 
               {matchedGuest.pastOrders.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-light-on-surface-variant">
-                  <span className="font-label text-light-on-surface">Recent:</span>
-                  {matchedGuest.pastOrders.slice(0, 2).map((ord) => (
-                    <span
-                      key={ord.id}
-                      className="px-2 py-0.5 rounded bg-light-surface-container-lowest border border-light-outline-variant/50 font-mono"
-                    >
-                      {ord.id} · ₹{ord.total.toLocaleString('en-IN')} · {ord.channel}
+                <div className="flex flex-col gap-1.5 text-[10px] text-light-on-surface-variant">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-label text-light-on-surface">
+                      Recent Bills (Click any #OMS to Print / PDF / Add Items):
                     </span>
-                  ))}
+                    <span className="text-[10px] text-light-primary font-medium">
+                      Zero Duplicate
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {matchedGuest.pastOrders.slice(0, 4).map((ord) => {
+                      const isCancelled = ord.status === 'Cancelled';
+                      const isEditingThis = editingOrderId === ord.id;
+                      return (
+                        <button
+                          key={ord.id}
+                          type="button"
+                          onClick={() => openExistingOrderReceipt(ord, { isReprint: true })}
+                          title={`Click to open ${ord.id} (${ord.channel}) — Print Bill, Save PDF, or Add/Edit Items without duplicate`}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-mono text-[10.5px] transition-all cursor-pointer ${
+                            isEditingThis
+                              ? 'bg-amber-100 border-amber-700 text-amber-950 font-bold ring-1 ring-amber-600'
+                              : isCancelled
+                                ? 'bg-red-50 border-red-300 text-red-800 hover:bg-red-100'
+                                : 'bg-light-surface-container-lowest border-light-outline-variant/70 text-light-on-surface hover:border-light-primary hover:bg-light-primary/5 hover:text-light-primary'
+                          }`}
+                        >
+                          <span className="font-bold">{ord.id}</span>
+                          <span>·</span>
+                          <span>₹{ord.total.toLocaleString('en-IN')}</span>
+                          <span>·</span>
+                          <span>{ord.channel}</span>
+                          {isCancelled && (
+                            <span className="ml-0.5 px-1 py-0.2 rounded bg-red-700 text-white text-[9px] font-label uppercase">
+                              Cancelled
+                            </span>
+                          )}
+                          {!isCancelled && ord.lastEditedAtIso && (
+                            <span className="ml-0.5 px-1 py-0.2 rounded bg-amber-800/15 text-amber-950 text-[9px] font-label">
+                              Edited
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -2040,21 +2570,35 @@ export function PosBillingScreen() {
               <span className="font-label text-label-md text-light-on-surface-variant">
                 Promo / Store Discount
               </span>
-              <div className="flex items-center gap-1">
-                {[0, 15, 20].map((pct) => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => setDiscountPercent(pct)}
-                    className={`px-2.5 py-1 rounded-sm font-label text-label-sm border cursor-pointer ${
-                      discountPercent === pct
-                        ? 'bg-light-primary text-light-on-primary border-light-primary'
-                        : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant'
-                    }`}
-                  >
-                    {pct === 0 ? 'None' : pct === 20 ? 'SCOOP20' : 'BREW15'}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                {carriedOrderDiscount && discountAmount > 0 && discountPercent === 0 && (
+                  <span className="px-2 py-1 rounded-sm font-mono text-[11px] bg-success-container/40 text-success border border-success/40">
+                    {carriedOrderDiscount.label} (−₹{discountAmount})
+                  </span>
+                )}
+                {[0, 15, 20].map((pct) => {
+                  const isActive =
+                    pct === 0
+                      ? discountPercent === 0 && !carriedOrderDiscount
+                      : discountPercent === pct;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        setCarriedOrderDiscount(null);
+                        setDiscountPercent(pct);
+                      }}
+                      className={`px-2.5 py-1 rounded-sm font-label text-label-sm border cursor-pointer ${
+                        isActive
+                          ? 'bg-light-primary text-light-on-primary border-light-primary'
+                          : 'bg-light-surface-container-low text-light-on-surface border-light-outline-variant'
+                      }`}
+                    >
+                      {pct === 0 ? 'None' : pct === 20 ? 'SCOOP20' : 'BREW15'}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -2221,7 +2765,15 @@ export function PosBillingScreen() {
               </div>
               {discountAmount > 0 && (
                 <div className="flex justify-between text-success">
-                  <span>Discount ({discountPercent}%)</span>
+                  <span>
+                    {discountPercent === 20
+                      ? 'Discount (SCOOP20 · 20%)'
+                      : discountPercent === 15
+                        ? 'Discount (BREW15 · 15%)'
+                        : carriedOrderDiscount
+                          ? `Discount (${carriedOrderDiscount.label})`
+                          : `Discount (${effectiveDiscountPercent}%)`}
+                  </span>
                   <span className="font-mono tabular-nums">
                     -₹{discountAmount.toLocaleString('en-IN')}
                   </span>
@@ -2259,7 +2811,7 @@ export function PosBillingScreen() {
                 <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                   print
                 </span>
-                <span>Bill &amp; Print</span>
+                <span>{editingOrder ? `Update & Print ${editingOrder.id}` : 'Bill & Print'}</span>
               </button>
               <button
                 type="button"
@@ -2271,7 +2823,9 @@ export function PosBillingScreen() {
                 <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                   receipt_long
                 </span>
-                <span>Generate Preview</span>
+                <span>
+                  {editingOrder ? `Save Changes (${editingOrder.id})` : 'Generate Preview'}
+                </span>
               </button>
             </div>
 
@@ -2324,17 +2878,145 @@ export function PosBillingScreen() {
             <div className="flex-1 overflow-y-auto p-gutter-xl grid grid-cols-1 md:grid-cols-12 gap-gutter-xl bg-light-surface-container-low">
               {/* Left: Live Thermal Roll Preview */}
               <div className="md:col-span-7 flex flex-col items-center justify-start">
-                <ThermalReceipt
-                  receipt={activeReceipt}
-                  outlet={posOutlet}
-                  settings={settings}
-                  printerProfile={printerProfile}
-                  mode={receiptMode}
-                />
+                <div className="w-full rounded-xl bg-[#EFE9DF] border border-[#D7C2B9]/70 p-4 flex justify-center items-start overflow-auto max-h-[64vh]">
+                  <ThermalReceipt
+                    receipt={activeReceipt}
+                    outlet={posOutlet}
+                    settings={settings}
+                    printerProfile={printerProfile}
+                    mode={receiptMode}
+                  />
+                </div>
               </div>
 
-              {/* Right: WhatsApp Digital Bill + Printer Controls */}
+              {/* Right: Existing #OMS Actions + WhatsApp Digital Bill + Printer Controls */}
               <div className="md:col-span-5 flex flex-col gap-gutter-md">
+                {linkedModalOrder && (
+                  <div
+                    className={`rounded-lg p-gutter-lg border flex flex-col gap-2.5 ${
+                      linkedModalOrder.status === 'Cancelled'
+                        ? 'bg-red-50 border-red-300'
+                        : 'bg-light-surface-container-lowest border-light-outline-variant/60'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-light-on-surface">
+                        {linkedModalOrder.id} · {linkedModalOrder.channel}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-label font-semibold ${
+                          linkedModalOrder.status === 'Cancelled'
+                            ? 'bg-red-700 text-white'
+                            : 'bg-light-secondary-container text-light-on-secondary-container'
+                        }`}
+                      >
+                        {linkedModalOrder.status}
+                        {(linkedModalOrder.reprintCount ?? 0) > 0
+                          ? ` · Printed ${linkedModalOrder.reprintCount}×`
+                          : ''}
+                      </span>
+                    </div>
+
+                    {linkedModalOrder.status === 'Cancelled' ? (
+                      <div className="text-[11px] text-red-900 leading-relaxed flex flex-col gap-0.5">
+                        <p className="font-semibold">
+                          Cancelled by {linkedModalOrder.cancelledBy || 'Store Owner'}
+                          {linkedModalOrder.cancelledAtIso
+                            ? ` · ${formatOrderDateTimeParts(linkedModalOrder.cancelledAtIso, linkedModalOrder.id).combined}`
+                            : ''}
+                        </p>
+                        {linkedModalOrder.cancelReason && (
+                          <p>Reason: {linkedModalOrder.cancelReason}</p>
+                        )}
+                        <p className="text-[10px] text-red-700 mt-0.5">
+                          Record permanently retained for Store Owner tracking &amp; audit reprint.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        <button
+                          type="button"
+                          onClick={() => loadOrderIntoCartForEdit(linkedModalOrder)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-amber-900 hover:bg-amber-950 text-white font-label text-label-sm cursor-pointer"
+                        >
+                          <FilePenLine className="w-3.5 h-3.5 shrink-0" />
+                          <span>Add / Edit Items in {linkedModalOrder.id}</span>
+                        </button>
+
+                        {linkedModalOrder.editHistory && linkedModalOrder.editHistory.length > 0 && (
+                          <p className="text-[10.5px] text-light-on-surface-variant">
+                            Last updated by{' '}
+                            <strong className="text-light-on-surface">
+                              {linkedModalOrder.editHistory[0].by}
+                            </strong>{' '}
+                            (₹{linkedModalOrder.editHistory[0].prevTotal} → ₹
+                            {linkedModalOrder.editHistory[0].nextTotal}) ·{' '}
+                            {linkedModalOrder.editHistory.length} edit
+                            {linkedModalOrder.editHistory.length === 1 ? '' : 's'}
+                          </p>
+                        )}
+
+                        {canCancelOrders ? (
+                          !cancelConfirmOpen ? (
+                            <button
+                              type="button"
+                              onClick={() => setCancelConfirmOpen(true)}
+                              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md border border-red-300 bg-red-50 hover:bg-red-100 text-red-800 font-label text-[11px] cursor-pointer"
+                            >
+                              <Ban className="w-3.5 h-3.5 shrink-0" />
+                              <span>Cancel Bill (Store Owner Only)</span>
+                            </button>
+                          ) : (
+                            <div className="rounded-md border border-red-300 bg-red-50 p-2.5 flex flex-col gap-2">
+                              <input
+                                type="text"
+                                value={cancelReasonInput}
+                                onChange={(e) => setCancelReasonInput(e.target.value)}
+                                placeholder="Reason (e.g. Wrong Walk-in Bill)"
+                                className="w-full px-2.5 py-1.5 rounded border border-red-200 bg-white text-xs"
+                              />
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const ok = cancelOrder(
+                                      linkedModalOrder.id,
+                                      cancelReasonInput || 'Wrong bill cancelled by Store Owner'
+                                    );
+                                    if (ok) {
+                                      setCancelConfirmOpen(false);
+                                      setCancelReasonInput('');
+                                    }
+                                  }}
+                                  className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded bg-red-700 hover:bg-red-800 text-white font-label text-[11px] cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Confirm Cancel (Keep Tracking)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCancelConfirmOpen(false);
+                                    setCancelReasonInput('');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded border border-light-outline-variant bg-white text-[11px] font-label cursor-pointer"
+                                >
+                                  Back
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5 text-[10.5px] text-light-on-surface-variant bg-light-surface-container-low rounded px-2.5 py-1.5">
+                            <Lock className="w-3 h-3 shrink-0 text-light-primary" />
+                            <span>Only Store Owner can cancel a bill (record protected)</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* 1-Click Send A4 PDF Bill on WhatsApp (PDF Only — No Text) */}
                 <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-col gap-2.5">
                   <div className="flex items-center gap-2">

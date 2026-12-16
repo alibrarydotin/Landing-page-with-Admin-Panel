@@ -377,13 +377,17 @@ export function SettingsRolesScreen() {
       for (const file of files) {
         const processed = await validateAndProcessHeroImage(file);
         const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        const savedLabel =
+          processed.savedPercent && processed.savedPercent > 0
+            ? ` · ${processed.savedPercent}% saved`
+            : '';
         created.push({
           id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           imageUrl: processed.dataUrl,
           title: cleanName ? cleanName.slice(0, 64) : 'Artisanal Celebration Banner',
           subtitle: theme.heroSubheadline,
           badgeText: 'Featured Showcase',
-          metaInfo: `${processed.format} · ${processed.width}×${processed.height}px · ${processed.sizeKb} KB`,
+          metaInfo: `${processed.format} · ${processed.width}×${processed.height}px · ${processed.sizeKb} KB${savedLabel}`,
           active: true,
           scheduleEnabled: false,
         });
@@ -394,8 +398,8 @@ export function SettingsRolesScreen() {
       }));
       showToast(
         created.length === 1
-          ? 'Hero carousel image added & live on Landing Page'
-          : `${created.length} hero carousel images added & synced`
+          ? 'Hero carousel image compressed & live on Landing Page'
+          : `${created.length} hero carousel images compressed & synced`
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to upload hero image');
@@ -413,6 +417,10 @@ export function SettingsRolesScreen() {
     try {
       const processed = await validateAndProcessHeroImage(file);
       const targetId = replacingSlideId;
+      const savedLabel =
+        processed.savedPercent && processed.savedPercent > 0
+          ? ` · ${processed.savedPercent}% saved`
+          : '';
       applyThemeAndSync((prev) => ({
         ...prev,
         heroSlides: (prev.heroSlides ?? []).map((slide) =>
@@ -420,12 +428,12 @@ export function SettingsRolesScreen() {
             ? {
                 ...slide,
                 imageUrl: processed.dataUrl,
-                metaInfo: `${processed.format} · ${processed.width}×${processed.height}px · ${processed.sizeKb} KB`,
+                metaInfo: `${processed.format} · ${processed.width}×${processed.height}px · ${processed.sizeKb} KB${savedLabel}`,
               }
             : slide
         ),
       }));
-      showToast('Hero banner image replaced & synced live');
+      showToast('Hero banner image compressed, replaced & synced live');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not replace banner image');
     } finally {
@@ -937,24 +945,26 @@ export function SettingsRolesScreen() {
                     type="file"
                     multiple
                     accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-                    onChange={handleAddHeroSlides}
+                    onChange={(e) => void handleAddHeroSlides(e)}
                     className="hidden"
                   />
                   <input
                     ref={heroReplaceRef}
                     type="file"
                     accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-                    onChange={handleReplaceHeroSlideImage}
+                    onChange={(e) => void handleReplaceHeroSlideImage(e)}
                     className="hidden"
                   />
                   <button
                     type="button"
                     disabled={isUploadingHero}
                     onClick={() => heroUploadRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container disabled:opacity-60 cursor-pointer whitespace-nowrap"
                   >
-                    <span className="material-symbols-outlined text-body-lg">add_photo_alternate</span>
-                    <span>{isUploadingHero ? 'Processing...' : 'Upload Carousel Image(s)'}</span>
+                    <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                      add_photo_alternate
+                    </span>
+                    <span>{isUploadingHero ? 'Compressing...' : 'Upload Image'}</span>
                   </button>
                 </div>
               </div>
@@ -1052,9 +1062,9 @@ export function SettingsRolesScreen() {
 
               {/* Uploaded Slides Compact Confirmation Cards */}
               <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between text-label-sm text-light-on-surface-variant">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-label-sm text-light-on-surface-variant">
                   <span>
-                    Uploaded Carousel Images ({heroSlides.length}) — small preview confirms live overlay look
+                    Uploaded Carousel Images ({heroSlides.length}) — HD compression cuts memory automatically (JPEG &amp; PNG both supported)
                   </span>
                   <span className="font-mono">
                     {liveSlideCount} Live · {scheduledSlideCount} Scheduled
@@ -1063,7 +1073,7 @@ export function SettingsRolesScreen() {
 
                 {heroSlides.length === 0 && (
                   <div className="rounded-md border border-dashed border-light-outline-variant p-6 text-center text-body-sm text-light-on-surface-variant">
-                    No carousel images yet. Upload PNG/JPEG banners (1920×820 px recommended) to start the cinematic slideshow.
+                    No carousel images yet. Choose Upload JPEG or Upload PNG (1920×820 px recommended) to start the cinematic slideshow.
                   </div>
                 )}
 
@@ -1135,18 +1145,18 @@ export function SettingsRolesScreen() {
                               </span>
                               {slide.metaInfo && (
                                 <span className="font-mono text-[10px] text-light-on-surface-variant">
-                                  {slide.metaInfo}
+                                  {slide.metaInfo.replace(/^JPEG\s*·\s*1280×720px/, 'JPEG/PNG · 1280×720px')}
                                 </span>
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
                               <button
                                 type="button"
                                 disabled={idx === 0}
                                 onClick={() => moveHeroSlide(idx, -1)}
                                 title="Move slide earlier"
-                                className="p-1 rounded border border-light-outline-variant/70 bg-light-surface-container-lowest disabled:opacity-35 hover:bg-light-surface-container-low"
+                                className="p-1 rounded border border-light-outline-variant/70 bg-light-surface-container-lowest disabled:opacity-35 hover:bg-light-surface-container-low cursor-pointer"
                               >
                                 <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
                               </button>
@@ -1155,25 +1165,29 @@ export function SettingsRolesScreen() {
                                 disabled={idx === heroSlides.length - 1}
                                 onClick={() => moveHeroSlide(idx, 1)}
                                 title="Move slide later"
-                                className="p-1 rounded border border-light-outline-variant/70 bg-light-surface-container-lowest disabled:opacity-35 hover:bg-light-surface-container-low"
+                                className="p-1 rounded border border-light-outline-variant/70 bg-light-surface-container-lowest disabled:opacity-35 hover:bg-light-surface-container-low cursor-pointer"
                               >
                                 <span className="material-symbols-outlined text-[16px]">arrow_downward</span>
                               </button>
                               <button
                                 type="button"
+                                disabled={isUploadingHero}
                                 onClick={() => {
                                   setReplacingSlideId(slide.id);
                                   heroReplaceRef.current?.click();
                                 }}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm hover:border-light-primary"
+                                title="Upload JPEG or PNG image for this slide"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-container-lowest font-label text-label-sm hover:border-light-primary disabled:opacity-50 cursor-pointer whitespace-nowrap"
                               >
-                                <span className="material-symbols-outlined text-[14px]">upload</span>
-                                Re-upload
+                                <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                  upload
+                                </span>
+                                Upload Image
                               </button>
                               <button
                                 type="button"
                                 onClick={() => deleteHeroSlide(slide.id)}
-                                className="inline-flex items-center gap-0.5 px-2 py-1 rounded border border-light-error/40 text-light-error bg-light-error-container/30 font-label text-label-sm hover:bg-light-error-container/60"
+                                className="inline-flex items-center gap-0.5 px-2 py-1 rounded border border-light-error/40 text-light-error bg-light-error-container/30 font-label text-label-sm hover:bg-light-error-container/60 cursor-pointer"
                               >
                                 <span className="material-symbols-outlined text-[14px]">delete</span>
                                 Delete

@@ -1,3 +1,5 @@
+import { OrderStatus } from './oms';
+
 export type StorefrontRoute =
   | 'home'
   | 'menu'
@@ -67,6 +69,11 @@ export interface OrderRecord {
   total: number;
   paymentMethod: 'UPI' | 'Card' | 'Cash';
   channel?: 'Website' | 'Walk-in POS' | 'Android App';
+  status?: OrderStatus;
+  cancelledAtIso?: string;
+  cancelReason?: string;
+  lastEditedAtIso?: string;
+  reprintCount?: number;
 }
 
 export interface BulkPrefillState {

@@ -35,7 +35,7 @@ export const INITIAL_HERO_SLIDES: HeroBannerSlide[] = [
     subtitle:
       'Hand-churned daily in Renukoot with roasted nuts, single-origin cocoa & zero artificial colour.',
     badgeText: 'Signature Artisanal Scoop',
-    metaInfo: 'JPEG · 1280×720px · Default Studio Banner',
+    metaInfo: 'JPEG/PNG · 1280×720px · Default Studio Banner',
     active: true,
     scheduleEnabled: false,
   },
@@ -46,7 +46,7 @@ export const INITIAL_HERO_SLIDES: HeroBannerSlide[] = [
     subtitle:
       'Turn weddings, anniversaries & corporate galas into unforgettable dessert experiences across Sonbhadra.',
     badgeText: 'Events & Live Counters',
-    metaInfo: 'JPEG · 1280×720px · Event Showcase Banner',
+    metaInfo: 'JPEG/PNG · 1280×720px · Event Showcase Banner',
     active: true,
     scheduleEnabled: false,
   },
@@ -57,7 +57,7 @@ export const INITIAL_HERO_SLIDES: HeroBannerSlide[] = [
     subtitle:
       'Order fresh celebration cakes, luxury balloon arches & café favourites delivered from Hindalco Mall.',
     badgeText: '100% Eggless Patisserie',
-    metaInfo: 'JPEG · 1280×720px · Café Hero Banner',
+    metaInfo: 'JPEG/PNG · 1280×720px · Café Hero Banner',
     active: true,
     scheduleEnabled: false,
   },

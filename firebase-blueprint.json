@@ -272,7 +272,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["Queued", "Preparing", "Ready", "Delivering", "Completed"]
+          "enum": ["Queued", "Preparing", "Ready", "Delivering", "Completed", "Cancelled"]
         },
         "paymentMethod": {
           "type": "string",
@@ -284,6 +284,33 @@
         },
         "prepMinutesElapsed": {
           "type": "number"
+        },
+        "cancelledAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "cancelledBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "cancelReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "lastEditedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lastEditedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "reprintCount": {
+          "type": "number"
+        },
+        "editHistory": {
+          "type": "array",
+          "description": "Bounded audit log of same-bill edits on this #OMS order (max 30 entries)."
         },
         "createdByUid": {
           "type": "string",

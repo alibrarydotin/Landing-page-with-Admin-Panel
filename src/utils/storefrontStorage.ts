@@ -223,12 +223,23 @@ export function mapOmsOrderToOrderRecord(
 ): OrderRecord {
   const subtotal = order.items.reduce((s, i) => s + i.unitPrice * i.qty, 0) || order.total;
   const safeDeliveryFee = Math.max(0, deliveryPackagingFee);
-  const packagingFee = order.fulfillment === 'pickup' ? Math.round(safeDeliveryFee / 2) : safeDeliveryFee;
-  const discountAmount = Math.max(0, subtotal + packagingFee - order.total);
+  const packagingFee =
+    order.channel === 'Walk-in POS' || Boolean(order.lastEditedAtIso)
+      ? 0
+      : order.fulfillment === 'pickup'
+        ? Math.round(safeDeliveryFee / 2)
+        : safeDeliveryFee;
+  const loyaltyDisc = Math.max(0, order.loyaltyDiscount ?? 0);
+  const discountAmount = Math.max(0, subtotal + packagingFee - loyaltyDisc - order.total);
   return {
     id: order.id.replace(/^#/, ''),
     createdAt: order.createdAt,
     statusStep: mapOmsStatusToStep(order.status),
+    status: order.status,
+    cancelledAtIso: order.cancelledAtIso,
+    cancelReason: order.cancelReason,
+    lastEditedAtIso: order.lastEditedAtIso,
+    reprintCount: order.reprintCount,
     fulfillment: order.fulfillment,
     customerName: order.customerName,
     customerPhone: order.customerPhone || '+91 8417990890',
@@ -248,6 +259,8 @@ export function mapOmsOrderToOrderRecord(
     })),
     subtotal,
     discountAmount,
+    ...(order.pointsRedeemed ? { pointsRedeemed: order.pointsRedeemed } : {}),
+    ...(order.loyaltyDiscount ? { loyaltyDiscount: order.loyaltyDiscount } : {}),
     packagingFee,
     promoCode: order.promoCode,
     total: order.total,

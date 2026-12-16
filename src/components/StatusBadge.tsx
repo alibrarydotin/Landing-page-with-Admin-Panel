@@ -28,6 +28,10 @@ const STATUS_META: Record<
     label: 'Completed',
     classes: 'bg-[#ECFDF5] text-[#166534] border border-[#BBF7D0]/85',
   },
+  Cancelled: {
+    label: 'Cancelled',
+    classes: 'bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5]/90',
+  },
 };
 
 export function StatusBadge({ status }: StatusBadgeProps) {

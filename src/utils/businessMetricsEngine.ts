@@ -195,6 +195,7 @@ export function buildBusinessLedgerBundle(params: {
   const scopedOrders = orders.filter(
     (o) => selectedOutletId === 'all' || o.outletId === selectedOutletId
   );
+  const activeScopedOrders = scopedOrders.filter((o) => o.status !== 'Cancelled');
 
   const baseDailyRevenue = Math.max(
     1800,
@@ -221,7 +222,7 @@ export function buildBusinessLedgerBundle(params: {
     weekdayProfile.reduce((s, d) => s + d.rev, 0) / Math.max(1, weekdayProfile.length) ||
     baseDailyRevenue;
 
-  // Group real live orders by dateKey
+  // Group real live orders by dateKey (excluding Cancelled bills)
   const liveByDate = new Map<
     string,
     {
@@ -236,7 +237,7 @@ export function buildBusinessLedgerBundle(params: {
     }
   >();
 
-  scopedOrders.forEach((o) => {
+  activeScopedOrders.forEach((o) => {
     const key = resolveOrderDateKey(o, now);
     const bucket = liveByDate.get(key) ?? {
       orders: 0,
@@ -476,14 +477,14 @@ export function buildBusinessLedgerBundle(params: {
   ];
 
   const liveTierCounts = tierDefs.map((t) => {
-    const matched = scopedOrders.filter((o) => o.total >= t.min && o.total <= t.max);
+    const matched = activeScopedOrders.filter((o) => o.total >= t.min && o.total <= t.max);
     return {
       count: matched.length,
       revenue: matched.reduce((s, o) => s + o.total, 0),
     };
   });
 
-  const nonLiveOrders = Math.max(0, baseDailyOrders - scopedOrders.length);
+  const nonLiveOrders = Math.max(0, baseDailyOrders - activeScopedOrders.length);
   const tierMidpoints = [185, 375, 710, 1480];
   const basketTiersRaw = tierDefs.map((t, idx) => {
     const synOrders = Math.round(nonLiveOrders * t.baseWeight);
@@ -509,7 +510,7 @@ export function buildBusinessLedgerBundle(params: {
   // Top AOV Driving Menu Items
   const itemSalesMap = new Map<string, { name: string; category: string; units: number; unitPrice: number; revenue: number }>();
   const menuByName = new Map(menuItems.map((m) => [m.name.toLowerCase(), m]));
-  scopedOrders.forEach((o) => {
+  activeScopedOrders.forEach((o) => {
     o.items.forEach((it) => {
       const key = it.name.toLowerCase();
       const foundMenu = menuByName.get(key);
@@ -629,6 +630,7 @@ export function buildBusinessLedgerBundle(params: {
     { status: 'Preparing', color: '#D97706' },
     { status: 'Queued', color: '#E11D48' },
     { status: 'Delivering', color: '#2563EB' },
+    { status: 'Cancelled', color: '#B91C1C' },
   ];
   const totalLive = Math.max(1, scopedOrders.length);
   const statusBreakdown = statusDefs.map((st) => {

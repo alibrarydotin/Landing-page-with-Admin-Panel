@@ -95,7 +95,7 @@ export function OrderTrackingView({
             </h1>
           </div>
 
-          {isAdminPreview && activeOrder.statusStep < 4 && (
+          {isAdminPreview && activeOrder.status !== 'Cancelled' && activeOrder.statusStep < 4 && (
             <button
               type="button"
               onClick={() => onSimulateNextStage(activeOrder.id)}
@@ -133,9 +133,16 @@ export function OrderTrackingView({
         <section className="rounded-3xl bg-white border border-[#D7C2B9] p-6 sm:p-8 shadow-sm flex flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#D7C2B9]/55">
             <div>
-              <p className="font-mono text-sm font-bold text-[#411902]">
-                Order #{activeOrder.id}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-mono text-sm font-bold text-[#411902]">
+                  Order #{activeOrder.id}
+                </p>
+                {activeOrder.lastEditedAtIso && activeOrder.status !== 'Cancelled' && (
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E]">
+                    Bill Updated via #OMS
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-[#85746C] mt-0.5 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5" />
                 <span className="inline-flex flex-wrap items-baseline gap-x-1">
@@ -151,55 +158,73 @@ export function OrderTrackingView({
                 </span>
               </p>
             </div>
-            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#F9F3EB] text-[#1E6B43]">
-              {stages[activeOrder.statusStep - 1]?.title}
-            </span>
+            {activeOrder.status === 'Cancelled' ? (
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#FEE2E2] text-[#991B1B]">
+                Cancelled · Audit Retained
+              </span>
+            ) : (
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#F9F3EB] text-[#1E6B43]">
+                {stages[activeOrder.statusStep - 1]?.title}
+              </span>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            {stages.map((st) => {
-              const Icon = st.icon;
-              const completed = activeOrder.statusStep > st.step;
-              const current = activeOrder.statusStep === st.step;
-              return (
-                <div
-                  key={st.step}
-                  className={`rounded-2xl p-4 border transition-all flex flex-col gap-2.5 ${
-                    current
-                      ? 'bg-[#411902] text-white border-[#411902] shadow-md'
-                      : completed
-                        ? 'bg-[#ECFDF5] border-[#1E6B43]/30 text-[#1D1B17]'
-                        : 'bg-[#F9F3EB]/60 border-[#D7C2B9]/60 text-[#85746C]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-bold tabular-nums">
-                      0{st.step}
-                    </span>
-                    <Icon
-                      className={`w-5 h-5 ${
-                        current
-                          ? 'text-[#FEB693]'
-                          : completed
-                            ? 'text-[#1E6B43]'
-                            : 'text-[#85746C]'
-                      }`}
-                    />
+          {activeOrder.status === 'Cancelled' ? (
+            <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-5 text-sm text-[#991B1B] flex flex-col gap-1.5">
+              <p className="font-bold">This order/bill was cancelled by the Store Owner.</p>
+              {activeOrder.cancelReason && (
+                <p className="text-xs">Reason: {activeOrder.cancelReason}</p>
+              )}
+              <p className="text-xs text-[#7F1D1D]/85">
+                Full order history &amp; itemized receipt are retained below for your reference.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+              {stages.map((st) => {
+                const Icon = st.icon;
+                const completed = activeOrder.statusStep > st.step;
+                const current = activeOrder.statusStep === st.step;
+                return (
+                  <div
+                    key={st.step}
+                    className={`rounded-2xl p-4 border transition-all flex flex-col gap-2.5 ${
+                      current
+                        ? 'bg-[#411902] text-white border-[#411902] shadow-md'
+                        : completed
+                          ? 'bg-[#ECFDF5] border-[#1E6B43]/30 text-[#1D1B17]'
+                          : 'bg-[#F9F3EB]/60 border-[#D7C2B9]/60 text-[#85746C]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-xs font-bold tabular-nums">
+                        0{st.step}
+                      </span>
+                      <Icon
+                        className={`w-5 h-5 ${
+                          current
+                            ? 'text-[#FEB693]'
+                            : completed
+                              ? 'text-[#1E6B43]'
+                              : 'text-[#85746C]'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold">{st.title}</p>
+                      <p
+                        className={`text-xs mt-0.5 leading-snug ${
+                          current ? 'text-white/80' : 'text-[#52443D]'
+                        }`}
+                      >
+                        {st.desc}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm font-bold">{st.title}</p>
-                    <p
-                      className={`text-xs mt-0.5 leading-snug ${
-                        current ? 'text-white/80' : 'text-[#52443D]'
-                      }`}
-                    >
-                      {st.desc}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Receipt & Delivery Details */}

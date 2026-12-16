@@ -1,7 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { Customer, Order, OrderStatus } from '../types/oms';
+import { Customer, Order, OrderStatus, PrinterProfile } from '../types/oms';
+import { buildMenuSkuMap, buildThermalReceiptDataFromOrder } from '../utils/orderReceiptBuilder';
+import {
+  fetchPcPrinters,
+  getPaperWidthMmForProfile,
+  getRenderPixelWidthForProfile,
+  getSavedDefaultPrinter,
+  getSavedKotPrinter,
+  PcPrinterInfo,
+  printImageViaPcBridge,
+  saveDefaultPrinterLocally,
+  saveKotPrinterLocally,
+  setWindowsDefaultPcPrinter,
+} from '../utils/pcPrinterBridge';
+import { renderPdfBlobFirstPageToPngBlob } from '../utils/pdfCanvasRenderer';
 import { OrderDateTimeBadge } from './OrderDateTimeBadge';
+import { PcPrinterManagerModal } from './PcPrinterManagerModal';
+import {
+  buildA4InvoicePdfArtifact,
+  buildThermalReceiptPdfArtifact,
+  renderThermalReceiptToJetBlackPngBlob,
+  saveThermalReceiptPdf,
+  ThermalPrintPortal,
+  ThermalReceipt,
+  triggerThermalPrint,
+} from './ThermalReceipt';
 
 function normalizePhone10(raw?: string): string {
   const digits = (raw ?? '').replace(/\D/g, '');
@@ -73,6 +98,13 @@ const STAGE_THEME: Record<
     stepBg: 'bg-[#166534]',
     icon: 'task_alt',
   },
+  Cancelled: {
+    headerGrad: 'from-[#991B1B] via-[#7F1D1D] to-[#450A0A]',
+    tagLabel: 'ORDER CANCELLED · RECORD RETAINED',
+    ctaBg: 'bg-[#991B1B] hover:bg-[#7F1D1D] text-white',
+    stepBg: 'bg-[#B91C1C]',
+    icon: 'cancel',
+  },
 };
 
 function getNextStepConfig(
@@ -101,38 +133,264 @@ function getNextStepConfig(
 }
 
 export function OrderDetailDrawer() {
+  const { userProfile } = useAuth();
   const {
     selectedOrderId,
     setSelectedOrderId,
     orders,
     outlets,
     customers,
+    menuItems,
+    settings,
+    activeRole,
     advanceOrderStatus,
+    cancelOrder,
+    canCancelOrders,
+    recordOrderReprint,
+    setPosTargetOrderId,
+    setPosTargetMode,
+    setActiveModule,
+    updateSettings,
+    showToast,
   } = useOms();
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [billModalOpen, setBillModalOpen] = useState(false);
+  const [billPaperProfile, setBillPaperProfile] = useState<PrinterProfile>(
+    settings.printerProfile ?? '80mm-tvs'
+  );
+  const [billMode, setBillMode] = useState<'invoice' | 'kot'>('invoice');
+  const [downloadingPdf, setDownloadingPdf] = useState<'thermal' | 'a4' | null>(null);
+  const [directPrintingNow, setDirectPrintingNow] = useState(false);
+  const [pcPrinterModalOpen, setPcPrinterModalOpen] = useState(false);
+  const [pcBridgeConnected, setPcBridgeConnected] = useState(false);
+  const [pcPrintersScanning, setPcPrintersScanning] = useState(false);
+  const [pcPrinters, setPcPrinters] = useState<PcPrinterInfo[]>([]);
+  const [defaultPcPrinter, setDefaultPcPrinter] = useState<string>(
+    () => settings.defaultPrinterName?.trim() || getSavedDefaultPrinter()
+  );
+  const [kotPcPrinter, setKotPcPrinter] = useState<string>(
+    () => settings.kotPrinterName?.trim() || getSavedKotPrinter()
+  );
 
   const order = selectedOrderId ? orders.find((o) => o.id === selectedOrderId) : undefined;
   const matchedCustomer = order ? findMatchedCustomer(order, customers) : undefined;
   const customerAvatarUrl = matchedCustomer?.avatarUrl;
+  const skuById = useMemo(() => buildMenuSkuMap(menuItems), [menuItems]);
 
   useEffect(() => {
     setAvatarFailed(false);
+    setCancelDialogOpen(false);
+    setCancelReason('');
+    setBillModalOpen(false);
+    setBillMode('invoice');
+    setPcPrinterModalOpen(false);
   }, [selectedOrderId, customerAvatarUrl]);
 
   useEffect(() => {
     if (!selectedOrderId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedOrderId(null);
+      if (e.key === 'Escape') {
+        if (billModalOpen) {
+          setBillModalOpen(false);
+        } else {
+          setSelectedOrderId(null);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedOrderId, setSelectedOrderId]);
+  }, [selectedOrderId, billModalOpen, setSelectedOrderId]);
 
   if (!selectedOrderId || !order) return null;
 
-  const outlet = outlets.find((o) => o.id === order.outletId);
+  const outlet = outlets.find((o) => o.id === order.outletId) ?? outlets[0];
   const theme = STAGE_THEME[order.status];
   const nextStep = getNextStepConfig(order);
+  const generatedReceipt = buildThermalReceiptDataFromOrder({
+    order,
+    skuById,
+    settings,
+    cashierLabel:
+      activeRole === 'Store Owner'
+        ? (userProfile?.displayName?.trim() || 'Store Owner')
+        : activeRole,
+    isReprint: (order.reprintCount ?? 0) > 0,
+  });
+
+  const handleDirectThermalPdf = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf('thermal');
+    try {
+      const filename = await saveThermalReceiptPdf({
+        receipt: generatedReceipt,
+        outlet,
+        settings,
+        printerProfile: billPaperProfile,
+        mode: billMode,
+      });
+      recordOrderReprint(order.id);
+      showToast(`Saved ${billMode === 'kot' ? 'KOT' : 'Bill'} PDF (${filename})`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate bill PDF');
+    } finally {
+      setDownloadingPdf(null);
+    }
+  };
+
+  const handleDirectA4Pdf = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf('a4');
+    try {
+      const artifact = await buildA4InvoicePdfArtifact({
+        receipt: generatedReceipt,
+        outlet,
+        settings,
+      });
+      artifact.save();
+      recordOrderReprint(order.id);
+      showToast(`Saved A4 Tax Invoice PDF (${artifact.filename})`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to generate A4 PDF');
+    } finally {
+      setDownloadingPdf(null);
+    }
+  };
+
+  const scanPcPrintersForDrawer = async (silent = false) => {
+    setPcPrintersScanning(true);
+    try {
+      const result = await fetchPcPrinters();
+      setPcBridgeConnected(result.connected);
+      setPcPrinters(result.printers);
+      if (result.connected) {
+        const saved =
+          defaultPcPrinter || settings.defaultPrinterName?.trim() || getSavedDefaultPrinter();
+        if (!saved && result.windowsDefaultPrinter) {
+          setDefaultPcPrinter(result.windowsDefaultPrinter);
+          saveDefaultPrinterLocally(result.windowsDefaultPrinter);
+        }
+        if (!silent) {
+          showToast(
+            `Connected to PC Print Bridge · ${result.printers.length} printer${
+              result.printers.length === 1 ? '' : 's'
+            } found`
+          );
+        }
+      } else if (!silent) {
+        showToast(
+          result.error ||
+            'PC Print Bridge not detected yet — run OMS-Print-Bridge.cmd once on your PC'
+        );
+      }
+    } finally {
+      setPcPrintersScanning(false);
+    }
+  };
+
+  const handleSetDefaultDrawerPrinter = async (printerName: string) => {
+    const clean = printerName.trim();
+    if (!clean) return;
+    setDefaultPcPrinter(clean);
+    saveDefaultPrinterLocally(clean);
+    updateSettings({ ...settings, defaultPrinterName: clean });
+    const res = await setWindowsDefaultPcPrinter(clean);
+    if (res.ok && res.printers) {
+      setPcPrinters(res.printers);
+      showToast(`Default printer set to "${clean}"`);
+    } else {
+      showToast(`POS default printer saved as "${clean}"`);
+    }
+  };
+
+  const handleDirectPrint = async () => {
+    if (directPrintingNow) return;
+    const targetPrinterName =
+      billMode === 'kot' && kotPcPrinter
+        ? kotPcPrinter
+        : defaultPcPrinter || settings.defaultPrinterName || '';
+    const paperWidthMm = getPaperWidthMmForProfile(billPaperProfile);
+    const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+    setDirectPrintingNow(true);
+    try {
+      let bridgeReady = pcBridgeConnected;
+      if (!bridgeReady) {
+        const probe = await fetchPcPrinters();
+        if (probe.connected) {
+          bridgeReady = true;
+          setPcBridgeConnected(true);
+          setPcPrinters(probe.printers);
+          if (!defaultPcPrinter && probe.windowsDefaultPrinter) {
+            setDefaultPcPrinter(probe.windowsDefaultPrinter);
+            saveDefaultPrinterLocally(probe.windowsDefaultPrinter);
+          }
+        }
+      }
+
+      if (bridgeReady) {
+        let pngBlob: Blob;
+        if (billPaperProfile === '80mm-tvs' || billPaperProfile === '58mm-compact') {
+          pngBlob = await renderThermalReceiptToJetBlackPngBlob({
+            receipt: generatedReceipt,
+            outlet,
+            settings,
+            printerProfile: billPaperProfile,
+            mode: billMode,
+          });
+        } else {
+          const artifact = await buildThermalReceiptPdfArtifact({
+            receipt: generatedReceipt,
+            outlet,
+            settings,
+            printerProfile: billPaperProfile,
+            mode: billMode,
+          });
+          pngBlob = await renderPdfBlobFirstPageToPngBlob(
+            artifact.blob,
+            getRenderPixelWidthForProfile(billPaperProfile)
+          );
+        }
+
+        const bridgeResult = await printImageViaPcBridge({
+          printerName: targetPrinterName || undefined,
+          paperWidthMm,
+          imageBlob: pngBlob,
+          jobTitle: `OneMoreScoop-${billMode === 'kot' ? 'KOT' : 'Bill'}-${generatedReceipt.billNo}`,
+        });
+
+        if (bridgeResult.ok) {
+          recordOrderReprint(order.id);
+          showToast(
+            `Printed ${billMode === 'kot' ? 'KOT Slip' : 'Tax Bill'} on ${
+              bridgeResult.printerUsed || targetPrinterName || 'Default PC Printer'
+            }`
+          );
+          return;
+        }
+        setPcBridgeConnected(false);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to send thermal print');
+    } finally {
+      setDirectPrintingNow(false);
+    }
+
+    if (!inIframe) {
+      recordOrderReprint(order.id);
+      triggerThermalPrint();
+      return;
+    }
+
+    triggerThermalPrint(() => {
+      void scanPcPrintersForDrawer(true);
+      setPcPrinterModalOpen(true);
+      showToast(
+        'Preview iframe blocked browser print dialog — connect 1-Time Silent PC Bridge or open in full browser tab'
+      );
+    });
+  };
 
   const workflowSteps: Array<{ status: OrderStatus; shortLabel: string }> =
     order.fulfillment === 'delivery'
@@ -223,40 +481,51 @@ export function OrderDetailDrawer() {
           </div>
 
           {/* Interactive 4/5-Stage Kitchen Progress Rail */}
-          <div className="mt-4 pt-3.5 border-t border-white/15">
-            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${workflowSteps.length}, minmax(0, 1fr))` }}>
-              {workflowSteps.map((step, idx) => {
-                const isDone = idx <= currentStepIdx;
-                const isCurrent = idx === currentStepIdx;
-                return (
-                  <button
-                    key={step.status}
-                    type="button"
-                    onClick={() => advanceOrderStatus(order.id, step.status)}
-                    title={`Set status to ${step.status}`}
-                    className="flex flex-col items-start gap-1 text-left group cursor-pointer"
-                  >
-                    <div
-                      className={`w-full h-1.5 rounded-full transition-all ${
-                        isDone ? 'bg-white' : 'bg-white/25 group-hover:bg-white/45'
-                      }`}
-                    />
-                    <span
-                      className={`text-[10.5px] font-label truncate ${
-                        isCurrent
-                          ? 'text-white font-bold'
-                          : isDone
-                            ? 'text-white/85 font-medium'
-                            : 'text-white/55'
-                      }`}
+          {order.status !== 'Cancelled' ? (
+            <div className="mt-4 pt-3.5 border-t border-white/15">
+              <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${workflowSteps.length}, minmax(0, 1fr))` }}>
+                {workflowSteps.map((step, idx) => {
+                  const isDone = idx <= currentStepIdx;
+                  const isCurrent = idx === currentStepIdx;
+                  return (
+                    <button
+                      key={step.status}
+                      type="button"
+                      onClick={() => advanceOrderStatus(order.id, step.status)}
+                      title={`Set status to ${step.status}`}
+                      className="flex flex-col items-start gap-1 text-left group cursor-pointer"
                     >
-                      {idx + 1}. {step.shortLabel}
-                    </span>
-                  </button>
-                );
-              })}
+                      <div
+                        className={`w-full h-1.5 rounded-full transition-all ${
+                          isDone ? 'bg-white' : 'bg-white/25 group-hover:bg-white/45'
+                        }`}
+                      />
+                      <span
+                        className={`text-[10.5px] font-label truncate ${
+                          isCurrent
+                            ? 'text-white font-bold'
+                            : isDone
+                              ? 'text-white/85 font-medium'
+                              : 'text-white/55'
+                        }`}
+                      >
+                        {idx + 1}. {step.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="mt-4 pt-3 border-t border-white/15 text-xs text-white/90 flex flex-wrap items-center gap-2">
+              <span className="font-semibold">
+                Cancelled by {order.cancelledBy || 'Store Owner'}
+              </span>
+              {order.cancelReason && (
+                <span className="text-white/80">· Reason: {order.cancelReason}</span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* SCROLLABLE BODY */}
@@ -434,22 +703,182 @@ export function OrderDetailDrawer() {
               </div>
             </div>
           </section>
+          {/* BILL AUDIT, EDIT HISTORY & OWNER CANCELLATION CONTROL */}
+          <section className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 p-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-[#411902]">
+                  {order.status === 'Cancelled'
+                    ? 'Cancelled Bill Audit Record'
+                    : 'POS Bill & #OMS Controls'}
+                </p>
+                <p className="text-[11px] text-[#7A6961]">
+                  {order.status === 'Cancelled'
+                    ? 'Retained permanently for tracking & audit PDF reprints.'
+                    : 'Generate thermal/A4 bill directly, reprint lost copy, or add items to this bill.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBillModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                    receipt_long
+                  </span>
+                  <span>{order.status === 'Cancelled' ? 'Audit Bill / PDF' : 'Generate Bill'}</span>
+                </button>
+                {order.status !== 'Cancelled' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPosTargetMode('edit');
+                      setPosTargetOrderId(order.id);
+                      setSelectedOrderId(null);
+                      setActiveModule('pos');
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] text-[#411902] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                      edit_note
+                    </span>
+                    <span>Add Items</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {order.status === 'Cancelled' && (
+              <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-xs text-[#991B1B] flex flex-col gap-1">
+                <p className="font-bold">Cancelled Bill · Audit Retained</p>
+                <p>
+                  By: <strong>{order.cancelledBy || 'Store Owner'}</strong>
+                  {order.cancelledAtIso && (
+                    <span className="ml-1.5 inline-flex items-center">
+                      · <OrderDateTimeBadge value={order.cancelledAtIso} recordId={`${order.id}-cancel`} />
+                    </span>
+                  )}
+                </p>
+                {order.cancelReason && <p>Reason: {order.cancelReason}</p>}
+              </div>
+            )}
+
+            {order.editHistory && order.editHistory.length > 0 && (
+              <div className="rounded-xl bg-[#FAF4EC] border border-[#D7C2B9]/70 p-3 flex flex-col gap-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#52443D]">
+                  Same-Bill Edit History ({order.editHistory.length})
+                </p>
+                <div className="flex flex-col gap-1 max-h-28 overflow-y-auto">
+                  {order.editHistory.map((ev, i) => (
+                    <div key={i} className="text-[11px] text-[#52443D] flex flex-wrap items-center justify-between gap-1">
+                      <span className="truncate">{ev.by}: {ev.summary}</span>
+                      <span className="font-mono font-semibold text-[#411902] shrink-0">
+                        ₹{ev.prevTotal} → ₹{ev.nextTotal}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {order.status !== 'Cancelled' && (
+              <div className="pt-2 border-t border-[#D7C2B9]/50">
+                {canCancelOrders ? (
+                  !cancelDialogOpen ? (
+                    <button
+                      type="button"
+                      onClick={() => setCancelDialogOpen(true)}
+                      className="w-full py-2 px-3 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                        cancel
+                      </span>
+                      <span>Cancel Wrong Bill (Store Owner Only)</span>
+                    </button>
+                  ) : (
+                    <div className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-3 flex flex-col gap-2">
+                      <p className="text-xs font-bold text-[#991B1B]">
+                        Confirm Store Owner Cancellation ({order.id})
+                      </p>
+                      <input
+                        type="text"
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                        placeholder="Reason (e.g. Wrong walk-in bill entry)..."
+                        className="w-full px-3 py-1.5 rounded-lg border border-[#FCA5A5] bg-white text-xs text-[#1D1B17] focus:outline-none focus:ring-2 focus:ring-[#991B1B]/30"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const ok = cancelOrder(order.id, cancelReason);
+                            if (ok) {
+                              setCancelDialogOpen(false);
+                              setCancelReason('');
+                            }
+                          }}
+                          className="flex-1 py-1.5 px-3 rounded-lg bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Confirm Cancel &amp; Keep Record
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelDialogOpen(false);
+                            setCancelReason('');
+                          }}
+                          className="py-1.5 px-3 rounded-lg border border-[#D7C2B9] bg-white text-xs font-semibold text-[#52443D] cursor-pointer"
+                        >
+                          Back
+                        </button>
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  <p className="text-[11px] text-[#7A6961] flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-sm text-[#991B1B]" aria-hidden="true">
+                      lock
+                    </span>
+                    <span>Only the Store Owner can cancel a bill (full audit trail stays saved).</span>
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
         </div>
 
-        {/* STAGE-MATCHED ACTION FOOTER */}
-        <div className="px-6 py-4 border-t border-[#D7C2B9]/75 bg-[#FFFDF9] flex items-center justify-between gap-3 shrink-0">
+        {/* STAGE-MATCHED ACTION FOOTER WITH DIRECT GENERATE BILL BUTTON */}
+        <div className="px-4 sm:px-6 py-3.5 border-t border-[#D7C2B9]/75 bg-[#FFFDF9] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setSelectedOrderId(null)}
-            className="px-5 py-2.5 rounded-full border border-[#D7C2B9] hover:bg-[#F6EFE6] font-label text-xs font-semibold text-[#52443D] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="px-3.5 py-2.5 rounded-full border border-[#D7C2B9] hover:bg-[#F6EFE6] font-label text-xs font-semibold text-[#52443D] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             Close
           </button>
-          {nextStep ? (
+          <button
+            type="button"
+            onClick={() => setBillModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full border border-[#411902]/35 bg-[#FAF4EC] hover:bg-[#411902] text-[#411902] hover:text-white font-label text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span className="material-symbols-outlined text-sm" aria-hidden="true">
+              receipt_long
+            </span>
+            <span>{order.status === 'Cancelled' ? 'Audit Bill' : 'Generate Bill'}</span>
+          </button>
+          {order.status === 'Cancelled' ? (
+            <span className="flex-1 text-center text-xs font-semibold text-[#991B1B] inline-flex items-center justify-center gap-1 whitespace-nowrap">
+              <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                cancel
+              </span>
+              <span>Cancelled · Saved</span>
+            </span>
+          ) : nextStep ? (
             <button
               type="button"
               onClick={() => advanceOrderStatus(order.id, nextStep.targetStatus)}
-              className={`flex-1 px-5 py-2.5 rounded-full font-label text-xs font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap ${theme.ctaBg}`}
+              className={`flex-1 min-w-[150px] px-4 py-2.5 rounded-full font-label text-xs font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap truncate ${theme.ctaBg}`}
             >
               {nextStep.label}
             </button>
@@ -458,11 +887,251 @@ export function OrderDetailDrawer() {
               <span className="material-symbols-outlined text-base" aria-hidden="true">
                 verified
               </span>
-              <span>Order Fulfilled &amp; Archived</span>
+              <span>Order Fulfilled</span>
             </span>
           )}
         </div>
       </aside>
+
+      {/* DIRECT BILL GENERATOR & PDF MODAL OVER ORDER DRAWER */}
+      {billModalOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Generated Bill for ${order.id}`}
+        >
+          <div className="bg-[#FFFDF9] rounded-2xl border border-[#D7C2B9] shadow-2xl w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 border-b border-[#D7C2B9]/60 bg-[#FAF4EC] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display text-lg font-bold text-[#1D1B17]">
+                    {order.status === 'Cancelled' ? 'Cancelled Bill Audit' : 'Generated Bill'} ·{' '}
+                    <span className="font-mono text-[#411902]">{order.id}</span>
+                  </h3>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white border border-[#D7C2B9] text-[#52443D]">
+                    {order.channel} · Zero Duplicate
+                  </span>
+                </div>
+                <p className="text-xs text-[#6B5A52]">
+                  Print thermal copy, download A4 Tax Invoice PDF, or edit items on this same #OMS bill.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBillModalOpen(false)}
+                className="w-8 h-8 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F6EFE6] flex items-center justify-center text-[#52443D] cursor-pointer"
+                aria-label="Close generated bill preview"
+              >
+                <span className="material-symbols-outlined text-base" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left: Live Thermal / A4 Receipt Preview */}
+              <div className="lg:col-span-7 flex flex-col items-center gap-3">
+                <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-xl bg-[#F5EFE6] p-1 border border-[#D7C2B9]/60">
+                    {(['invoice', 'kot'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setBillMode(m)}
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                          billMode === m
+                            ? 'bg-[#411902] text-white'
+                            : 'text-[#52443D] hover:text-[#1D1B17]'
+                        }`}
+                      >
+                        {m === 'invoice' ? 'Tax Invoice' : 'Kitchen KOT'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="inline-flex rounded-xl bg-[#F5EFE6] p-1 border border-[#D7C2B9]/60">
+                    {(
+                      [
+                        { id: '80mm-tvs', label: '80mm' },
+                        { id: '58mm-compact', label: '58mm' },
+                        { id: 'a4-invoice', label: 'A4' },
+                      ] as const
+                    ).map((prof) => (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        onClick={() => setBillPaperProfile(prof.id)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                          billPaperProfile === prof.id
+                            ? 'bg-white text-[#411902] shadow-xs'
+                            : 'text-[#52443D] hover:text-[#1D1B17]'
+                        }`}
+                      >
+                        {prof.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="w-full rounded-xl bg-[#EFE9DF] border border-[#D7C2B9]/70 p-4 flex justify-center items-start overflow-auto max-h-[64vh]">
+                  <ThermalReceipt
+                    receipt={generatedReceipt}
+                    outlet={outlet}
+                    settings={settings}
+                    printerProfile={billPaperProfile}
+                    mode={billMode}
+                  />
+                </div>
+              </div>
+
+              {/* Right: Instant Print, PDF & POS Actions */}
+              <div className="lg:col-span-5 flex flex-col gap-3">
+                <div className="rounded-xl bg-[#FAF4EC] border border-[#D7C2B9]/80 p-3.5 text-xs text-[#52443D] flex flex-col gap-1">
+                  <div className="flex justify-between font-bold text-[#1D1B17]">
+                    <span>{order.customerName}</span>
+                    <span className="font-mono text-[#411902]">
+                      ₹{order.total.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  {order.customerPhone && (
+                    <span className="font-mono text-[11px]">{order.customerPhone}</span>
+                  )}
+                  <span className="text-[11px] text-[#7A6961]">
+                    {order.items.reduce((s, i) => s + i.qty, 0)} item(s) · {order.paymentMethod}
+                    {(order.reprintCount ?? 0) > 0 ? ` · Reprints: ${order.reprintCount}` : ''}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={directPrintingNow}
+                  onClick={() => void handleDirectPrint()}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#411902] hover:bg-[#5C2E14] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                >
+                  <span className="material-symbols-outlined text-base" aria-hidden="true">
+                    print
+                  </span>
+                  <span>
+                    {directPrintingNow
+                      ? 'Sending to Printer...'
+                      : `Print ${billMode === 'kot' ? 'KOT Slip' : 'Bill'} (${
+                          billPaperProfile === 'a4-invoice'
+                            ? 'A4'
+                            : billPaperProfile === '58mm-compact'
+                              ? '58mm'
+                              : '80mm'
+                        })`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={downloadingPdf !== null}
+                  onClick={handleDirectA4Pdf}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#1E6B43] hover:bg-[#175434] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                >
+                  <span className="material-symbols-outlined text-base" aria-hidden="true">
+                    picture_as_pdf
+                  </span>
+                  <span>
+                    {downloadingPdf === 'a4'
+                      ? 'Building A4 Invoice PDF...'
+                      : 'Download A4 Tax Invoice PDF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={downloadingPdf !== null}
+                  onClick={handleDirectThermalPdf}
+                  className="w-full py-2.5 px-4 rounded-xl border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] disabled:opacity-60 text-[#411902] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-base" aria-hidden="true">
+                    download
+                  </span>
+                  <span>
+                    {downloadingPdf === 'thermal'
+                      ? 'Building Thermal PDF...'
+                      : 'Download Thermal PDF Copy'}
+                  </span>
+                </button>
+
+                <div className="pt-2 border-t border-[#D7C2B9]/60 flex flex-col gap-2">
+                  {order.status !== 'Cancelled' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBillModalOpen(false);
+                        setPosTargetMode('edit');
+                        setPosTargetOrderId(order.id);
+                        setSelectedOrderId(null);
+                        setActiveModule('pos');
+                      }}
+                      className="w-full py-2 px-4 rounded-xl border border-[#C98A1A]/50 bg-[#FFF8EB] hover:bg-[#FCEFD7] text-[#411902] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-base" aria-hidden="true">
+                        edit_note
+                      </span>
+                      <span>Add / Edit Items on Same {order.id}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBillModalOpen(false);
+                      setPosTargetMode('bill');
+                      setPosTargetOrderId(order.id);
+                      setSelectedOrderId(null);
+                      setActiveModule('pos');
+                    }}
+                    className="w-full py-2 px-4 rounded-xl border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] text-[#52443D] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-base" aria-hidden="true">
+                      point_of_sale
+                    </span>
+                    <span>Open Full Bill in POS (WhatsApp / PC Printer)</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <ThermalPrintPortal
+            receipt={generatedReceipt}
+            outlet={outlet}
+            settings={settings}
+            printerProfile={billPaperProfile}
+            mode={billMode}
+          />
+        </div>
+      )}
+
+      <PcPrinterManagerModal
+        open={pcPrinterModalOpen}
+        onClose={() => setPcPrinterModalOpen(false)}
+        bridgeConnected={pcBridgeConnected}
+        triggeredFromBlockedPrint
+        scanning={pcPrintersScanning}
+        printers={pcPrinters}
+        defaultPrinterName={defaultPcPrinter}
+        kotPrinterName={kotPcPrinter}
+        printerProfile={billPaperProfile}
+        outletName={outlet.name}
+        onRefreshPrinters={() => scanPcPrintersForDrawer(false)}
+        onSilentPollPrinters={() => scanPcPrintersForDrawer(true)}
+        onSetDefaultPrinter={handleSetDefaultDrawerPrinter}
+        onSetKotPrinter={(name) => {
+          setKotPcPrinter(name);
+          saveKotPrinterLocally(name);
+          updateSettings({ ...settings, kotPrinterName: name });
+        }}
+        onSelectPrinterProfile={(prof) => {
+          setBillPaperProfile(prof);
+          updateSettings({ ...settings, printerProfile: prof });
+        }}
+        onNotify={showToast}
+      />
     </div>
   );
 }

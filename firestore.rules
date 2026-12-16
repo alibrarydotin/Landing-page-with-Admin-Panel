@@ -135,7 +135,7 @@ service cloud.firestore {
 
     function isValidOrder(data) {
       return data.keys().hasAll(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'itemsSummary', 'items', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'createdByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'customerPhone', 'address', 'itemsSummary', 'items', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'customerPhone', 'address', 'itemsSummary', 'items', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'cancelledAtIso', 'cancelledBy', 'cancelReason', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']) &&
         data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 40 &&
         data.outletId is string && data.outletId.size() >= 1 && data.outletId.size() <= 64 && isValidId(data.outletId) &&
         data.channel is string && data.channel in ['Android App', 'Website', 'Walk-in POS'] &&
@@ -149,10 +149,17 @@ service cloud.firestore {
         (!('pointsRedeemed' in data) || (data.pointsRedeemed is number && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 1000000)) &&
         (!('loyaltyDiscount' in data) || (data.loyaltyDiscount is number && data.loyaltyDiscount >= 0 && data.loyaltyDiscount <= 1000000)) &&
         data.total is number && data.total >= 0 && data.total <= 10000000 &&
-        data.status is string && data.status in ['Queued', 'Preparing', 'Ready', 'Delivering', 'Completed'] &&
+        data.status is string && data.status in ['Queued', 'Preparing', 'Ready', 'Delivering', 'Completed', 'Cancelled'] &&
         data.paymentMethod is string && data.paymentMethod in ['UPI', 'Card', 'Cash', 'Online Paid'] &&
         data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40 &&
         data.prepMinutesElapsed is number && data.prepMinutesElapsed >= 0 && data.prepMinutesElapsed <= 1440 &&
+        (!('cancelledAtIso' in data) || (data.cancelledAtIso is string && data.cancelledAtIso.size() <= 40)) &&
+        (!('cancelledBy' in data) || (data.cancelledBy is string && data.cancelledBy.size() <= 120)) &&
+        (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 240)) &&
+        (!('lastEditedAtIso' in data) || (data.lastEditedAtIso is string && data.lastEditedAtIso.size() <= 40)) &&
+        (!('lastEditedBy' in data) || (data.lastEditedBy is string && data.lastEditedBy.size() <= 120)) &&
+        (!('reprintCount' in data) || (data.reprintCount is number && data.reprintCount >= 0 && data.reprintCount <= 10000)) &&
+        (!('editHistory' in data) || (data.editHistory is list && data.editHistory.size() <= 30)) &&
         data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
         (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128)) &&
         data.createdAt is timestamp &&
@@ -344,7 +351,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          canAccessOutlet(incoming().outletId) ||
+          (canAccessOutlet(incoming().outletId) && incoming().status != 'Cancelled') ||
           incoming().status == 'Queued'
         );
 
@@ -359,8 +366,14 @@ service cloud.firestore {
           isAdmin() ||
           (
             canAccessOutlet(existing().outletId) &&
-            existing().status != 'Completed' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'prepMinutesElapsed', 'updatedByUid', 'updatedAt'])
+            !(existing().status in ['Completed', 'Cancelled']) &&
+            incoming().status != 'Cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'prepMinutesElapsed', 'itemsSummary', 'items', 'customerName', 'customerPhone', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'paymentMethod', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'updatedByUid', 'updatedAt'])
+          ) ||
+          (
+            canAccessOutlet(existing().outletId) &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['reprintCount', 'updatedByUid', 'updatedAt'])
           )
         );
 

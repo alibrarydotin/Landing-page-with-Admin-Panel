@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { STITCH_LOGO_URL } from '../data/seedData';
-import { Outlet, PrinterProfile, StoreSettings } from '../types/oms';
+import { OrderStatus, Outlet, PrinterProfile, StoreSettings } from '../types/oms';
 import { resolveSlotLogoInfo } from '../utils/logoResolver';
 import { getCalendarOccasionStatus } from '../utils/occasionCalendar';
 import { buildUpiPaymentUri, encodeCode128B, generateThermalQrDataUrl } from '../utils/thermalCodes';
@@ -35,6 +35,14 @@ export interface ThermalReceiptData {
   pointsEarned: number;
   upiQrDataUrl?: string;
   feedbackQrDataUrl?: string;
+  status?: OrderStatus;
+  isReprint?: boolean;
+  reprintCount?: number;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+  lastEditedAt?: string;
+  lastEditedBy?: string;
 }
 
 interface ThermalReceiptProps {
@@ -524,7 +532,13 @@ export async function buildThermalReceiptPdfArtifact(params: {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.text(
-      mode === 'kot' ? 'KITCHEN ORDER TICKET' : 'TAX INVOICE',
+      receipt.status === 'Cancelled'
+        ? 'CANCELLED BILL'
+        : mode === 'kot'
+          ? 'KITCHEN ORDER TICKET'
+          : receipt.isReprint
+            ? 'TAX INVOICE (REPRINT)'
+            : 'TAX INVOICE',
       pillX + pillW / 2,
       headerY + 10.6,
       { align: 'center' }
@@ -610,6 +624,51 @@ export async function buildThermalReceiptPdfArtifact(params: {
     );
 
     y += metaCardH + 6;
+
+    if (receipt.status === 'Cancelled') {
+      doc.setFillColor(254, 242, 242);
+      doc.setDrawColor(185, 28, 28);
+      doc.setLineWidth(0.4);
+      doc.roundedRect(margin, y, contentW, 11, 1.8, 1.8, 'FD');
+      doc.setTextColor(153, 27, 27);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.text(
+        sanitizePdfAscii(
+          `BILL CANCELLED${receipt.cancelledBy ? ` BY ${receipt.cancelledBy}` : ''}${
+            receipt.cancelledAt ? ` (${receipt.cancelledAt})` : ''
+          }`
+        ),
+        margin + 4,
+        y + 4.5
+      );
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.6);
+      doc.text(
+        sanitizePdfAscii(`Audit Reason: ${receipt.cancelReason || 'Cancelled by Store Owner'}`).slice(0, 95),
+        margin + 4,
+        y + 8.8
+      );
+      y += 14;
+    } else if (receipt.lastEditedAt) {
+      doc.setFillColor(...PDF_BRAND.cream);
+      doc.setDrawColor(...PDF_BRAND.border);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(margin, y, contentW, 7.5, 1.5, 1.5, 'FD');
+      doc.setTextColor(...PDF_BRAND.chocolate);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.text(
+        sanitizePdfAscii(
+          `Updated Bill (${receipt.billNo}) · Last edited ${receipt.lastEditedAt}${
+            receipt.lastEditedBy ? ` by ${receipt.lastEditedBy}` : ''
+          }`
+        ),
+        margin + 4,
+        y + 4.9
+      );
+      y += 10.5;
+    }
 
     // Luxury Itemized Table
     const drawTableHeader = (headerTopY: number) => {
@@ -1000,13 +1059,36 @@ export async function buildThermalReceiptPdfArtifact(params: {
     doc.setTextColor(...PDF_BRAND.white);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(is58 ? 6.8 : 7.8);
+    const thermalTitle =
+      receipt.status === 'Cancelled'
+        ? 'CANCELLED BILL | AUDIT RECORD'
+        : mode === 'kot'
+          ? 'KITCHEN ORDER TICKET (KOT)'
+          : receipt.isReprint
+            ? `REPRINT | ${(receipt.channel || 'WALK-IN POS').toUpperCase()}`
+            : `TAX INVOICE | ${(receipt.channel || 'WALK-IN POS').toUpperCase()}`;
     doc.text(
-      mode === 'kot' ? 'KITCHEN ORDER TICKET (KOT)' : 'TAX INVOICE | WALK-IN POS',
+      sanitizePdfAscii(thermalTitle),
       centerX,
       y + (is58 ? 3.6 : 4.2),
       { align: 'center' }
     );
     y += bandH + 2.5;
+
+    if (receipt.status === 'Cancelled') {
+      doc.setTextColor(185, 28, 28);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(smallFontSize - 0.3);
+      doc.text(
+        sanitizePdfAscii(
+          `VOID BY ${receipt.cancelledBy || 'STORE OWNER'}${receipt.cancelReason ? `: ${receipt.cancelReason}` : ''}`
+        ).slice(0, is58 ? 34 : 46),
+        centerX,
+        y + 1,
+        { align: 'center' }
+      );
+      y += 4.2;
+    }
 
     // Soft Cream Metadata Card
     const metaRows = receipt.customerPhone ? 4 : 3;
@@ -1516,14 +1598,35 @@ export async function renderThermalReceiptToJetBlackPngBlob(params: {
       ctx.fillStyle = '#FFFFFF';
       ctx.font = `900 ${fSm}px "Segoe UI", Arial, sans-serif`;
       ctx.textAlign = 'center';
+      const canvasTitle =
+        receipt.status === 'Cancelled'
+          ? 'CANCELLED BILL · AUDIT RECORD'
+          : mode === 'kot'
+            ? 'KITCHEN ORDER TICKET (KOT)'
+            : receipt.isReprint
+              ? `DUPLICATE COPY · ${(receipt.channel || 'WALK-IN POS').toUpperCase()}`
+              : `TAX INVOICE · ${(receipt.channel || 'WALK-IN POS').toUpperCase()}`;
       ctx.fillText(
-        mode === 'kot' ? 'KITCHEN ORDER TICKET (KOT)' : 'TAX INVOICE · WALK-IN POS',
+        canvasTitle,
         cx,
         y + Math.round((bandH - fSm) / 2) - 1
       );
       ctx.fillStyle = '#000000';
     }
     y += bandH + 12;
+
+    if (receipt.status === 'Cancelled') {
+      ctx.font = `800 ${fXs}px Consolas, "Courier New", monospace`;
+      ctx.textAlign = 'center';
+      if (draw) {
+        ctx.fillText(
+          `CANCELLED BY: ${(receipt.cancelledBy || 'Store Owner').slice(0, 24)}`,
+          cx,
+          y
+        );
+      }
+      y += lhSm + 2;
+    }
 
     // Metadata
     ctx.font = `700 ${fSm}px Consolas, "Courier New", monospace`;
@@ -1888,7 +1991,7 @@ export function ThermalReceipt({
 
   return (
     <div
-      className={`bg-white text-black mx-auto font-mono select-text ${
+      className={`bg-white text-black mx-auto font-mono select-text h-fit shrink-0 ${
         isPrintTarget ? 'thermal-jet-black-receipt' : 'border border-neutral-300 shadow-md rounded-sm'
       }`}
       style={paperWidthStyle}
@@ -1963,9 +2066,52 @@ export function ThermalReceipt({
       </div>
 
       {/* DOCUMENT TITLE BAND */}
-      <div className="py-1 text-center border-b border-black bg-black text-white font-bold tracking-widest uppercase my-1.5">
-        {mode === 'kot' ? 'KITCHEN ORDER TICKET (KOT)' : 'TAX INVOICE · WALK-IN POS'}
+      <div
+        className={`py-1 text-center border-b border-black font-bold tracking-widest uppercase my-1.5 ${
+          receipt.status === 'Cancelled'
+            ? 'bg-red-700 text-white'
+            : 'bg-black text-white'
+        }`}
+      >
+        {receipt.status === 'Cancelled'
+          ? 'CANCELLED BILL · AUDIT RECORD'
+          : mode === 'kot'
+            ? 'KITCHEN ORDER TICKET (KOT)'
+            : receipt.isReprint
+              ? `REPRINT COPY · ${(receipt.channel || 'WALK-IN POS').toUpperCase()}`
+              : `TAX INVOICE · ${(receipt.channel || 'WALK-IN POS').toUpperCase()}`}
       </div>
+
+      {receipt.status === 'Cancelled' && (
+        <div
+          className="mb-1.5 px-2 py-1 border border-red-700 bg-red-50 text-red-900 text-center leading-snug"
+          style={{ fontSize: is58 ? '8px' : '9px' }}
+        >
+          <p className="font-bold uppercase">
+            Cancelled by {receipt.cancelledBy || 'Store Owner'}
+            {receipt.cancelledAt ? ` · ${receipt.cancelledAt}` : ''}
+          </p>
+          {receipt.cancelReason && <p className="mt-0.5">Reason: {receipt.cancelReason}</p>}
+        </div>
+      )}
+
+      {receipt.status !== 'Cancelled' && (receipt.lastEditedAt || (receipt.reprintCount ?? 0) > 0) && (
+        <div
+          className="mb-1.5 px-2 py-0.5 border border-dashed border-black/60 text-center"
+          style={{ fontSize: is58 ? '7.5px' : '8.5px' }}
+        >
+          {receipt.lastEditedAt ? (
+            <span>
+              Updated Bill · {receipt.lastEditedAt}
+              {receipt.lastEditedBy ? ` (${receipt.lastEditedBy})` : ''}
+            </span>
+          ) : null}
+          {receipt.lastEditedAt && (receipt.reprintCount ?? 0) > 0 ? ' · ' : null}
+          {(receipt.reprintCount ?? 0) > 0 ? (
+            <span>Reprint #{receipt.reprintCount}</span>
+          ) : null}
+        </div>
+      )}
 
       {/* METADATA BLOCK */}
       <div

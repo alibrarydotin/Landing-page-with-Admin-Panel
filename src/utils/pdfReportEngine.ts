@@ -1641,22 +1641,24 @@ export async function downloadOrdersA4ReportPdf(params: {
     scopeLabel: selectedOutletId === 'all' ? 'All Outlets' : activeOutlet?.name,
   });
 
-  const statuses: Order['status'][] = ['Queued', 'Preparing', 'Ready', 'Delivering', 'Completed'];
+  const statuses: Order['status'][] = ['Queued', 'Preparing', 'Ready', 'Delivering', 'Completed', 'Cancelled'];
   const statusMap = statuses.map((st) => orders.filter((o) => o.status === st).length);
-  const totalOrderValue = orders.reduce((s, o) => s + o.total, 0);
-  const activeCount = orders.filter((o) => o.status !== 'Completed').length;
+  const nonCancelledOrders = orders.filter((o) => o.status !== 'Cancelled');
+  const totalOrderValue = nonCancelledOrders.reduce((s, o) => s + o.total, 0);
+  const activeCount = nonCancelledOrders.filter((o) => o.status !== 'Completed').length;
+  const cancelledCount = statusMap[5] ?? 0;
 
   y = drawA4KpiRow(doc, y, [
-    { label: 'Total Orders Listed', value: String(orders.length), sub: `${activeCount} active in queue`, accent: BRAND.chocolate },
-    { label: 'Total Order Value', value: formatInr(totalOrderValue), sub: 'Combined bill amount', accent: BRAND.success },
+    { label: 'Total Orders Listed', value: String(orders.length), sub: `${activeCount} active · ${cancelledCount} cancelled`, accent: BRAND.chocolate },
+    { label: 'Net Order Value', value: formatInr(totalOrderValue), sub: 'Excludes cancelled bills', accent: BRAND.success },
     { label: 'Completed Tickets', value: String(statusMap[4]), sub: 'Delivered / picked up', accent: BRAND.berry },
-    { label: 'Avg Ticket Size', value: formatInr(totalOrderValue / Math.max(1, orders.length)), sub: 'Per order average', accent: BRAND.warning },
+    { label: 'Avg Ticket Size', value: formatInr(totalOrderValue / Math.max(1, nonCancelledOrders.length)), sub: 'Active order average', accent: BRAND.warning },
   ]);
 
   // Status Pipeline Graph
   const statusChartUrl = renderGroupedBarChartDataUrl({
     title: 'Kitchen & Dispatch Pipeline by Status',
-    subtitle: 'Live breakdown of orders across each fulfillment stage',
+    subtitle: 'Live breakdown of orders across each fulfillment & audit stage',
     labels: statuses,
     series: [{ name: 'Orders Count', values: statusMap, color: BRAND.chocolateHex }],
     height: 400,
@@ -1674,10 +1676,10 @@ export async function downloadOrdersA4ReportPdf(params: {
       sanitizeAscii(o.id),
       `${sanitizeAscii(o.customerName)}\n${o.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}`,
       sanitizeAscii(o.channel),
-      sanitizeAscii(o.itemsSummary),
+      sanitizeAscii(o.status === 'Cancelled' && o.cancelReason ? `${o.itemsSummary} [Cancel: ${o.cancelReason}]` : o.itemsSummary),
       sanitizeAscii(o.paymentMethod),
       sanitizeAscii(o.status),
-      formatInr(o.total),
+      o.status === 'Cancelled' ? `${formatInr(o.total)} (Void)` : formatInr(o.total),
     ]),
     theme: 'grid',
     styles: { fontSize: 7.2, cellPadding: 2.1, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },

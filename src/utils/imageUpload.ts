@@ -21,6 +21,7 @@ export interface LightweightOptimizeOptions {
   maxTargetBytes?: number;
   quality?: number;
   preserveTransparency?: boolean;
+  outputFormat?: 'AUTO' | 'JPEG' | 'PNG';
   uploadSubfolder?: string;
   skipGoogleBucket?: boolean;
 }
@@ -181,11 +182,32 @@ function renderVisuallyLosslessDataUrl(
   maxHeight: number,
   sourceFormat: 'PNG' | 'JPEG' | 'WEBP',
   quality = 0.9,
-  preserveTransparency = true
+  preserveTransparency = true,
+  outputFormat: 'AUTO' | 'JPEG' | 'PNG' = 'AUTO'
 ): { dataUrl: string; width: number; height: number; format: 'WEBP' | 'PNG' | 'JPEG' } {
   const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
   const targetWidth = Math.max(1, Math.round(img.naturalWidth * scale));
   const targetHeight = Math.max(1, Math.round(img.naturalHeight * scale));
+
+  if (outputFormat === 'PNG') {
+    const pngCanvas = drawCrispScaledImage(img, targetWidth, targetHeight);
+    return {
+      dataUrl: pngCanvas.toDataURL('image/png'),
+      width: targetWidth,
+      height: targetHeight,
+      format: 'PNG',
+    };
+  }
+
+  if (outputFormat === 'JPEG') {
+    const jpgCanvas = drawCrispScaledImage(img, targetWidth, targetHeight, '#FFFFFF');
+    return {
+      dataUrl: jpgCanvas.toDataURL('image/jpeg', Math.min(0.92, quality)),
+      width: targetWidth,
+      height: targetHeight,
+      format: 'JPEG',
+    };
+  }
 
   const webpOk = supportsWebpCanvasEncoding();
 
@@ -274,6 +296,7 @@ export async function optimizeImageLightweight(
   const maxTargetBytes = options.maxTargetBytes ?? 220 * 1024;
   const baseQuality = options.quality ?? 0.9;
   const preserveTransparency = options.preserveTransparency ?? true;
+  const outputFormat = options.outputFormat ?? 'AUTO';
   const originalSizeKb = Math.max(1, Math.round(file.size / 1024));
 
   const objectUrl = URL.createObjectURL(file);
@@ -286,7 +309,8 @@ export async function optimizeImageLightweight(
       maxHeight,
       detectedFormat,
       baseQuality,
-      preserveTransparency
+      preserveTransparency,
+      outputFormat
     );
     let sizeBytes = estimateDataUrlBytes(result.dataUrl);
 
@@ -294,11 +318,25 @@ export async function optimizeImageLightweight(
     if (sizeBytes > maxTargetBytes) {
       result = renderVisuallyLosslessDataUrl(
         img,
-        Math.round(maxWidth * 0.85),
-        Math.round(maxHeight * 0.85),
+        Math.round(maxWidth * (outputFormat === 'PNG' ? 0.78 : 0.85)),
+        Math.round(maxHeight * (outputFormat === 'PNG' ? 0.78 : 0.85)),
         detectedFormat,
         0.84,
-        preserveTransparency
+        preserveTransparency,
+        outputFormat
+      );
+      sizeBytes = estimateDataUrlBytes(result.dataUrl);
+    }
+
+    if (outputFormat === 'PNG' && sizeBytes > maxTargetBytes * 1.35) {
+      result = renderVisuallyLosslessDataUrl(
+        img,
+        Math.round(maxWidth * 0.62),
+        Math.round(maxHeight * 0.62),
+        detectedFormat,
+        0.84,
+        preserveTransparency,
+        'PNG'
       );
       sizeBytes = estimateDataUrlBytes(result.dataUrl);
     }
@@ -430,15 +468,25 @@ export async function processProductImageFile(
 
 /**
  * High-resolution widescreen processor for Landing Page Hero Carousel & Exhibition banners (up to 1440×810).
- * Keeps file size ultra-light via visually-lossless WebP so hero slides open instantly.
+ * Accepts both JPEG and PNG, keeping HD sharpness while automatically minimizing memory.
  */
-export async function validateAndProcessHeroImage(file: File): Promise<ProcessedImageResult> {
+export async function validateAndProcessHeroImage(
+  file: File,
+  outputFormat: 'AUTO' | 'JPEG' | 'PNG' = 'AUTO'
+): Promise<ProcessedImageResult> {
+  const isPngInput =
+    outputFormat === 'PNG' ||
+    (outputFormat === 'AUTO' &&
+      (file.type === 'image/png' || /\.png$/i.test(file.name)));
+  const resolvedFormat: 'JPEG' | 'PNG' = isPngInput ? 'PNG' : 'JPEG';
+
   return optimizeImageLightweight(file, {
     maxWidth: 1440,
     maxHeight: 810,
-    maxTargetBytes: 240 * 1024,
+    maxTargetBytes: resolvedFormat === 'PNG' ? 380 * 1024 : 240 * 1024,
     quality: 0.9,
-    preserveTransparency: false,
+    preserveTransparency: resolvedFormat === 'PNG',
+    outputFormat: resolvedFormat,
     uploadSubfolder: 'banners',
   });
 }

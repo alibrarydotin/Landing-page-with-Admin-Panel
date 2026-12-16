@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -108,6 +109,7 @@ import {
   ModuleId,
   Order,
   OrderChannel,
+  OrderEditEntry,
   OrderItem,
   OrderStatus,
   OrganizedEvent,
@@ -421,6 +423,11 @@ interface OmsContextValue {
   setIsCampaignModalOpen: (open: boolean) => void;
   selectedOrderId: string | null;
   setSelectedOrderId: (id: string | null) => void;
+  posTargetOrderId: string | null;
+  setPosTargetOrderId: (id: string | null) => void;
+  posTargetMode: 'bill' | 'edit';
+  setPosTargetMode: (mode: 'bill' | 'edit') => void;
+  canCancelOrders: boolean;
   toastMessage: string | null;
   showToast: (msg: string) => void;
   advanceOrderStatus: (orderId: string, targetStatus?: OrderStatus) => void;
@@ -430,12 +437,28 @@ interface OmsContextValue {
     fulfillment?: FulfillmentMode;
     customerName: string;
     customerPhone?: string;
+    address?: string;
+    promoCode?: string;
     items: OrderItem[];
     total: number;
     paymentMethod: 'UPI' | 'Card' | 'Cash' | 'Online Paid';
     pointsRedeemed?: number;
     loyaltyDiscount?: number;
   }) => Order;
+  updateExistingOrder: (payload: {
+    orderId: string;
+    customerName?: string;
+    customerPhone?: string;
+    items: OrderItem[];
+    total: number;
+    paymentMethod: 'UPI' | 'Card' | 'Cash' | 'Online Paid';
+    pointsRedeemed?: number;
+    loyaltyDiscount?: number;
+    promoCode?: string;
+    editedBy?: string;
+  }) => Order | null;
+  cancelOrder: (orderId: string, reason?: string) => boolean;
+  recordOrderReprint: (orderId: string) => void;
   upsertPosCustomer: (payload: {
     name?: string;
     phone: string;
@@ -571,6 +594,7 @@ const STATUS_FLOW: Record<OrderStatus, OrderStatus> = {
   Ready: 'Delivering',
   Delivering: 'Completed',
   Completed: 'Completed',
+  Cancelled: 'Cancelled',
 };
 
 export function OmsProvider({ children }: { children: React.ReactNode }) {
@@ -591,7 +615,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const [selectedOutletIdState, setSelectedOutletIdState] = useState<string>('outlet-01');
   const [isCampaignModalOpen, setIsCampaignModalOpen] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [posTargetOrderId, setPosTargetOrderId] = useState<string | null>(null);
+  const [posTargetMode, setPosTargetMode] = useState<'bill' | 'edit'>('edit');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const canCancelOrders = Boolean(isStoreOwner && activeRole === 'Store Owner');
 
   // Branch Locking: non-owner staff assigned to a specific branch are automatically locked to that outlet
   const lockedOutletId = useMemo<string | null>(() => {
@@ -1214,66 +1241,105 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   }, [authReady, firebaseUser, isAuthorizedAdmin]);
 
   // 1a. Live Real-Time Per-Order Cloud Listener (/orders/{orderId})
-  // Enables 4-6 concurrent outlets to punch orders simultaneously with zero array overwrite conflicts
+  // Enables concurrent outlets + Admin/POS updates AND lets signed-in Customers see live edited orders
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
+    if (!authReady || !firebaseUser) {
+      setLiveCloudOrders([]);
+      return;
+    }
+
+    const canListenAsCustomer = !isAuthorizedAdmin && Boolean(firebaseUser.emailVerified);
+    if (!isAuthorizedAdmin && !canListenAsCustomer) {
       setLiveCloudOrders([]);
       return;
     }
 
     const ordersRef = collection(db, 'orders');
-    const ordersQuery = lockedOutletId
-      ? query(ordersRef, where('outletId', '==', lockedOutletId), limit(60))
-      : query(ordersRef, orderBy('updatedAt', 'desc'), limit(60));
+    const ordersQuery = isAuthorizedAdmin
+      ? lockedOutletId
+        ? query(ordersRef, where('outletId', '==', lockedOutletId), limit(60))
+        : query(ordersRef, orderBy('updatedAt', 'desc'), limit(60))
+      : query(ordersRef, where('createdByUid', '==', firebaseUser.uid), limit(50));
+
+    const parseFirestoreOrderDoc = (v: Record<string, unknown>): Order | null => {
+      if (typeof v.orderId !== 'string' || typeof v.outletId !== 'string') return null;
+      const rawItems = Array.isArray(v.items) ? v.items : [];
+      const items: OrderItem[] = rawItems
+        .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+        .map((it) => ({
+          menuItemId: String(it.menuItemId ?? ''),
+          name: String(it.name ?? 'Menu Item'),
+          qty: Math.max(1, Number(it.qty) || 1),
+          unitPrice: Math.max(0, Number(it.unitPrice) || 0),
+          ...(typeof it.notes === 'string' && it.notes ? { notes: it.notes } : {}),
+        }));
+      return {
+        id: v.orderId,
+        outletId: v.outletId,
+        channel: (v.channel as OrderChannel) ?? 'Walk-in POS',
+        fulfillment: (v.fulfillment as FulfillmentMode) ?? 'pickup',
+        customerName: String(v.customerName ?? 'Walk-in Guest'),
+        customerPhone:
+          typeof v.customerPhone === 'string' && v.customerPhone ? v.customerPhone : undefined,
+        address: typeof v.address === 'string' && v.address ? v.address : undefined,
+        itemsSummary: String(v.itemsSummary ?? ''),
+        items,
+        promoCode: typeof v.promoCode === 'string' && v.promoCode ? v.promoCode : undefined,
+        pointsRedeemed:
+          typeof v.pointsRedeemed === 'number' && v.pointsRedeemed > 0
+            ? v.pointsRedeemed
+            : undefined,
+        loyaltyDiscount:
+          typeof v.loyaltyDiscount === 'number' && v.loyaltyDiscount > 0
+            ? v.loyaltyDiscount
+            : undefined,
+        total: Math.max(0, Number(v.total) || 0),
+        status: (v.status as OrderStatus) ?? 'Preparing',
+        createdAt:
+          typeof v.createdAtIso === 'string' && v.createdAtIso
+            ? v.createdAtIso
+            : new Date().toISOString(),
+        prepMinutesElapsed: Math.max(0, Number(v.prepMinutesElapsed) || 1),
+        paymentMethod: (v.paymentMethod as Order['paymentMethod']) ?? 'UPI',
+        ...(typeof v.cancelledAtIso === 'string' && v.cancelledAtIso
+          ? { cancelledAtIso: v.cancelledAtIso }
+          : {}),
+        ...(typeof v.cancelledBy === 'string' && v.cancelledBy
+          ? { cancelledBy: v.cancelledBy }
+          : {}),
+        ...(typeof v.cancelReason === 'string' && v.cancelReason
+          ? { cancelReason: v.cancelReason }
+          : {}),
+        ...(typeof v.lastEditedAtIso === 'string' && v.lastEditedAtIso
+          ? { lastEditedAtIso: v.lastEditedAtIso }
+          : {}),
+        ...(typeof v.lastEditedBy === 'string' && v.lastEditedBy
+          ? { lastEditedBy: v.lastEditedBy }
+          : {}),
+        ...(typeof v.reprintCount === 'number' && v.reprintCount > 0
+          ? { reprintCount: v.reprintCount }
+          : {}),
+        ...(Array.isArray(v.editHistory) && v.editHistory.length > 0
+          ? {
+              editHistory: (v.editHistory as Record<string, unknown>[])
+                .filter((eh) => Boolean(eh && typeof eh === 'object'))
+                .map((eh) => ({
+                  atIso: String(eh.atIso ?? ''),
+                  by: String(eh.by ?? 'Staff'),
+                  summary: String(eh.summary ?? ''),
+                  prevTotal: Number(eh.prevTotal) || 0,
+                  nextTotal: Number(eh.nextTotal) || 0,
+                })),
+            }
+          : {}),
+      };
+    };
 
     const unsubscribeOrders = onSnapshot(
       ordersQuery,
       (snapshot) => {
-        const parsed: Order[] = snapshot.docs
-          .map((d): Order | null => {
-            const v = d.data() as Record<string, unknown>;
-            if (typeof v.orderId !== 'string' || typeof v.outletId !== 'string') return null;
-            const rawItems = Array.isArray(v.items) ? v.items : [];
-            const items: OrderItem[] = rawItems
-              .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
-              .map((it) => ({
-                menuItemId: String(it.menuItemId ?? ''),
-                name: String(it.name ?? 'Menu Item'),
-                qty: Math.max(1, Number(it.qty) || 1),
-                unitPrice: Math.max(0, Number(it.unitPrice) || 0),
-                ...(typeof it.notes === 'string' && it.notes ? { notes: it.notes } : {}),
-              }));
-            return {
-              id: v.orderId,
-              outletId: v.outletId,
-              channel: (v.channel as OrderChannel) ?? 'Walk-in POS',
-              fulfillment: (v.fulfillment as FulfillmentMode) ?? 'pickup',
-              customerName: String(v.customerName ?? 'Walk-in Guest'),
-              customerPhone:
-                typeof v.customerPhone === 'string' && v.customerPhone ? v.customerPhone : undefined,
-              address: typeof v.address === 'string' && v.address ? v.address : undefined,
-              itemsSummary: String(v.itemsSummary ?? ''),
-              items,
-              promoCode: typeof v.promoCode === 'string' && v.promoCode ? v.promoCode : undefined,
-              pointsRedeemed:
-                typeof v.pointsRedeemed === 'number' && v.pointsRedeemed > 0
-                  ? v.pointsRedeemed
-                  : undefined,
-              loyaltyDiscount:
-                typeof v.loyaltyDiscount === 'number' && v.loyaltyDiscount > 0
-                  ? v.loyaltyDiscount
-                  : undefined,
-              total: Math.max(0, Number(v.total) || 0),
-              status: (v.status as OrderStatus) ?? 'Preparing',
-              createdAt:
-                typeof v.createdAtIso === 'string' && v.createdAtIso
-                  ? v.createdAtIso
-                  : new Date().toISOString(),
-              prepMinutesElapsed: Math.max(0, Number(v.prepMinutesElapsed) || 1),
-              paymentMethod:
-                (v.paymentMethod as Order['paymentMethod']) ?? 'UPI',
-            };
-          })
+        const parsed = snapshot.docs
+          .map((d) => parseFirestoreOrderDoc(d.data() as Record<string, unknown>))
           .filter((o): o is Order => Boolean(o));
 
         setLiveCloudOrders(parsed);
@@ -1763,14 +1829,38 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Merge atomic live cloud /orders documents with workspace/seed orders (cloud doc wins on conflict)
+  // Merge atomic live cloud /orders documents with workspace/seed orders (freshest edit wins)
   const mergedOrders = useMemo<Order[]>(() => {
+    const pickNewerOrder = (current: Order | undefined, incoming: Order): Order => {
+      if (!current) return incoming;
+      if (incoming.status === 'Cancelled' && current.status !== 'Cancelled') return incoming;
+      if (current.status === 'Cancelled' && incoming.status !== 'Cancelled') return current;
+
+      const currEditMs = current.lastEditedAtIso ? Date.parse(current.lastEditedAtIso) : 0;
+      const incEditMs = incoming.lastEditedAtIso ? Date.parse(incoming.lastEditedAtIso) : 0;
+      if (!Number.isNaN(currEditMs) && !Number.isNaN(incEditMs) && currEditMs !== incEditMs) {
+        return incEditMs > currEditMs ? incoming : current;
+      }
+
+      const currHistLen = current.editHistory?.length ?? 0;
+      const incHistLen = incoming.editHistory?.length ?? 0;
+      if (currHistLen !== incHistLen) {
+        return incHistLen > currHistLen ? incoming : current;
+      }
+
+      return {
+        ...current,
+        ...incoming,
+        reprintCount: Math.max(current.reprintCount ?? 0, incoming.reprintCount ?? 0) || undefined,
+      };
+    };
+
     const byId = new Map<string, Order>();
     data.orders.forEach((o) => {
-      byId.set(o.id, o);
+      byId.set(o.id, pickNewerOrder(byId.get(o.id), o));
     });
     liveCloudOrders.forEach((o) => {
-      byId.set(o.id, o);
+      byId.set(o.id, pickNewerOrder(byId.get(o.id), o));
     });
     return Array.from(byId.values()).sort((a, b) => {
       const ta = new Date(a.createdAt).getTime();
@@ -1832,6 +1922,11 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       unitPrice: Math.max(0, Math.min(1000000, Number(it.unitPrice) || 0)),
       ...(it.notes ? { notes: String(it.notes).slice(0, 200) } : {}),
     }));
+    const rawCreatedIso = normalizeLegacyOrderTimestamp(order.createdAt || '', order.id);
+    const safeCreatedAtIso = (
+      rawCreatedIso.trim().length >= 10 ? rawCreatedIso.trim() : new Date().toISOString()
+    ).slice(0, 40);
+
     const payload: Record<string, unknown> = {
       orderId: order.id.slice(0, 40),
       outletId: order.outletId.slice(0, 64),
@@ -1846,7 +1941,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       total: Math.max(0, Math.min(10000000, Number(order.total) || 0)),
       status: order.status,
       paymentMethod: order.paymentMethod,
-      createdAtIso: (order.createdAt || new Date().toISOString()).slice(0, 40),
+      createdAtIso: safeCreatedAtIso,
       prepMinutesElapsed: Math.max(0, Math.min(1440, Number(order.prepMinutesElapsed) || 1)),
       createdByUid: uid,
       updatedByUid: uid,
@@ -1868,6 +1963,33 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     if (typeof order.loyaltyDiscount === 'number' && order.loyaltyDiscount > 0) {
       payload.loyaltyDiscount = Math.min(1000000, Math.round(order.loyaltyDiscount));
     }
+    if (order.cancelledAtIso) {
+      payload.cancelledAtIso = order.cancelledAtIso.slice(0, 40);
+    }
+    if (order.cancelledBy) {
+      payload.cancelledBy = order.cancelledBy.slice(0, 120);
+    }
+    if (order.cancelReason) {
+      payload.cancelReason = order.cancelReason.slice(0, 240);
+    }
+    if (order.lastEditedAtIso) {
+      payload.lastEditedAtIso = order.lastEditedAtIso.slice(0, 40);
+    }
+    if (order.lastEditedBy) {
+      payload.lastEditedBy = order.lastEditedBy.slice(0, 120);
+    }
+    if (typeof order.reprintCount === 'number' && order.reprintCount > 0) {
+      payload.reprintCount = Math.min(10000, Math.round(order.reprintCount));
+    }
+    if (order.editHistory && order.editHistory.length > 0) {
+      payload.editHistory = order.editHistory.slice(0, 30).map((eh) => ({
+        atIso: String(eh.atIso ?? '').slice(0, 40),
+        by: String(eh.by ?? 'Staff').slice(0, 80),
+        summary: String(eh.summary ?? '').slice(0, 160),
+        prevTotal: Math.max(0, Number(eh.prevTotal) || 0),
+        nextTotal: Math.max(0, Number(eh.nextTotal) || 0),
+      }));
+    }
     return payload;
   };
 
@@ -1881,6 +2003,81 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       console.warn(`Atomic /orders/${docId} write skipped (using workspace sync):`, err);
+    });
+  };
+
+  const syncUpdatedOrderToFirestore = (order: Order, includeCancelFields = false) => {
+    if (!firebaseUser || quotaPausedRef.current) return;
+    const docId = toFirestoreOrderDocId(order.id);
+    const ref = doc(db, 'orders', docId);
+    const cleanItems = order.items.slice(0, 50).map((it) => ({
+      menuItemId: String(it.menuItemId || 'item').slice(0, 80),
+      name: String(it.name || 'Menu Item').slice(0, 120),
+      qty: Math.max(1, Math.min(200, Math.round(Number(it.qty) || 1))),
+      unitPrice: Math.max(0, Math.min(1000000, Number(it.unitPrice) || 0)),
+      ...(it.notes ? { notes: String(it.notes).slice(0, 200) } : {}),
+    }));
+    const patch: Record<string, unknown> = {
+      customerName: (order.customerName.trim() || 'Walk-in Guest').slice(0, 120),
+      itemsSummary: (order.itemsSummary.trim() || cleanItems.map((i) => i.name).join(', ')).slice(0, 500),
+      items: cleanItems.length > 0 ? cleanItems : [{ menuItemId: 'pos', name: 'Order Item', qty: 1, unitPrice: order.total }],
+      total: Math.max(0, Math.min(10000000, Number(order.total) || 0)),
+      status: order.status,
+      paymentMethod: order.paymentMethod,
+      updatedByUid: firebaseUser.uid,
+      updatedAt: serverTimestamp(),
+    };
+    if (order.customerPhone?.trim()) {
+      patch.customerPhone = order.customerPhone.trim().slice(0, 30);
+    }
+    if (order.promoCode?.trim()) {
+      patch.promoCode = order.promoCode.trim().slice(0, 40);
+    } else {
+      patch.promoCode = deleteField();
+    }
+    if (typeof order.pointsRedeemed === 'number' && order.pointsRedeemed > 0) {
+      patch.pointsRedeemed = Math.min(1000000, Math.round(order.pointsRedeemed));
+    } else {
+      patch.pointsRedeemed = deleteField();
+    }
+    if (typeof order.loyaltyDiscount === 'number' && order.loyaltyDiscount > 0) {
+      patch.loyaltyDiscount = Math.min(1000000, Math.round(order.loyaltyDiscount));
+    } else {
+      patch.loyaltyDiscount = deleteField();
+    }
+    if (order.lastEditedAtIso) patch.lastEditedAtIso = order.lastEditedAtIso.slice(0, 40);
+    if (order.lastEditedBy) patch.lastEditedBy = order.lastEditedBy.slice(0, 120);
+    if (typeof order.reprintCount === 'number' && order.reprintCount > 0) {
+      patch.reprintCount = Math.min(10000, Math.round(order.reprintCount));
+    }
+    if (order.editHistory && order.editHistory.length > 0) {
+      patch.editHistory = order.editHistory.slice(0, 30).map((eh) => ({
+        atIso: String(eh.atIso ?? '').slice(0, 40),
+        by: String(eh.by ?? 'Staff').slice(0, 80),
+        summary: String(eh.summary ?? '').slice(0, 160),
+        prevTotal: Math.max(0, Number(eh.prevTotal) || 0),
+        nextTotal: Math.max(0, Number(eh.nextTotal) || 0),
+      }));
+    }
+    if (includeCancelFields && order.status === 'Cancelled') {
+      if (order.cancelledAtIso) patch.cancelledAtIso = order.cancelledAtIso.slice(0, 40);
+      if (order.cancelledBy) patch.cancelledBy = order.cancelledBy.slice(0, 120);
+      if (order.cancelReason) patch.cancelReason = order.cancelReason.slice(0, 240);
+    }
+
+    void updateDoc(ref, patch).catch((err) => {
+      if (isQuotaExceededError(err)) {
+        quotaPausedRef.current = true;
+        return;
+      }
+      const errCode = (err as { code?: string })?.code;
+      if (errCode === 'not-found' && (!includeCancelFields || isStoreOwner)) {
+        void setDoc(ref, buildOrderFirestorePayload(order, firebaseUser.uid)).catch((setErr) => {
+          console.error(`Failed creating /orders/${docId} during update:`, setErr);
+        });
+        return;
+      }
+      console.error(`Failed syncing updated /orders/${docId} to Firestore:`, err);
     });
   };
 
@@ -1909,6 +2106,14 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   // Orders & POS
   const advanceOrderStatus = (orderId: string, targetStatus?: OrderStatus) => {
     const existingOrder = mergedOrders.find((o) => o.id === orderId);
+    if (existingOrder?.status === 'Cancelled') {
+      showToast(`${orderId} is cancelled and locked for audit tracking`);
+      return;
+    }
+    if (targetStatus === 'Cancelled') {
+      cancelOrder(orderId);
+      return;
+    }
     const resolvedStatus =
       targetStatus ?? (existingOrder ? STATUS_FLOW[existingOrder.status] : 'Preparing');
 
@@ -2026,6 +2231,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       fulfillment: payload.fulfillment ?? 'pickup',
       customerName: resolvedOrderCustomerName,
       customerPhone: formattedPhone,
+      ...(payload.address?.trim() ? { address: payload.address.trim() } : {}),
+      ...(payload.promoCode?.trim() ? { promoCode: payload.promoCode.trim() } : {}),
       itemsSummary: summary,
       items: payload.items,
       ...(safePointsRedeemed > 0
@@ -2152,8 +2359,277 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         }),
       };
     });
+    window.setTimeout(() => void syncDirtyRef.current(), 15);
     showToast(`Created ${newId} (₹${payload.total.toLocaleString('en-IN')}) & synced live`);
     return newOrder;
+  };
+
+  const updateExistingOrder: OmsContextValue['updateExistingOrder'] = (payload) => {
+    const prevOrder = mergedOrders.find((o) => o.id === payload.orderId);
+    if (!prevOrder) {
+      showToast(`Bill ${payload.orderId} not found`);
+      return null;
+    }
+    if (prevOrder.status === 'Cancelled') {
+      showToast(`${prevOrder.id} was cancelled and is locked for audit tracking`);
+      return null;
+    }
+
+    const summary = payload.items
+      .map((it) => (it.qty > 1 ? `${it.name} (${it.qty})` : it.name))
+      .join(', ');
+    const phoneKey = normalizePhoneKey(payload.customerPhone ?? prevOrder.customerPhone);
+    const formattedPhone =
+      phoneKey.length === 10
+        ? formatIndianPhoneDisplay(payload.customerPhone ?? prevOrder.customerPhone)
+        : (payload.customerPhone ?? prevOrder.customerPhone)?.trim() || undefined;
+    const resolvedName =
+      payload.customerName && !isGenericWalkinName(payload.customerName)
+        ? payload.customerName.trim()
+        : prevOrder.customerName;
+
+    const safePointsRedeemed =
+      payload.pointsRedeemed !== undefined
+        ? Math.max(0, Math.floor(payload.pointsRedeemed))
+        : (prevOrder.pointsRedeemed ?? 0);
+    const safeLoyaltyDiscount =
+      payload.loyaltyDiscount !== undefined
+        ? Math.max(0, Math.round(payload.loyaltyDiscount))
+        : (prevOrder.loyaltyDiscount ?? 0);
+
+    const nowIso = new Date().toISOString();
+    const editorName =
+      payload.editedBy?.trim() ||
+      userProfile?.displayName ||
+      activeRole ||
+      'POS Admin';
+    const editEntry: OrderEditEntry = {
+      atIso: nowIso,
+      by: editorName,
+      summary: summary.slice(0, 140),
+      prevTotal: prevOrder.total,
+      nextTotal: payload.total,
+    };
+
+    const updatedOrder: Order = {
+      ...prevOrder,
+      customerName: resolvedName,
+      customerPhone: formattedPhone,
+      itemsSummary: summary,
+      items: payload.items,
+      total: payload.total,
+      paymentMethod: payload.paymentMethod,
+      ...(payload.promoCode !== undefined
+        ? { promoCode: payload.promoCode.trim() || undefined }
+        : {}),
+      ...(safePointsRedeemed > 0
+        ? { pointsRedeemed: safePointsRedeemed, loyaltyDiscount: safeLoyaltyDiscount }
+        : { pointsRedeemed: undefined, loyaltyDiscount: undefined }),
+      lastEditedAtIso: nowIso,
+      lastEditedBy: editorName,
+      editHistory: [editEntry, ...(prevOrder.editHistory ?? [])].slice(0, 30),
+    };
+
+    const deltaTotal = payload.total - prevOrder.total;
+    const prevRedeemed = prevOrder.pointsRedeemed ?? 0;
+
+    setLiveCloudOrders((prev) => [
+      updatedOrder,
+      ...prev.filter((o) => o.id !== updatedOrder.id),
+    ]);
+
+    setData((prev) => {
+      const ptsRate = Math.max(1, prev.settings.loyaltyPointsPer100 || 10);
+      const prevEarned =
+        prevOrder.total > 0 ? Math.max(1, Math.floor((prevOrder.total / 100) * ptsRate)) : 0;
+      const nextEarned =
+        payload.total > 0 ? Math.max(1, Math.floor((payload.total / 100) * ptsRate)) : 0;
+      const netPointsDelta = nextEarned - prevEarned - (safePointsRedeemed - prevRedeemed);
+
+      const nextOrders = prev.orders.some((o) => o.id === updatedOrder.id)
+        ? prev.orders.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+        : [updatedOrder, ...prev.orders];
+
+      const nextCustomers =
+        phoneKey.length === 10 && formattedPhone
+          ? prev.customers.map((c) => {
+              if (!phonesMatch(c.phone, formattedPhone)) return c;
+              const nextSpend = Math.max(0, c.lifetimeSpend + deltaTotal);
+              const nextPoints = Math.max(0, c.points + netPointsDelta);
+              return {
+                ...c,
+                name:
+                  !isGenericWalkinName(resolvedName) && isGenericWalkinName(c.name)
+                    ? resolvedName
+                    : c.name,
+                points: nextPoints,
+                lifetimeSpend: nextSpend,
+                tier: resolveLoyaltyTier(nextSpend, nextPoints),
+                lastVisit: 'Just now',
+              };
+            })
+          : prev.customers;
+
+      const nextOutlets =
+        deltaTotal !== 0
+          ? prev.outlets.map((o) => {
+              if (o.id !== updatedOrder.outletId) return o;
+              const nextWeekly = o.weeklyRevenue.map((w, idx) =>
+                idx === o.weeklyRevenue.length - 1
+                  ? { ...w, revenue: Math.max(0, w.revenue + deltaTotal) }
+                  : w
+              );
+              return {
+                ...o,
+                baseSales: Math.max(0, o.baseSales + deltaTotal),
+                weeklyRevenue: nextWeekly,
+              };
+            })
+          : prev.outlets;
+
+      return {
+        ...prev,
+        orders: nextOrders,
+        customers: nextCustomers,
+        outlets: nextOutlets,
+      };
+    });
+
+    syncUpdatedOrderToFirestore(updatedOrder, false);
+    window.setTimeout(() => void syncDirtyRef.current(), 15);
+    showToast(
+      `Updated ${updatedOrder.id} (₹${payload.total.toLocaleString('en-IN')}) — synced with zero duplicate`
+    );
+    return updatedOrder;
+  };
+
+  const cancelOrder: OmsContextValue['cancelOrder'] = (orderId, reason) => {
+    if (!isStoreOwner || activeRole !== 'Store Owner') {
+      showToast('Permission denied: Only the Store Owner can cancel a bill/order');
+      return false;
+    }
+
+    const target = mergedOrders.find((o) => o.id === orderId);
+    if (!target) {
+      showToast(`Order ${orderId} not found`);
+      return false;
+    }
+    if (target.status === 'Cancelled') {
+      showToast(`${orderId} is already cancelled (retained in ledger)`);
+      return false;
+    }
+
+    const nowIso = new Date().toISOString();
+    const canceller =
+      userProfile?.displayName || firebaseUser?.email || 'Store Owner';
+    const cleanReason =
+      reason?.trim() || 'Wrong bill cancelled by Store Owner';
+
+    const cancelledOrder: Order = {
+      ...target,
+      status: 'Cancelled',
+      cancelledAtIso: nowIso,
+      cancelledBy: canceller,
+      cancelReason: cleanReason,
+    };
+
+    setLiveCloudOrders((prev) =>
+      prev.some((o) => o.id === cancelledOrder.id)
+        ? prev.map((o) => (o.id === cancelledOrder.id ? cancelledOrder : o))
+        : prev
+    );
+
+    const phoneKey = normalizePhoneKey(target.customerPhone);
+    setData((prev) => {
+      const ptsRate = Math.max(1, prev.settings.loyaltyPointsPer100 || 10);
+      const earnedPoints =
+        target.total > 0 ? Math.max(1, Math.floor((target.total / 100) * ptsRate)) : 0;
+      const redeemedRefund = Math.max(0, target.pointsRedeemed ?? 0);
+
+      const nextOrders = prev.orders.some((o) => o.id === cancelledOrder.id)
+        ? prev.orders.map((o) => (o.id === cancelledOrder.id ? cancelledOrder : o))
+        : [cancelledOrder, ...prev.orders];
+
+      const nextCustomers =
+        phoneKey.length === 10
+          ? prev.customers.map((c) => {
+              if (!phonesMatch(c.phone, target.customerPhone)) return c;
+              const nextSpend = Math.max(0, c.lifetimeSpend - target.total);
+              const nextPoints = Math.max(0, c.points - earnedPoints + redeemedRefund);
+              return {
+                ...c,
+                points: nextPoints,
+                visits: Math.max(0, c.visits - 1),
+                lifetimeSpend: nextSpend,
+                tier: resolveLoyaltyTier(nextSpend, nextPoints),
+              };
+            })
+          : prev.customers;
+
+      const nextOutlets = prev.outlets.map((o) => {
+        if (o.id !== target.outletId) return o;
+        const nextChannelSplit = { ...o.channelSplit };
+        if (target.channel === 'Android App') nextChannelSplit.app = Math.max(0, nextChannelSplit.app - 1);
+        else if (target.channel === 'Website') nextChannelSplit.web = Math.max(0, nextChannelSplit.web - 1);
+        else nextChannelSplit.pos = Math.max(0, nextChannelSplit.pos - 1);
+
+        const nextWeekly = o.weeklyRevenue.map((w, idx) =>
+          idx === o.weeklyRevenue.length - 1
+            ? {
+                ...w,
+                revenue: Math.max(0, w.revenue - target.total),
+                orders: Math.max(0, w.orders - 1),
+              }
+            : w
+        );
+
+        return {
+          ...o,
+          baseSales: Math.max(0, o.baseSales - target.total),
+          baseOrders: Math.max(0, o.baseOrders - 1),
+          channelSplit: nextChannelSplit,
+          weeklyRevenue: nextWeekly,
+        };
+      });
+
+      return {
+        ...prev,
+        orders: nextOrders,
+        customers: nextCustomers,
+        outlets: nextOutlets,
+      };
+    });
+
+    syncUpdatedOrderToFirestore(cancelledOrder, true);
+    window.setTimeout(() => void syncDirtyRef.current(), 15);
+    showToast(`Cancelled ${orderId} — full record retained for Store Owner tracking`);
+    return true;
+  };
+
+  const recordOrderReprint: OmsContextValue['recordOrderReprint'] = (orderId) => {
+    const target = mergedOrders.find((o) => o.id === orderId);
+    if (!target) return;
+    const nextCount = (target.reprintCount ?? 0) + 1;
+    const updated: Order = { ...target, reprintCount: nextCount };
+
+    setLiveCloudOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? updated : o))
+    );
+    setData((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === orderId ? updated : o)),
+    }));
+
+    if (firebaseUser && !quotaPausedRef.current) {
+      const docId = toFirestoreOrderDocId(orderId);
+      void updateDoc(doc(db, 'orders', docId), {
+        reprintCount: nextCount,
+        updatedByUid: firebaseUser.uid,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Ignore if doc wasn't promoted yet
+      });
+    }
   };
 
   // Menu Categories, Dietary Tags & Items
@@ -3555,10 +4031,18 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         setIsCampaignModalOpen,
         selectedOrderId,
         setSelectedOrderId,
+        posTargetOrderId,
+        setPosTargetOrderId,
+        posTargetMode,
+        setPosTargetMode,
+        canCancelOrders,
         toastMessage,
         showToast,
         advanceOrderStatus,
         createPosOrder,
+        updateExistingOrder,
+        cancelOrder,
+        recordOrderReprint,
         upsertPosCustomer,
         addMenuCategory,
         deleteMenuCategory,

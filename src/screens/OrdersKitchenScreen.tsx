@@ -13,6 +13,7 @@ const STATUS_TABS: ('All' | OrderStatus)[] = [
   'Ready',
   'Delivering',
   'Completed',
+  'Cancelled',
 ];
 
 const STATUS_PRIORITY: Record<OrderStatus, number> = {
@@ -21,10 +22,11 @@ const STATUS_PRIORITY: Record<OrderStatus, number> = {
   Ready: 2,
   Delivering: 3,
   Completed: 4,
+  Cancelled: 5,
 };
 
 const STAGE_STYLES: Record<
-  Exclude<OrderStatus, 'Completed'>,
+  Exclude<OrderStatus, 'Completed' | 'Cancelled'>,
   {
     shortTitle: string;
     headerGrad: string;
@@ -227,6 +229,8 @@ export function OrdersKitchenScreen() {
     settings,
     advanceOrderStatus,
     setSelectedOrderId,
+    setPosTargetOrderId,
+    setPosTargetMode,
     setActiveModule,
     showToast,
   } = useOms();
@@ -277,7 +281,10 @@ export function OrdersKitchenScreen() {
       return;
     }
     const newlyArrived = orders.filter(
-      (o) => !seenOrderIdsRef.current!.has(o.id) && o.status !== 'Completed'
+      (o) =>
+        !seenOrderIdsRef.current!.has(o.id) &&
+        o.status !== 'Completed' &&
+        o.status !== 'Cancelled'
     );
     seenOrderIdsRef.current = currentIds;
 
@@ -324,6 +331,7 @@ export function OrdersKitchenScreen() {
       Ready: scopedOrders.filter((o) => o.status === 'Ready').length,
       Delivering: scopedOrders.filter((o) => o.status === 'Delivering').length,
       Completed: scopedOrders.filter((o) => o.status === 'Completed').length,
+      Cancelled: scopedOrders.filter((o) => o.status === 'Cancelled').length,
     }),
     [scopedOrders]
   );
@@ -331,7 +339,7 @@ export function OrdersKitchenScreen() {
   // Always sort active kitchen tickets by urgency: New/Queued FIRST -> Preparing -> Ready -> Delivering
   const activeTickets = useMemo(() => {
     return filteredOrders
-      .filter((o) => o.status !== 'Completed')
+      .filter((o) => o.status !== 'Completed' && o.status !== 'Cancelled')
       .slice()
       .sort((a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status]);
   }, [filteredOrders]);
@@ -360,7 +368,7 @@ export function OrdersKitchenScreen() {
   };
 
   const renderTicketCard = (order: Order, compactMode = false) => {
-    if (order.status === 'Completed') return null;
+    if (order.status === 'Completed' || order.status === 'Cancelled') return null;
     const stage = STAGE_STYLES[order.status];
     const outlet = outlets.find((o) => o.id === order.outletId);
     const matchedCustomer = findMatchedCustomer(order, customers);
@@ -982,7 +990,7 @@ export function OrdersKitchenScreen() {
                   const matchedCustomer = findMatchedCustomer(order, customers);
                   const nextStep = getNextStepForOrder(order);
                   const stageClass =
-                    order.status === 'Completed'
+                    order.status === 'Completed' || order.status === 'Cancelled'
                       ? ''
                       : STAGE_STYLES[order.status].ctaClass;
 
@@ -991,9 +999,11 @@ export function OrdersKitchenScreen() {
                       key={order.id}
                       onClick={() => setSelectedOrderId(order.id)}
                       className={`transition-colors cursor-pointer ${
-                        order.status === 'Queued'
-                          ? 'bg-[#FFF5F7]/70 hover:bg-[#FFE4E6]/50'
-                          : 'hover:bg-[#FAF4EC]/75'
+                        order.status === 'Cancelled'
+                          ? 'bg-[#FEF2F2]/65 hover:bg-[#FEE2E2]/55 opacity-85'
+                          : order.status === 'Queued'
+                            ? 'bg-[#FFF5F7]/70 hover:bg-[#FFE4E6]/50'
+                            : 'hover:bg-[#FAF4EC]/75'
                       }`}
                     >
                       <td className="px-4 py-3 whitespace-nowrap">
@@ -1030,9 +1040,16 @@ export function OrdersKitchenScreen() {
                       </td>
                       <td className="px-4 py-3 text-xs text-[#52443D] max-w-[260px] truncate">
                         {order.itemsSummary}
+                        {order.status === 'Cancelled' && order.cancelReason && (
+                          <span className="block text-[11px] text-[#991B1B] truncate">
+                            Reason: {order.cancelReason}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs font-bold text-[#1D1B17] tabular-nums whitespace-nowrap">
-                        ₹{order.total.toLocaleString('en-IN')}
+                        <span className={order.status === 'Cancelled' ? 'line-through text-[#991B1B]' : ''}>
+                          ₹{order.total.toLocaleString('en-IN')}
+                        </span>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <StatusBadge status={order.status} />
@@ -1041,19 +1058,37 @@ export function OrdersKitchenScreen() {
                         className="px-4 py-3 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {nextStep ? (
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => advanceOrderStatus(order.id, nextStep.targetStatus)}
-                            className={`px-3.5 py-1.5 rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${stageClass}`}
+                            onClick={() => {
+                              setPosTargetMode('bill');
+                              setPosTargetOrderId(order.id);
+                              setActiveModule('pos');
+                            }}
+                            title="Generate or reprint bill in POS"
+                            className="px-2.5 py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#FAF4EC] font-label text-[11px] font-semibold text-[#411902] cursor-pointer whitespace-nowrap"
                           >
-                            {nextStep.label}
+                            POS Bill
                           </button>
-                        ) : (
-                          <span className="font-label text-xs font-medium text-[#7A6961]">
-                            Archived
-                          </span>
-                        )}
+                          {nextStep ? (
+                            <button
+                              type="button"
+                              onClick={() => advanceOrderStatus(order.id, nextStep.targetStatus)}
+                              className={`px-3.5 py-1.5 rounded-full font-label text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${stageClass}`}
+                            >
+                              {nextStep.label}
+                            </button>
+                          ) : order.status === 'Cancelled' ? (
+                            <span className="font-label text-[11px] font-semibold text-[#991B1B]">
+                              Audit Saved
+                            </span>
+                          ) : (
+                            <span className="font-label text-xs font-medium text-[#7A6961]">
+                              Archived
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

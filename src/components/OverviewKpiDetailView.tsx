@@ -1115,7 +1115,7 @@ export const OverviewKpiDetailView: React.FC<OverviewKpiDetailViewProps> = ({
               </div>
 
               {/* Status Summary Strip */}
-              <div className="mt-5 grid grid-cols-5 gap-1.5 border-t border-[#EFE4D8] pt-4 text-center">
+              <div className="mt-5 grid grid-cols-3 sm:grid-cols-6 gap-1.5 border-t border-[#EFE4D8] pt-4 text-center">
                 {bundle.statusBreakdown.map((st) => (
                   <div key={st.status} className="rounded-lg bg-[#FAF4EC] px-1.5 py-2">
                     <p className="font-mono text-base font-bold tabular-nums text-[#2B1205]">

@@ -19,7 +19,21 @@ export type ModuleId =
 
 export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';
 
-export type OrderStatus = 'Queued' | 'Preparing' | 'Ready' | 'Delivering' | 'Completed';
+export type OrderStatus =
+  | 'Queued'
+  | 'Preparing'
+  | 'Ready'
+  | 'Delivering'
+  | 'Completed'
+  | 'Cancelled';
+
+export interface OrderEditEntry {
+  atIso: string;
+  by: string;
+  summary: string;
+  prevTotal: number;
+  nextTotal: number;
+}
 
 export type FulfillmentMode = 'delivery' | 'pickup';
 
@@ -86,6 +100,13 @@ export interface Order {
   createdAt: string;
   prepMinutesElapsed: number;
   paymentMethod: 'UPI' | 'Card' | 'Cash' | 'Online Paid';
+  cancelledAtIso?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+  lastEditedAtIso?: string;
+  lastEditedBy?: string;
+  reprintCount?: number;
+  editHistory?: OrderEditEntry[];
 }
 
 export interface MenuItem {

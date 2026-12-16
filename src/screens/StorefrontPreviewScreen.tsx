@@ -419,16 +419,99 @@ export function StorefrontPreviewScreen({
         if (!existing) {
           byId.set(mapped.id, mapped);
         } else {
-          // Keep richer local customization details while syncing live Kitchen status progression
+          const existingSig = existing.items
+            .map((it) => `${it.menuItemId}:${it.name}:${it.qty}:${it.unitPrice}`)
+            .join('|');
+          const mappedSig = mapped.items
+            .map((it) => `${it.menuItemId}:${it.name}:${it.qty}:${it.unitPrice}`)
+            .join('|');
+          const wasEditedInOms =
+            Boolean(mapped.lastEditedAtIso && mapped.lastEditedAtIso !== existing.lastEditedAtIso) ||
+            existing.total !== mapped.total ||
+            existing.items.length !== mapped.items.length ||
+            existingSig !== mappedSig ||
+            (existing.promoCode || '') !== (mapped.promoCode || '');
+
           byId.set(mapped.id, {
             ...existing,
             channel: existing.channel ?? mapped.channel,
-            statusStep: Math.max(existing.statusStep, mapped.statusStep) as 1 | 2 | 3 | 4,
+            statusStep:
+              mapped.status === 'Cancelled'
+                ? mapped.statusStep
+                : (Math.max(existing.statusStep, mapped.statusStep) as 1 | 2 | 3 | 4),
+            status: mapped.status,
+            cancelledAtIso: mapped.cancelledAtIso,
+            cancelReason: mapped.cancelReason,
+            lastEditedAtIso: mapped.lastEditedAtIso,
+            reprintCount: mapped.reprintCount,
+            paymentMethod: mapped.paymentMethod,
+            items: wasEditedInOms ? mapped.items : existing.items,
+            subtotal: wasEditedInOms ? mapped.subtotal : existing.subtotal,
+            discountAmount: wasEditedInOms ? mapped.discountAmount : existing.discountAmount,
+            packagingFee: wasEditedInOms ? mapped.packagingFee : existing.packagingFee,
+            promoCode: wasEditedInOms ? mapped.promoCode : existing.promoCode,
+            loyaltyDiscount: wasEditedInOms ? mapped.loyaltyDiscount : (mapped.loyaltyDiscount ?? existing.loyaltyDiscount),
+            pointsRedeemed: wasEditedInOms ? mapped.pointsRedeemed : (mapped.pointsRedeemed ?? existing.pointsRedeemed),
+            total: mapped.total,
           });
         }
       });
     return Array.from(byId.values());
   }, [storedOrders, contextOrders, settings.packagingFeeInr, activeCustomerPhone]);
+
+  // Keep localStorage storedOrders synchronized whenever an order is updated/cancelled from OMS/POS
+  useEffect(() => {
+    if (storedOrders.length === 0 || contextOrders.length === 0) return;
+    const contextById = new Map(contextOrders.map((o) => [o.id.replace(/^#/, ''), o]));
+    let changed = false;
+
+    const nextStored = storedOrders.map((existing) => {
+      const omsOrder = contextById.get(existing.id);
+      if (!omsOrder) return existing;
+      const mapped = mapOmsOrderToOrderRecord(omsOrder, settings.packagingFeeInr);
+      const existingSig = existing.items
+        .map((it) => `${it.menuItemId}:${it.name}:${it.qty}:${it.unitPrice}`)
+        .join('|');
+      const mappedSig = mapped.items
+        .map((it) => `${it.menuItemId}:${it.name}:${it.qty}:${it.unitPrice}`)
+        .join('|');
+      const needsSync =
+        existing.total !== mapped.total ||
+        existing.status !== mapped.status ||
+        existing.lastEditedAtIso !== mapped.lastEditedAtIso ||
+        existing.paymentMethod !== mapped.paymentMethod ||
+        (existing.promoCode || '') !== (mapped.promoCode || '') ||
+        existingSig !== mappedSig;
+
+      if (!needsSync) return existing;
+      changed = true;
+      return {
+        ...existing,
+        statusStep:
+          mapped.status === 'Cancelled'
+            ? mapped.statusStep
+            : (Math.max(existing.statusStep, mapped.statusStep) as 1 | 2 | 3 | 4),
+        status: mapped.status,
+        cancelledAtIso: mapped.cancelledAtIso,
+        cancelReason: mapped.cancelReason,
+        lastEditedAtIso: mapped.lastEditedAtIso,
+        reprintCount: mapped.reprintCount,
+        paymentMethod: mapped.paymentMethod,
+        items: mapped.items,
+        subtotal: mapped.subtotal,
+        discountAmount: mapped.discountAmount,
+        packagingFee: mapped.packagingFee,
+        promoCode: mapped.promoCode,
+        loyaltyDiscount: mapped.loyaltyDiscount,
+        pointsRedeemed: mapped.pointsRedeemed,
+        total: mapped.total,
+      };
+    });
+
+    if (changed) {
+      setStoredOrders(nextStored);
+    }
+  }, [contextOrders, storedOrders, settings.packagingFeeInr]);
 
   const cartCount = useMemo(
     () => cart.reduce((sum, entry) => sum + entry.qty, 0),
@@ -557,6 +640,8 @@ export function StorefrontPreviewScreen({
       fulfillment: payload.fulfillment,
       customerName: payload.customerName,
       customerPhone: payload.customerPhone,
+      address: payload.address,
+      promoCode: payload.promoCode,
       items: cart.map((c) => ({
         menuItemId: c.menuItemId,
         name:
@@ -1000,6 +1085,11 @@ export function StorefrontPreviewScreen({
         onSaveProfile={handleSaveProfile}
         onAccountCreated={handleAccountCreated}
         onToggleFavorite={handleToggleFavorite}
+        onOrderFavorite={(item) => {
+          setAccountOpen(false);
+          navigateRoute('menu');
+          setCustomizingItem(item);
+        }}
         onTrackOrder={(orderId) => {
           setActiveOrderId(orderId);
           navigateRoute('tracking');

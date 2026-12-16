@@ -334,6 +334,7 @@ export function OverviewAnalyticsSuite({
       { status: 'Ready', label: 'Ready for Handoff', color: '#059669', bgTint: '#ECFDF5' },
       { status: 'Delivering', label: 'Out for Delivery', color: '#2563EB', bgTint: '#EFF6FF' },
       { status: 'Completed', label: 'Completed', color: '#166534', bgTint: '#F0FDF4' },
+      { status: 'Cancelled', label: 'Cancelled (Audit)', color: '#B91C1C', bgTint: '#FEF2F2' },
     ];
     const total = Math.max(1, scopedOrders.length);
     const counts = stages.map((st) => {

@@ -49,6 +49,7 @@ interface AccountModalProps {
     locality: string;
   }) => void;
   onToggleFavorite: (id: string) => void;
+  onOrderFavorite?: (item: MenuItem) => void;
   onTrackOrder: (orderId: string) => void;
   onNavigate: (route: StorefrontRoute) => void;
   onEnterAdmin?: () => void;
@@ -69,6 +70,7 @@ export function AccountModal({
   onSaveProfile,
   onAccountCreated,
   onToggleFavorite,
+  onOrderFavorite,
   onTrackOrder,
   onNavigate,
   onEnterAdmin,
@@ -667,6 +669,16 @@ export function AccountModal({
                         >
                           {ord.channel === 'Walk-in POS' ? 'POS Counter Bill' : 'Online Order'}
                         </span>
+                        {ord.status === 'Cancelled' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#991B1B] text-[10px] font-bold">
+                            Cancelled
+                          </span>
+                        )}
+                        {ord.lastEditedAtIso && ord.status !== 'Cancelled' && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-bold">
+                            Updated
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-[#52443D] mt-1 flex flex-wrap items-baseline gap-x-1.5">
                         <span>{ord.items.length} item(s)</span>
@@ -677,10 +689,21 @@ export function AccountModal({
                           variant="storefront"
                         />
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono font-bold text-[#1D1B17] tabular-nums">
+                        <span
+                          className={`font-mono font-bold tabular-nums ${
+                            ord.status === 'Cancelled'
+                              ? 'line-through text-[#991B1B]'
+                              : 'text-[#1D1B17]'
+                          }`}
+                        >
                           ₹{ord.total.toLocaleString('en-IN')}
                         </span>
                       </p>
+                      {ord.status === 'Cancelled' && ord.cancelReason && (
+                        <p className="text-[11px] text-[#991B1B] mt-0.5 truncate">
+                          Reason: {ord.cancelReason}
+                        </p>
+                      )}
                       {ord.items.length > 0 && (
                         <p className="text-[11px] text-[#7A6961] mt-1 truncate">
                           {ord.items.map((it) => `${it.qty}× ${it.name}`).join(', ')}
@@ -739,8 +762,12 @@ export function AccountModal({
                       <button
                         type="button"
                         onClick={() => {
-                          onClose();
-                          onNavigate('menu');
+                          if (onOrderFavorite) {
+                            onOrderFavorite(item);
+                          } else {
+                            onClose();
+                            onNavigate('menu');
+                          }
                         }}
                         className="px-4 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
