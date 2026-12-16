@@ -1,0 +1,32 @@
+rules_version = '2';
+
+// Firebase Cloud Storage Rules for One More Scoop (Blaze Plan / Google Cloud Storage Bucket)
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Public read access for menu, hero banners, logos, event media, and receipts
+    match /one-more-scoop/{allPaths=**} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.resource != null
+        && request.resource.size <= 25 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType.matches('video/.*')
+        );
+    }
+
+    // Fallback rule for custom folder prefixes
+    match /{folder}/{allPaths=**} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.resource != null
+        && request.resource.size <= 25 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType.matches('video/.*')
+        );
+    }
+  }
+}

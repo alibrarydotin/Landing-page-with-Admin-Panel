@@ -636,6 +636,12 @@ export interface SeoSocialConfig {
 
 export type PrinterProfile = '80mm-tvs' | '58mm-compact' | 'a4-invoice';
 
+export interface GoogleBucketConfig {
+  enabled: boolean;
+  bucketName: string;
+  folder?: string;
+}
+
 export interface StoreSettings {
   gstRatePercent: number;
   kdsAlertMinutes: number;
@@ -658,6 +664,7 @@ export interface StoreSettings {
   showOccasionQuoteOnBill?: boolean;
   showFeedbackQrOnBill?: boolean;
   feedbackQrUrl?: string;
+  googleBucketConfig?: GoogleBucketConfig;
   theme: LandingThemeSettings;
 }
 

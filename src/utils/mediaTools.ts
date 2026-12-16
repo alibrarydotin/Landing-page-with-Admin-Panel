@@ -1,6 +1,12 @@
+import {
+  dispatchGoogleBucketWarning,
+  isGoogleBucketActive,
+  uploadMediaToGoogleBucket,
+} from './googleBucketStorage';
+
 /**
  * Compresses an uploaded image file to a crisp 240x240 square JPEG data URL
- * guaranteed under 100 KB for Firestore admin profile photo storage.
+ * guaranteed under 100 KB for Firestore admin profile photo storage (or uploads to Google Bucket when enabled).
  */
 export async function processAdminAvatarFile(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
@@ -33,6 +39,20 @@ export async function processAdminAvatarFile(file: File): Promise<string> {
     while (dataUrl.length > 105_000 && quality > 0.35) {
       quality -= 0.1;
       dataUrl = canvas.toDataURL('image/jpeg', quality);
+    }
+    if (isGoogleBucketActive()) {
+      try {
+        const uploaded = await uploadMediaToGoogleBucket(dataUrl, {
+          subfolder: 'avatars',
+          fileName: file.name,
+        });
+        return uploaded.downloadUrl;
+      } catch (bucketErr) {
+        const msg =
+          bucketErr instanceof Error ? bucketErr.message : 'Google Bucket avatar upload failed';
+        console.warn('Google Bucket avatar upload fallback:', msg);
+        dispatchGoogleBucketWarning(`Google Bucket fallback (saved locally): ${msg}`);
+      }
     }
     return dataUrl;
   } finally {
@@ -79,6 +99,20 @@ export async function processMaterialPhotoFile(file: File): Promise<string> {
     while (dataUrl.length > 65_000 && quality > 0.35) {
       quality -= 0.1;
       dataUrl = canvas.toDataURL('image/jpeg', quality);
+    }
+    if (isGoogleBucketActive()) {
+      try {
+        const uploaded = await uploadMediaToGoogleBucket(dataUrl, {
+          subfolder: 'inventory',
+          fileName: file.name,
+        });
+        return uploaded.downloadUrl;
+      } catch (bucketErr) {
+        const msg =
+          bucketErr instanceof Error ? bucketErr.message : 'Google Bucket material photo upload failed';
+        console.warn('Google Bucket inventory upload fallback:', msg);
+        dispatchGoogleBucketWarning(`Google Bucket fallback (saved locally): ${msg}`);
+      }
     }
     return dataUrl;
   } finally {

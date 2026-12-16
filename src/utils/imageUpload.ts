@@ -1,3 +1,9 @@
+import {
+  dispatchGoogleBucketWarning,
+  isGoogleBucketActive,
+  uploadMediaToGoogleBucket,
+} from './googleBucketStorage';
+
 export interface ProcessedImageResult {
   dataUrl: string;
   width: number;
@@ -6,6 +12,7 @@ export interface ProcessedImageResult {
   sizeKb: number;
   originalSizeKb?: number;
   savedPercent?: number;
+  storageProvider?: 'google-bucket' | 'local';
 }
 
 export interface LightweightOptimizeOptions {
@@ -14,6 +21,8 @@ export interface LightweightOptimizeOptions {
   maxTargetBytes?: number;
   quality?: number;
   preserveTransparency?: boolean;
+  uploadSubfolder?: string;
+  skipGoogleBucket?: boolean;
 }
 
 const MAX_FILE_SIZE_BYTES = 12 * 1024 * 1024; // 12 MB
@@ -300,14 +309,34 @@ export async function optimizeImageLightweight(
         ? Math.max(0, Math.min(99, Math.round(((file.size - sizeBytes) / file.size) * 100)))
         : 0;
 
+    let finalUrl = result.dataUrl;
+    let storageProvider: 'google-bucket' | 'local' = 'local';
+
+    if (!options.skipGoogleBucket && isGoogleBucketActive()) {
+      try {
+        const uploaded = await uploadMediaToGoogleBucket(result.dataUrl, {
+          subfolder: options.uploadSubfolder ?? 'gallery',
+          fileName: file.name,
+        });
+        finalUrl = uploaded.downloadUrl;
+        storageProvider = 'google-bucket';
+      } catch (bucketErr) {
+        const msg =
+          bucketErr instanceof Error ? bucketErr.message : 'Google Bucket upload failed';
+        console.warn('Google Bucket image upload fallback to local:', msg);
+        dispatchGoogleBucketWarning(`Google Bucket fallback (saved locally): ${msg}`);
+      }
+    }
+
     return {
-      dataUrl: result.dataUrl,
+      dataUrl: finalUrl,
       width: result.width,
       height: result.height,
       format: result.format,
       sizeKb,
       originalSizeKb,
       savedPercent,
+      storageProvider,
     };
   } catch (err) {
     if (err instanceof Error && err.message) {
@@ -364,6 +393,7 @@ export async function validateAndProcessProductImage(file: File): Promise<Proces
     maxTargetBytes: 185 * 1024,
     quality: 0.9,
     preserveTransparency: true,
+    uploadSubfolder: 'products',
   });
 }
 
@@ -374,12 +404,13 @@ export async function validateAndProcessLogoImage(file: File): Promise<Processed
     maxTargetBytes: 110 * 1024,
     quality: 0.94,
     preserveTransparency: true,
+    uploadSubfolder: 'logos',
   });
 }
 
 export async function processProductImageFile(
   file: File
-): Promise<{ ok: true; dataUrl: string; sizeKb: number; savedPercent: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; dataUrl: string; sizeKb: number; savedPercent: number; storageProvider?: 'google-bucket' | 'local' } | { ok: false; error: string }> {
   try {
     const res = await validateAndProcessProductImage(file);
     return {
@@ -387,6 +418,7 @@ export async function processProductImageFile(
       dataUrl: res.dataUrl,
       sizeKb: res.sizeKb,
       savedPercent: res.savedPercent ?? 0,
+      storageProvider: res.storageProvider,
     };
   } catch (err) {
     return {
@@ -407,6 +439,7 @@ export async function validateAndProcessHeroImage(file: File): Promise<Processed
     maxTargetBytes: 240 * 1024,
     quality: 0.9,
     preserveTransparency: false,
+    uploadSubfolder: 'banners',
   });
 }
 
@@ -415,6 +448,7 @@ export interface ProcessedVideoResult {
   format: string;
   sizeMb: string;
   persistedInStorage: boolean;
+  storageProvider?: 'google-bucket' | 'local';
 }
 
 const MAX_VIDEO_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -448,6 +482,27 @@ export async function validateAndProcessEventVideo(file: File): Promise<Processe
   const format = (extMatch?.[1] || file.type.split('/')[1] || 'MP4').toUpperCase();
   const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
 
+  if (isGoogleBucketActive()) {
+    try {
+      const uploaded = await uploadMediaToGoogleBucket(file, {
+        subfolder: 'event-videos',
+        fileName: file.name,
+      });
+      return {
+        videoUrl: uploaded.downloadUrl,
+        format,
+        sizeMb,
+        persistedInStorage: true,
+        storageProvider: 'google-bucket',
+      };
+    } catch (bucketErr) {
+      const msg =
+        bucketErr instanceof Error ? bucketErr.message : 'Google Bucket video upload failed';
+      console.warn('Google Bucket video upload fallback:', msg);
+      dispatchGoogleBucketWarning(`Google Bucket video fallback: ${msg}`);
+    }
+  }
+
   if (file.size <= PERSISTABLE_VIDEO_LIMIT_BYTES) {
     const dataUrl = await readFileAsDataUrl(file);
     return {
@@ -455,6 +510,7 @@ export async function validateAndProcessEventVideo(file: File): Promise<Processe
       format,
       sizeMb,
       persistedInStorage: true,
+      storageProvider: 'local',
     };
   }
 
@@ -464,6 +520,7 @@ export async function validateAndProcessEventVideo(file: File): Promise<Processe
     format,
     sizeMb,
     persistedInStorage: false,
+    storageProvider: 'local',
   };
 }
 

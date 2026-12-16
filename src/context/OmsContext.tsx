@@ -27,6 +27,11 @@ import {
   type WorkspaceModuleKey,
 } from '../utils/cloudSync';
 import {
+  countInlineMediaDataUrls,
+  migrateObjectMediaToGoogleBucket,
+  setRuntimeGoogleBucketConfig,
+} from '../utils/googleBucketStorage';
+import {
   buildBranchOrderId,
   computeTotalOutletStock,
   isIngredientLowForScope,
@@ -549,6 +554,12 @@ interface OmsContextValue {
   ) => void;
   deleteExhibitionRegistration: (id: string) => void;
   logoutStorefrontAccount: () => void;
+  localDataMediaCount: number;
+  migrateLocalMediaToGoogleBucket: () => Promise<{
+    uploadedCount: number;
+    failedCount: number;
+    lastError?: string;
+  }>;
   resetDemoData: () => void;
 }
 
@@ -1690,6 +1701,21 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const showToast = (msg: string) => {
     setToastMessage(msg);
   };
+
+  useEffect(() => {
+    setRuntimeGoogleBucketConfig(data.settings.googleBucketConfig ?? null);
+  }, [data.settings.googleBucketConfig]);
+
+  useEffect(() => {
+    const onBucketWarning = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      if (detail?.message) {
+        setToastMessage(detail.message);
+      }
+    };
+    window.addEventListener('oms:google-bucket-warning', onBucketWarning);
+    return () => window.removeEventListener('oms:google-bucket-warning', onBucketWarning);
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -3436,6 +3462,34 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const localDataMediaCount = useMemo(
+    () => countInlineMediaDataUrls(data),
+    [data]
+  );
+
+  const migrateLocalMediaToGoogleBucket = async () => {
+    const snapshot = latestDataRef.current;
+    const result = await migrateObjectMediaToGoogleBucket(
+      snapshot,
+      snapshot.settings.googleBucketConfig
+    );
+    if (result.uploadedCount > 0) {
+      setData(result.migrated);
+      showToast(
+        `Migrated ${result.uploadedCount} media item${result.uploadedCount === 1 ? '' : 's'} to Google Storage Bucket`
+      );
+    } else if (result.failedCount > 0) {
+      showToast(result.lastError || 'Google Bucket migration failed for existing media.');
+    } else {
+      showToast('All images & videos are already using cloud URLs.');
+    }
+    return {
+      uploadedCount: result.uploadedCount,
+      failedCount: result.failedCount,
+      lastError: result.lastError,
+    };
+  };
+
   const resetDemoData = () => {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -3605,6 +3659,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         updateExhibitionRegistrationStatus,
         deleteExhibitionRegistration,
         logoutStorefrontAccount,
+        localDataMediaCount,
+        migrateLocalMediaToGoogleBucket,
         resetDemoData,
       }}
     >

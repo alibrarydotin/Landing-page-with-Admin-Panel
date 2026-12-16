@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../firebase-applet-config.json';
 
 const DEFAULT_BOOTSTRAPPED_OWNERS = ['alibrary.in@gmail.com', 'hashcracker444@gmail.com'];
@@ -53,7 +54,9 @@ const effectiveFirebaseConfig = {
 
 export const FIREBASE_PROJECT_ID = effectiveFirebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = effectiveFirebaseConfig.firestoreDatabaseId;
+export const FIREBASE_STORAGE_BUCKET = effectiveFirebaseConfig.storageBucket || '';
 export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIRESTORE_DATABASE_ID}/data?openUpgradeDialog=true`;
+export const FIREBASE_STORAGE_CONSOLE_URL = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/storage`;
 
 export function isQuotaExceededError(error: unknown): boolean {
   if (!error) return false;
@@ -87,6 +90,14 @@ export const app = initializeApp(effectiveFirebaseConfig);
 // Always bind explicitly to the active Firestore database (named AI Studio DB or '(default)' for cloned Firebase projects)
 export const db = getFirestore(app, effectiveFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(
+  app,
+  FIREBASE_STORAGE_BUCKET
+    ? FIREBASE_STORAGE_BUCKET.startsWith('gs://')
+      ? FIREBASE_STORAGE_BUCKET
+      : `gs://${FIREBASE_STORAGE_BUCKET}`
+    : undefined
+);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({

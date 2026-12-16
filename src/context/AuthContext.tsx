@@ -515,7 +515,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ).slice(0, 120);
         const existingPhoto = data.photoURL ? String(data.photoURL) : undefined;
         const effectivePhoto =
-          existingPhoto && existingPhoto.startsWith('data:image/')
+          existingPhoto &&
+          (existingPhoto.startsWith('data:image/') ||
+            existingPhoto.includes('firebasestorage.googleapis.com/') ||
+            existingPhoto.includes('storage.googleapis.com/'))
             ? existingPhoto
             : safePhoto ?? existingPhoto;
         const effectivePhone =
