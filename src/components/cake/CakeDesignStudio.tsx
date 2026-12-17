@@ -27,7 +27,7 @@ import {
   LockedCakeDesign,
 } from '../../types/oms';
 import { optimizeImageLightweight } from '../../utils/imageUpload';
-import { CakeBlueprintPreview } from './CakeBlueprintPreview';
+import { CakeBlueprintPreview, CakeShapeIcon } from './CakeBlueprintPreview';
 
 interface CakeDesignStudioProps {
   mode: 'storefront' | 'admin';
@@ -586,9 +586,18 @@ export function CakeDesignStudio({
                       </div>
 
                       <div className="p-4 flex flex-col gap-1.5">
-                        <p className="text-[11px] font-medium text-[#6E5C53] truncate">
-                          {ex.weightKg} kg · {ex.tiers} {ex.tiers === 1 ? 'Tier' : 'Tiers'} · {ex.shape}
-                          {ex.featuredByAdmin ? ' · Admin Marked' : ''}
+                        <p className="text-[11px] font-medium text-[#6E5C53] flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            {ex.weightKg} kg · {ex.tiers} {ex.tiers === 1 ? 'Tier' : 'Tiers'} ·
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <CakeShapeIcon
+                              shape={ex.shape}
+                              className="w-3 h-3 shrink-0"
+                            />
+                            <span>{ex.shape}</span>
+                          </span>
+                          {ex.featuredByAdmin ? <span>· Admin Marked</span> : null}
                         </p>
                         <h3 className="font-display text-base font-bold text-[#1D1B17] leading-snug line-clamp-2">
                           {ex.title}
@@ -1382,10 +1391,19 @@ export function CakeDesignStudio({
             <div className="p-6 flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <p className="text-xs font-medium text-[#6E5C53]">
-                    {zoomExample.occasion} · {zoomExample.weightKg} kg · {zoomExample.tiers}{' '}
-                    {zoomExample.tiers === 1 ? 'Tier' : 'Tiers'} · {zoomExample.shape}
-                    {zoomExample.featuredByAdmin ? ' · Admin Marked Signature' : ''}
+                  <p className="text-xs font-medium text-[#6E5C53] flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      {zoomExample.occasion} · {zoomExample.weightKg} kg · {zoomExample.tiers}{' '}
+                      {zoomExample.tiers === 1 ? 'Tier' : 'Tiers'} ·
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <CakeShapeIcon
+                        shape={zoomExample.shape}
+                        className="w-3.5 h-3.5 shrink-0"
+                      />
+                      <span>{zoomExample.shape}</span>
+                    </span>
+                    {zoomExample.featuredByAdmin ? <span>· Admin Marked Signature</span> : null}
                   </p>
                   <h3 className="font-display text-2xl font-bold text-[#1D1B17] mt-0.5">
                     {zoomExample.title}

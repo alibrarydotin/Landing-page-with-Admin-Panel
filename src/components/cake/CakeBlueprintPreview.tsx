@@ -2,20 +2,46 @@ import { useState } from 'react';
 import {
   Calendar,
   CheckCircle2,
+  Circle,
   Expand,
+  Heart,
+  Hexagon,
   ImagePlus,
   Lock,
   Sparkles,
+  Square,
   Unlock,
   X,
 } from 'lucide-react';
 import { CakeMaterialCategory, CakeMaterialItem } from '../../types/oms';
 
+export type CakeShapeOption = 'Round' | 'Heart' | 'Square' | 'Hexagon';
+
+export function CakeShapeIcon({
+  shape,
+  className = 'w-3.5 h-3.5 shrink-0',
+}: {
+  shape: CakeShapeOption;
+  className?: string;
+}) {
+  switch (shape) {
+    case 'Heart':
+      return <Heart className={className} aria-hidden="true" />;
+    case 'Square':
+      return <Square className={className} aria-hidden="true" />;
+    case 'Hexagon':
+      return <Hexagon className={className} aria-hidden="true" />;
+    case 'Round':
+    default:
+      return <Circle className={className} aria-hidden="true" />;
+  }
+}
+
 export interface CakeBlueprintPreviewProps {
   title: string;
   occasion: string;
   weightKg: number;
-  shape: 'Round' | 'Heart' | 'Square' | 'Hexagon';
+  shape: CakeShapeOption;
   tiers: 1 | 2 | 3;
   frostingColorHex: string;
   accentColorHex: string;
@@ -161,11 +187,14 @@ export function CakeBlueprintPreview({
 
           {/* Interactive Layered Cake + Calligraphy Plaque Card */}
           <div className="rounded-2xl border border-[#D7C2B9]/75 bg-gradient-to-b from-[#FFFDF9] to-[#F7EFE4] p-4 flex flex-col justify-between items-center text-center">
-            <div className="w-full flex items-center justify-between text-[11px] font-mono text-[#6E5C53]">
-              <span>
+            <div className="w-full flex items-center justify-between gap-2 text-[11px] font-mono text-[#6E5C53]">
+              <span className="tabular-nums">
                 {weightKg} kg · {tiers} {tiers === 1 ? 'Tier' : 'Tiers'}
               </span>
-              <span>{shape}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <CakeShapeIcon shape={shape} className="w-3.5 h-3.5 shrink-0" />
+                <span>{shape}</span>
+              </span>
             </div>
 
             {/* Layered Cake Vector Elevation */}
@@ -186,7 +215,7 @@ export function CakeBlueprintPreview({
                   y={tiers === 1 ? 82 : 104}
                   width="140"
                   height={tiers === 1 ? 62 : 40}
-                  rx={shape === 'Square' ? 4 : 10}
+                  rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 5 : shape === 'Heart' ? 14 : 10}
                   fill={frostingColorHex}
                   stroke="#D7C2B9"
                   strokeWidth="1.2"
@@ -197,6 +226,12 @@ export function CakeBlueprintPreview({
                   fill={accentColorHex}
                   opacity="0.88"
                 />
+                {shape === 'Hexagon' && (
+                  <g stroke="#CBB39B" strokeWidth="1" opacity="0.75">
+                    <line x1="86" y1={tiers === 1 ? 84 : 106} x2="86" y2="143" />
+                    <line x1="154" y1={tiers === 1 ? 84 : 106} x2="154" y2="143" />
+                  </g>
+                )}
               </g>
 
               {/* Middle Tier */}
@@ -207,7 +242,7 @@ export function CakeBlueprintPreview({
                     y="68"
                     width="100"
                     height="36"
-                    rx={shape === 'Square' ? 4 : 9}
+                    rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 4 : shape === 'Heart' ? 12 : 9}
                     fill={frostingColorHex}
                     stroke="#D7C2B9"
                     strokeWidth="1.2"
@@ -217,6 +252,12 @@ export function CakeBlueprintPreview({
                     fill={accentColorHex}
                     opacity="0.88"
                   />
+                  {shape === 'Hexagon' && (
+                    <g stroke="#CBB39B" strokeWidth="1" opacity="0.75">
+                      <line x1="96" y1="69" x2="96" y2="103" />
+                      <line x1="144" y1="69" x2="144" y2="103" />
+                    </g>
+                  )}
                 </g>
               )}
 
@@ -228,7 +269,7 @@ export function CakeBlueprintPreview({
                     y="38"
                     width="64"
                     height="30"
-                    rx={shape === 'Square' ? 3 : 8}
+                    rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 4 : shape === 'Heart' ? 10 : 8}
                     fill={frostingColorHex}
                     stroke="#D7C2B9"
                     strokeWidth="1.2"
@@ -293,12 +334,18 @@ export function CakeBlueprintPreview({
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#85746C]">
                 Piped Chocolate Plaque · {inscriptionStyle}
               </p>
-              <p
-                className="text-base sm:text-lg font-bold mt-0.5 truncate"
-                style={{ ...plaqueFontStyle, color: primaryColor }}
+              <div
+                className="mt-0.5 flex items-center justify-center gap-1.5 min-w-0"
+                style={{ color: primaryColor }}
               >
-                {inscriptionText.trim() || 'Your Celebration Name Here'}
-              </p>
+                <CakeShapeIcon shape={shape} className="w-4 h-4 shrink-0" />
+                <p
+                  className="text-base sm:text-lg font-bold leading-snug line-clamp-2"
+                  style={plaqueFontStyle}
+                >
+                  {inscriptionText.trim() || 'Your Celebration Name Here'}
+                </p>
+              </div>
             </div>
           </div>
         </div>
