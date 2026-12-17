@@ -143,6 +143,7 @@ export function StorefrontPreviewScreen({
     reviews: contextReviews,
     campaigns,
     bulkPackages,
+    cateringPricing,
     outlets,
     staff,
     orders: contextOrders,
@@ -910,9 +911,8 @@ export function StorefrontPreviewScreen({
   const handleSubmitBulkInquiry = (
     inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>
   ): string => {
-    addBulkInquiry(inquiry);
-    const refId = `BLK-${Math.floor(1000 + Math.random() * 9000)}`;
-    notify(`Bulk inquiry ${refId} sent to Renukoot Catering Desk!`);
+    const refId = addBulkInquiry(inquiry);
+    notify(`Catering booking ${refId} sent live to Renukoot Catering Desk!`);
     return refId;
   };
 
@@ -1233,6 +1233,7 @@ export function StorefrontPreviewScreen({
         {activeRoute === 'catering' && (
           <CateringBookingView
             config={foodExhibitionConfig}
+            cateringPricing={cateringPricing}
             bulkPackages={bulkPackages}
             menuItems={menuItems}
             partnerBrands={cateringPartnerBrands}
@@ -1241,7 +1242,14 @@ export function StorefrontPreviewScreen({
             profile={profile}
             settings={settings}
             prefill={bulkPrefill}
+            isServicePaused={activeRouteService?.status === 'inactive'}
+            servicePauseMessage={
+              activeRouteService?.status === 'inactive'
+                ? `${activeRouteService.name} is temporarily paused (${activeRouteService.suspendReason || 'Scheduled break'}) · Next Start: ${formatServiceResumeDisplay(activeRouteService)}`
+                : undefined
+            }
             onSubmitCateringBooking={handleSubmitBulkInquiry}
+            onNotify={notify}
             onOpenFoodExhibition={() => navigateRoute('food-exhibition')}
             onOpenCakeStudio={() => navigateRoute('cake-studio')}
             onOpenDecorGifts={(tab) => {

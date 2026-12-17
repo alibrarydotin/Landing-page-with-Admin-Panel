@@ -22,6 +22,7 @@ import {
   BulkInquiry,
   BulkPackage,
   CateringPartnerBrand,
+  CateringPricingConfig,
   EventOrganiserProfile,
   FoodExhibitionConfig,
   MasterChefProfile,
@@ -34,10 +35,16 @@ import {
   LOCAL_AREAS,
   STORE_LOCATION,
 } from '../../types/storefront';
+import {
+  calculateCateringEstimate,
+  getGuestTierLabel,
+  matchReadyPackagePreset,
+} from '../../utils/cateringPricing';
 import { OptimizedImage } from '../OptimizedImage';
 
 interface CateringBookingViewProps {
   config: FoodExhibitionConfig;
+  cateringPricing: CateringPricingConfig;
   bulkPackages: BulkPackage[];
   menuItems: MenuItem[];
   partnerBrands: CateringPartnerBrand[];
@@ -46,41 +53,16 @@ interface CateringBookingViewProps {
   profile: CustomerProfile;
   settings: StoreSettings;
   prefill?: BulkPrefillState | null;
+  isServicePaused?: boolean;
+  servicePauseMessage?: string;
   onSubmitCateringBooking: (
     inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>
   ) => string;
+  onNotify?: (msg: string) => void;
   onOpenFoodExhibition: () => void;
   onOpenCakeStudio?: () => void;
   onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
 }
-
-const OCCASION_TYPES = [
-  { label: 'Wedding / Shaadi', basePerPlate: 260, desc: 'Grand live dessert & gourmet counters' },
-  { label: 'Reception / Sangeet', basePerPlate: 240, desc: 'Evening banquet & cold brew bars' },
-  { label: 'Birthday Party', basePerPlate: 185, desc: 'Gelato, waffles, cakes & decor' },
-  { label: 'Engagement / Ring Ceremony', basePerPlate: 225, desc: 'Artisanal plated sweet bar' },
-  { label: 'Anniversary Celebration', basePerPlate: 210, desc: 'Intimate luxury dessert service' },
-  { label: 'Corporate & Office Gala', basePerPlate: 200, desc: 'Zero-queue executive counters' },
-  { label: 'Baby Shower / Naming', basePerPlate: 180, desc: 'Pastel theme scoops & patisserie' },
-  { label: 'Housewarming / Festival', basePerPlate: 175, desc: '100% pure-veg family catering' },
-];
-
-const LIVE_COUNTERS: Array<{ name: string; price: number; note: string }> = [
-  { name: 'Live Artisanal Gelato Cart', price: 4500, note: '6 handcrafted flavours + waffle cones' },
-  { name: 'Fresh Belgian Waffle Station', price: 3800, note: 'Crisp cast-iron waffles & dark fudge' },
-  { name: 'Hot Gourmet Pasta Bar', price: 4200, note: 'Live Alfredo, Arrabbiata & Pesto toss' },
-  { name: 'Chilled Cold Coffee & Frappe Bar', price: 3200, note: 'Hazelnut, Biscoff & Mocha shakes' },
-  { name: 'Dual Belgian Chocolate Fountain', price: 3500, note: 'Fresh fruits, brownie bites & marshmallows' },
-  { name: 'Celebration Cake & Patisserie Table', price: 4000, note: 'Tiered eggless cake + petit pastries' },
-];
-
-const DECOR_OPTIONS: Array<{ name: string; price: number }> = [
-  { name: 'Branded Logo Balloon Arch', price: 1800 },
-  { name: 'Candlelit & Floral Pavilion Backdrop', price: 3600 },
-  { name: 'Cake Table Floral Styling', price: 2200 },
-  { name: 'Warm Fairy-Light & Neon Signage', price: 2400 },
-  { name: 'Sparkler & Cold Pyro Entry Pack', price: 3000 },
-];
 
 const DIETARY_OPTIONS = [
   '100% Pure Veg',
@@ -90,22 +72,6 @@ const DIETARY_OPTIONS = [
 ];
 
 const GUEST_PRESETS = [50, 100, 200, 350, 500, 1000];
-
-function getGuestTierLabel(count: number): string {
-  if (count >= 1000) return `${count}+ Guests (Grand Shaadi · 25% Savings)`;
-  if (count >= 500) return `${count} Guests (Royal Banquet · 20% Savings)`;
-  if (count >= 250) return `${count} Guests (Celebration Tier · 15% Savings)`;
-  if (count >= 100) return `${count} Guests (Family Tier · 10% Savings)`;
-  return `${count} Guests (Boutique Gathering)`;
-}
-
-function getTierDiscountPct(count: number): number {
-  if (count >= 1000) return 25;
-  if (count >= 500) return 20;
-  if (count >= 250) return 15;
-  if (count >= 100) return 10;
-  return 0;
-}
 
 const LUXURY_MONTHS = [
   'JAN',
@@ -133,6 +99,7 @@ function formatLuxuryEventDate(dateStr: string): string {
 
 export function CateringBookingView({
   config,
+  cateringPricing,
   bulkPackages,
   menuItems,
   partnerBrands,
@@ -141,7 +108,10 @@ export function CateringBookingView({
   profile,
   settings,
   prefill,
+  isServicePaused = false,
+  servicePauseMessage,
   onSubmitCateringBooking,
+  onNotify,
   onOpenFoodExhibition,
   onOpenCakeStudio,
   onOpenDecorGifts,
@@ -156,9 +126,31 @@ export function CateringBookingView({
     [eventOrganisers]
   );
 
+  const activeOccasions = useMemo(
+    () => cateringPricing.occasions.filter((o) => o.active),
+    [cateringPricing]
+  );
+  const activeCounters = useMemo(
+    () => cateringPricing.liveCounters.filter((c) => c.active),
+    [cateringPricing]
+  );
+  const activeDecorOptions = useMemo(
+    () => cateringPricing.decorAddons.filter((d) => d.active),
+    [cateringPricing]
+  );
+  const activeServingStyles = useMemo(
+    () => cateringPricing.servingStyles.filter((s) => s.active),
+    [cateringPricing]
+  );
+
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
   // Step 1: Event basics
-  const [eventType, setEventType] = useState(prefill?.eventType || 'Wedding / Shaadi');
-  const [guestCount, setGuestCount] = useState<number>(150);
+  const [eventType, setEventType] = useState(
+    prefill?.eventType || activeOccasions[0]?.label || 'Wedding / Shaadi'
+  );
+  const [guestCount, setGuestCount] = useState<number>(350);
+  const [guestInputText, setGuestInputText] = useState<string>('350');
   const [eventDate, setEventDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 14);
@@ -169,6 +161,7 @@ export function CateringBookingView({
   const [cityArea, setCityArea] = useState<string>(profile.locality || LOCAL_AREAS[0]);
   const [venueType, setVenueType] =
     useState<NonNullable<BulkInquiry['venueType']>>('Banquet Hall');
+  const [appliedPackage, setAppliedPackage] = useState<BulkPackage | null>(null);
 
   // Step 2: Counters, Dishes & Dietary
   const [selectedCounters, setSelectedCounters] = useState<string[]>([
@@ -201,15 +194,24 @@ export function CateringBookingView({
   const [notes, setNotes] = useState(
     prefill?.packageTitle ? `Interested in setup inspired by: ${prefill.packageTitle}` : ''
   );
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [submittedRef, setSubmittedRef] = useState<{
     id: string;
     total: number;
     advance: number;
+    perGuest: number;
     eventType: string;
     eventDate: string;
     guestCount: number;
   } | null>(null);
+
+  // Keep selections valid when Admin toggles occasions/counters/decor
+  useEffect(() => {
+    if (activeOccasions.length > 0 && !activeOccasions.some((o) => o.label === eventType)) {
+      setEventType(activeOccasions[0].label);
+    }
+  }, [activeOccasions, eventType]);
 
   useEffect(() => {
     if (!prefill) return;
@@ -222,6 +224,16 @@ export function CateringBookingView({
     }
   }, [prefill]);
 
+  const activeSelectedCounters = useMemo(
+    () => selectedCounters.filter((name) => activeCounters.some((c) => c.name === name)),
+    [selectedCounters, activeCounters]
+  );
+
+  const activeSelectedDecor = useMemo(
+    () => selectedDecor.filter((name) => activeDecorOptions.some((d) => d.name === name)),
+    [selectedDecor, activeDecorOptions]
+  );
+
   const toggleInList = (
     value: string,
     setter: React.Dispatch<React.SetStateAction<string[]>>
@@ -231,92 +243,123 @@ export function CateringBookingView({
     );
   };
 
-  // Transparent real-time pricing calculation
-  const pricing = useMemo(() => {
-    const occasionMeta =
-      OCCASION_TYPES.find((o) => o.label === eventType) ?? OCCASION_TYPES[0];
-    const plateSubtotal = guestCount * occasionMeta.basePerPlate;
-    const countersCost = selectedCounters.reduce((sum, name) => {
-      const found = LIVE_COUNTERS.find((c) => c.name === name);
-      return sum + (found?.price ?? 0);
-    }, 0);
-    const decorCost = selectedDecor.reduce((sum, name) => {
-      const found = DECOR_OPTIONS.find((d) => d.name === name);
-      return sum + (found?.price ?? 0);
-    }, 0);
-    const staffCost = staffRequired ? Math.max(2500, Math.ceil(guestCount / 60) * 1400) : 0;
-    const dryIceCost = dryIceBackup ? 1500 : 0;
-    const gross = plateSubtotal + countersCost + decorCost + staffCost + dryIceCost;
-    const discountPct = getTierDiscountPct(guestCount);
-    const discountSavings = Math.round((gross * discountPct) / 100);
-    const estimatedQuote = Math.max(3500, gross - discountSavings);
-    const advanceAmount = Math.round(estimatedQuote * 0.25);
-    const effectivePerGuest = Math.round(estimatedQuote / Math.max(1, guestCount));
-
-    return {
-      plateSubtotal,
-      countersCost,
-      decorCost,
-      staffCost,
-      dryIceCost,
-      discountPct,
-      discountSavings,
-      estimatedQuote,
-      advanceAmount,
-      effectivePerGuest,
-    };
-  }, [eventType, guestCount, selectedCounters, selectedDecor, staffRequired, dryIceBackup]);
+  // Transparent real-time pricing calculation synced with Admin CateringPricingConfig
+  const pricing = useMemo(
+    () =>
+      calculateCateringEstimate(
+        {
+          eventType,
+          guestCount,
+          servingStyle,
+          selectedCounters: activeSelectedCounters,
+          selectedDecor: activeSelectedDecor,
+          selectedDishesCount: selectedDishes.length,
+          staffRequired,
+          dryIceBackup,
+        },
+        cateringPricing
+      ),
+    [
+      eventType,
+      guestCount,
+      servingStyle,
+      activeSelectedCounters,
+      activeSelectedDecor,
+      selectedDishes.length,
+      staffRequired,
+      dryIceBackup,
+      cateringPricing,
+    ]
+  );
 
   const whatsappDigits = (
     settings.theme.footerWhatsappNumber || STORE_LOCATION.phone
   ).replace(/[^\d]/g, '');
 
   const handleApplyReadyPackage = (pkg: BulkPackage) => {
-    setNotes(`Selected Curated Package: ${pkg.title} (Starting ₹${pkg.startingPrice.toLocaleString('en-IN')})`);
-    if (pkg.title.toLowerCase().includes('wedding')) {
-      setEventType('Wedding / Shaadi');
-      setGuestCount(350);
-    } else if (pkg.title.toLowerCase().includes('birthday')) {
-      setEventType('Birthday Party');
-      setGuestCount(75);
-    } else if (pkg.title.toLowerCase().includes('corporate')) {
-      setEventType('Corporate & Office Gala');
-      setGuestCount(150);
-    }
-    window.scrollTo({ top: 340, behavior: 'smooth' });
+    const preset = matchReadyPackagePreset(pkg, cateringPricing);
+    setAppliedPackage(pkg);
+    setEventType(preset.eventType);
+    setGuestCount(preset.guestCount);
+    setGuestInputText(String(preset.guestCount));
+    setServingStyle(preset.servingStyle);
+    if (preset.counters.length > 0) setSelectedCounters(preset.counters);
+    if (preset.decor.length > 0) setSelectedDecor(preset.decor);
+    setNotes(
+      `Selected Curated Package: ${pkg.title} (Starting ₹${pkg.startingPrice.toLocaleString('en-IN')}) · ${pkg.includes.join(', ')}`
+    );
+    onNotify?.(`Applied ${pkg.title} — ${preset.guestCount} guests configured`);
+    window.scrollTo({ top: 320, behavior: 'smooth' });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!contactName.trim() || !contactPhone.trim()) return;
+    setFormError(null);
+
+    if (isServicePaused) {
+      const msg =
+        servicePauseMessage ||
+        'Catering desk bookings are temporarily paused by admin. Please check back soon.';
+      setFormError(msg);
+      onNotify?.(msg);
+      return;
+    }
+
+    if (!venue.trim()) {
+      const msg = 'Please enter your Event Venue Name & Landmark in Step 01.';
+      setFormError(msg);
+      onNotify?.(msg);
+      return;
+    }
+
+    const phoneDigits = contactPhone.replace(/[^\d]/g, '');
+    if (!contactName.trim() || phoneDigits.length < 10) {
+      const msg = 'Please enter your Host Name and a valid 10-digit Mobile / WhatsApp number.';
+      setFormError(msg);
+      onNotify?.(msg);
+      return;
+    }
 
     const refId = onSubmitCateringBooking({
       contactName: contactName.trim(),
       contactPhone: contactPhone.trim(),
       customerEmail: customerEmail.trim() || undefined,
       eventType,
-      guestTier: getGuestTierLabel(guestCount),
-      guestCountNumber: guestCount,
+      guestTier: getGuestTierLabel(pricing.safeGuestCount, cateringPricing),
+      guestCountNumber: pricing.safeGuestCount,
       eventDate,
       eventTime,
-      venue: venue.trim() || `${cityArea}, Renukoot`,
+      venue: `${venue.trim()}, ${cityArea}`,
       cityArea,
       venueType,
       servingStyle,
       menuMix:
         selectedDishes.length > 0
           ? selectedDishes
-          : selectedCounters.length > 0
-            ? selectedCounters
+          : activeSelectedCounters.length > 0
+            ? activeSelectedCounters
             : ['Artisanal Gelato Counter'],
-      liveCounters: selectedCounters,
-      decorAddons: selectedDecor,
+      selectedDishes,
+      liveCounters: activeSelectedCounters,
+      decorAddons: activeSelectedDecor,
       dietaryPrefs,
       staffRequired,
       dryIceBackup,
       selectedPartnerBrand: selectedPartnerBrand || undefined,
       selectedMasterChef: selectedMasterChef || undefined,
       selectedEventOrganiser: selectedEventOrganiser || undefined,
+      appliedPackageId: appliedPackage?.id,
+      appliedPackageTitle: appliedPackage?.title,
+      perGuestBaseRate: pricing.effectiveMenuPerGuest,
+      effectivePerGuest: pricing.effectivePerGuest,
+      plateSubtotal: pricing.plateSubtotal,
+      countersCost: pricing.countersCost,
+      decorCost: pricing.decorCost,
+      staffCost: pricing.staffCost,
+      dryIceCost: pricing.dryIceCost,
+      discountPct: pricing.discountPct,
+      discountSavings: pricing.discountSavings,
+      advancePercent: pricing.advancePercent,
       advanceAmount: pricing.advanceAmount,
       estimatedQuote: pricing.estimatedQuote,
       notes: notes.trim() || `Point-to-point catering booking for ${eventType}.`,
@@ -326,9 +369,10 @@ export function CateringBookingView({
       id: refId,
       total: pricing.estimatedQuote,
       advance: pricing.advanceAmount,
+      perGuest: pricing.effectivePerGuest,
       eventType,
       eventDate,
-      guestCount,
+      guestCount: pricing.safeGuestCount,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -386,7 +430,7 @@ export function CateringBookingView({
               <button
                 type="button"
                 onClick={onOpenCakeStudio}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/60 hover:border-white/85 transition-colors text-xs font-semibold whitespace-nowrap cursor-pointer"
               >
                 <Cake className="w-4 h-4 text-[#E6B980]" />
                 <span>Design Custom Cake</span>
@@ -396,7 +440,7 @@ export function CateringBookingView({
               <button
                 type="button"
                 onClick={() => onOpenDecorGifts('decor')}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/60 hover:border-white/85 transition-colors text-xs font-semibold whitespace-nowrap cursor-pointer"
               >
                 <Gift className="w-4 h-4 text-[#E6B980]" />
                 <span>Party Decor &amp; Gifts</span>
@@ -422,13 +466,13 @@ export function CateringBookingView({
                   Your {submittedRef.eventType} Catering Plan Is Confirmed with Our Desk!
                 </h2>
                 <p className="text-sm text-[#52443D] mt-1">
-                  Date: <strong className="font-mono">{submittedRef.eventDate}</strong> ·{' '}
-                  <strong className="font-mono">{submittedRef.guestCount} Guests</strong> · Est.
-                  Quote:{' '}
+                  Date: <strong className="font-mono">{formatLuxuryEventDate(submittedRef.eventDate)}</strong> ·{' '}
+                  <strong className="font-mono">{submittedRef.guestCount} Guests</strong> ·{' '}
+                  <strong className="font-mono">₹{submittedRef.perGuest}/guest</strong> · Est. Quote:{' '}
                   <strong className="font-mono">
                     ₹{submittedRef.total.toLocaleString('en-IN')}
                   </strong>{' '}
-                  (Suggested 25% Booking Advance: ₹{submittedRef.advance.toLocaleString('en-IN')})
+                  ({cateringPricing.advancePercent}% Token Advance: ₹{submittedRef.advance.toLocaleString('en-IN')})
                 </p>
               </div>
             </div>
@@ -436,7 +480,7 @@ export function CateringBookingView({
               {whatsappDigits && (
                 <a
                   href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
-                    `Hello One More Scoop Catering Desk! Booking Ref: ${submittedRef.id}\nOccasion: ${submittedRef.eventType}\nDate: ${submittedRef.eventDate}\nGuests: ${submittedRef.guestCount}\nEstimated Total: ₹${submittedRef.total.toLocaleString('en-IN')}`
+                    `Hello One More Scoop Catering Desk! Booking Ref: ${submittedRef.id}\nOccasion: ${submittedRef.eventType}\nDate: ${submittedRef.eventDate}\nGuests: ${submittedRef.guestCount}\nPer Guest Avg: ₹${submittedRef.perGuest}\nEstimated Total: ₹${submittedRef.total.toLocaleString('en-IN')}\nToken Advance (${cateringPricing.advancePercent}%): ₹${submittedRef.advance.toLocaleString('en-IN')}`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -468,21 +512,35 @@ export function CateringBookingView({
           <div className="lg:col-span-8 flex flex-col gap-8">
             {/* STEP 1: OCCASION, DATE & GUEST SCALE */}
             <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-8 flex flex-col gap-6 shadow-xs">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
-                  Step 01 · Occasion &amp; Schedule
-                </p>
-                <h2 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
-                  Select Your Event Type &amp; Guest Scale
-                </h2>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
+                    Step 01 · Occasion &amp; Schedule
+                  </p>
+                  <h2 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
+                    Select Your Event Type &amp; Guest Scale
+                  </h2>
+                </div>
+                {appliedPackage && (
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#FAF4EC] border border-[#A5374F]/35 text-xs font-semibold text-[#411902]">
+                    <span>Package Ref: {appliedPackage.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAppliedPackage(null)}
+                      className="text-[#A5374F] hover:underline font-bold cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {OCCASION_TYPES.map((occ) => {
+                {activeOccasions.map((occ) => {
                   const active = eventType === occ.label;
                   return (
                     <button
-                      key={occ.label}
+                      key={occ.id}
                       type="button"
                       onClick={() => setEventType(occ.label)}
                       className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
@@ -504,9 +562,9 @@ export function CateringBookingView({
                 })}
               </div>
 
-              {/* Guest Count Slider + Quick Presets */}
+              {/* Guest Count Slider + Exact Numeric Input + Quick Presets */}
               <div className="p-4 sm:p-5 rounded-xl bg-[#FAF4EC] border border-[#D7C2B9]/60 flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <label
                     htmlFor="catering-guest-range"
                     className="text-sm font-bold text-[#411902] flex items-center gap-2"
@@ -514,10 +572,35 @@ export function CateringBookingView({
                     <Users className="w-4 h-4 text-[#A5374F]" />
                     <span>Expected Guest Count</span>
                   </label>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xl font-bold text-[#411902] tabular-nums">
-                      {guestCount} Guests
-                    </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#D7C2B9] px-2.5 py-1">
+                      <input
+                        type="number"
+                        aria-label="Exact expected guest count"
+                        min={10}
+                        max={10000}
+                        step={1}
+                        value={guestInputText}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setGuestInputText(raw);
+                          const parsed = Math.round(Number(raw));
+                          if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 10) {
+                            setGuestCount(Math.min(10000, parsed));
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Math.round(Number(guestInputText));
+                          const clamped = Number.isFinite(parsed)
+                            ? Math.max(10, Math.min(10000, parsed))
+                            : 50;
+                          setGuestCount(clamped);
+                          setGuestInputText(String(clamped));
+                        }}
+                        className="w-16 font-mono text-base font-bold text-[#411902] tabular-nums bg-transparent focus:outline-none text-right"
+                      />
+                      <span className="text-xs font-semibold text-[#52443D]">Guests</span>
+                    </div>
                     {pricing.discountPct > 0 && (
                       <span className="text-xs font-semibold text-[#1E6B43]">
                         · {pricing.discountPct}% Bulk Tier Off
@@ -529,29 +612,46 @@ export function CateringBookingView({
                 <input
                   id="catering-guest-range"
                   type="range"
-                  min={25}
-                  max={1200}
-                  step={25}
-                  value={guestCount}
-                  onChange={(e) => setGuestCount(Number(e.target.value))}
+                  min={10}
+                  max={1500}
+                  step={5}
+                  value={Math.min(1500, Math.max(10, guestCount))}
+                  onChange={(e) => {
+                    const nextVal = Number(e.target.value);
+                    setGuestCount(nextVal);
+                    setGuestInputText(String(nextVal));
+                  }}
                   className="w-full accent-[#411902] cursor-pointer"
                 />
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {GUEST_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setGuestCount(preset)}
-                      className={`px-3 py-1 rounded-full font-mono text-xs font-semibold transition-colors cursor-pointer ${
-                        guestCount === preset
-                          ? 'bg-[#411902] text-white'
-                          : 'bg-white border border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
-                      }`}
-                    >
-                      {preset === 1000 ? '1000+' : preset}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {GUEST_PRESETS.map((preset) => {
+                      const active =
+                        preset === 1000 ? guestCount >= 1000 : guestCount === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setGuestCount(preset);
+                            setGuestInputText(String(preset));
+                          }}
+                          className={`px-3 py-1 rounded-full font-mono text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#411902] text-white'
+                              : 'bg-white border border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                          }`}
+                        >
+                          {preset === 1000 ? '1000+' : preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[11px] font-mono text-[#52443D] tabular-nums">
+                    Menu Base: ₹{pricing.effectiveMenuPerGuest}/guest · All-in: ₹
+                    {pricing.effectivePerGuest}/guest
+                  </span>
                 </div>
               </div>
 
@@ -565,6 +665,7 @@ export function CateringBookingView({
                     <input
                       type="date"
                       required
+                      min={todayIso}
                       value={eventDate}
                       onChange={(e) => setEventDate(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
@@ -648,11 +749,11 @@ export function CateringBookingView({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {LIVE_COUNTERS.map((station) => {
-                  const checked = selectedCounters.includes(station.name);
+                {activeCounters.map((station) => {
+                  const checked = activeSelectedCounters.includes(station.name);
                   return (
                     <button
-                      key={station.name}
+                      key={station.id}
                       type="button"
                       onClick={() => toggleInList(station.name, setSelectedCounters)}
                       className={`p-4 rounded-xl border text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
@@ -684,10 +785,17 @@ export function CateringBookingView({
 
               {/* Pick Specific Signature Dishes */}
               <div className="flex flex-col gap-2.5">
-                <p className="text-xs font-bold text-[#411902] flex items-center gap-1.5">
-                  <Utensils className="w-3.5 h-3.5 text-[#A5374F]" />
-                  <span>Include Specific Dishes from Our Kitchen (Optional)</span>
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#411902] flex items-center gap-1.5">
+                    <Utensils className="w-3.5 h-3.5 text-[#A5374F]" />
+                    <span>Include Specific Dishes from Our Kitchen (Optional)</span>
+                  </p>
+                  <span className="text-[11px] font-medium text-[#85746C]">
+                    {cateringPricing.extraDishPerGuestFee > 0
+                      ? `First ${cateringPricing.includedDishesCount} included · +₹${cateringPricing.extraDishPerGuestFee}/guest per extra`
+                      : 'Included in your base ₹/guest rate'}
+                  </span>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   {availableMenuChoices.map((dish) => {
                     const active = selectedDishes.includes(dish.name);
@@ -807,37 +915,54 @@ export function CateringBookingView({
 
               {/* Serving Style */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {(
-                  [
-                    'Live Counter Service',
-                    'Table Plated Dessert Bar',
-                    'Pre-Packed Luxury Boxes',
-                  ] as const
-                ).map((style) => (
-                  <button
-                    key={style}
-                    type="button"
-                    onClick={() => setServingStyle(style)}
-                    className={`px-4 py-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                      servingStyle === style
-                        ? 'bg-[#411902] text-white border-[#411902]'
-                        : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
-                    }`}
-                  >
-                    {style}
-                  </button>
-                ))}
+                {activeServingStyles.map((item) => {
+                  const active = servingStyle === item.style;
+                  return (
+                    <button
+                      key={item.style}
+                      type="button"
+                      onClick={() => setServingStyle(item.style)}
+                      className={`px-4 py-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#411902] text-white border-[#411902]'
+                          : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold">{item.style}</span>
+                        {item.perGuestDelta > 0 && (
+                          <span
+                            className={`font-mono text-[10px] font-semibold ${
+                              active ? 'text-[#E6B980]' : 'text-[#A5374F]'
+                            }`}
+                          >
+                            +₹{item.perGuestDelta}/g
+                          </span>
+                        )}
+                      </div>
+                      {item.note && (
+                        <p
+                          className={`text-[11px] mt-1 leading-snug ${
+                            active ? 'text-white/75' : 'text-[#85746C]'
+                          }`}
+                        >
+                          {item.note}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Decor Add-ons */}
               <div className="flex flex-col gap-2">
                 <p className="text-xs font-bold text-[#411902]">Decor &amp; Stage Enhancements</p>
                 <div className="flex flex-wrap gap-2">
-                  {DECOR_OPTIONS.map((dec) => {
-                    const active = selectedDecor.includes(dec.name);
+                  {activeDecorOptions.map((dec) => {
+                    const active = activeSelectedDecor.includes(dec.name);
                     return (
                       <button
-                        key={dec.name}
+                        key={dec.id}
                         type="button"
                         onClick={() => toggleInList(dec.name, setSelectedDecor)}
                         className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
@@ -861,7 +986,18 @@ export function CateringBookingView({
                     onChange={(e) => setStaffRequired(e.target.checked)}
                     className="w-4 h-4 accent-[#411902]"
                   />
-                  <span>Include Uniformed Counter Stewards</span>
+                  <span>
+                    Include Uniformed Counter Stewards{' '}
+                    <span className="font-mono text-[#A5374F]">
+                      (+₹
+                      {Math.max(
+                        cateringPricing.staffMinCharge,
+                        Math.ceil(pricing.safeGuestCount / cateringPricing.staffBatchSize) *
+                          cateringPricing.staffPerBatchRate
+                      ).toLocaleString('en-IN')}
+                      )
+                    </span>
+                  </span>
                 </label>
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
@@ -870,7 +1006,12 @@ export function CateringBookingView({
                     onChange={(e) => setDryIceBackup(e.target.checked)}
                     className="w-4 h-4 accent-[#411902]"
                   />
-                  <span>Dry-Ice Cold Chain Backup (−18°C Gelato Protection)</span>
+                  <span>
+                    Dry-Ice Cold Chain Backup (−18°C){' '}
+                    <span className="font-mono text-[#A5374F]">
+                      (+₹{cateringPricing.dryIceCharge.toLocaleString('en-IN')})
+                    </span>
+                  </span>
                 </label>
               </div>
             </div>
@@ -1001,7 +1142,7 @@ export function CateringBookingView({
                       Gathering
                     </span>
                     <span className="font-mono text-[11px] font-bold text-white tabular-nums mt-0.5 block">
-                      {guestCount} Guests
+                      {pricing.safeGuestCount} Guests
                     </span>
                   </div>
                   <div className="rounded-xl bg-white/[0.045] border border-[#E6B980]/20 px-2.5 py-2">
@@ -1009,7 +1150,10 @@ export function CateringBookingView({
                       Per Guest
                     </span>
                     <span className="font-mono text-[11px] font-bold text-[#F5D8A8] tabular-nums mt-0.5 block">
-                      ~₹{pricing.effectivePerGuest}
+                      ₹{pricing.effectivePerGuest}
+                    </span>
+                    <span className="text-[9px] text-white/50 block leading-tight mt-0.5">
+                      All-in avg
                     </span>
                   </div>
                 </div>
@@ -1020,17 +1164,35 @@ export function CateringBookingView({
                 <div className="flex items-center justify-between gap-2 text-white/90">
                   <span className="inline-flex items-center gap-2 min-w-0">
                     <Utensils className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
-                    <span className="truncate">Menu &amp; Per-Plate ({guestCount})</span>
+                    <span className="truncate">
+                      Menu ({pricing.safeGuestCount} × ₹{pricing.effectiveMenuPerGuest})
+                    </span>
                   </span>
                   <span className="font-mono font-semibold tabular-nums shrink-0">
                     ₹{pricing.plateSubtotal.toLocaleString('en-IN')}
                   </span>
                 </div>
 
+                {selectedDishes.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-white/80 pt-2 border-t border-white/[0.06]">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Check className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                      <span className="truncate">Kitchen Dishes ({selectedDishes.length})</span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0 text-[#F5D8A8]">
+                      {pricing.extraDishesCount > 0 && pricing.extraDishPerGuest > 0
+                        ? `+₹${(pricing.extraDishesCount * pricing.extraDishPerGuest * pricing.safeGuestCount).toLocaleString('en-IN')}`
+                        : 'Included'}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
                   <span className="inline-flex items-center gap-2 min-w-0">
                     <Flame className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
-                    <span className="truncate">Live Counters ({selectedCounters.length})</span>
+                    <span className="truncate">
+                      Live Counters ({activeSelectedCounters.length})
+                    </span>
                   </span>
                   <span className="font-mono font-semibold tabular-nums shrink-0">
                     ₹{pricing.countersCost.toLocaleString('en-IN')}
@@ -1041,7 +1203,9 @@ export function CateringBookingView({
                   <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
                     <span className="inline-flex items-center gap-2 min-w-0">
                       <Sparkles className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
-                      <span className="truncate">Decor &amp; Styling ({selectedDecor.length})</span>
+                      <span className="truncate">
+                        Decor &amp; Styling ({activeSelectedDecor.length})
+                      </span>
                     </span>
                     <span className="font-mono font-semibold tabular-nums shrink-0">
                       ₹{pricing.decorCost.toLocaleString('en-IN')}
@@ -1053,7 +1217,9 @@ export function CateringBookingView({
                   <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
                     <span className="inline-flex items-center gap-2 min-w-0">
                       <Users className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
-                      <span className="truncate">Uniformed Service Staff</span>
+                      <span className="truncate">
+                        Service Staff ({pricing.staffUnits}×)
+                      </span>
                     </span>
                     <span className="font-mono font-semibold tabular-nums shrink-0">
                       ₹{pricing.staffCost.toLocaleString('en-IN')}
@@ -1083,6 +1249,13 @@ export function CateringBookingView({
                       −₹{pricing.discountSavings.toLocaleString('en-IN')}
                     </span>
                   </div>
+                )}
+
+                {pricing.floorApplied && (
+                  <p className="text-[10px] text-[#F5D8A8]/85 pt-1">
+                    Minimum catering booking floor (₹
+                    {cateringPricing.minQuoteFloor.toLocaleString('en-IN')}) applied.
+                  </p>
                 )}
               </div>
 
@@ -1126,8 +1299,8 @@ export function CateringBookingView({
                     <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#E6B980]/90 block">
                       Estimated Total
                     </span>
-                    <span className="text-[11px] text-white/60">
-                      All counters &amp; styling included
+                    <span className="text-[11px] text-white/60 font-mono tabular-nums">
+                      ₹{pricing.effectivePerGuest}/guest all-in
                     </span>
                   </div>
                   <span className="font-mono text-[28px] leading-none font-bold text-[#F5D8A8] tabular-nums tracking-tight">
@@ -1137,7 +1310,9 @@ export function CateringBookingView({
 
                 <div className="pt-2.5 border-t border-[#E6B980]/20 grid grid-cols-2 gap-2 text-[11px]">
                   <div className="flex flex-col">
-                    <span className="text-white/55 text-[10px]">25% Token Advance</span>
+                    <span className="text-white/55 text-[10px]">
+                      {pricing.advancePercent}% Token Advance
+                    </span>
                     <span className="font-mono font-bold text-white tabular-nums">
                       ₹{pricing.advanceAmount.toLocaleString('en-IN')}
                     </span>
@@ -1145,21 +1320,29 @@ export function CateringBookingView({
                   <div className="flex flex-col text-right">
                     <span className="text-white/55 text-[10px]">Balance on Event Day</span>
                     <span className="font-mono font-semibold text-white/80 tabular-nums">
-                      ₹
-                      {Math.max(0, pricing.estimatedQuote - pricing.advanceAmount).toLocaleString(
-                        'en-IN'
-                      )}
+                      ₹{pricing.balanceAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
                 </div>
               </div>
 
+              {formError && (
+                <p className="rounded-xl bg-[#A5374F]/25 border border-[#F5A8B8]/40 px-3.5 py-2 text-xs text-[#FFD6DF] font-medium">
+                  {formError}
+                </p>
+              )}
+
               {/* Luminous Champagne-Gold Primary CTA */}
               <button
                 type="submit"
-                className="group oms-hover-shine w-full py-3.5 px-5 rounded-full bg-gradient-to-r from-[#DFAD6F] via-[#F4D3A1] to-[#DCAA6A] text-[#1D120B] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-8px_rgba(230,185,128,0.5)] hover:shadow-[0_16px_34px_-8px_rgba(244,211,161,0.65)] hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer"
+                disabled={isServicePaused}
+                className="group oms-hover-shine w-full py-3.5 px-5 rounded-full bg-gradient-to-r from-[#DFAD6F] via-[#F4D3A1] to-[#DCAA6A] text-[#1D120B] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-8px_rgba(230,185,128,0.5)] hover:shadow-[0_16px_34px_-8px_rgba(244,211,161,0.65)] hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
               >
-                <span>Confirm &amp; Lock Catering Booking</span>
+                <span>
+                  {isServicePaused
+                    ? 'Catering Desk Temporarily Paused'
+                    : 'Confirm & Lock Catering Booking'}
+                </span>
                 <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
               </button>
 

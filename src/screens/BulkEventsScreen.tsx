@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useAuth } from '../context/AuthContext';
@@ -15,6 +15,7 @@ import {
   BulkInquiry,
   BulkPackage,
   CatalogVariantOption,
+  CateringPricingConfig,
   DecorCategory,
   EventDecorItem,
   GiftAgeGroup,
@@ -23,6 +24,11 @@ import {
   GiftOccasion,
   OrganizedEvent,
 } from '../types/oms';
+import {
+  calculateCateringEstimate,
+  getGuestTierLabel,
+  resolveCateringPricingConfig,
+} from '../utils/cateringPricing';
 import {
   validateAndProcessEventVideo,
   validateAndProcessProductImage,
@@ -87,28 +93,11 @@ function formatVariantLines(variants?: CatalogVariantOption[]): string {
   return variants.map((v) => `${v.label} | ${v.priceDelta}`).join('\n');
 }
 
-const LIVE_COUNTER_OPTIONS = [
-  'Live Artisanal Gelato Cart',
-  'Fresh Belgian Waffle Station',
-  'Hot Gourmet Pasta Bar',
-  'Chilled Cold Coffee & Frappe Bar',
-  'Dual Chocolate Fountain',
-  'Celebration Cake & Pastry Table',
-];
-
-const DECOR_ADDON_OPTIONS = [
-  'Branded Logo Balloon Arch',
-  'Warm Fairy-Light & Neon Backdrop',
-  'Table Centerpieces & Runners',
-  'Cake Table Floral Styling',
-  'Sparkler & Confetti Entry Pack',
-];
-
 const DIETARY_CATERING_OPTIONS = [
   '100% Pure Veg',
   'Eggless Only',
   'Jain / No-Onion-Garlic Option',
-  'Sugar-Free & Vegan Scoops',
+  'Sugar-Free & Diabetic Friendly',
 ];
 
 function getOccasionIcon(eventType: string): string {
@@ -131,6 +120,9 @@ export function BulkEventsScreen() {
     settings,
     bulkInquiries,
     bulkPackages,
+    cateringPricing,
+    updateCateringPricing,
+    resetCateringPricing,
     organizedEvents,
     decorItems,
     giftItems,
@@ -189,12 +181,61 @@ export function BulkEventsScreen() {
     }
   };
 
+  // Catering Rate Card draft & simulator (point-to-point synced with Storefront)
+  const [pricingDraft, setPricingDraft] = useState<CateringPricingConfig>(cateringPricing);
+  useEffect(() => {
+    setPricingDraft(cateringPricing);
+  }, [cateringPricing]);
+
+  const hasUnsavedPricingChanges = useMemo(
+    () => JSON.stringify(pricingDraft) !== JSON.stringify(cateringPricing),
+    [pricingDraft, cateringPricing]
+  );
+
+  const [simOccasion, setSimOccasion] = useState<string>(
+    cateringPricing.occasions[0]?.label || 'Wedding / Shaadi'
+  );
+  const [simGuests, setSimGuests] = useState<number>(350);
+  const [simCountersCount, setSimCountersCount] = useState<number>(2);
+  const [simDecorCount, setSimDecorCount] = useState<number>(1);
+  const [simStaff, setSimStaff] = useState<boolean>(true);
+  const [simDryIce, setSimDryIce] = useState<boolean>(true);
+
+  const simEstimate = useMemo(() => {
+    const activeCounters = pricingDraft.liveCounters
+      .filter((c) => c.active)
+      .slice(0, Math.max(0, simCountersCount))
+      .map((c) => c.name);
+    const activeDecor = pricingDraft.decorAddons
+      .filter((d) => d.active)
+      .slice(0, Math.max(0, simDecorCount))
+      .map((d) => d.name);
+    return calculateCateringEstimate(
+      {
+        eventType: simOccasion,
+        guestCount: simGuests,
+        servingStyle: pricingDraft.servingStyles.find((s) => s.active)?.style || 'Live Counter Service',
+        selectedCounters: activeCounters,
+        selectedDecor: activeDecor,
+        staffRequired: simStaff,
+        dryIceBackup: simDryIce,
+      },
+      pricingDraft
+    );
+  }, [pricingDraft, simOccasion, simGuests, simCountersCount, simDecorCount, simStaff, simDryIce]);
+
+  // Inline quote edit on Tab 1
+  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
+  const [quoteDraft, setQuoteDraft] = useState<string>('');
+
   // Inquiry modal
   const [showInquiryModal, setShowInquiryModal] = useState(false);
   const [inqName, setInqName] = useState('');
   const [inqPhone, setInqPhone] = useState('');
-  const [inqType, setInqType] = useState('Birthday Party');
-  const [inqTier, setInqTier] = useState('50–100 Guests');
+  const [inqType, setInqType] = useState(
+    cateringPricing.occasions.find((o) => o.active)?.label || 'Birthday Party'
+  );
+  const [inqGuestCount, setInqGuestCount] = useState<number>(100);
   const [inqDate, setInqDate] = useState('2026-12-26');
   const [inqTime, setInqTime] = useState('19:00');
   const [inqVenue, setInqVenue] = useState('');
@@ -202,15 +243,41 @@ export function BulkEventsScreen() {
   const [inqServingStyle, setInqServingStyle] =
     useState<BulkInquiry['servingStyle']>('Live Counter Service');
   const [inqCounters, setInqCounters] = useState<string[]>([
-    'Live Artisanal Gelato Cart',
-    'Fresh Belgian Waffle Station',
+    cateringPricing.liveCounters[0]?.name || 'Live Artisanal Gelato Cart',
+    cateringPricing.liveCounters[1]?.name || 'Fresh Belgian Waffle Station',
   ]);
-  const [inqDecorAddons, setInqDecorAddons] = useState<string[]>(['Branded Logo Balloon Arch']);
+  const [inqDecorAddons, setInqDecorAddons] = useState<string[]>([
+    cateringPricing.decorAddons[0]?.name || 'Branded Logo Balloon Arch',
+  ]);
   const [inqDietary, setInqDietary] = useState<string[]>(['100% Pure Veg', 'Eggless Only']);
   const [inqStaff, setInqStaff] = useState(true);
   const [inqDryIce, setInqDryIce] = useState(true);
+  const [inqAutoQuote, setInqAutoQuote] = useState(true);
   const [inqQuote, setInqQuote] = useState('14500');
   const [inqNotes, setInqNotes] = useState('');
+
+  const modalEstimate = useMemo(
+    () =>
+      calculateCateringEstimate(
+        {
+          eventType: inqType,
+          guestCount: inqGuestCount,
+          servingStyle: inqServingStyle || 'Live Counter Service',
+          selectedCounters: inqCounters,
+          selectedDecor: inqDecorAddons,
+          staffRequired: inqStaff,
+          dryIceBackup: inqDryIce,
+        },
+        cateringPricing
+      ),
+    [inqType, inqGuestCount, inqServingStyle, inqCounters, inqDecorAddons, inqStaff, inqDryIce, cateringPricing]
+  );
+
+  useEffect(() => {
+    if (inqAutoQuote) {
+      setInqQuote(String(modalEstimate.estimatedQuote));
+    }
+  }, [inqAutoQuote, modalEstimate.estimatedQuote]);
 
   // Package modal
   const [editingPkg, setEditingPkg] = useState<BulkPackage | null>(null);
@@ -300,11 +367,16 @@ export function BulkEventsScreen() {
 
   const handleCreateInquiry = (e: React.FormEvent) => {
     e.preventDefault();
+    const finalQuote = Math.max(1000, Number(inqQuote) || modalEstimate.estimatedQuote);
+    const advPct = cateringPricing.advancePercent;
+    const finalAdvance = Math.round((finalQuote * advPct) / 100);
+    const finalEffectivePerGuest = Math.round(finalQuote / modalEstimate.safeGuestCount);
     addBulkInquiry({
       contactName: inqName.trim(),
       contactPhone: inqPhone.trim(),
       eventType: inqType,
-      guestTier: inqTier,
+      guestTier: getGuestTierLabel(modalEstimate.safeGuestCount, cateringPricing),
+      guestCountNumber: modalEstimate.safeGuestCount,
       eventDate: inqDate,
       eventTime: inqTime,
       venue: inqVenue.trim() || 'Renukoot',
@@ -316,13 +388,25 @@ export function BulkEventsScreen() {
       dietaryPrefs: inqDietary,
       staffRequired: inqStaff,
       dryIceBackup: inqDryIce,
+      perGuestBaseRate: modalEstimate.effectiveMenuPerGuest,
+      effectivePerGuest: finalEffectivePerGuest,
+      plateSubtotal: modalEstimate.plateSubtotal,
+      countersCost: modalEstimate.countersCost,
+      decorCost: modalEstimate.decorCost,
+      staffCost: modalEstimate.staffCost,
+      dryIceCost: modalEstimate.dryIceCost,
+      discountPct: modalEstimate.discountPct,
+      discountSavings: modalEstimate.discountSavings,
+      advancePercent: advPct,
+      advanceAmount: finalAdvance,
       notes: inqNotes.trim() || 'Full catering setup requested.',
-      estimatedQuote: Math.max(1000, Number(inqQuote) || 5000),
+      estimatedQuote: finalQuote,
     });
     setInqName('');
     setInqPhone('');
     setInqVenue('');
     setInqNotes('');
+    setInqAutoQuote(true);
     setShowInquiryModal(false);
   };
 
@@ -696,6 +780,20 @@ export function BulkEventsScreen() {
           </button>
           <button
             type="button"
+            onClick={() => setTab('pricing')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'pricing'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              payments
+            </span>
+            <span>Rates &amp; Per-Guest Pricing</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('decor')}
             className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
               tab === 'decor'
@@ -784,6 +882,32 @@ export function BulkEventsScreen() {
               <span>Add Package</span>
             </button>
           )}
+          {tab === 'pricing' && (
+            <>
+              <button
+                type="button"
+                onClick={resetCateringPricing}
+                className="inline-flex items-center gap-1 px-gutter-md py-gutter-sm rounded-full border border-light-outline-variant text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container-low cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                  restart_alt
+                </span>
+                <span>Reset Defaults</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => updateCateringPricing(resolveCateringPricingConfig(pricingDraft))}
+                className="inline-flex items-center gap-1.5 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer shadow-sm"
+              >
+                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                  sync
+                </span>
+                <span>
+                  {hasUnsavedPricingChanges ? 'Save & Sync Live to Storefront *' : 'Synced Live'}
+                </span>
+              </button>
+            </>
+          )}
           {tab === 'decor' && (
             <button
               type="button"
@@ -828,6 +952,18 @@ export function BulkEventsScreen() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">
           {bulkInquiries.map((inq) => {
             const nextStatus = NEXT_STATUS[inq.status];
+            const perGuest =
+              inq.effectivePerGuest ??
+              (inq.guestCountNumber && inq.guestCountNumber > 0
+                ? Math.round(inq.estimatedQuote / inq.guestCountNumber)
+                : null);
+            const advPct = inq.advancePercent ?? cateringPricing.advancePercent;
+            const advAmt =
+              inq.advanceAmount && inq.advanceAmount > 0
+                ? inq.advanceAmount
+                : Math.round((inq.estimatedQuote * advPct) / 100);
+            const isEditingQuote = editingQuoteId === inq.id;
+
             return (
               <article
                 key={inq.id}
@@ -885,13 +1021,26 @@ export function BulkEventsScreen() {
                       </span>
                     </span>
                     <span>·</span>
-                    <span>{inq.guestTier} · {inq.contactPhone}</span>
+                    <span>
+                      {inq.guestCountNumber ? `${inq.guestCountNumber} Guests · ` : ''}
+                      {inq.guestTier} · {inq.contactPhone}
+                    </span>
                   </p>
 
                   <div className="rounded-md bg-light-surface-container-low p-gutter-md mb-3 flex flex-col gap-1.5">
+                    {inq.appliedPackageTitle && (
+                      <p className="font-label text-label-sm text-light-primary">
+                        Package Ref: {inq.appliedPackageTitle}
+                      </p>
+                    )}
                     <p className="font-label text-label-sm text-light-on-surface">
-                      Counters &amp; Menu: {(inq.liveCounters ?? inq.menuMix).join(', ')}
+                      Counters: {(inq.liveCounters && inq.liveCounters.length > 0 ? inq.liveCounters : inq.menuMix).join(', ')}
                     </p>
+                    {inq.selectedDishes && inq.selectedDishes.length > 0 && (
+                      <p className="font-body text-body-sm text-light-on-surface">
+                        Kitchen Dishes: {inq.selectedDishes.join(', ')}
+                      </p>
+                    )}
                     {inq.decorAddons && inq.decorAddons.length > 0 && (
                       <p className="font-body text-body-sm text-light-secondary">
                         Decor Add-ons: {inq.decorAddons.join(', ')}
@@ -909,6 +1058,38 @@ export function BulkEventsScreen() {
                         {inq.dryIceBackup ? ' · Dry-Ice Backup' : ''}
                       </p>
                     )}
+
+                    {(inq.plateSubtotal !== undefined ||
+                      inq.countersCost !== undefined ||
+                      inq.discountSavings !== undefined) && (
+                      <div className="pt-1.5 mt-1 border-t border-light-outline-variant/40 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                        {inq.plateSubtotal !== undefined && (
+                          <span>
+                            Menu: ₹{inq.plateSubtotal.toLocaleString('en-IN')}
+                            {inq.perGuestBaseRate ? ` (₹${inq.perGuestBaseRate}/g)` : ''}
+                          </span>
+                        )}
+                        {inq.countersCost !== undefined && inq.countersCost > 0 && (
+                          <span>Counters: ₹{inq.countersCost.toLocaleString('en-IN')}</span>
+                        )}
+                        {inq.decorCost !== undefined && inq.decorCost > 0 && (
+                          <span>Decor: ₹{inq.decorCost.toLocaleString('en-IN')}</span>
+                        )}
+                        {inq.staffCost !== undefined && inq.staffCost > 0 && (
+                          <span>Staff: ₹{inq.staffCost.toLocaleString('en-IN')}</span>
+                        )}
+                        {inq.dryIceCost !== undefined && inq.dryIceCost > 0 && (
+                          <span>Dry-Ice: ₹{inq.dryIceCost.toLocaleString('en-IN')}</span>
+                        )}
+                        {inq.discountSavings !== undefined && inq.discountSavings > 0 && (
+                          <span className="text-success font-semibold">
+                            Discount ({inq.discountPct ?? 0}%): −₹
+                            {inq.discountSavings.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {(inq.selectedPartnerBrand ||
                       inq.selectedMasterChef ||
                       inq.selectedEventOrganiser) && (
@@ -940,13 +1121,55 @@ export function BulkEventsScreen() {
                   <div>
                     <span className="font-label text-label-sm text-light-on-surface-variant block">
                       Estimated Quote
-                      {inq.advanceAmount && inq.advanceAmount > 0
-                        ? ` · 25% Booking Adv: ₹${inq.advanceAmount.toLocaleString('en-IN')}`
-                        : ''}
+                      {perGuest ? ` · ₹${perGuest.toLocaleString('en-IN')}/guest all-in` : ''}
+                      {` · ${advPct}% Adv: ₹${advAmt.toLocaleString('en-IN')}`}
                     </span>
-                    <span className="font-display text-headline-md text-light-primary tabular-nums">
-                      ₹{inq.estimatedQuote.toLocaleString('en-IN')}
-                    </span>
+                    {isEditingQuote ? (
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span className="font-mono text-title-md text-light-primary">₹</span>
+                        <input
+                          type="number"
+                          min={500}
+                          value={quoteDraft}
+                          onChange={(e) => setQuoteDraft(e.target.value)}
+                          className="w-28 px-2 py-1 rounded-md border border-light-primary bg-light-surface-bright font-mono text-title-md tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updatedVal = Math.max(500, Math.round(Number(quoteDraft) || inq.estimatedQuote));
+                            updateBulkInquiryStatus(inq.id, inq.status, updatedVal);
+                            setEditingQuoteId(null);
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingQuoteId(null)}
+                          className="px-2 py-1 rounded-full text-light-on-surface-variant font-label text-xs cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-display text-headline-md text-light-primary tabular-nums">
+                          ₹{inq.estimatedQuote.toLocaleString('en-IN')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingQuoteId(inq.id);
+                            setQuoteDraft(String(inq.estimatedQuote));
+                          }}
+                          className="font-label text-xs text-light-secondary hover:underline cursor-pointer"
+                        >
+                          Edit Quote
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -1066,6 +1289,821 @@ export function BulkEventsScreen() {
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {/* TAB: POINT-TO-POINT CATERING RATE CARD & PER-GUEST PRICING ENGINE */}
+      {tab === 'pricing' && (
+        <div className="flex flex-col gap-gutter-lg">
+          {/* Header & Live Simulator */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-gutter-lg items-start">
+            <div className="xl:col-span-7 rounded-lg bg-light-surface-container-low p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-md bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                    calculate
+                  </span>
+                </div>
+                <div>
+                  <h2 className="font-title text-title-md text-light-on-surface">
+                    Master Per-Guest Rate Card &amp; Live Quote Engine
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                    Every per-guest rate, live counter setup fee, decor add-on, staffing rule, and bulk discount tier configured here powers the customer Storefront Live Catering Estimate in real time once saved.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm pt-2">
+                <div className="rounded-md bg-light-surface-container-lowest p-3 border border-light-outline-variant/50">
+                  <label className="block font-label text-[11px] text-light-on-surface-variant mb-1">
+                    Min Booking Floor (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100}
+                    value={pricingDraft.minQuoteFloor}
+                    onChange={(e) =>
+                      setPricingDraft((prev) => ({
+                        ...prev,
+                        minQuoteFloor: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm tabular-nums"
+                  />
+                </div>
+                <div className="rounded-md bg-light-surface-container-lowest p-3 border border-light-outline-variant/50">
+                  <label className="block font-label text-[11px] text-light-on-surface-variant mb-1">
+                    Token Advance (%)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={100}
+                    value={pricingDraft.advancePercent}
+                    onChange={(e) =>
+                      setPricingDraft((prev) => ({
+                        ...prev,
+                        advancePercent: Math.max(5, Math.min(100, Number(e.target.value) || 25)),
+                      }))
+                    }
+                    className="w-full px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm tabular-nums"
+                  />
+                </div>
+                <div className="rounded-md bg-light-surface-container-lowest p-3 border border-light-outline-variant/50">
+                  <label className="block font-label text-[11px] text-light-on-surface-variant mb-1">
+                    Included Dishes
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={pricingDraft.includedDishesCount}
+                    onChange={(e) =>
+                      setPricingDraft((prev) => ({
+                        ...prev,
+                        includedDishesCount: Math.max(1, Number(e.target.value) || 4),
+                      }))
+                    }
+                    className="w-full px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm tabular-nums"
+                  />
+                </div>
+                <div className="rounded-md bg-light-surface-container-lowest p-3 border border-light-outline-variant/50">
+                  <label className="block font-label text-[11px] text-light-on-surface-variant mb-1">
+                    Extra Dish ₹/Guest
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={pricingDraft.extraDishPerGuestFee}
+                    onChange={(e) =>
+                      setPricingDraft((prev) => ({
+                        ...prev,
+                        extraDishPerGuestFee: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                    className="w-full px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Live Verification Simulator */}
+            <div className="xl:col-span-5 rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-primary/30 shadow-sm flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-title text-title-sm text-light-primary">
+                  Live Storefront Formula Preview
+                </h3>
+                <span className="font-mono text-xs text-light-secondary font-semibold tabular-nums">
+                  All-In: ₹{simEstimate.effectivePerGuest}/guest
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="col-span-2">
+                  <label className="block font-label text-[11px] text-light-on-surface-variant mb-0.5">
+                    Occasion
+                  </label>
+                  <select
+                    value={simOccasion}
+                    onChange={(e) => setSimOccasion(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-body text-xs"
+                  >
+                    {pricingDraft.occasions.map((o) => (
+                      <option key={o.id} value={o.label}>
+                        {o.label} (₹{o.basePerPlate}/g)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] text-light-on-surface-variant mb-0.5">
+                    Guests
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={10000}
+                    value={simGuests}
+                    onChange={(e) => setSimGuests(Math.max(10, Number(e.target.value) || 50))}
+                    className="w-full px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] text-light-on-surface-variant mb-0.5">
+                    Counters / Decor
+                  </label>
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={6}
+                      value={simCountersCount}
+                      onChange={(e) => setSimCountersCount(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-1/2 px-1.5 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-xs text-center tabular-nums"
+                      title="Counters count"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={5}
+                      value={simDecorCount}
+                      onChange={(e) => setSimDecorCount(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-1/2 px-1.5 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-xs text-center tabular-nums"
+                      title="Decor add-ons count"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={simStaff}
+                    onChange={(e) => setSimStaff(e.target.checked)}
+                    className="accent-light-primary"
+                  />
+                  <span>Staff ({simEstimate.staffUnits}× = ₹{simEstimate.staffCost.toLocaleString('en-IN')})</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={simDryIce}
+                    onChange={(e) => setSimDryIce(e.target.checked)}
+                    className="accent-light-primary"
+                  />
+                  <span>Dry-Ice (₹{simEstimate.dryIceCost.toLocaleString('en-IN')})</span>
+                </label>
+              </div>
+              <div className="rounded-md bg-light-surface-container-low p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                <div>
+                  <span className="text-light-on-surface-variant block">
+                    Menu: ₹{simEstimate.plateSubtotal.toLocaleString('en-IN')} · Gross: ₹
+                    {simEstimate.grossTotal.toLocaleString('en-IN')}
+                  </span>
+                  {simEstimate.discountSavings > 0 && (
+                    <span className="text-success font-semibold block">
+                      {simEstimate.discountPct}% {simEstimate.discountTierLabel} Off: −₹
+                      {simEstimate.discountSavings.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </div>
+                <div className="text-right">
+                  <span className="font-display text-title-lg text-light-primary block">
+                    ₹{simEstimate.estimatedQuote.toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[11px] text-light-on-surface-variant">
+                    {simEstimate.advancePercent}% Adv: ₹{simEstimate.advanceAmount.toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 1: Occasions Base Per-Guest Rates */}
+          <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-title text-title-md text-light-on-surface">
+                  Occasion Types &amp; Base Per-Guest Rates (₹ / Guest)
+                </h3>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Controls the Step 01 occasion cards and Menu Per-Plate base multiplier on the Customer Storefront.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setPricingDraft((prev) => ({
+                    ...prev,
+                    occasions: [
+                      ...prev.occasions,
+                      {
+                        id: `occ-${Date.now()}`,
+                        label: 'New Custom Celebration',
+                        basePerPlate: 200,
+                        desc: 'Curated live dessert & food service',
+                        active: true,
+                      },
+                    ],
+                  }))
+                }
+                className="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+              >
+                + Add Occasion
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {pricingDraft.occasions.map((occ, idx) => (
+                <div
+                  key={occ.id}
+                  className="p-3 rounded-md bg-light-surface-container-low border border-light-outline-variant/50 flex flex-col gap-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={occ.label}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          occasions: prev.occasions.map((x, i) =>
+                            i === idx ? { ...x, label: e.target.value } : x
+                          ),
+                        }))
+                      }
+                      className="flex-1 px-2.5 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-label text-sm"
+                    />
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="font-mono text-xs text-light-on-surface-variant">₹/g</span>
+                      <input
+                        type="number"
+                        min={25}
+                        max={10000}
+                        value={occ.basePerPlate}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            occasions: prev.occasions.map((x, i) =>
+                              i === idx
+                                ? { ...x, basePerPlate: Math.max(25, Number(e.target.value) || 25) }
+                                : x
+                            ),
+                          }))
+                        }
+                        className="w-20 px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm text-right tabular-nums"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={occ.desc}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          occasions: prev.occasions.map((x, i) =>
+                            i === idx ? { ...x, desc: e.target.value } : x
+                          ),
+                        }))
+                      }
+                      placeholder="Short subtitle..."
+                      className="flex-1 px-2.5 py-1 rounded border border-light-outline-variant/70 bg-light-surface-bright font-body text-xs"
+                    />
+                    <label className="inline-flex items-center gap-1 font-label text-xs cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={occ.active}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            occasions: prev.occasions.map((x, i) =>
+                              i === idx ? { ...x, active: e.target.checked } : x
+                            ),
+                          }))
+                        }
+                        className="accent-light-primary"
+                      />
+                      <span>Active</span>
+                    </label>
+                    {pricingDraft.occasions.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            occasions: prev.occasions.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        className="font-label text-xs text-light-error hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Section 2: Live Counters & Decor Add-Ons */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">
+            <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-title text-title-md text-light-on-surface">
+                  Live Counter Stations (Setup ₹)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      liveCounters: [
+                        ...prev.liveCounters,
+                        {
+                          id: `ctr-${Date.now()}`,
+                          name: 'New Live Station',
+                          price: 3500,
+                          note: 'Live chef-tended counter',
+                          active: true,
+                        },
+                      ],
+                    }))
+                  }
+                  className="px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer"
+                >
+                  + Add Counter
+                </button>
+              </div>
+              <div className="flex flex-col gap-2.5">
+                {pricingDraft.liveCounters.map((ctr, idx) => (
+                  <div
+                    key={ctr.id}
+                    className="p-3 rounded-md bg-light-surface-container-low border border-light-outline-variant/50 flex flex-col gap-1.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={ctr.name}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            liveCounters: prev.liveCounters.map((x, i) =>
+                              i === idx ? { ...x, name: e.target.value } : x
+                            ),
+                          }))
+                        }
+                        className="flex-1 px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-label text-sm"
+                      />
+                      <span className="font-mono text-xs text-light-on-surface-variant">₹</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        value={ctr.price}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            liveCounters: prev.liveCounters.map((x, i) =>
+                              i === idx
+                                ? { ...x, price: Math.max(0, Number(e.target.value) || 0) }
+                                : x
+                            ),
+                          }))
+                        }
+                        className="w-24 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm text-right tabular-nums"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        value={ctr.note}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            liveCounters: prev.liveCounters.map((x, i) =>
+                              i === idx ? { ...x, note: e.target.value } : x
+                            ),
+                          }))
+                        }
+                        placeholder="Station highlights..."
+                        className="flex-1 px-2 py-1 rounded border border-light-outline-variant/70 bg-light-surface-bright font-body text-xs"
+                      />
+                      <label className="inline-flex items-center gap-1 font-label text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={ctr.active}
+                          onChange={(e) =>
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              liveCounters: prev.liveCounters.map((x, i) =>
+                                i === idx ? { ...x, active: e.target.checked } : x
+                              ),
+                            }))
+                          }
+                          className="accent-light-primary"
+                        />
+                        <span>Active</span>
+                      </label>
+                      {pricingDraft.liveCounters.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              liveCounters: prev.liveCounters.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="font-label text-xs text-light-error hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-title text-title-md text-light-on-surface">
+                  Decor &amp; Stage Enhancements (₹)
+                </h3>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      decorAddons: [
+                        ...prev.decorAddons,
+                        {
+                          id: `dec-${Date.now()}`,
+                          name: 'New Decor Enhancement',
+                          price: 2000,
+                          active: true,
+                        },
+                      ],
+                    }))
+                  }
+                  className="px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer"
+                >
+                  + Add Decor
+                </button>
+              </div>
+              <div className="flex flex-col gap-2.5">
+                {pricingDraft.decorAddons.map((dec, idx) => (
+                  <div
+                    key={dec.id}
+                    className="p-3 rounded-md bg-light-surface-container-low border border-light-outline-variant/50 flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={dec.name}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          decorAddons: prev.decorAddons.map((x, i) =>
+                            i === idx ? { ...x, name: e.target.value } : x
+                          ),
+                        }))
+                      }
+                      className="flex-1 min-w-[180px] px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-label text-sm"
+                    />
+                    <span className="font-mono text-xs text-light-on-surface-variant">₹</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100}
+                      value={dec.price}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          decorAddons: prev.decorAddons.map((x, i) =>
+                            i === idx ? { ...x, price: Math.max(0, Number(e.target.value) || 0) } : x
+                          ),
+                        }))
+                      }
+                      className="w-24 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm text-right tabular-nums"
+                    />
+                    <label className="inline-flex items-center gap-1 font-label text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={dec.active}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            decorAddons: prev.decorAddons.map((x, i) =>
+                              i === idx ? { ...x, active: e.target.checked } : x
+                            ),
+                          }))
+                        }
+                        className="accent-light-primary"
+                      />
+                      <span>Active</span>
+                    </label>
+                    {pricingDraft.decorAddons.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            decorAddons: prev.decorAddons.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        className="font-label text-xs text-light-error hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-3 border-t border-light-outline-variant/50 flex flex-col gap-2">
+                <h4 className="font-title text-title-sm text-light-on-surface">
+                  Uniformed Staff &amp; Dry-Ice Cold Chain Charges
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div>
+                    <label className="block font-label text-[11px] text-light-on-surface-variant mb-0.5">
+                      Guests / Team
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={500}
+                      value={pricingDraft.staffBatchSize}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          staffBatchSize: Math.max(10, Number(e.target.value) || 60),
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-[11px] text-light-on-surface-variant mb-0.5">
+                      Rate / Team (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100}
+                      value={pricingDraft.staffPerBatchRate}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          staffPerBatchRate: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-[11px] text-light-on-surface-variant mb-0.5">
+                      Min Staff Fee (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100}
+                      value={pricingDraft.staffMinCharge}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          staffMinCharge: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-label text-[11px] text-light-on-surface-variant mb-0.5">
+                      Dry-Ice Backup (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={100}
+                      value={pricingDraft.dryIceCharge}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          dryIceCharge: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 3: Serving Styles & Bulk Guest Volume Discounts */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">
+            <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-3">
+              <h3 className="font-title text-title-md text-light-on-surface">
+                Serving Styles &amp; Per-Guest Delta (+₹/guest)
+              </h3>
+              <div className="flex flex-col gap-2.5">
+                {pricingDraft.servingStyles.map((st, idx) => (
+                  <div
+                    key={st.style}
+                    className="p-3 rounded-md bg-light-surface-container-low border border-light-outline-variant/50 flex flex-col gap-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-label text-sm font-semibold text-light-on-surface">
+                        {st.style}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs text-light-on-surface-variant">+₹/g</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000}
+                          value={st.perGuestDelta}
+                          onChange={(e) =>
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              servingStyles: prev.servingStyles.map((x, i) =>
+                                i === idx
+                                  ? { ...x, perGuestDelta: Math.max(0, Number(e.target.value) || 0) }
+                                  : x
+                              ),
+                            }))
+                          }
+                          className="w-20 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm text-right tabular-nums"
+                        />
+                        <label className="inline-flex items-center gap-1 font-label text-xs cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={st.active}
+                            onChange={(e) =>
+                              setPricingDraft((prev) => ({
+                                ...prev,
+                                servingStyles: prev.servingStyles.map((x, i) =>
+                                  i === idx ? { ...x, active: e.target.checked } : x
+                                ),
+                              }))
+                            }
+                            className="accent-light-primary"
+                          />
+                          <span>Active</span>
+                        </label>
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={st.note}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          servingStyles: prev.servingStyles.map((x, i) =>
+                            i === idx ? { ...x, note: e.target.value } : x
+                          ),
+                        }))
+                      }
+                      placeholder="Serving style customer note..."
+                      className="w-full px-2.5 py-1 rounded border border-light-outline-variant/70 bg-light-surface-bright font-body text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-title text-title-md text-light-on-surface">
+                  Bulk Guest Volume Discount Tiers
+                </h3>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      discountTiers: [
+                        ...prev.discountTiers,
+                        { id: `tier-${Date.now()}`, minGuests: 1500, label: 'Mega Gala', discountPct: 28 },
+                      ],
+                    }))
+                  }
+                  className="px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer"
+                >
+                  + Add Tier
+                </button>
+              </div>
+              <div className="flex flex-col gap-2">
+                {pricingDraft.discountTiers.map((tier, idx) => (
+                  <div
+                    key={tier.id}
+                    className="p-2.5 rounded-md bg-light-surface-container-low border border-light-outline-variant/50 flex flex-wrap items-center gap-2 text-xs"
+                  >
+                    <input
+                      type="number"
+                      min={10}
+                      max={10000}
+                      value={tier.minGuests}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          discountTiers: prev.discountTiers.map((x, i) =>
+                            i === idx ? { ...x, minGuests: Math.max(10, Number(e.target.value) || 10) } : x
+                          ),
+                        }))
+                      }
+                      className="w-20 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-right tabular-nums"
+                      title="Min guests threshold"
+                    />
+                    <span className="text-light-on-surface-variant">+ guests</span>
+                    <input
+                      type="text"
+                      value={tier.label}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          discountTiers: prev.discountTiers.map((x, i) =>
+                            i === idx ? { ...x, label: e.target.value } : x
+                          ),
+                        }))
+                      }
+                      className="flex-1 min-w-[120px] px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-label"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={tier.discountPct}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          discountTiers: prev.discountTiers.map((x, i) =>
+                            i === idx
+                              ? { ...x, discountPct: Math.max(0, Math.min(60, Number(e.target.value) || 0)) }
+                              : x
+                          ),
+                        }))
+                      }
+                      className="w-16 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-right tabular-nums"
+                    />
+                    <span className="font-mono">% off</span>
+                    {pricingDraft.discountTiers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            discountTiers: prev.discountTiers.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        className="font-label text-xs text-light-error hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-2 font-body text-xs text-light-on-surface pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pricingDraft.discountAppliesToFixedAddons}
+                  onChange={(e) =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      discountAppliesToFixedAddons: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 accent-light-primary"
+                />
+                <span>
+                  Apply bulk discount % across full bill (menu + counters + decor + staff); uncheck to apply discount only to per-guest plates.
+                </span>
+              </label>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1579,26 +2617,25 @@ export function BulkEventsScreen() {
                   onChange={(e) => setInqType(e.target.value)}
                   className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
                 >
-                  <option>Birthday Party</option>
-                  <option>Wedding / Reception</option>
-                  <option>Anniversary Celebration</option>
-                  <option>Engagement / Ring Ceremony</option>
-                  <option>Baby Shower / Naming</option>
-                  <option>Housewarming</option>
-                  <option>Office &amp; Corporate</option>
-                  <option>Carnival &amp; School Fest</option>
+                  {cateringPricing.occasions.map((occ) => (
+                    <option key={occ.id} value={occ.label}>
+                      {occ.label} (₹{occ.basePerPlate}/g)
+                    </option>
+                  ))}
                 </select>
-                <select
-                  value={inqTier}
-                  onChange={(e) => setInqTier(e.target.value)}
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
-                >
-                  <option>15–30 Guests</option>
-                  <option>30–50 Guests</option>
-                  <option>50–100 Guests</option>
-                  <option>100–250 Guests</option>
-                  <option>250+ Grand Event</option>
-                </select>
+                <div className="flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright">
+                  <span className="font-label text-xs text-light-on-surface-variant">Guests:</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={10000}
+                    value={inqGuestCount}
+                    onChange={(e) =>
+                      setInqGuestCount(Math.max(10, Math.min(10000, Number(e.target.value) || 50)))
+                    }
+                    className="w-full font-mono text-body-md tabular-nums bg-transparent focus:outline-none text-right"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-gutter-sm">
@@ -1617,10 +2654,33 @@ export function BulkEventsScreen() {
                 <input
                   type="number"
                   value={inqQuote}
-                  onChange={(e) => setInqQuote(e.target.value)}
+                  onChange={(e) => {
+                    setInqAutoQuote(false);
+                    setInqQuote(e.target.value);
+                  }}
                   placeholder="Quote ₹"
                   className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
                 />
+              </div>
+
+              <div className="rounded-md bg-light-surface-container-low px-3 py-2 border border-light-outline-variant/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-mono text-light-on-surface-variant tabular-nums">
+                  Formula: ₹{modalEstimate.estimatedQuote.toLocaleString('en-IN')} total · ₹
+                  {modalEstimate.effectivePerGuest}/guest all-in
+                  {modalEstimate.discountPct > 0 ? ` (${modalEstimate.discountPct}% off)` : ''}
+                </span>
+                {!inqAutoQuote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInqAutoQuote(true);
+                      setInqQuote(String(modalEstimate.estimatedQuote));
+                    }}
+                    className="font-label text-xs text-light-primary hover:underline cursor-pointer"
+                  >
+                    Use Formula ₹
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-gutter-sm">
@@ -1648,23 +2708,25 @@ export function BulkEventsScreen() {
                   Live Catering Counters &amp; Food Stations
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {LIVE_COUNTER_OPTIONS.map((opt) => {
-                    const active = inqCounters.includes(opt);
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => toggleItemInList(opt, setInqCounters)}
-                        className={`px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
-                          active
-                            ? 'bg-light-primary text-light-on-primary border-light-primary'
-                            : 'bg-light-surface-bright text-light-on-surface-variant border-light-outline-variant'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
+                  {cateringPricing.liveCounters
+                    .filter((c) => c.active)
+                    .map((opt) => {
+                      const active = inqCounters.includes(opt.name);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => toggleItemInList(opt.name, setInqCounters)}
+                          className={`px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
+                            active
+                              ? 'bg-light-primary text-light-on-primary border-light-primary'
+                              : 'bg-light-surface-bright text-light-on-surface-variant border-light-outline-variant'
+                          }`}
+                        >
+                          {opt.name} (+₹{opt.price.toLocaleString('en-IN')})
+                        </button>
+                      );
+                    })}
                 </div>
               </div>
 
@@ -1673,23 +2735,25 @@ export function BulkEventsScreen() {
                   Decoration &amp; Styling Add-ons
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {DECOR_ADDON_OPTIONS.map((opt) => {
-                    const active = inqDecorAddons.includes(opt);
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => toggleItemInList(opt, setInqDecorAddons)}
-                        className={`px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
-                          active
-                            ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
-                            : 'bg-light-surface-bright text-light-on-surface-variant border-light-outline-variant'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
+                  {cateringPricing.decorAddons
+                    .filter((d) => d.active)
+                    .map((opt) => {
+                      const active = inqDecorAddons.includes(opt.name);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => toggleItemInList(opt.name, setInqDecorAddons)}
+                          className={`px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
+                            active
+                              ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
+                              : 'bg-light-surface-bright text-light-on-surface-variant border-light-outline-variant'
+                          }`}
+                        >
+                          {opt.name} (+₹{opt.price.toLocaleString('en-IN')})
+                        </button>
+                      );
+                    })}
                 </div>
               </div>
 
@@ -1724,9 +2788,14 @@ export function BulkEventsScreen() {
                   }
                   className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
                 >
-                  <option value="Live Counter Service">Live Counter Service</option>
-                  <option value="Pre-Packed Luxury Boxes">Pre-Packed Luxury Boxes</option>
-                  <option value="Table Plated Dessert Bar">Table Plated Dessert Bar</option>
+                  {cateringPricing.servingStyles
+                    .filter((s) => s.active)
+                    .map((s) => (
+                      <option key={s.style} value={s.style}>
+                        {s.style}
+                        {s.perGuestDelta > 0 ? ` (+₹${s.perGuestDelta}/g)` : ''}
+                      </option>
+                    ))}
                 </select>
                 <label className="flex items-center gap-1.5 font-body text-body-sm cursor-pointer">
                   <input

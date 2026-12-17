@@ -238,6 +238,60 @@ export interface BulkPackage {
   active: boolean;
 }
 
+export interface CateringOccasionRate {
+  id: string;
+  label: string;
+  basePerPlate: number;
+  desc: string;
+  active: boolean;
+}
+
+export interface CateringCounterOption {
+  id: string;
+  name: string;
+  price: number;
+  note: string;
+  active: boolean;
+}
+
+export interface CateringDecorAddonOption {
+  id: string;
+  name: string;
+  price: number;
+  active: boolean;
+}
+
+export interface CateringServingStyleOption {
+  style: 'Live Counter Service' | 'Table Plated Dessert Bar' | 'Pre-Packed Luxury Boxes';
+  perGuestDelta: number;
+  note: string;
+  active: boolean;
+}
+
+export interface CateringDiscountTier {
+  id: string;
+  minGuests: number;
+  label: string;
+  discountPct: number;
+}
+
+export interface CateringPricingConfig {
+  occasions: CateringOccasionRate[];
+  liveCounters: CateringCounterOption[];
+  decorAddons: CateringDecorAddonOption[];
+  servingStyles: CateringServingStyleOption[];
+  discountTiers: CateringDiscountTier[];
+  staffBatchSize: number;
+  staffPerBatchRate: number;
+  staffMinCharge: number;
+  dryIceCharge: number;
+  advancePercent: number;
+  minQuoteFloor: number;
+  discountAppliesToFixedAddons: boolean;
+  includedDishesCount: number;
+  extraDishPerGuestFee: number;
+}
+
 export interface BulkInquiry {
   id: string;
   contactName: string;
@@ -250,6 +304,7 @@ export interface BulkInquiry {
   venue: string;
   venueType?: 'Home / Terrace' | 'Banquet Hall' | 'Lawn / Outdoor' | 'Office / Campus';
   menuMix: string[];
+  selectedDishes?: string[];
   liveCounters?: string[];
   decorAddons?: string[];
   dietaryPrefs?: string[];
@@ -262,6 +317,18 @@ export interface BulkInquiry {
   selectedPartnerBrand?: string;
   selectedMasterChef?: string;
   selectedEventOrganiser?: string;
+  appliedPackageId?: string;
+  appliedPackageTitle?: string;
+  perGuestBaseRate?: number;
+  effectivePerGuest?: number;
+  plateSubtotal?: number;
+  countersCost?: number;
+  decorCost?: number;
+  staffCost?: number;
+  dryIceCost?: number;
+  discountPct?: number;
+  discountSavings?: number;
+  advancePercent?: number;
   advanceAmount?: number;
   notes: string;
   estimatedQuote: number;

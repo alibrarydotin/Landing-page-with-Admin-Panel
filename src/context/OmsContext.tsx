@@ -62,6 +62,10 @@ import {
   resolveScoopTier,
 } from '../utils/loyaltyRules';
 import {
+  DEFAULT_CATERING_PRICING_CONFIG,
+  resolveCateringPricingConfig,
+} from '../utils/cateringPricing';
+import {
   ALL_MODULE_IDS,
   FLAGSHIP_GOOGLE_MAPS_URL,
   INITIAL_BIRTHDAY_CONFIG,
@@ -117,6 +121,7 @@ import {
   CakeMaterialItem,
   Campaign,
   CateringPartnerBrand,
+  CateringPricingConfig,
   Customer,
   CustomerReview,
   DecorCategory,
@@ -164,6 +169,7 @@ interface PersistedData {
   campaigns: Campaign[];
   bulkPackages: BulkPackage[];
   bulkInquiries: BulkInquiry[];
+  cateringPricing: CateringPricingConfig;
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
   giftItems: GiftCatalogItem[];
@@ -248,6 +254,7 @@ function buildDefaultData(): PersistedData {
     campaigns: INITIAL_CAMPAIGNS,
     bulkPackages: INITIAL_BULK_PACKAGES,
     bulkInquiries: INITIAL_BULK_INQUIRIES,
+    cateringPricing: DEFAULT_CATERING_PRICING_CONFIG,
     organizedEvents: INITIAL_ORGANIZED_EVENTS,
     decorItems: INITIAL_DECOR_ITEMS,
     giftItems: INITIAL_GIFT_ITEMS,
@@ -422,6 +429,7 @@ function loadInitialData(): PersistedData {
             ...inq,
             createdAt: normalizeLegacyOrderTimestamp(inq.createdAt, inq.id),
           })),
+          cateringPricing: resolveCateringPricingConfig(parsed.cateringPricing),
           organizedEvents: hydratedEvents,
           decorItems: hydrateDecorItemsList(parsed.decorItems ?? defaults.decorItems),
           giftItems:
@@ -486,7 +494,7 @@ function loadInitialData(): PersistedData {
   return defaults;
 }
 
-export type BulkEventsTab = 'inquiries' | 'packages' | 'decor' | 'gifts' | 'events';
+export type BulkEventsTab = 'inquiries' | 'packages' | 'pricing' | 'decor' | 'gifts' | 'events';
 
 interface OmsContextValue {
   activeModule: ModuleId;
@@ -518,6 +526,7 @@ interface OmsContextValue {
   campaigns: Campaign[];
   bulkPackages: BulkPackage[];
   bulkInquiries: BulkInquiry[];
+  cateringPricing: CateringPricingConfig;
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
   giftItems: GiftCatalogItem[];
@@ -632,8 +641,10 @@ interface OmsContextValue {
   updateBulkPackage: (pkg: BulkPackage) => void;
   deleteBulkPackage: (id: string) => void;
   updateBulkInquiryStatus: (id: string, status: BulkInquiry['status'], quote?: number) => void;
-  addBulkInquiry: (inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>) => void;
+  addBulkInquiry: (inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>) => string;
   deleteBulkInquiry: (id: string) => void;
+  updateCateringPricing: (next: CateringPricingConfig) => void;
+  resetCateringPricing: () => void;
   toggleEventPublished: (id: string) => void;
   addOrganizedEvent: (evt: Omit<OrganizedEvent, 'id' | 'published'>) => void;
   updateOrganizedEvent: (evt: OrganizedEvent) => void;
@@ -912,6 +923,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     catering: sanitizeForFirestore({
       bulkPackages: state.bulkPackages,
       bulkInquiries: state.bulkInquiries,
+      cateringPricing: state.cateringPricing,
       organizedEvents: state.organizedEvents,
       decorItems: state.decorItems,
       giftItems: state.giftItems,
@@ -1166,6 +1178,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.bulkPackages = p.bulkPackages as BulkPackage[];
                 if (Array.isArray(p.bulkInquiries))
                   remoteUpdates.bulkInquiries = p.bulkInquiries as BulkInquiry[];
+                if (p.cateringPricing && typeof p.cateringPricing === 'object')
+                  remoteUpdates.cateringPricing = resolveCateringPricingConfig(
+                    p.cateringPricing as Partial<CateringPricingConfig>
+                  );
                 if (Array.isArray(p.organizedEvents))
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
@@ -1733,6 +1749,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               case 'catering':
                 if (Array.isArray(p.bulkPackages))
                   remoteUpdates.bulkPackages = p.bulkPackages as BulkPackage[];
+                if (p.cateringPricing && typeof p.cateringPricing === 'object')
+                  remoteUpdates.cateringPricing = resolveCateringPricingConfig(
+                    p.cateringPricing as Partial<CateringPricingConfig>
+                  );
                 if (Array.isArray(p.organizedEvents))
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
@@ -3349,25 +3369,44 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateBulkInquiryStatus = (id: string, status: BulkInquiry['status'], quote?: number) => {
-    setData((prev) => ({
-      ...prev,
-      bulkInquiries: prev.bulkInquiries.map((inq) =>
-        inq.id === id
-          ? {
-              ...inq,
-              status,
-              estimatedQuote: quote !== undefined ? quote : inq.estimatedQuote,
-            }
-          : inq
-      ),
-    }));
-    showToast(`Catering inquiry ${id} marked as ${status}`);
+    setData((prev) => {
+      const advPct = prev.cateringPricing.advancePercent || 25;
+      return {
+        ...prev,
+        bulkInquiries: prev.bulkInquiries.map((inq) => {
+          if (inq.id !== id) return inq;
+          const nextQuote =
+            quote !== undefined ? Math.max(0, Math.round(quote)) : inq.estimatedQuote;
+          const nextAdvance =
+            quote !== undefined
+              ? Math.round((nextQuote * advPct) / 100)
+              : inq.advanceAmount;
+          const nextPerGuest =
+            quote !== undefined && inq.guestCountNumber && inq.guestCountNumber > 0
+              ? Math.round(nextQuote / inq.guestCountNumber)
+              : inq.effectivePerGuest;
+          return {
+            ...inq,
+            status,
+            estimatedQuote: nextQuote,
+            advanceAmount: nextAdvance,
+            effectivePerGuest: nextPerGuest,
+          };
+        }),
+      };
+    });
+    showToast(
+      quote !== undefined
+        ? `Catering inquiry ${id} updated (₹${Math.round(quote).toLocaleString('en-IN')}) · ${status}`
+        : `Catering inquiry ${id} marked as ${status}`
+    );
   };
 
   const addBulkInquiry: OmsContextValue['addBulkInquiry'] = (inquiry) => {
+    const uniqueSuffix = `${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 89)}`;
     const created: BulkInquiry = {
       ...inquiry,
-      id: `CAT-${Math.floor(905 + Math.random() * 90)}`,
+      id: `CAT-${uniqueSuffix}`,
       status: 'New Inquiry',
       createdAt: new Date().toISOString(),
     };
@@ -3376,6 +3415,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       bulkInquiries: [created, ...prev.bulkInquiries],
     }));
     showToast(`Logged catering booking ${created.id}`);
+    return created.id;
   };
 
   const deleteBulkInquiry = (id: string) => {
@@ -3384,6 +3424,23 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       bulkInquiries: prev.bulkInquiries.filter((inq) => inq.id !== id),
     }));
     showToast('Deleted catering inquiry');
+  };
+
+  const updateCateringPricing = (next: CateringPricingConfig) => {
+    const sanitized = resolveCateringPricingConfig(next);
+    setData((prev) => ({
+      ...prev,
+      cateringPricing: sanitized,
+    }));
+    showToast('Catering rates & per-guest calculator synced live to storefront!');
+  };
+
+  const resetCateringPricing = () => {
+    setData((prev) => ({
+      ...prev,
+      cateringPricing: DEFAULT_CATERING_PRICING_CONFIG,
+    }));
+    showToast('Restored default catering rates & tiers');
   };
 
   const toggleEventPublished = (id: string) => {
@@ -4703,6 +4760,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         campaigns: data.campaigns,
         bulkPackages: data.bulkPackages,
         bulkInquiries: data.bulkInquiries,
+        cateringPricing: data.cateringPricing,
         organizedEvents: data.organizedEvents,
         decorItems: data.decorItems,
         giftItems: data.giftItems,
@@ -4784,6 +4842,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         updateBulkInquiryStatus,
         addBulkInquiry,
         deleteBulkInquiry,
+        updateCateringPricing,
+        resetCateringPricing,
         toggleEventPublished,
         addOrganizedEvent,
         updateOrganizedEvent,
