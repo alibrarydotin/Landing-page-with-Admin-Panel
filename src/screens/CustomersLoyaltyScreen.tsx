@@ -2,6 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import { useOms } from '../context/OmsContext';
 import { Customer } from '../types/oms';
 import { validateAndProcessProductImage } from '../utils/imageUpload';
+import {
+  calculateLoyaltyDiscountRupees,
+  computeRedemptionAllowance,
+  resolveLoyaltyRules,
+  resolveScoopTier,
+  TIER_THRESHOLDS,
+} from '../utils/loyaltyRules';
 
 function isBirthdayToday(birthday?: string): boolean {
   if (!birthday) return false;
@@ -26,6 +33,7 @@ export function CustomersLoyaltyScreen() {
     customers,
     orders,
     bulkInquiries,
+    settings,
     addCustomer,
     updateCustomer,
     deleteCustomer,
@@ -35,11 +43,15 @@ export function CustomersLoyaltyScreen() {
     showToast,
   } = useOms();
 
+  const loyaltyRules = resolveLoyaltyRules(settings);
+
   const [tierFilter, setTierFilter] = useState<'All' | Customer['tier']>('All');
   const [search, setSearch] = useState('');
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [viewingCustomerId, setViewingCustomerId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
+  const [customPointsDelta, setCustomPointsDelta] = useState('20');
+  const [editPoints, setEditPoints] = useState('100');
 
   // Modal fields
   const [name, setName] = useState('');
@@ -109,6 +121,7 @@ export function CustomersLoyaltyScreen() {
     setWhatsappOptIn(true);
     setTier('Regular');
     setFavoriteItem('Belgian Dark Truffle');
+    setEditPoints(String(loyaltyRules.welcomeBonusPoints));
     setAvatarUrl(undefined);
     setIsAdding(true);
   };
@@ -123,6 +136,7 @@ export function CustomersLoyaltyScreen() {
     setWhatsappOptIn(c.whatsappOptIn ?? true);
     setTier(c.tier);
     setFavoriteItem(c.favoriteItem);
+    setEditPoints(String(c.points));
     setAvatarUrl(c.avatarUrl);
     setIsAdding(false);
   };
@@ -154,6 +168,7 @@ export function CustomersLoyaltyScreen() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedPoints = Math.max(0, Math.round(Number(editPoints) || 0));
     if (isAdding) {
       addCustomer({
         name: name.trim(),
@@ -163,8 +178,8 @@ export function CustomersLoyaltyScreen() {
         avatarUrl,
         birthday: birthday || undefined,
         whatsappOptIn,
-        tier,
-        points: 100,
+        tier: tier || resolveScoopTier(0, parsedPoints),
+        points: parsedPoints,
         visits: 1,
         lifetimeSpend: 0,
         favoriteItem: favoriteItem.trim() || 'Belgian Dark Truffle',
@@ -181,6 +196,7 @@ export function CustomersLoyaltyScreen() {
         avatarUrl,
         birthday: birthday || undefined,
         whatsappOptIn,
+        points: parsedPoints,
         tier,
         favoriteItem: favoriteItem.trim(),
       });
@@ -269,6 +285,34 @@ export function CustomersLoyaltyScreen() {
           </div>
         </article>
       </section>
+
+      {/* Active Scoop Club Rules Policy Strip */}
+      <div className="rounded-lg bg-[#FFFBF4] border border-light-outline-variant/70 px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-light-on-surface">
+          <span className="font-label text-label-md text-light-primary inline-flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-body-lg">stars</span>
+            Active Scoop Points Rules:
+          </span>
+          <span className="font-mono text-xs font-semibold tabular-nums">
+            Earn +{loyaltyRules.pointsPer100} pts / ₹100
+          </span>
+          <span aria-hidden="true" className="text-light-outline">·</span>
+          <span className="font-mono text-xs font-semibold text-success tabular-nums">
+            Redeem {loyaltyRules.redeemPointsPerRupee} pts = ₹1 off (Min {loyaltyRules.effectiveMinRedeemPoints} pts)
+          </span>
+          <span aria-hidden="true" className="text-light-outline">·</span>
+          <span className="text-xs text-light-on-surface-variant tabular-nums">
+            Max {loyaltyRules.maxBillRedeemPercent}% of bill · Signup +{loyaltyRules.welcomeBonusPoints} pts · Silver {TIER_THRESHOLDS.SILVER_POINTS} pts / ₹{TIER_THRESHOLDS.SILVER_SPEND.toLocaleString('en-IN')} · Gold {TIER_THRESHOLDS.GOLD_POINTS} pts / ₹{TIER_THRESHOLDS.GOLD_SPEND.toLocaleString('en-IN')}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setActiveModule('settings')}
+          className="text-label-sm font-label text-light-primary hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          Configure Rules in Settings →
+        </button>
+      </div>
 
       <div className="rounded-lg bg-light-surface-container-lowest p-gutter-lg border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-gutter-md">
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-light-surface-container-low">
@@ -400,7 +444,10 @@ export function CustomersLoyaltyScreen() {
                     {cust.visits} visits · ₹{cust.lifetimeSpend.toLocaleString('en-IN')}
                   </td>
                   <td className="px-gutter-lg py-gutter-md font-mono text-title-md text-light-primary tabular-nums whitespace-nowrap">
-                    {cust.points} pts
+                    <div>{cust.points} pts</div>
+                    <p className="font-body text-[11px] text-light-on-surface-variant tabular-nums">
+                      ≈ ₹{calculateLoyaltyDiscountRupees(cust.points, loyaltyRules)} off
+                    </p>
                   </td>
                   <td className="px-gutter-lg py-gutter-md text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-gutter-xs">
@@ -410,22 +457,27 @@ export function CustomersLoyaltyScreen() {
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm hover:opacity-90 cursor-pointer"
                       >
                         <span className="material-symbols-outlined text-[15px]">account_circle</span>
-                        Profile
+                        Profile &amp; Pts
                       </button>
                       <button
                         type="button"
                         onClick={() => adjustCustomerPoints(cust.id, 50)}
-                        className="px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm hover:opacity-90 cursor-pointer"
+                        className="px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm hover:opacity-90 cursor-pointer tabular-nums"
                       >
                         +50
                       </button>
                       <button
                         type="button"
-                        disabled={cust.points < 100}
-                        onClick={() => adjustCustomerPoints(cust.id, -100)}
-                        className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface disabled:opacity-40 hover:bg-light-surface-container-low cursor-pointer"
+                        disabled={cust.points < 1}
+                        onClick={() => adjustCustomerPoints(cust.id, -Math.min(50, cust.points))}
+                        title={
+                          cust.points < 50
+                            ? `Redeem remaining ${cust.points} pts`
+                            : 'Redeem 50 pts'
+                        }
+                        className="px-2.5 py-1 rounded-full border border-light-outline-variant font-label text-label-sm text-light-on-surface disabled:opacity-40 hover:bg-light-surface-container-low cursor-pointer tabular-nums"
                       >
-                        -100
+                        {cust.points > 0 && cust.points < 50 ? `-${cust.points}` : '-50'}
                       </button>
                       <button
                         type="button"
@@ -642,6 +694,87 @@ export function CustomersLoyaltyScreen() {
                 </div>
               </div>
 
+              {/* Admin Custom Points Wallet & Redemption Control */}
+              {(() => {
+                const allowance = computeRedemptionAllowance(
+                  viewingCustomer.points,
+                  100000,
+                  loyaltyRules
+                );
+                const parsedDelta = Math.max(1, Math.floor(Number(customPointsDelta) || 0));
+                return (
+                  <div className="rounded-lg bg-[#FFFBF4] border border-light-outline-variant/70 p-4 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-label text-label-md text-light-on-surface flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-body-lg text-success">
+                            loyalty
+                          </span>
+                          Scoop Points Wallet Control
+                        </p>
+                        <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5 tabular-nums">
+                          Balance: <span className="font-mono font-bold text-light-primary">{viewingCustomer.points} pts</span>
+                          {allowance.usableBalancePoints > 0
+                            ? ` · ${allowance.usableBalancePoints} pts usable = ₹${allowance.walletRupeeValue} off`
+                            : ' · Below minimum redeem threshold'}
+                          {allowance.remainderFromWallet > 0
+                            ? ` (${allowance.remainderFromWallet} pt stays)`
+                            : ''}
+                        </p>
+                      </div>
+                      {allowance.usableBalancePoints >= loyaltyRules.effectiveMinRedeemPoints && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adjustCustomerPoints(
+                              viewingCustomer.id,
+                              -allowance.usableBalancePoints
+                            )
+                          }
+                          className="px-3.5 py-1.5 rounded-full bg-success text-on-success font-label text-label-sm hover:opacity-90 cursor-pointer whitespace-nowrap tabular-nums"
+                        >
+                          Redeem Max ({allowance.usableBalancePoints} pts = ₹{allowance.walletRupeeValue})
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-light-outline-variant/40">
+                      <label className="text-label-sm text-light-on-surface-variant font-label">
+                        Custom pts:
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={customPointsDelta}
+                        onChange={(e) => setCustomPointsDelta(e.target.value)}
+                        className="w-24 px-2.5 py-1 rounded-md border border-light-outline-variant bg-white font-mono text-body-sm tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        disabled={!parsedDelta}
+                        onClick={() => adjustCustomerPoints(viewingCustomer.id, parsedDelta)}
+                        className="px-3 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm hover:opacity-90 disabled:opacity-40 cursor-pointer tabular-nums"
+                      >
+                        +{parsedDelta} Add
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!parsedDelta || viewingCustomer.points < 1}
+                        onClick={() =>
+                          adjustCustomerPoints(
+                            viewingCustomer.id,
+                            -Math.min(parsedDelta, viewingCustomer.points)
+                          )
+                        }
+                        className="px-3 py-1 rounded-full border border-light-outline-variant bg-white text-light-error font-label text-label-sm hover:bg-light-surface-container-low disabled:opacity-40 cursor-pointer tabular-nums"
+                      >
+                        −{Math.min(parsedDelta, viewingCustomer.points)} Deduct
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Orders & Catering Activity */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
                 <div className="rounded-md border border-light-outline-variant/60 p-3 flex flex-col gap-1.5">
@@ -807,16 +940,16 @@ export function CustomersLoyaltyScreen() {
                   className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
                 />
               </div>
+              <div>
+                <label className="block font-label text-label-md mb-1">Locality</label>
+                <input
+                  type="text"
+                  value={locality}
+                  onChange={(e) => setLocality(e.target.value)}
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+              </div>
               <div className="grid grid-cols-2 gap-gutter-md">
-                <div>
-                  <label className="block font-label text-label-md mb-1">Locality</label>
-                  <input
-                    type="text"
-                    value={locality}
-                    onChange={(e) => setLocality(e.target.value)}
-                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
-                  />
-                </div>
                 <div>
                   <label className="block font-label text-label-md mb-1">Loyalty Tier</label>
                   <select
@@ -828,6 +961,17 @@ export function CustomersLoyaltyScreen() {
                     <option value="Silver Cone">Silver Cone</option>
                     <option value="Regular">Regular</option>
                   </select>
+                </div>
+                <div>
+                  <label className="block font-label text-label-md mb-1">Scoop Points</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100000}
+                    value={editPoints}
+                    onChange={(e) => setEditPoints(e.target.value)}
+                    className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm tabular-nums"
+                  />
                 </div>
               </div>
               <div>

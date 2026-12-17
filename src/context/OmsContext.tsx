@@ -57,6 +57,11 @@ import {
 } from '../utils/orderLockTimer';
 import { normalizeSocialUrl } from '../utils/socialLinks';
 import {
+  calculateEarnedPoints,
+  resolveLoyaltyRules,
+  resolveScoopTier,
+} from '../utils/loyaltyRules';
+import {
   ALL_MODULE_IDS,
   FLAGSHIP_GOOGLE_MAPS_URL,
   INITIAL_BIRTHDAY_CONFIG,
@@ -562,6 +567,7 @@ interface OmsContextValue {
     paymentMethod: 'UPI' | 'Card' | 'Cash' | 'Online Paid';
     pointsRedeemed?: number;
     loyaltyDiscount?: number;
+    startingGuestPoints?: number;
   }) => Order;
   updateExistingOrder: (payload: {
     orderId: string;
@@ -2344,11 +2350,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     return !cleaned || cleaned === 'walk-in guest' || cleaned.startsWith('walk-in guest (');
   };
 
-  const resolveLoyaltyTier = (lifetimeSpend: number, points: number): Customer['tier'] => {
-    if (lifetimeSpend >= 10000 || points >= 1000) return 'Gold Scoop';
-    if (lifetimeSpend >= 3000 || points >= 350) return 'Silver Cone';
-    return 'Regular';
-  };
+  const resolveLoyaltyTier = (lifetimeSpend: number, points: number): Customer['tier'] =>
+    resolveScoopTier(lifetimeSpend, points);
 
   const upsertPosCustomer: OmsContextValue['upsertPosCustomer'] = (payload) => {
     const phoneKey = normalizePhoneKey(payload.phone);
@@ -2468,9 +2471,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     setLiveCloudOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
 
     setData((prev) => {
-      const ptsRate = Math.max(1, prev.settings.loyaltyPointsPer100 || 10);
-      const earnedPoints =
-        payload.total > 0 ? Math.max(1, Math.floor((payload.total / 100) * ptsRate)) : 0;
+      const earnedPoints = calculateEarnedPoints(payload.total, prev.settings);
       const primaryItemName = payload.items[0]?.name || 'Artisanal Gelato';
       const targetOutlet = prev.outlets.find((o) => o.id === effectiveOutletId);
 
@@ -2531,6 +2532,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               : c
           );
         } else {
+          const seedBalance = Math.max(0, Math.floor(payload.startingGuestPoints ?? 0));
+          const appliedRedeem = Math.min(seedBalance, safePointsRedeemed);
+          const initialPoints = Math.max(0, seedBalance - appliedRedeem) + earnedPoints;
           const newCust: Customer = {
             id: `cust-pos-${Date.now()}`,
             name: resolvedOrderCustomerName,
@@ -2538,8 +2542,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
             email: '',
             locality: targetOutlet?.name?.split('(')[0]?.trim() || 'Renukoot',
             whatsappOptIn: true,
-            tier: resolveLoyaltyTier(payload.total, earnedPoints),
-            points: earnedPoints,
+            tier: resolveLoyaltyTier(payload.total, initialPoints),
+            points: initialPoints,
             visits: 1,
             lifetimeSpend: payload.total,
             favoriteItem: primaryItemName,
@@ -2668,11 +2672,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     ]);
 
     setData((prev) => {
-      const ptsRate = Math.max(1, prev.settings.loyaltyPointsPer100 || 10);
-      const prevEarned =
-        prevOrder.total > 0 ? Math.max(1, Math.floor((prevOrder.total / 100) * ptsRate)) : 0;
-      const nextEarned =
-        payload.total > 0 ? Math.max(1, Math.floor((payload.total / 100) * ptsRate)) : 0;
+      const prevEarned = calculateEarnedPoints(prevOrder.total, prev.settings);
+      const nextEarned = calculateEarnedPoints(payload.total, prev.settings);
       const netPointsDelta = nextEarned - prevEarned - (safePointsRedeemed - prevRedeemed);
 
       const nextOrders = prev.orders.some((o) => o.id === updatedOrder.id)
@@ -2770,9 +2771,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
     const phoneKey = normalizePhoneKey(target.customerPhone);
     setData((prev) => {
-      const ptsRate = Math.max(1, prev.settings.loyaltyPointsPer100 || 10);
-      const earnedPoints =
-        target.total > 0 ? Math.max(1, Math.floor((target.total / 100) * ptsRate)) : 0;
+      const earnedPoints = calculateEarnedPoints(target.total, prev.settings);
       const redeemedRefund = Math.max(0, target.pointsRedeemed ?? 0);
 
       const nextOrders = prev.orders.some((o) => o.id === cancelledOrder.id)
@@ -3176,9 +3175,15 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const adjustCustomerPoints = (id: string, delta: number) => {
     setData((prev) => ({
       ...prev,
-      customers: prev.customers.map((c) =>
-        c.id === id ? { ...c, points: Math.max(0, c.points + delta) } : c
-      ),
+      customers: prev.customers.map((c) => {
+        if (c.id !== id) return c;
+        const nextPoints = Math.max(0, Math.round(c.points + delta));
+        return {
+          ...c,
+          points: nextPoints,
+          tier: resolveLoyaltyTier(c.lifetimeSpend, nextPoints),
+        };
+      }),
     }));
     showToast(
       delta >= 0 ? `Awarded +${delta} Scoop Points` : `Redeemed ${Math.abs(delta)} Scoop Points`
@@ -4369,6 +4374,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
     setData((prev) => {
+      const { welcomeBonusPoints } = resolveLoyaltyRules(prev.settings);
       const matchedCustomer = prev.customers.find(
         (c) =>
           (phoneKey.length === 10 && phonesMatch(c.phone, formattedPhone)) ||
@@ -4378,7 +4384,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       const nextCustomers = matchedCustomer
         ? prev.customers.map((c) => {
             if (c.id !== matchedCustomer.id) return c;
-            const nextPoints = wasPosWalkin ? c.points + 100 : c.points;
+            const nextPoints = wasPosWalkin ? c.points + welcomeBonusPoints : c.points;
             return {
               ...c,
               name: !isGenericWalkinName(acc.name) ? acc.name.trim() : c.name,
@@ -4402,8 +4408,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               avatarUrl: acc.avatarUrl,
               birthday: acc.birthday || undefined,
               whatsappOptIn: true,
-              tier: 'Regular' as const,
-              points: 100,
+              tier: resolveLoyaltyTier(0, welcomeBonusPoints),
+              points: welcomeBonusPoints,
               visits: 1,
               lifetimeSpend: 0,
               favoriteItem: 'Catering & Celebrations',
@@ -4488,8 +4494,11 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               avatarUrl: updated.avatarUrl,
               birthday: updated.birthday || undefined,
               whatsappOptIn: true,
-              tier: 'Regular' as const,
-              points: 100,
+              tier: resolveLoyaltyTier(
+                0,
+                resolveLoyaltyRules(prev.settings).welcomeBonusPoints
+              ),
+              points: resolveLoyaltyRules(prev.settings).welcomeBonusPoints,
               visits: 1,
               lifetimeSpend: 0,
               favoriteItem: 'Artisanal Gelato',

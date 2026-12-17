@@ -60,6 +60,11 @@ import {
   normalizeBellVolumePercent,
   playNewOrderBell,
 } from '../utils/kitchenSounds';
+import {
+  computeRedemptionAllowance,
+  resolveLoyaltyRules,
+  TIER_THRESHOLDS,
+} from '../utils/loyaltyRules';
 
 type SettingsTab = 'theme' | 'roles' | 'pos';
 
@@ -192,6 +197,18 @@ export function SettingsRolesScreen() {
     normalizeBellVolumePercent(settings.newOrderBellVolume)
   );
   const [loyaltyPts, setLoyaltyPts] = useState(String(settings.loyaltyPointsPer100));
+  const [loyaltyRedeemRate, setLoyaltyRedeemRate] = useState(
+    String(settings.loyaltyRedeemPointsPerRupee ?? 2)
+  );
+  const [loyaltyMinRedeem, setLoyaltyMinRedeem] = useState(
+    String(settings.loyaltyMinRedeemPoints ?? 2)
+  );
+  const [loyaltyMaxBillPct, setLoyaltyMaxBillPct] = useState(
+    String(settings.loyaltyMaxBillRedeemPercent ?? 100)
+  );
+  const [loyaltyWelcomePts, setLoyaltyWelcomePts] = useState(
+    String(settings.loyaltyWelcomeBonusPoints ?? 100)
+  );
   const [packagingFee, setPackagingFee] = useState(String(settings.packagingFeeInr));
   const [heroHeadline, setHeroHeadline] = useState(settings.heroHeadline);
   const [heroBannerActive, setHeroBannerActive] = useState(settings.heroBannerActive);
@@ -269,6 +286,18 @@ export function SettingsRolesScreen() {
     }
     if (settings.loyaltyPointsPer100 !== prev.loyaltyPointsPer100) {
       setLoyaltyPts(String(settings.loyaltyPointsPer100));
+    }
+    if (settings.loyaltyRedeemPointsPerRupee !== prev.loyaltyRedeemPointsPerRupee) {
+      setLoyaltyRedeemRate(String(settings.loyaltyRedeemPointsPerRupee ?? 2));
+    }
+    if (settings.loyaltyMinRedeemPoints !== prev.loyaltyMinRedeemPoints) {
+      setLoyaltyMinRedeem(String(settings.loyaltyMinRedeemPoints ?? 2));
+    }
+    if (settings.loyaltyMaxBillRedeemPercent !== prev.loyaltyMaxBillRedeemPercent) {
+      setLoyaltyMaxBillPct(String(settings.loyaltyMaxBillRedeemPercent ?? 100));
+    }
+    if (settings.loyaltyWelcomeBonusPoints !== prev.loyaltyWelcomeBonusPoints) {
+      setLoyaltyWelcomePts(String(settings.loyaltyWelcomeBonusPoints ?? 100));
     }
     if (settings.packagingFeeInr !== prev.packagingFeeInr) {
       setPackagingFee(String(settings.packagingFeeInr));
@@ -705,7 +734,23 @@ export function SettingsRolesScreen() {
       billModifyTimerMinutes: resolvedModify,
       newOrderBellSound: bellSoundDraft,
       newOrderBellVolume: bellVolumeDraft,
-      loyaltyPointsPer100: Math.max(1, Number(loyaltyPts) || 10),
+      loyaltyPointsPer100: Math.max(1, Math.min(50, Math.floor(Number(loyaltyPts) || 10))),
+      loyaltyRedeemPointsPerRupee: Math.max(
+        1,
+        Math.min(20, Math.floor(Number(loyaltyRedeemRate) || 2))
+      ),
+      loyaltyMinRedeemPoints: Math.max(
+        1,
+        Math.min(1000, Math.floor(Number(loyaltyMinRedeem) || 2))
+      ),
+      loyaltyMaxBillRedeemPercent: Math.max(
+        10,
+        Math.min(100, Math.floor(Number(loyaltyMaxBillPct) || 100))
+      ),
+      loyaltyWelcomeBonusPoints: Math.max(
+        0,
+        Math.min(1000, Math.floor(Number(loyaltyWelcomePts) || 0))
+      ),
       packagingFeeInr: Math.max(0, Number(packagingFee) || 30),
       heroHeadline: heroHeadline.trim(),
       heroBannerActive,
@@ -4135,7 +4180,7 @@ export function SettingsRolesScreen() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-gutter-md">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
               <div>
                 <label className="block font-label text-label-md mb-1">KDS SLA Alert (mins)</label>
                 <input
@@ -4148,7 +4193,7 @@ export function SettingsRolesScreen() {
                 />
               </div>
               <div>
-                <label className="block font-label text-label-md mb-1">Scoop Points / ₹100</label>
+                <label className="block font-label text-label-md mb-1">Scoop Points Earn / ₹100</label>
                 <input
                   type="number"
                   min={1}
@@ -4159,6 +4204,107 @@ export function SettingsRolesScreen() {
                 />
               </div>
             </div>
+
+            {/* SCOOP CLUB LOYALTY POINTS RULES */}
+            {(() => {
+              const draftLoyaltyRules = resolveLoyaltyRules({
+                loyaltyPointsPer100: Number(loyaltyPts),
+                loyaltyRedeemPointsPerRupee: Number(loyaltyRedeemRate),
+                loyaltyMinRedeemPoints: Number(loyaltyMinRedeem),
+                loyaltyMaxBillRedeemPercent: Number(loyaltyMaxBillPct),
+                loyaltyWelcomeBonusPoints: Number(loyaltyWelcomePts),
+              });
+              const sample67 = computeRedemptionAllowance(67, 500, draftLoyaltyRules);
+              return (
+                <div className="rounded-lg bg-[#FFFBF4] border border-light-outline-variant/80 p-gutter-lg flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-title text-title-sm text-[#1D1B17]">
+                        Scoop Club Loyalty Points Rules
+                      </h3>
+                      <p className="font-body text-[11px] text-[#6B5A52]">
+                        Synced live across Storefront Cart, Member Wallet, Walk-in POS &amp; Customers CRM
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11px] font-semibold text-[#1E6B43] tabular-nums">
+                      {draftLoyaltyRules.redeemPointsPerRupee} pts = ₹1 off · Min{' '}
+                      {draftLoyaltyRules.effectiveMinRedeemPoints} pts
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block font-label text-label-sm text-[#411902] mb-1">
+                        Pts per ₹1 OFF
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={loyaltyRedeemRate}
+                        onChange={(e) => setLoyaltyRedeemRate(e.target.value)}
+                        className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-white font-mono text-mono-md tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-label text-label-sm text-[#411902] mb-1">
+                        Min Redeem (Pts)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={loyaltyMinRedeem}
+                        onChange={(e) => setLoyaltyMinRedeem(e.target.value)}
+                        className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-white font-mono text-mono-md tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-label text-label-sm text-[#411902] mb-1">
+                        Max Bill Pay (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={100}
+                        value={loyaltyMaxBillPct}
+                        onChange={(e) => setLoyaltyMaxBillPct(e.target.value)}
+                        className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-white font-mono text-mono-md tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-label text-label-sm text-[#411902] mb-1">
+                        Signup Bonus (Pts)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={loyaltyWelcomePts}
+                        onChange={(e) => setLoyaltyWelcomePts(e.target.value)}
+                        className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-white font-mono text-mono-md tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <p className="font-body text-[11.5px] text-[#52443D] leading-relaxed tabular-nums">
+                    Live preview for a guest with <span className="font-mono font-bold text-[#411902]">67 pts</span> on a ₹500 order:{' '}
+                    {sample67.eligible ? (
+                      <>
+                        Redeem <span className="font-mono font-semibold text-[#1E6B43]">{sample67.maxRedeemablePoints} pts = ₹{sample67.maxRedeemableRupees} off</span>
+                        {67 - sample67.maxRedeemablePoints > 0
+                          ? ` (${67 - sample67.maxRedeemablePoints} pt remains safely in wallet)`
+                          : ''}
+                        .
+                      </>
+                    ) : (
+                      <span className="text-[#92400E] font-medium">{sample67.blockedReason}</span>
+                    )}{' '}
+                    · Tiers: Silver Cone ({TIER_THRESHOLDS.SILVER_POINTS} pts / ₹{TIER_THRESHOLDS.SILVER_SPEND.toLocaleString('en-IN')}) · Gold Scoop ({TIER_THRESHOLDS.GOLD_POINTS} pts / ₹{TIER_THRESHOLDS.GOLD_SPEND.toLocaleString('en-IN')}).
+                  </p>
+                </div>
+              );
+            })()}
 
             {/* BILL MODIFY TIMER & TAMPER-PROOF AUTO-LOCK SECURITY */}
             <div className="rounded-lg bg-[#FFF8EB] border border-[#C98A1A]/45 p-gutter-lg flex flex-col gap-3">

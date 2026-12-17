@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { Customer, MenuItem } from '../../types/oms';
+import { Customer, MenuItem, StoreSettings } from '../../types/oms';
 import {
   CustomerProfile,
   LOCAL_AREAS,
@@ -30,6 +30,12 @@ import {
   StorefrontRoute,
 } from '../../types/storefront';
 import { processProductImageFile } from '../../utils/imageUpload';
+import {
+  calculateLoyaltyDiscountRupees,
+  resolveLoyaltyRules,
+  resolveScoopTier,
+  TIER_THRESHOLDS,
+} from '../../utils/loyaltyRules';
 import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
 interface AccountModalProps {
@@ -37,6 +43,7 @@ interface AccountModalProps {
   isPublic: boolean;
   profile: CustomerProfile;
   linkedCustomer?: Customer | null;
+  settings?: Partial<StoreSettings>;
   favorites: string[];
   menuItems: MenuItem[];
   orders: OrderRecord[];
@@ -63,6 +70,7 @@ export function AccountModal({
   isPublic,
   profile,
   linkedCustomer,
+  settings,
   favorites,
   menuItems,
   orders,
@@ -172,14 +180,16 @@ export function AccountModal({
 
   if (!open) return null;
 
+  const loyaltyRules = resolveLoyaltyRules(settings);
   const favoriteItems = menuItems.filter((m) => favorites.includes(m.id));
   const totalPoints = linkedCustomer?.points ?? profile.scoopPoints;
-  const redeemableRupees = Math.floor(totalPoints / 2);
+  const redeemableRupees = calculateLoyaltyDiscountRupees(totalPoints, loyaltyRules);
+  const remainderPts = totalPoints % loyaltyRules.redeemPointsPerRupee;
   const totalVisits = linkedCustomer?.visits ?? orders.length;
   const totalSpend =
     linkedCustomer?.lifetimeSpend ??
     orders.reduce((sum, ord) => sum + ord.total, 0);
-  const memberTier = linkedCustomer?.tier ?? (totalPoints >= 500 ? 'Gold Scoop' : totalPoints >= 200 ? 'Silver Cone' : 'Scoop Club');
+  const memberTier = linkedCustomer?.tier ?? resolveScoopTier(totalSpend, totalPoints);
 
   const displayAvatar =
     profile.avatarUrl ||
@@ -449,7 +459,8 @@ export function AccountModal({
                 ₹{totalSpend.toLocaleString('en-IN')}
               </p>
               <p className="text-[11px] text-[#E6B980]/90 truncate">
-                2 pts = ₹1 off
+                {loyaltyRules.redeemPointsPerRupee} pts = ₹1 off
+                {remainderPts > 0 ? ` · ${remainderPts} pt saved` : ''}
               </p>
             </div>
           </div>
@@ -610,6 +621,35 @@ export function AccountModal({
                     Save your birthday to unlock a personalised WhatsApp wish &amp; complimentary treat from Renukoot Flagship.
                   </p>
                 </div>
+              </div>
+
+              {/* Scoop Club Points Rules Summary */}
+              <div className="rounded-2xl bg-[#FFFBF4] border border-[#D7C2B9]/80 px-4 py-3.5 flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#411902] flex items-center gap-1.5">
+                    <Award className="w-3.5 h-3.5 text-[#A5374F]" />
+                    <span>Scoop Club Points Rules</span>
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onNavigate('menu');
+                    }}
+                    className="text-[11.5px] font-semibold text-[#1E6B43] hover:underline cursor-pointer"
+                  >
+                    Order &amp; Redeem in Cart →
+                  </button>
+                </div>
+                <p className="text-[11.5px] text-[#52443D] leading-relaxed">
+                  Earn <span className="font-mono font-semibold text-[#411902]">+{loyaltyRules.pointsPer100} pts</span> per ₹100 paid
+                  {' · '}Redeem <span className="font-mono font-semibold text-[#1E6B43]">{loyaltyRules.redeemPointsPerRupee} pts = ₹1 off</span>{' '}
+                  (min {loyaltyRules.effectiveMinRedeemPoints} pts, up to {loyaltyRules.maxBillRedeemPercent}% of bill).
+                  Unused odd points stay safely in your wallet.
+                </p>
+                <p className="text-[11px] text-[#7A685F] tabular-nums">
+                  Tiers: Silver Cone at ₹{TIER_THRESHOLDS.SILVER_SPEND.toLocaleString('en-IN')} spend or {TIER_THRESHOLDS.SILVER_POINTS} pts · Gold Scoop at ₹{TIER_THRESHOLDS.GOLD_SPEND.toLocaleString('en-IN')} spend or {TIER_THRESHOLDS.GOLD_POINTS} pts.
+                </p>
               </div>
 
               {/* Clean Footer Action Row */}

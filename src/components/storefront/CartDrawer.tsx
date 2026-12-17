@@ -11,13 +11,20 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { Campaign, Customer, LandingThemeSettings, Outlet } from '../../types/oms';
+import { Campaign, Customer, LandingThemeSettings, Outlet, StoreSettings } from '../../types/oms';
 import {
   CartItem,
   CustomerProfile,
   LOCAL_AREAS,
   STORE_LOCATION,
 } from '../../types/storefront';
+import {
+  calculateEarnedPoints,
+  calculateLoyaltyDiscountRupees,
+  clampRedeemPoints,
+  computeRedemptionAllowance,
+  resolveLoyaltyRules,
+} from '../../utils/loyaltyRules';
 import { normalizePhoneKey, phonesMatch } from '../../utils/occasionCalendar';
 import { OutletOperatingStatus } from '../../utils/outletHours';
 import { validatePromoForCart } from '../../utils/storefrontStorage';
@@ -30,6 +37,7 @@ interface CartDrawerProps {
   campaigns: Campaign[];
   profile: CustomerProfile;
   customers?: Customer[];
+  settings?: Partial<StoreSettings>;
   packagingFeeInr?: number;
   outlet?: Outlet | null;
   outletStatus?: OutletOperatingStatus;
@@ -71,6 +79,7 @@ export function CartDrawer({
   campaigns,
   profile,
   customers = [],
+  settings,
   packagingFeeInr = 30,
   outlet,
   outletStatus,
@@ -93,6 +102,7 @@ export function CartDrawer({
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Card' | 'Cash'>('UPI');
   const [redeemPointsEnabled, setRedeemPointsEnabled] = useState(false);
   const [redeemPointsInput, setRedeemPointsInput] = useState(0);
+  const [redeemPointsDraft, setRedeemPointsDraft] = useState('');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -139,19 +149,27 @@ export function CartDrawer({
       : null;
   const availablePoints = matchedCrmCustomer ? matchedCrmCustomer.points : profile.scoopPoints;
   const preLoyaltyTotal = Math.max(0, subtotal - discountAmount + packagingFee);
-  const maxRedeemablePoints = Math.min(
-    Math.floor(availablePoints / 2) * 2,
-    preLoyaltyTotal * 2
+  const loyaltyRules = resolveLoyaltyRules(settings);
+  const allowance = computeRedemptionAllowance(
+    availablePoints,
+    preLoyaltyTotal,
+    loyaltyRules
   );
+  const maxRedeemablePoints = allowance.maxRedeemablePoints;
   const appliedRedeemPoints =
-    redeemPointsEnabled && maxRedeemablePoints >= 2
-      ? Math.min(
-          maxRedeemablePoints,
-          Math.max(2, Math.floor((redeemPointsInput || maxRedeemablePoints) / 2) * 2)
+    redeemPointsEnabled && allowance.eligible
+      ? clampRedeemPoints(
+          redeemPointsInput || maxRedeemablePoints,
+          allowance,
+          loyaltyRules
         )
       : 0;
-  const loyaltyDiscount = Math.floor(appliedRedeemPoints / 2);
+  const loyaltyDiscount = calculateLoyaltyDiscountRupees(
+    appliedRedeemPoints,
+    loyaltyRules
+  );
   const total = Math.max(0, preLoyaltyTotal - loyaltyDiscount);
+  const estimatedEarnedPoints = calculateEarnedPoints(total, settings);
 
   const activePromoCodes = campaigns
     .filter((c) => c.status === 'Active')
@@ -201,6 +219,7 @@ export function CartDrawer({
     });
     setRedeemPointsEnabled(false);
     setRedeemPointsInput(0);
+    setRedeemPointsDraft('');
   };
 
   return (
@@ -461,35 +480,55 @@ export function CartDrawer({
                       <Sparkles className="w-3.5 h-3.5 text-[#1E6B43] shrink-0" />
                       <span>Scoop Club Points</span>
                     </p>
-                    <p className="text-[11px] text-[#52443D] mt-0.5">
-                      {availablePoints >= 2 ? (
+                    <p className="text-[11px] text-[#52443D] mt-0.5 leading-relaxed">
+                      {availablePoints > 0 ? (
                         <>
-                          Balance:{' '}
+                          Wallet:{' '}
                           <span className="font-mono font-bold text-[#411902] tabular-nums">
                             {availablePoints} pts
-                          </span>{' '}
-                          (Worth{' '}
-                          <span className="font-mono font-bold text-[#1E6B43] tabular-nums">
-                            ₹{Math.floor(availablePoints / 2)}
-                          </span>{' '}
-                          · 2 pts = ₹1)
+                          </span>
+                          {allowance.usableBalancePoints > 0 ? (
+                            <>
+                              {' '}
+                              (
+                              <span className="font-mono font-bold text-[#1E6B43] tabular-nums">
+                                {allowance.usableBalancePoints} pts = ₹{allowance.walletRupeeValue} off
+                              </span>
+                              {allowance.remainderFromWallet > 0
+                                ? ` · ${allowance.remainderFromWallet} pt stays`
+                                : ''}
+                              )
+                            </>
+                          ) : null}
+                          <span className="block text-[10.5px] text-[#7A685F] mt-0.5">
+                            Rule: {loyaltyRules.redeemPointsPerRupee} pts = ₹1 off · Min{' '}
+                            {loyaltyRules.effectiveMinRedeemPoints} pts · Up to{' '}
+                            {loyaltyRules.maxBillRedeemPercent}% of bill
+                          </span>
+                          {!allowance.eligible && allowance.blockedReason && (
+                            <span className="block text-[10.5px] font-medium text-[#92400E] mt-0.5">
+                              {allowance.blockedReason}
+                            </span>
+                          )}
                         </>
                       ) : (
-                        'Complete this order to earn Scoop Club loyalty points (2 pts = ₹1 off).'
+                        `Complete this order to earn +${loyaltyRules.pointsPer100} pts per ₹100 (${loyaltyRules.redeemPointsPerRupee} pts = ₹1 off).`
                       )}
                     </p>
                   </div>
 
-                  {maxRedeemablePoints >= 2 && (
+                  {allowance.eligible && maxRedeemablePoints >= loyaltyRules.effectiveMinRedeemPoints && (
                     <button
                       type="button"
                       onClick={() => {
                         if (redeemPointsEnabled) {
                           setRedeemPointsEnabled(false);
                           setRedeemPointsInput(0);
+                          setRedeemPointsDraft('');
                         } else {
                           setRedeemPointsEnabled(true);
                           setRedeemPointsInput(maxRedeemablePoints);
+                          setRedeemPointsDraft(String(maxRedeemablePoints));
                         }
                       }}
                       className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -500,58 +539,104 @@ export function CartDrawer({
                     >
                       {redeemPointsEnabled
                         ? `Redeemed −₹${loyaltyDiscount} ✕`
-                        : `Redeem −₹${Math.floor(maxRedeemablePoints / 2)}`}
+                        : `Redeem −₹${allowance.maxRedeemableRupees}`}
                     </button>
                   )}
                 </div>
 
-                {redeemPointsEnabled && maxRedeemablePoints >= 4 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D7C2B9]/50">
-                    <div className="flex items-center gap-1.5">
-                      {[
-                        {
-                          label: 'Half',
-                          pts: Math.max(2, Math.floor(maxRedeemablePoints / 4) * 2),
-                        },
-                        { label: 'Max', pts: maxRedeemablePoints },
-                      ].map((opt) => (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          onClick={() => setRedeemPointsInput(opt.pts)}
-                          className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold border cursor-pointer ${
-                            appliedRedeemPoints === opt.pts
-                              ? 'bg-[#1E6B43] text-white border-[#1E6B43]'
-                              : 'bg-[#FFF8F0] text-[#411902] border-[#D7C2B9]'
-                          }`}
-                        >
-                          {opt.label} ({opt.pts} pts)
-                        </button>
-                      ))}
+                {redeemPointsEnabled &&
+                  allowance.eligible &&
+                  maxRedeemablePoints >= loyaltyRules.effectiveMinRedeemPoints && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#D7C2B9]/50">
+                      <div className="flex items-center gap-1.5">
+                        {(() => {
+                          const halfPts = clampRedeemPoints(
+                            Math.floor(maxRedeemablePoints / 2),
+                            allowance,
+                            loyaltyRules
+                          );
+                          const presets =
+                            halfPts < maxRedeemablePoints
+                              ? [
+                                  { label: 'Half', pts: halfPts },
+                                  { label: 'Max', pts: maxRedeemablePoints },
+                                ]
+                              : [{ label: 'Max', pts: maxRedeemablePoints }];
+                          return presets.map((opt) => (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => {
+                                setRedeemPointsInput(opt.pts);
+                                setRedeemPointsDraft(String(opt.pts));
+                              }}
+                              className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-semibold border cursor-pointer tabular-nums ${
+                                appliedRedeemPoints === opt.pts
+                                  ? 'bg-[#1E6B43] text-white border-[#1E6B43]'
+                                  : 'bg-[#FFF8F0] text-[#411902] border-[#D7C2B9]'
+                              }`}
+                            >
+                              {opt.label} ({opt.pts} pts)
+                            </button>
+                          ));
+                        })()}
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#52443D]">
+                        <span>Custom pts:</span>
+                        <input
+                          type="number"
+                          min={loyaltyRules.effectiveMinRedeemPoints}
+                          max={maxRedeemablePoints}
+                          step={loyaltyRules.redeemPointsPerRupee}
+                          value={redeemPointsDraft}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setRedeemPointsDraft(val);
+                            const parsed = Math.floor(Number(val));
+                            if (
+                              val.trim() !== '' &&
+                              Number.isFinite(parsed) &&
+                              parsed >= loyaltyRules.effectiveMinRedeemPoints
+                            ) {
+                              setRedeemPointsInput(
+                                clampRedeemPoints(parsed, allowance, loyaltyRules)
+                              );
+                            }
+                          }}
+                          onBlur={() => {
+                            const parsed = Math.floor(Number(redeemPointsDraft));
+                            if (
+                              redeemPointsDraft.trim() === '' ||
+                              !Number.isFinite(parsed) ||
+                              parsed < loyaltyRules.effectiveMinRedeemPoints
+                            ) {
+                              setRedeemPointsInput(appliedRedeemPoints);
+                              setRedeemPointsDraft(String(appliedRedeemPoints));
+                              return;
+                            }
+                            const nextClamped = clampRedeemPoints(
+                              parsed,
+                              allowance,
+                              loyaltyRules
+                            );
+                            setRedeemPointsInput(nextClamped);
+                            setRedeemPointsDraft(String(nextClamped));
+                          }}
+                          className="w-16 h-7 px-2 rounded-lg border border-[#D7C2B9] bg-[#FFF8F0] font-mono text-xs text-[#1D1B17] text-right tabular-nums"
+                        />
+                      </label>
+                      {availablePoints - appliedRedeemPoints > 0 && (
+                        <p className="w-full text-[10.5px] text-[#52443D] tabular-nums">
+                          Using <span className="font-mono font-semibold">{appliedRedeemPoints} pts</span> (−₹
+                          {loyaltyDiscount}) ·{' '}
+                          <span className="font-mono font-semibold text-[#411902]">
+                            {availablePoints - appliedRedeemPoints} pts
+                          </span>{' '}
+                          stays in wallet
+                        </p>
+                      )}
                     </div>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#52443D]">
-                      <span>Custom pts:</span>
-                      <input
-                        type="number"
-                        min={2}
-                        max={maxRedeemablePoints}
-                        step={2}
-                        value={appliedRedeemPoints}
-                        onChange={(e) => {
-                          const raw = Math.max(0, Math.floor(Number(e.target.value) || 0));
-                          const clamped = Math.min(maxRedeemablePoints, Math.floor(raw / 2) * 2);
-                          if (clamped < 2) {
-                            setRedeemPointsEnabled(false);
-                            setRedeemPointsInput(0);
-                          } else {
-                            setRedeemPointsInput(clamped);
-                          }
-                        }}
-                        className="w-16 h-7 px-2 rounded-lg border border-[#D7C2B9] bg-[#FFF8F0] font-mono text-xs text-[#1D1B17] text-right"
-                      />
-                    </label>
-                  </div>
-                )}
+                  )}
               </div>
 
               {/* Guest Details & Payment Form */}
@@ -687,6 +772,14 @@ export function CartDrawer({
                   ₹{total.toLocaleString('en-IN')}
                 </span>
               </div>
+              {estimatedEarnedPoints > 0 && (
+                <div className="flex justify-between text-[11px] text-[#1E6B43] font-medium">
+                  <span>You&apos;ll earn after order</span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    +{estimatedEarnedPoints} pts
+                  </span>
+                </div>
+              )}
             </div>
 
             {!isOutletOpenForOrders && outletStatus ? (

@@ -37,6 +37,7 @@ import {
   OrderRecord,
   StorefrontRoute,
 } from '../types/storefront';
+import { calculateEarnedPoints } from '../utils/loyaltyRules';
 import {
   normalizePhoneKey,
   phonesMatch,
@@ -752,6 +753,7 @@ export function StorefrontPreviewScreen({
       })),
       total: payload.total,
       paymentMethod: payload.paymentMethod,
+      startingGuestPoints: profile.scoopPoints,
       ...(payload.pointsRedeemed > 0
         ? {
             pointsRedeemed: payload.pointsRedeemed,
@@ -802,9 +804,7 @@ export function StorefrontPreviewScreen({
         : {}),
     };
 
-    const ptsPer100 = Math.max(1, settings.loyaltyPointsPer100 || 10);
-    const earnedPoints =
-      payload.total > 0 ? Math.max(1, Math.floor((payload.total / 100) * ptsPer100)) : 0;
+    const earnedPoints = calculateEarnedPoints(payload.total, settings);
     const redeemedPts = Math.max(0, Math.floor(payload.pointsRedeemed || 0));
     setStoredOrders((prev) => [record, ...prev]);
     setProfile((prev) => ({
@@ -1179,6 +1179,8 @@ export function StorefrontPreviewScreen({
             campaigns={campaigns}
             bulkPackages={bulkPackages}
             profile={profile}
+            livePoints={linkedCustomer?.points ?? profile.scoopPoints}
+            settings={settings}
             loyaltyPointsPer100={settings.loyaltyPointsPer100}
             prefill={bulkPrefill}
             onApplyPromoAndOpenCart={(code) => {
@@ -1186,6 +1188,7 @@ export function StorefrontPreviewScreen({
               setCartOpen(true);
               notify(`Promo ${code} ready in Cart`);
             }}
+            onBrowseMenu={() => navigateRoute('menu')}
             onOpenAccount={() => setAccountOpen(true)}
             onSubmitBulkInquiry={handleSubmitBulkInquiry}
           />
@@ -1257,6 +1260,7 @@ export function StorefrontPreviewScreen({
         campaigns={campaigns}
         profile={profile}
         customers={customers}
+        settings={settings}
         packagingFeeInr={settings.packagingFeeInr}
         outlet={storefrontOutletStatus.outlet}
         outletStatus={storefrontOutletStatus.status}
@@ -1278,6 +1282,7 @@ export function StorefrontPreviewScreen({
         isPublic={isPublic}
         profile={profile}
         linkedCustomer={linkedCustomer}
+        settings={settings}
         favorites={favorites}
         menuItems={menuItems}
         orders={mergedOrders}

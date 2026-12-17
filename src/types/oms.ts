@@ -760,6 +760,10 @@ export interface StoreSettings {
   newOrderBellVolume?: number;
   autoPrintPosReceipt: boolean;
   loyaltyPointsPer100: number;
+  loyaltyRedeemPointsPerRupee?: number;
+  loyaltyMinRedeemPoints?: number;
+  loyaltyMaxBillRedeemPercent?: number;
+  loyaltyWelcomeBonusPoints?: number;
   packagingFeeInr: number;
   heroHeadline: string;
   heroBannerActive: boolean;

@@ -1,5 +1,6 @@
 import { ThermalReceiptData } from '../components/ThermalReceipt';
 import { MenuItem, Order, StoreSettings } from '../types/oms';
+import { calculateEarnedPoints } from './loyaltyRules';
 import { formatOrderDateTimeParts } from './occasionCalendar';
 import { getProductSkuBarcode } from './thermalCodes';
 
@@ -50,13 +51,8 @@ export function buildThermalReceiptDataFromOrder(params: {
     derivedGstAmount = Math.max(0, order.total - baseTaxable);
   }
 
-  const ptsRate = Math.max(1, settings.loyaltyPointsPer100 || 10);
   const earned =
-    order.status === 'Cancelled'
-      ? 0
-      : order.total > 0
-        ? Math.floor((order.total / 100) * ptsRate)
-        : 0;
+    order.status === 'Cancelled' ? 0 : calculateEarnedPoints(order.total, settings);
 
   return {
     billNo: order.id,

@@ -8,16 +8,24 @@ import {
   Sparkles,
   Tag,
 } from 'lucide-react';
-import { BulkInquiry, BulkPackage, Campaign } from '../../types/oms';
+import { BulkInquiry, BulkPackage, Campaign, StoreSettings } from '../../types/oms';
 import { BulkPrefillState, CustomerProfile } from '../../types/storefront';
+import {
+  calculateLoyaltyDiscountRupees,
+  computeRedemptionAllowance,
+  resolveLoyaltyRules,
+} from '../../utils/loyaltyRules';
 
 interface OffersViewProps {
   campaigns: Campaign[];
   bulkPackages: BulkPackage[];
   profile: CustomerProfile;
+  livePoints?: number;
+  settings?: Partial<StoreSettings>;
   loyaltyPointsPer100?: number;
   prefill?: BulkPrefillState | null;
   onApplyPromoAndOpenCart: (code: string) => void;
+  onBrowseMenu?: () => void;
   onOpenAccount: () => void;
   onSubmitBulkInquiry: (
     inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>
@@ -82,9 +90,12 @@ export function OffersView({
   campaigns,
   bulkPackages,
   profile,
+  livePoints,
+  settings,
   loyaltyPointsPer100 = 10,
   prefill,
   onApplyPromoAndOpenCart,
+  onBrowseMenu,
   onOpenAccount,
   onSubmitBulkInquiry,
 }: OffersViewProps) {
@@ -208,8 +219,18 @@ export function OffersView({
     setVenue('');
   };
 
-  const redeemableValue = Math.floor(profile.scoopPoints / 2);
-  const ptsProgress = Math.min(100, profile.scoopPoints % 100);
+  const loyaltyRules = resolveLoyaltyRules({
+    ...settings,
+    loyaltyPointsPer100: settings?.loyaltyPointsPer100 ?? loyaltyPointsPer100,
+  });
+  const walletPoints = Math.max(0, livePoints ?? profile.scoopPoints);
+  const walletAllowance = computeRedemptionAllowance(
+    walletPoints,
+    100000,
+    loyaltyRules
+  );
+  const redeemableValue = calculateLoyaltyDiscountRupees(walletPoints, loyaltyRules);
+  const ptsProgress = Math.min(100, walletPoints % 100);
 
   return (
     <div className="flex flex-col relative z-[1]">
@@ -237,7 +258,7 @@ export function OffersView({
                   Scoop Club Loyalty Wallet
                 </p>
                 <p className="font-mono text-3xl font-bold tabular-nums mt-1">
-                  {profile.scoopPoints.toLocaleString('en-IN')} pts
+                  {walletPoints.toLocaleString('en-IN')} pts
                 </p>
               </div>
               <div className="w-11 h-11 rounded-2xl bg-white/10 flex items-center justify-center text-[#FEB693]">
@@ -247,30 +268,52 @@ export function OffersView({
 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between text-xs text-white/80">
-                <span>2 pts = ₹1 off (100 pts = ₹50)</span>
+                <span>
+                  {loyaltyRules.redeemPointsPerRupee} pts = ₹1 off (Min {loyaltyRules.effectiveMinRedeemPoints} pts)
+                </span>
                 <span className="font-mono font-semibold text-[#FEB693] tabular-nums">
                   ₹{redeemableValue} redeemable
+                  {walletAllowance.usableBalancePoints > 0 && walletAllowance.remainderFromWallet > 0
+                    ? ` (${walletAllowance.usableBalancePoints} pts)`
+                    : ''}
                 </span>
               </div>
               <div className="h-2 rounded-full bg-white/15 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-[#FEB693] transition-all"
-                  style={{ width: `${profile.scoopPoints >= 100 ? 100 : ptsProgress}%` }}
+                  style={{ width: `${walletPoints >= 100 ? 100 : ptsProgress}%` }}
                 />
               </div>
+              <p className="text-[11px] text-white/75 leading-relaxed">
+                Up to {loyaltyRules.maxBillRedeemPercent}% of bill payable via points
+                {walletAllowance.remainderFromWallet > 0
+                  ? ` · ${walletAllowance.remainderFromWallet} leftover pt stays safely in wallet`
+                  : ''}
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-white/75">
-                Earn +{loyaltyPointsPer100} pts on every ₹100 online order
+                Earn +{loyaltyRules.pointsPer100} pts per ₹100 paid
               </span>
-              <button
-                type="button"
-                onClick={onOpenAccount}
-                className="px-4 py-1.5 rounded-full bg-[#FEB693] text-[#411902] text-xs font-bold hover:opacity-95 cursor-pointer"
-              >
-                {profile.name ? 'View My Club' : 'Join Scoop Club'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onBrowseMenu && walletAllowance.usableBalancePoints >= loyaltyRules.effectiveMinRedeemPoints && (
+                  <button
+                    type="button"
+                    onClick={onBrowseMenu}
+                    className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Use in Menu →
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenAccount}
+                  className="px-4 py-1.5 rounded-full bg-[#FEB693] text-[#411902] text-xs font-bold hover:opacity-95 cursor-pointer whitespace-nowrap"
+                >
+                  {profile.name ? 'View My Club' : 'Join Scoop Club'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

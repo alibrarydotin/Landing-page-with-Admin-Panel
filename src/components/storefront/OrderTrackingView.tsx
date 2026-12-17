@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Order, Outlet, StaffMember, StoreSettings } from '../../types/oms';
 import { OrderRecord, STORE_LOCATION, StorefrontRoute } from '../../types/storefront';
 import { playOrderLockSound } from '../../utils/kitchenSounds';
+import { calculateEarnedPoints } from '../../utils/loyaltyRules';
 import { normalizeIndianPhoneForWhatsapp } from '../../utils/occasionCalendar';
 import { getEffectiveNowMs, getOrderLockState } from '../../utils/orderLockTimer';
 import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
@@ -486,6 +487,16 @@ export function OrderTrackingView({
                   </span>
                 </div>
               )}
+              {(activeOrder.loyaltyDiscount ?? 0) > 0 && (
+                <div className="flex justify-between text-[#1E6B43] font-semibold">
+                  <span>
+                    Scoop Points Redeemed ({activeOrder.pointsRedeemed ?? 0} pts)
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    −₹{(activeOrder.loyaltyDiscount ?? 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span>
                   {activeOrder.fulfillment === 'pickup'
@@ -502,6 +513,14 @@ export function OrderTrackingView({
                   ₹{activeOrder.total.toLocaleString('en-IN')}
                 </span>
               </div>
+              {activeOrder.status !== 'Cancelled' && activeOrder.total > 0 && (
+                <div className="flex justify-between text-[11px] font-medium text-[#1E6B43]">
+                  <span>Scoop Club Points Earned</span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    +{calculateEarnedPoints(activeOrder.total, settings)} pts
+                  </span>
+                </div>
+              )}
             </div>
           </section>
 
