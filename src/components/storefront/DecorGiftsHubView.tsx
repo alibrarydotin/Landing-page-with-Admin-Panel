@@ -160,10 +160,38 @@ export function DecorGiftsHubView({
     return ['All', ...Array.from(set)];
   }, [liveDecor]);
 
+  const resolveDecorCat = (d: EventDecorItem): DecorCategory => {
+    if (d.category) return d.category;
+    const text = `${d.name} ${d.description}`.toLowerCase();
+    if (text.includes('arch') || text.includes('balloon')) return 'Balloon & Arch Setups';
+    if (text.includes('neon') || text.includes('backdrop') || text.includes('curtain')) {
+      return 'Backdrops & Neon';
+    }
+    if (text.includes('topper') || text.includes('candle') || text.includes('sparkler')) {
+      return 'Cake Toppers & Candles';
+    }
+    if (text.includes('table') || text.includes('plate') || text.includes('hat')) {
+      return 'Table Styling & Props';
+    }
+    return 'Complete Theme Kits';
+  };
+
+  const decorCategoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: liveDecor.length };
+    DECOR_CATEGORIES.forEach((c) => {
+      if (c !== 'All') counts[c] = 0;
+    });
+    liveDecor.forEach((d) => {
+      const cat = resolveDecorCat(d);
+      counts[cat] = (counts[cat] ?? 0) + 1;
+    });
+    return counts;
+  }, [liveDecor]);
+
   const filteredDecor = useMemo(() => {
     const q = decorSearch.trim().toLowerCase();
     return liveDecor.filter((d) => {
-      const resolvedCat = d.category ?? 'Complete Theme Kits';
+      const resolvedCat = resolveDecorCat(d);
       if (decorCategory !== 'All' && resolvedCat !== decorCategory) return false;
       if (decorOccasion !== 'All' && d.occasion !== decorOccasion) return false;
       if (q) {
@@ -432,21 +460,24 @@ export function DecorGiftsHubView({
           {/* Decor Category & Occasion Filter Bar */}
           <div className="rounded-2xl bg-white border border-[#D7C2B9]/75 p-4 flex flex-col gap-3 shadow-xs">
             <div className="flex flex-wrap items-center gap-2">
-              {DECOR_CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setDecorCategory(cat)}
-                  className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    decorCategory === cat
-                      ? 'text-white'
-                      : 'bg-[#F3EDE5] text-[#52443D] hover:text-[#1D1B17]'
-                  }`}
-                  style={decorCategory === cat ? { backgroundColor: primary } : undefined}
-                >
-                  {cat === 'All' ? `All Decor (${liveDecor.length})` : cat}
-                </button>
-              ))}
+              {DECOR_CATEGORIES.map((cat) => {
+                const count = decorCategoryCounts[cat] ?? 0;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setDecorCategory(cat)}
+                    className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      decorCategory === cat
+                        ? 'text-white'
+                        : 'bg-[#F3EDE5] text-[#52443D] hover:text-[#1D1B17]'
+                    }`}
+                    style={decorCategory === cat ? { backgroundColor: primary } : undefined}
+                  >
+                    {cat === 'All' ? `All Decor (${count})` : `${cat} (${count})`}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#D7C2B9]/40">

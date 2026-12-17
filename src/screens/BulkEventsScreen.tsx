@@ -1136,8 +1136,30 @@ export function BulkEventsScreen() {
                         )}
                       </div>
                     </div>
-                    <p className="font-label text-label-sm text-light-secondary">
-                      {item.category ?? 'Party Kit'} · {item.unit} · Stock: {item.stockQty} left
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <label className="font-label text-[11px] font-semibold text-light-on-surface-variant shrink-0">
+                        Category Tag:
+                      </label>
+                      <select
+                        value={item.category ?? 'Complete Theme Kits'}
+                        onChange={(e) =>
+                          updateDecorItem({
+                            ...item,
+                            category: e.target.value as DecorCategory,
+                          })
+                        }
+                        aria-label={`Category tag for ${item.name}`}
+                        className="flex-1 min-w-0 px-2.5 py-1 rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-xs text-light-on-surface cursor-pointer"
+                      >
+                        {DECOR_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p className="font-label text-label-sm text-light-secondary mt-0.5">
+                      {item.unit} · Stock: {item.stockQty} left
                     </p>
                     <p className="font-body text-body-sm text-light-on-surface-variant">
                       {item.description}
@@ -1929,35 +1951,46 @@ export function BulkEventsScreen() {
                 className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
-                <select
-                  value={decorCategory}
-                  onChange={(e) => setDecorCategory(e.target.value as DecorCategory)}
-                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
-                >
-                  {DECOR_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={decorOccasion}
-                  onChange={(e) => setDecorOccasion(e.target.value)}
-                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
-                >
-                  <option>Birthday</option>
-                  <option>Anniversary</option>
-                  <option>Wedding / Engagement</option>
-                  <option>Baby Shower</option>
-                  <option>All Parties</option>
-                </select>
-                <input
-                  type="text"
-                  value={decorUnit}
-                  onChange={(e) => setDecorUnit(e.target.value)}
-                  placeholder="Unit (e.g. 1 Kit)"
-                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
-                />
+                <div>
+                  <label className="block font-label text-[11px] mb-1">
+                    Landing Category Tag *
+                  </label>
+                  <select
+                    value={decorCategory}
+                    onChange={(e) => setDecorCategory(e.target.value as DecorCategory)}
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                  >
+                    {DECOR_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Occasion Tag</label>
+                  <select
+                    value={decorOccasion}
+                    onChange={(e) => setDecorOccasion(e.target.value)}
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                  >
+                    <option>Birthday</option>
+                    <option>Anniversary</option>
+                    <option>Wedding / Engagement</option>
+                    <option>Baby Shower</option>
+                    <option>All Parties</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Unit / Pack Label</label>
+                  <input
+                    type="text"
+                    value={decorUnit}
+                    onChange={(e) => setDecorUnit(e.target.value)}
+                    placeholder="Unit (e.g. 1 Kit)"
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                  />
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-gutter-sm">
                 <div>

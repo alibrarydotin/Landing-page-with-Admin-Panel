@@ -114,6 +114,7 @@ import {
   CateringPartnerBrand,
   Customer,
   CustomerReview,
+  DecorCategory,
   EventDecorItem,
   EventOrganiserProfile,
   ExhibitionPresenter,
@@ -180,6 +181,48 @@ interface PersistedData {
   trustCredentials: TrustCredential[];
   storefrontAccount: StorefrontCustomerAccount | null;
   nextOrderSeq: number;
+}
+
+function inferDecorCategory(d: Partial<EventDecorItem>): DecorCategory {
+  const haystack = `${d.name ?? ''} ${d.description ?? ''}`.toLowerCase();
+  if (haystack.includes('arch') || haystack.includes('balloon')) return 'Balloon & Arch Setups';
+  if (haystack.includes('neon') || haystack.includes('backdrop') || haystack.includes('fairy') || haystack.includes('curtain')) {
+    return 'Backdrops & Neon';
+  }
+  if (haystack.includes('topper') || haystack.includes('candle') || haystack.includes('sparkler')) {
+    return 'Cake Toppers & Candles';
+  }
+  if (haystack.includes('table') || haystack.includes('plate') || haystack.includes('hat') || haystack.includes('prop')) {
+    return 'Table Styling & Props';
+  }
+  return 'Complete Theme Kits';
+}
+
+function hydrateDecorItemsList(items: EventDecorItem[]): EventDecorItem[] {
+  return items.map((d) => {
+    const seedD = INITIAL_DECOR_ITEMS.find((sd) => sd.id === d.id);
+    const resolvedCategory = d.category ?? seedD?.category ?? inferDecorCategory(d);
+    return {
+      ...d,
+      mrp: 'mrp' in d ? d.mrp : seedD?.mrp,
+      category: resolvedCategory,
+      includesList: d.includesList ?? seedD?.includesList,
+      variants: d.variants ?? seedD?.variants,
+      galleryImages: d.galleryImages ?? seedD?.galleryImages,
+      featured: d.featured ?? seedD?.featured ?? false,
+      image: d.image ?? seedD?.image,
+    };
+  });
+}
+
+function hydrateGiftItemsList(items: GiftCatalogItem[]): GiftCatalogItem[] {
+  return items.map((g) => {
+    const seedG = INITIAL_GIFT_ITEMS.find((sg) => sg.id === g.id);
+    return {
+      ...g,
+      mrp: 'mrp' in g ? g.mrp : seedG?.mrp,
+    };
+  });
 }
 
 const STORAGE_KEY = 'oms_admin_state_v3';
@@ -375,28 +418,10 @@ function loadInitialData(): PersistedData {
             createdAt: normalizeLegacyOrderTimestamp(inq.createdAt, inq.id),
           })),
           organizedEvents: hydratedEvents,
-          decorItems: (parsed.decorItems ?? defaults.decorItems).map((d) => {
-            const seedD = INITIAL_DECOR_ITEMS.find((sd) => sd.id === d.id);
-            return {
-              ...d,
-              mrp: 'mrp' in d ? d.mrp : seedD?.mrp,
-              category: d.category ?? seedD?.category ?? 'Complete Theme Kits',
-              includesList: d.includesList ?? seedD?.includesList,
-              variants: d.variants ?? seedD?.variants,
-              galleryImages: d.galleryImages ?? seedD?.galleryImages,
-              featured: d.featured ?? seedD?.featured ?? false,
-              image: d.image ?? seedD?.image,
-            };
-          }),
+          decorItems: hydrateDecorItemsList(parsed.decorItems ?? defaults.decorItems),
           giftItems:
             Array.isArray(parsed.giftItems) && parsed.giftItems.length > 0
-              ? parsed.giftItems.map((g) => {
-                  const seedG = INITIAL_GIFT_ITEMS.find((sg) => sg.id === g.id);
-                  return {
-                    ...g,
-                    mrp: 'mrp' in g ? g.mrp : seedG?.mrp,
-                  };
-                })
+              ? hydrateGiftItemsList(parsed.giftItems)
               : defaults.giftItems,
           cakeExamples:
             Array.isArray(parsed.cakeExamples) && parsed.cakeExamples.length > 0
@@ -1138,9 +1163,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                 if (Array.isArray(p.organizedEvents))
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
-                  remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                  remoteUpdates.decorItems = hydrateDecorItemsList(
+                    p.decorItems as EventDecorItem[]
+                  );
                 if (Array.isArray(p.giftItems) && p.giftItems.length > 0)
-                  remoteUpdates.giftItems = p.giftItems as GiftCatalogItem[];
+                  remoteUpdates.giftItems = hydrateGiftItemsList(
+                    p.giftItems as GiftCatalogItem[]
+                  );
                 if (Array.isArray(p.cakeExamples) && p.cakeExamples.length > 0)
                   remoteUpdates.cakeExamples = p.cakeExamples as CakeDesignExample[];
                 if (Array.isArray(p.cakeMaterials) && p.cakeMaterials.length > 0)
@@ -1701,9 +1730,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                 if (Array.isArray(p.organizedEvents))
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
-                  remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                  remoteUpdates.decorItems = hydrateDecorItemsList(
+                    p.decorItems as EventDecorItem[]
+                  );
                 if (Array.isArray(p.giftItems) && p.giftItems.length > 0)
-                  remoteUpdates.giftItems = p.giftItems as GiftCatalogItem[];
+                  remoteUpdates.giftItems = hydrateGiftItemsList(
+                    p.giftItems as GiftCatalogItem[]
+                  );
                 if (Array.isArray(p.cakeExamples) && p.cakeExamples.length > 0)
                   remoteUpdates.cakeExamples = p.cakeExamples as CakeDesignExample[];
                 if (Array.isArray(p.cakeMaterials) && p.cakeMaterials.length > 0)
