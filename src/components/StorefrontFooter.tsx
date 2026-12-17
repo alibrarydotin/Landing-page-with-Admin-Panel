@@ -169,9 +169,10 @@ export function StorefrontFooter({
     onClick: () => void;
   }> = [
     { label: 'Menu & Desserts', onClick: () => go('menu', 'menu') },
+    { label: 'Custom Cake Studio', onClick: () => go('cake-studio', 'menu') },
+    { label: 'Gifts & Party Decor', onClick: () => go('gifts-decor', 'decor') },
     { label: 'Event Catering Booking', onClick: () => go('catering', 'catering') },
     { label: 'Food Exhibition', onClick: () => go('food-exhibition', 'food-exhibition') },
-    { label: 'Party & Event Decor', onClick: () => go('events', 'catering') },
     { label: 'Customer Feedback', onClick: () => go('reviews', 'reviews') },
     { label: 'Licences & Awards', onClick: () => go('certifications', 'certifications') },
     {

@@ -46,6 +46,7 @@ import {
 } from '../utils/occasionCalendar';
 import { normalizeSocialUrl } from '../utils/socialLinks';
 import {
+  CLOUDINARY_STORE_PIN_LOGO_URL,
   DEFAULT_LOGO_PLACEMENTS,
   LOGO_SLOT_DESCRIPTORS,
   resolveLogoSlotSource,
@@ -142,6 +143,10 @@ export function SettingsRolesScreen() {
   const [theme, setTheme] = useState<LandingThemeSettings>(settings.theme);
   const logoFileRef = useRef<HTMLInputElement | null>(null);
   const adminLogoFileRef = useRef<HTMLInputElement | null>(null);
+  const mapPinLogoFileRef = useRef<HTMLInputElement | null>(null);
+  const [mapPinUrlInput, setMapPinUrlInput] = useState<string>(
+    settings.theme.mapPinLogoUrl ?? ''
+  );
   const heroUploadRef = useRef<HTMLInputElement | null>(null);
   const heroReplaceRef = useRef<HTMLInputElement | null>(null);
   const [replacingSlideId, setReplacingSlideId] = useState<string | null>(null);
@@ -254,6 +259,7 @@ export function SettingsRolesScreen() {
     if (settings.theme !== prev.theme) {
       setTheme(settings.theme);
       themeRef.current = settings.theme;
+      setMapPinUrlInput(settings.theme.mapPinLogoUrl ?? '');
     }
     if (settings.gstRatePercent !== prev.gstRatePercent) {
       setGstRate(String(settings.gstRatePercent));
@@ -417,6 +423,32 @@ export function SettingsRolesScreen() {
         res.storageProvider === 'google-bucket'
           ? 'OMS Admin sidebar logo uploaded to Google Bucket & synced live'
           : 'OMS Admin sidebar logo updated & synced live'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG, JPEG, or WebP logo file.');
+    }
+  };
+
+  const handleMapPinLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const res = await validateAndProcessLogoImage(file);
+      setMapPinUrlInput(res.dataUrl);
+      applyThemeAndSync((prev) => ({
+        ...prev,
+        mapPinLogoUrl: res.dataUrl,
+        logoPlacements: {
+          ...DEFAULT_LOGO_PLACEMENTS,
+          ...(prev.logoPlacements ?? {}),
+          storeMapPin: 'circle',
+        },
+      }));
+      showToast(
+        res.storageProvider === 'google-bucket'
+          ? 'Store Map Pin logo uploaded to Google Bucket & synced live'
+          : 'Store Map Pin logo updated & synced live'
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Invalid PNG, JPEG, or WebP logo file.');
@@ -2185,7 +2217,9 @@ export function SettingsRolesScreen() {
 
                         <div className="flex items-center gap-1.5 shrink-0 text-light-primary">
                           <span className="font-label text-[11px] hidden sm:inline">
-                            {logoPlacementOpen ? 'Hide' : 'Manage 8 Spots'}
+                            {logoPlacementOpen
+                              ? 'Hide'
+                              : `Manage ${LOGO_SLOT_DESCRIPTORS.length} Spots`}
                           </span>
                           <span
                             className={`material-symbols-outlined text-title-md transition-transform duration-200 ${
@@ -2200,15 +2234,24 @@ export function SettingsRolesScreen() {
 
                       {logoPlacementOpen && (
                         <div className="px-gutter-md pb-gutter-md pt-2 border-t border-light-outline-variant/60 flex flex-col gap-3">
+                          <input
+                            ref={mapPinLogoFileRef}
+                            type="file"
+                            accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                            onChange={handleMapPinLogoUpload}
+                            className="hidden"
+                          />
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="font-body text-[11px] text-light-on-surface-variant">
-                              Pick anytime whether each Website, Admin, POS Bill, or PDF area displays Logo #1 (OMS Admin) or Logo #2 (Circle Brand Logo)
+                              Pick anytime whether each Website, Admin, POS Bill, Map Pin, or PDF area displays Logo #1 (OMS Admin) or Logo #2 (Circle Brand Logo)
                             </p>
                             <button
                               type="button"
                               onClick={() => {
+                                setMapPinUrlInput('');
                                 applyThemeAndSync((prev) => ({
                                   ...prev,
+                                  mapPinLogoUrl: undefined,
                                   logoPlacements: { ...DEFAULT_LOGO_PLACEMENTS },
                                 }));
                                 showToast(
@@ -2225,7 +2268,12 @@ export function SettingsRolesScreen() {
                             {LOGO_SLOT_DESCRIPTORS.map((slot) => {
                               const activeSource = resolveLogoSlotSource(theme, slot.key);
                               const adminThumb = theme.adminLogoUrl || STITCH_LOGO_URL;
-                              const circleThumb = theme.brandLogoUrl || STITCH_LOGO_URL;
+                              const circleThumb =
+                                slot.key === 'storeMapPin'
+                                  ? theme.mapPinLogoUrl?.trim() ||
+                                    theme.brandLogoUrl?.trim() ||
+                                    CLOUDINARY_STORE_PIN_LOGO_URL
+                                  : theme.brandLogoUrl || STITCH_LOGO_URL;
                               const activeThumb = activeSource === 'admin' ? adminThumb : circleThumb;
 
                               return (
@@ -2320,6 +2368,83 @@ export function SettingsRolesScreen() {
                                       <span>Circle Logo</span>
                                     </button>
                                   </div>
+
+                                  {slot.key === 'storeMapPin' && (
+                                    <div className="pt-2 mt-0.5 border-t border-light-outline-variant/50 flex flex-col gap-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-label text-[10px] font-semibold uppercase tracking-wider text-light-on-surface-variant">
+                                          Custom Map Pin URL / Upload
+                                        </span>
+                                        {theme.mapPinLogoUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setMapPinUrlInput('');
+                                              applyThemeAndSync((prev) => ({
+                                                ...prev,
+                                                mapPinLogoUrl: undefined,
+                                              }));
+                                              showToast(
+                                                'Map Pin logo reset to Circle Brand / Cloudinary default'
+                                              );
+                                            }}
+                                            className="text-[10px] font-label text-light-secondary hover:underline cursor-pointer"
+                                          >
+                                            Reset URL
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="url"
+                                          value={mapPinUrlInput}
+                                          onChange={(e) => setMapPinUrlInput(e.target.value)}
+                                          placeholder={CLOUDINARY_STORE_PIN_LOGO_URL}
+                                          aria-label="Custom Map Pin Logo URL"
+                                          className="flex-1 min-w-0 h-7 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px] text-light-on-surface focus:outline-none focus:border-light-primary"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const trimmed = mapPinUrlInput.trim();
+                                            if (
+                                              trimmed &&
+                                              !/^(https:\/\/|data:image\/)/i.test(trimmed)
+                                            ) {
+                                              showToast(
+                                                'Please enter a valid https:// image URL or upload a file.'
+                                              );
+                                              return;
+                                            }
+                                            applyThemeAndSync((prev) => ({
+                                              ...prev,
+                                              mapPinLogoUrl: trimmed || undefined,
+                                              logoPlacements: {
+                                                ...DEFAULT_LOGO_PLACEMENTS,
+                                                ...(prev.logoPlacements ?? {}),
+                                                storeMapPin: 'circle',
+                                              },
+                                            }));
+                                            showToast(
+                                              trimmed
+                                                ? 'Store Map Pin logo URL saved & synced live'
+                                                : 'Store Map Pin logo reset to default'
+                                            );
+                                          }}
+                                          className="h-7 px-2 rounded border border-light-primary text-[10px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
+                                        >
+                                          Apply
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => mapPinLogoFileRef.current?.click()}
+                                          className="h-7 px-2 rounded bg-light-surface-container-high text-[10px] font-label font-semibold text-light-on-surface hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
+                                        >
+                                          Upload
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}

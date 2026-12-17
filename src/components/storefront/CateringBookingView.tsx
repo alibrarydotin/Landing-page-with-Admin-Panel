@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
+  Cake,
   Calendar,
   Check,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Clock,
   Crown,
   Flame,
+  Gift,
   MessageCircle,
   ShieldCheck,
   Snowflake,
@@ -48,6 +50,8 @@ interface CateringBookingViewProps {
     inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>
   ) => string;
   onOpenFoodExhibition: () => void;
+  onOpenCakeStudio?: () => void;
+  onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
 }
 
 const OCCASION_TYPES = [
@@ -139,6 +143,8 @@ export function CateringBookingView({
   prefill,
   onSubmitCateringBooking,
   onOpenFoodExhibition,
+  onOpenCakeStudio,
+  onOpenDecorGifts,
 }: CateringBookingViewProps) {
   const activePartners = useMemo(() => partnerBrands.filter((p) => p.active), [partnerBrands]);
   const activeChefs = useMemo(
@@ -367,7 +373,7 @@ export function CateringBookingView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onOpenFoodExhibition}
@@ -376,6 +382,26 @@ export function CateringBookingView({
               <Sparkles className="w-4 h-4" />
               <span>Visit Food Exhibition &amp; Partners</span>
             </button>
+            {onOpenCakeStudio && (
+              <button
+                type="button"
+                onClick={onOpenCakeStudio}
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                <Cake className="w-4 h-4 text-[#E6B980]" />
+                <span>Design Custom Cake</span>
+              </button>
+            )}
+            {onOpenDecorGifts && (
+              <button
+                type="button"
+                onClick={() => onOpenDecorGifts('decor')}
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                <Gift className="w-4 h-4 text-[#E6B980]" />
+                <span>Party Decor &amp; Gifts</span>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -1205,6 +1231,42 @@ export function CateringBookingView({
                     </button>
                   </article>
                 ))}
+            </div>
+          </div>
+        </section>
+      )}
+      {(onOpenCakeStudio || onOpenDecorGifts) && (
+        <section className="py-10 bg-[#FFF8F0] border-t border-[#D7C2B9]/65">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#A5374F]">
+                Complete Your Event Setup
+              </p>
+              <p className="font-display text-xl font-bold text-[#1D1B17]">
+                Need a Bespoke Theme Cake, Party Backdrop, or Return Gifts?
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {onOpenCakeStudio && (
+                <button
+                  type="button"
+                  onClick={onOpenCakeStudio}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Cake className="w-4 h-4" />
+                  <span>Open Bespoke Cake Studio</span>
+                </button>
+              )}
+              {onOpenDecorGifts && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDecorGifts('gifts')}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-[#411902]/35 bg-white text-[#411902] text-xs font-semibold cursor-pointer"
+                >
+                  <Gift className="w-4 h-4" />
+                  <span>Decor Gallery &amp; Return Gifts</span>
+                </button>
+              )}
             </div>
           </div>
         </section>

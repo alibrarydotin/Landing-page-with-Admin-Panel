@@ -25,6 +25,7 @@ import {
   STORE_LOCATION,
   StorefrontRoute,
 } from '../../types/storefront';
+import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { getOutletOperatingStatus } from '../../utils/outletHours';
 import { downloadCredentialPdf } from '../../utils/pdfReportEngine';
 import { PdfThumbnailPreview } from '../PdfThumbnailPreview';
@@ -68,6 +69,7 @@ export function AboutContactView({
   onSubmitContactInquiry,
 }: AboutContactViewProps) {
   const theme = settings.theme;
+  const resolvedMapPinLogo = resolveSlotLogoInfo(theme, 'storeMapPin');
   const flagship = outlets[0];
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   useEffect(() => {
@@ -428,6 +430,8 @@ export function AboutContactView({
             <StoreLocationMap
               outlets={outlets}
               googleMapEmbedUrl={theme.googleMapEmbedUrl}
+              pinLogoUrl={resolvedMapPinLogo.src}
+              pinShape={resolvedMapPinLogo.shape}
               primaryColor={theme.primaryColor}
               secondaryColor={theme.secondaryColor}
               surfaceColor={theme.surfaceColor}

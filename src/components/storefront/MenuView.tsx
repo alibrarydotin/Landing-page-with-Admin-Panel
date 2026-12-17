@@ -22,6 +22,7 @@ interface MenuViewProps {
   onCustomize: (item: MenuItem) => void;
   onQuickAddDecor: (item: EventDecorItem) => void;
   onOpenCakeStudio?: () => void;
+  onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
 }
 
 export function MenuView({
@@ -38,6 +39,7 @@ export function MenuView({
   onCustomize,
   onQuickAddDecor,
   onOpenCakeStudio,
+  onOpenDecorGifts,
 }: MenuViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDietary, setSelectedDietary] = useState<string>('All');
@@ -221,19 +223,46 @@ export function MenuView({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onOpenCakeStudio}
-              className="px-5 py-2.5 rounded-full bg-[#FEB693] hover:bg-white text-[#411902] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Open Custom Cake Studio →
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenCakeStudio}
+                className="px-5 py-2.5 rounded-full bg-[#FEB693] hover:bg-white text-[#411902] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Open Custom Cake Studio →
+              </button>
+              {onOpenDecorGifts && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDecorGifts('gifts')}
+                  className="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Decor &amp; Gifts Hub
+                </button>
+              )}
+            </div>
           </div>
         )}
 
         {/* Party & Event Decor Kits View (when toggled) */}
         {showDecorSection ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="flex flex-col gap-5">
+            {onOpenDecorGifts && (
+              <div className="rounded-2xl bg-[#FFF8F0] border border-[#D7C2B9]/80 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm text-[#411902] font-medium">
+                  Want full party backdrop zooms, multi-pack variants, or Birthday Age-Group &amp; Student Gifts?
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenDecorGifts('decor')}
+                  className="px-4 py-2 rounded-full text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                  style={{ backgroundColor: primary }}
+                >
+                  Open Full Decor Gallery &amp; Gift Finder →
+                </button>
+              </div>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {availableDecor.map((kit) => (
               <article
                 key={kit.id}
@@ -292,6 +321,7 @@ export function MenuView({
                 </div>
               </article>
             ))}
+            </div>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="rounded-3xl bg-white border border-dashed border-[#D7C2B9] p-12 text-center flex flex-col items-center gap-3">

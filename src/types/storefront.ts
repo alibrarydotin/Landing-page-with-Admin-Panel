@@ -4,6 +4,7 @@ export type StorefrontRoute =
   | 'home'
   | 'menu'
   | 'cake-studio'
+  | 'gifts-decor'
   | 'top-picks'
   | 'catering'
   | 'food-exhibition'
@@ -37,7 +38,7 @@ export interface CartItem {
   giftNote?: string;
   qty: number;
   unitPrice: number;
-  kind: 'menu' | 'decor' | 'custom-cake';
+  kind: 'menu' | 'decor' | 'gift' | 'custom-cake';
   customCakeLockCode?: string;
   customCakeSpec?: LockedCakeDesign;
 }

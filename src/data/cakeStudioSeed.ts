@@ -1,5 +1,8 @@
+import berryGanacheCakeImg from '../assets/images/product_berry_ganache_cake_1797087066044.jpg';
 import redVelvetBiscoffImg from '../assets/images/product_redvelvet_biscoff_cake_1797146817034.jpg';
-import { CakeMaterialItem, LockedCakeDesign } from '../types/oms';
+import cakeKidsThemeImg from '../assets/images/cake_example_kids_theme_1797497187583.jpg';
+import cakeAnniversaryTierImg from '../assets/images/cake_example_anniversary_tier_1797497187559.jpg';
+import { CakeDesignExample, CakeMaterialItem, LockedCakeDesign } from '../types/oms';
 
 export const INITIAL_CAKE_MATERIALS: CakeMaterialItem[] = [
   // 1. SPONGE & COCOA BASES
@@ -290,3 +293,91 @@ export const INITIAL_LOCKED_CAKE_DESIGNS: LockedCakeDesign[] = [
     customerPhone: '+91 98390 11223',
   },
 ];
+
+export const INITIAL_CAKE_EXAMPLES: CakeDesignExample[] = [
+  {
+    id: 'ex-cake-royal-crown',
+    title: 'Pastel Crown & Star Macaron Birthday Tier',
+    tagline: '2-tier pastel Swiss buttercream adorned with eggless macarons, white drip & gold crown',
+    occasion: 'Birthday Celebration',
+    imageUrl: cakeKidsThemeImg,
+    weightKg: 2.0,
+    tiers: 2,
+    shape: 'Round',
+    frostingColorHex: '#F3C6CF',
+    accentColorHex: '#C98A1A',
+    recommendedBaseId: 'mat-base-vanilla',
+    recommendedFillingId: 'mat-fill-berry',
+    recommendedFrostingId: 'mat-frost-philadelphia',
+    recommendedDecorIds: ['mat-decor-macaron'],
+    defaultInscription: 'Happy Birthday!',
+    chefBadge: 'Admin Marked Top Pick',
+    baseEstimateInr: 3250,
+    featuredByAdmin: true,
+    active: true,
+  },
+  {
+    id: 'ex-cake-gold-rose',
+    title: '24K Edible Gold & Kannauj Rose Couture',
+    tagline: 'Ivory Philadelphia cream cheese frosting with Swarna 24K gold leaf & damask rose',
+    occasion: 'Wedding Anniversary',
+    imageUrl: cakeAnniversaryTierImg,
+    weightKg: 2.0,
+    tiers: 2,
+    shape: 'Round',
+    frostingColorHex: '#FAF0E6',
+    accentColorHex: '#C98A1A',
+    recommendedBaseId: 'mat-base-saffron',
+    recommendedFillingId: 'mat-fill-hazelnut',
+    recommendedFrostingId: 'mat-frost-philadelphia',
+    recommendedDecorIds: ['mat-decor-goldleaf', 'mat-decor-rose'],
+    defaultInscription: 'Forever Together',
+    chefBadge: 'Admin Marked Signature',
+    baseEstimateInr: 3580,
+    featuredByAdmin: true,
+    active: true,
+  },
+  {
+    id: 'ex-cake-biscoff-velvet',
+    title: 'Lotus Biscoff & Red Velvet Speculoos Crown',
+    tagline: 'Natural crimson velvet sponge layered with imported Belgian Lotus Biscoff crunch',
+    occasion: 'Birthday Celebration',
+    imageUrl: redVelvetBiscoffImg,
+    weightKg: 1.5,
+    tiers: 1,
+    shape: 'Round',
+    frostingColorHex: '#FAF0E6',
+    accentColorHex: '#C57B42',
+    recommendedBaseId: 'mat-base-redvelvet',
+    recommendedFillingId: 'mat-fill-biscoff',
+    recommendedFrostingId: 'mat-frost-philadelphia',
+    recommendedDecorIds: ['mat-decor-rose'],
+    defaultInscription: 'Best Wishes Always',
+    chefBadge: 'Student & Youth Favourite',
+    baseEstimateInr: 2350,
+    featuredByAdmin: true,
+    active: true,
+  },
+  {
+    id: 'ex-cake-berry-ganache',
+    title: 'Valrhona 70% Berry Ganache Noir',
+    tagline: 'Belgian dark couverture mirror glaze crowned with Mahabaleshwar berries & Lindt shards',
+    occasion: 'Corporate Milestone',
+    imageUrl: berryGanacheCakeImg,
+    weightKg: 1.0,
+    tiers: 1,
+    shape: 'Round',
+    frostingColorHex: '#3D1E13',
+    accentColorHex: '#A5374F',
+    recommendedBaseId: 'mat-base-valrhona',
+    recommendedFillingId: 'mat-fill-callebaut',
+    recommendedFrostingId: 'mat-frost-ganache',
+    recommendedDecorIds: ['mat-decor-berries'],
+    defaultInscription: 'Cheers to Success!',
+    chefBadge: '100% Pure Cocoa Butter',
+    baseEstimateInr: 1790,
+    featuredByAdmin: false,
+    active: true,
+  },
+];
+

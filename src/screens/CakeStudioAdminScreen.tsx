@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
 import { useOms } from '../context/OmsContext';
 import {
+  CakeDesignExample,
   CakeDesignStatus,
   CakeMaterialCategory,
   CakeMaterialItem,
   LockedCakeDesign,
 } from '../types/oms';
+import { optimizeImageLightweight } from '../utils/imageUpload';
 
 const CATEGORY_LABELS: Record<CakeMaterialCategory, string> = {
   base: 'Sponge & Cocoa Bases',
@@ -24,15 +26,40 @@ const CAKE_STATUSES: CakeDesignStatus[] = [
   'Pushed to Order',
 ];
 
+const EXAMPLE_PRESET_IMAGES = [
+  {
+    label: 'Kids Crown Tier',
+    url: '/src/assets/images/cake_example_kids_theme_1797497187583.jpg',
+  },
+  {
+    label: '24K Gold Anniversary',
+    url: '/src/assets/images/cake_example_anniversary_tier_1797497187559.jpg',
+  },
+  {
+    label: 'Red Velvet Biscoff',
+    url: '/src/assets/images/product_redvelvet_biscoff_cake_1797146817034.jpg',
+  },
+  {
+    label: 'Berry Ganache',
+    url: '/src/assets/images/product_berry_ganache_cake_1797087066044.jpg',
+  },
+];
+
 export function CakeStudioAdminScreen() {
   const {
     cakeMaterials,
+    cakeExamples,
     lockedCakeDesigns,
     settings,
     addCakeMaterial,
     updateCakeMaterial,
     deleteCakeMaterial,
     toggleCakeMaterialAvailable,
+    addCakeExample,
+    updateCakeExample,
+    deleteCakeExample,
+    toggleCakeExampleFeatured,
+    toggleCakeExampleActive,
     saveLockedCakeDesign,
     updateLockedCakeDesignStatus,
     deleteLockedCakeDesign,
@@ -42,7 +69,7 @@ export function CakeStudioAdminScreen() {
     showToast,
   } = useOms();
 
-  const [tab, setTab] = useState<'blueprints' | 'materials' | 'studio'>('blueprints');
+  const [tab, setTab] = useState<'blueprints' | 'examples' | 'materials' | 'studio'>('blueprints');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [catFilter, setCatFilter] = useState<'all' | CakeMaterialCategory>('all');
   const [refreshing, setRefreshing] = useState(false);
@@ -63,6 +90,125 @@ export function CakeStudioAdminScreen() {
   const [matSwatchColor, setMatSwatchColor] = useState('#C98A1A');
   const [matDescription, setMatDescription] = useState('');
   const [matAvailable, setMatAvailable] = useState(true);
+
+  // Add / Edit Storefront Cake Example Modal state
+  const [showExModal, setShowExModal] = useState(false);
+  const [editingEx, setEditingEx] = useState<CakeDesignExample | null>(null);
+  const [exTitle, setExTitle] = useState('');
+  const [exTagline, setExTagline] = useState('');
+  const [exOccasion, setExOccasion] = useState('Birthday Celebration');
+  const [exImageUrl, setExImageUrl] = useState(EXAMPLE_PRESET_IMAGES[0].url);
+  const [exWeightKg, setExWeightKg] = useState('1.5');
+  const [exTiers, setExTiers] = useState<1 | 2 | 3>(2);
+  const [exShape, setExShape] = useState<CakeDesignExample['shape']>('Round');
+  const [exFrostHex, setExFrostHex] = useState('#FAF0E6');
+  const [exAccentHex, setExAccentHex] = useState('#C98A1A');
+  const [exBaseId, setExBaseId] = useState('');
+  const [exFillId, setExFillId] = useState('');
+  const [exFrostId, setExFrostId] = useState('');
+  const [exInscription, setExInscription] = useState('Happy Birthday!');
+  const [exChefBadge, setExChefBadge] = useState('Admin Marked Top Pick');
+  const [exEstimate, setExEstimate] = useState('2650');
+  const [exFeatured, setExFeatured] = useState(true);
+  const [exActive, setExActive] = useState(true);
+  const [uploadingExPhoto, setUploadingExPhoto] = useState(false);
+  const exFileRef = useRef<HTMLInputElement | null>(null);
+
+  const openAddExample = () => {
+    setEditingEx(null);
+    setExTitle('');
+    setExTagline('Handcrafted 100% eggless couture sponge with verified Belgian chocolate finish');
+    setExOccasion('Birthday Celebration');
+    setExImageUrl(EXAMPLE_PRESET_IMAGES[0].url);
+    setExWeightKg('1.5');
+    setExTiers(2);
+    setExShape('Round');
+    setExFrostHex('#FAF0E6');
+    setExAccentHex('#C98A1A');
+    setExBaseId(cakeMaterials.find((m) => m.category === 'base')?.id ?? '');
+    setExFillId(cakeMaterials.find((m) => m.category === 'filling')?.id ?? '');
+    setExFrostId(cakeMaterials.find((m) => m.category === 'frosting')?.id ?? '');
+    setExInscription('Happy Birthday!');
+    setExChefBadge('Admin Marked Top Pick');
+    setExEstimate('2650');
+    setExFeatured(true);
+    setExActive(true);
+    setShowExModal(true);
+  };
+
+  const openEditExample = (ex: CakeDesignExample) => {
+    setEditingEx(ex);
+    setExTitle(ex.title);
+    setExTagline(ex.tagline);
+    setExOccasion(ex.occasion);
+    setExImageUrl(ex.imageUrl);
+    setExWeightKg(String(ex.weightKg));
+    setExTiers(ex.tiers);
+    setExShape(ex.shape);
+    setExFrostHex(ex.frostingColorHex);
+    setExAccentHex(ex.accentColorHex);
+    setExBaseId(ex.recommendedBaseId ?? '');
+    setExFillId(ex.recommendedFillingId ?? '');
+    setExFrostId(ex.recommendedFrostingId ?? '');
+    setExInscription(ex.defaultInscription);
+    setExChefBadge(ex.chefBadge ?? '');
+    setExEstimate(String(ex.baseEstimateInr));
+    setExFeatured(ex.featuredByAdmin);
+    setExActive(ex.active);
+    setShowExModal(true);
+  };
+
+  const handleUploadExamplePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingExPhoto(true);
+    try {
+      const optimized = await optimizeImageLightweight(file, {
+        maxWidth: 960,
+        maxHeight: 960,
+        maxTargetBytes: 180 * 1024,
+        quality: 0.88,
+        skipGoogleBucket: true,
+      });
+      setExImageUrl(optimized.dataUrl);
+      showToast('Cake example reference photo ready');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to process image');
+    } finally {
+      setUploadingExPhoto(false);
+    }
+  };
+
+  const handleSaveExample = (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      title: exTitle.trim(),
+      tagline: exTagline.trim() || 'Signature chef-curated celebration cake',
+      occasion: exOccasion.trim() || 'Birthday Celebration',
+      imageUrl: exImageUrl.trim() || EXAMPLE_PRESET_IMAGES[0].url,
+      weightKg: Math.max(0.5, Number(exWeightKg) || 1),
+      tiers: exTiers,
+      shape: exShape,
+      frostingColorHex: exFrostHex || '#FAF0E6',
+      accentColorHex: exAccentHex || '#C98A1A',
+      recommendedBaseId: exBaseId || undefined,
+      recommendedFillingId: exFillId || undefined,
+      recommendedFrostingId: exFrostId || undefined,
+      recommendedDecorIds: editingEx?.recommendedDecorIds,
+      defaultInscription: exInscription.trim() || 'Happy Birthday!',
+      chefBadge: exChefBadge.trim() || undefined,
+      baseEstimateInr: Math.max(499, Math.round(Number(exEstimate) || 1500)),
+      featuredByAdmin: exFeatured,
+      active: exActive,
+    };
+    if (editingEx) {
+      updateCakeExample({ ...editingEx, ...payload });
+    } else {
+      addCakeExample(payload);
+    }
+    setShowExModal(false);
+  };
 
   const openAddMaterial = () => {
     setEditingMat(null);
@@ -184,6 +330,17 @@ export function CakeStudioAdminScreen() {
 
           <button
             type="button"
+            onClick={openAddExample}
+            className="inline-flex items-center gap-1.5 px-gutter-lg py-gutter-sm rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-95 cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              star
+            </span>
+            <span>+ Add Cake Example</span>
+          </button>
+
+          <button
+            type="button"
             onClick={openAddMaterial}
             className="inline-flex items-center gap-1.5 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
           >
@@ -237,6 +394,10 @@ export function CakeStudioAdminScreen() {
           {
             id: 'blueprints' as const,
             label: `Locked Customer Designs (${lockedCakeDesigns.length})`,
+          },
+          {
+            id: 'examples' as const,
+            label: `Admin Cake Examples (${cakeExamples.length})`,
           },
           {
             id: 'materials' as const,
@@ -482,7 +643,118 @@ export function CakeStudioAdminScreen() {
         </div>
       )}
 
-      {/* TAB 2: MATERIALS & LUXURY BRANDS CATALOG */}
+      {/* TAB 2: ADMIN-MARKED STOREFRONT CAKE EXAMPLES */}
+      {tab === 'examples' && (
+        <div className="flex flex-col gap-gutter-md">
+          <div className="rounded-lg bg-light-surface-container-low p-gutter-lg border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-title text-title-md text-light-on-surface">
+                Storefront Cake Design Examples &amp; Admin-Marked Signatures
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                Mark top cake photos as &ldquo;Admin Marked&rdquo; so customers visiting the Storefront Homepage or Cake Studio can load your best designs in one tap.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddExample}
+              className="px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+            >
+              + New Cake Example
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg">
+            {cakeExamples.map((ex) => (
+              <article
+                key={ex.id}
+                className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  <div className="aspect-[4/3] w-full bg-light-surface-container-low relative overflow-hidden">
+                    {ex.imageUrl ? (
+                      <img
+                        src={ex.imageUrl}
+                        alt={ex.title}
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover ${ex.active ? '' : 'opacity-45 grayscale'}`}
+                      />
+                    ) : null}
+                  </div>
+                  <div className="p-gutter-lg flex flex-col gap-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-label text-[11px] text-light-secondary truncate">
+                          {ex.occasion} · {ex.weightKg} kg · {ex.tiers}{' '}
+                          {ex.tiers === 1 ? 'Tier' : 'Tiers'} · {ex.shape}
+                        </p>
+                        <h3 className="font-title text-title-md text-light-on-surface mt-0.5">
+                          {ex.title}
+                        </h3>
+                      </div>
+                      <span className="font-mono text-title-md font-bold text-light-primary tabular-nums shrink-0">
+                        ₹{ex.baseEstimateInr.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <p className="font-body text-xs text-light-on-surface-variant line-clamp-2">
+                      {ex.tagline}
+                    </p>
+                    <p className="font-label text-[11px] text-light-on-surface mt-1">
+                      Default Plaque: &ldquo;{ex.defaultInscription}&rdquo;
+                      {ex.chefBadge ? ` · ${ex.chefBadge}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="px-gutter-lg py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant/40 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleCakeExampleFeatured(ex.id)}
+                      className={`px-3 py-1 rounded-full font-label text-xs cursor-pointer ${
+                        ex.featuredByAdmin
+                          ? 'bg-warning-container text-on-warning-container font-semibold'
+                          : 'bg-white border border-light-outline-variant text-light-on-surface-variant'
+                      }`}
+                    >
+                      {ex.featuredByAdmin ? '★ Admin Marked' : 'Mark Signature'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleCakeExampleActive(ex.id)}
+                      className={`px-3 py-1 rounded-full font-label text-xs cursor-pointer ${
+                        ex.active
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-light-error-container text-light-on-error-container'
+                      }`}
+                    >
+                      {ex.active ? 'Live' : 'Hidden'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditExample(ex)}
+                      className="text-xs font-label font-semibold text-light-primary hover:underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteCakeExample(ex.id)}
+                      className="text-xs font-label text-light-error hover:underline cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: MATERIALS & LUXURY BRANDS CATALOG */}
       {tab === 'materials' && (
         <div className="flex flex-col gap-gutter-md">
           <div className="flex flex-wrap items-center gap-2">
@@ -586,12 +858,13 @@ export function CakeStudioAdminScreen() {
         </div>
       )}
 
-      {/* TAB 3: ADMIN COUNTER BESPOKE CAKE DESIGNER */}
+      {/* TAB 4: ADMIN COUNTER BESPOKE CAKE DESIGNER */}
       {tab === 'studio' && (
         <CakeDesignStudio
           mode="admin"
           theme={settings.theme}
           materials={cakeMaterials}
+          examples={cakeExamples}
           isStoreOpen
           onLockDesign={(design) => {
             saveLockedCakeDesign(design);
@@ -846,6 +1119,289 @@ export function CakeStudioAdminScreen() {
                 Print Kitchen Sheet
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Storefront Cake Design Example Modal */}
+      {showExModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Storefront Cake Example Editor"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-light-on-surface/45 overflow-y-auto"
+        >
+          <div className="w-full max-w-xl my-auto max-h-[92vh] flex flex-col rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {editingEx ? 'Edit Cake Example' : 'Add Admin-Marked Cake Example'}
+              </h2>
+              <button type="button" onClick={() => setShowExModal(false)} className="cursor-pointer">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveExample} className="p-gutter-xl flex flex-col gap-3 overflow-y-auto">
+              <input
+                ref={exFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleUploadExamplePhoto}
+                className="hidden"
+              />
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="w-28 aspect-[4/3] rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-low shrink-0">
+                  {exImageUrl ? (
+                    <img src={exImageUrl} alt="Cake preview" className="w-full h-full object-cover" />
+                  ) : null}
+                </div>
+                <div className="flex-1 min-w-[200px] flex flex-col gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingExPhoto}
+                    onClick={() => exFileRef.current?.click()}
+                    className="self-start px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer"
+                  >
+                    {uploadingExPhoto ? 'Optimizing...' : 'Upload Cake Photo (PNG/JPEG)'}
+                  </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    {EXAMPLE_PRESET_IMAGES.map((preset) => (
+                      <button
+                        key={preset.url}
+                        type="button"
+                        onClick={() => setExImageUrl(preset.url)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-label border cursor-pointer ${
+                          exImageUrl === preset.url
+                            ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
+                            : 'bg-white border-light-outline-variant text-light-on-surface-variant'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Example Title *</label>
+                  <input
+                    type="text"
+                    required
+                    value={exTitle}
+                    onChange={(e) => setExTitle(e.target.value)}
+                    placeholder="e.g. Royal Crown Pastel Birthday Tier"
+                    className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Occasion *</label>
+                  <select
+                    value={exOccasion}
+                    onChange={(e) => setExOccasion(e.target.value)}
+                    className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  >
+                    <option value="Birthday Celebration">Birthday Celebration</option>
+                    <option value="Wedding Anniversary">Wedding Anniversary</option>
+                    <option value="Engagement / Sangeet">Engagement / Sangeet</option>
+                    <option value="Baby Shower & Welcome">Baby Shower &amp; Welcome</option>
+                    <option value="Corporate Milestone">Corporate Milestone</option>
+                    <option value="Custom Theme Party">Custom Theme Party</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-label text-[11px] mb-1">Chef Description / Tagline</label>
+                <input
+                  type="text"
+                  value={exTagline}
+                  onChange={(e) => setExTagline(e.target.value)}
+                  className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Weight (kg)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    value={exWeightKg}
+                    onChange={(e) => setExWeightKg(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Tiers</label>
+                  <select
+                    value={exTiers}
+                    onChange={(e) => setExTiers(Number(e.target.value) as 1 | 2 | 3)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  >
+                    <option value={1}>1 Tier</option>
+                    <option value={2}>2 Tiers</option>
+                    <option value={3}>3 Tiers</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Shape</label>
+                  <select
+                    value={exShape}
+                    onChange={(e) => setExShape(e.target.value as CakeDesignExample['shape'])}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  >
+                    <option value="Round">Round</option>
+                    <option value="Square">Square</option>
+                    <option value="Heart">Heart</option>
+                    <option value="Hexagon">Hexagon</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Estimate (₹)</label>
+                  <input
+                    type="number"
+                    min={499}
+                    value={exEstimate}
+                    onChange={(e) => setExEstimate(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Recommended Base</label>
+                  <select
+                    value={exBaseId}
+                    onChange={(e) => setExBaseId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  >
+                    {cakeMaterials
+                      .filter((m) => m.category === 'base')
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Recommended Filling</label>
+                  <select
+                    value={exFillId}
+                    onChange={(e) => setExFillId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  >
+                    {cakeMaterials
+                      .filter((m) => m.category === 'filling')
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Recommended Frosting</label>
+                  <select
+                    value={exFrostId}
+                    onChange={(e) => setExFrostId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  >
+                    {cakeMaterials
+                      .filter((m) => m.category === 'frosting')
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                <div className="sm:col-span-2">
+                  <label className="block font-label text-[11px] mb-1">Default Piped Plaque</label>
+                  <input
+                    type="text"
+                    value={exInscription}
+                    onChange={(e) => setExInscription(e.target.value)}
+                    className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Frosting Colour</label>
+                  <input
+                    type="color"
+                    value={exFrostHex}
+                    onChange={(e) => setExFrostHex(e.target.value)}
+                    className="w-full h-9 rounded-md border border-light-outline-variant bg-white cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Accent Colour</label>
+                  <input
+                    type="color"
+                    value={exAccentHex}
+                    onChange={(e) => setExAccentHex(e.target.value)}
+                    className="w-full h-9 rounded-md border border-light-outline-variant bg-white cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Chef / Admin Badge Text</label>
+                  <input
+                    type="text"
+                    value={exChefBadge}
+                    onChange={(e) => setExChefBadge(e.target.value)}
+                    placeholder="e.g. Admin Marked Top Pick"
+                    className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-4 pt-4">
+                  <label className="inline-flex items-center gap-2 text-xs font-label cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={exFeatured}
+                      onChange={(e) => setExFeatured(e.target.checked)}
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Admin Marked Showcase</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs font-label cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={exActive}
+                      onChange={(e) => setExActive(e.target.checked)}
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Live on Storefront</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowExModal(false)}
+                  className="px-4 py-2 font-label text-label-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+                >
+                  Save Cake Example
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

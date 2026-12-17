@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Crown,
   ExternalLink,
+  Gift,
+  GraduationCap,
   MapPin,
   PartyPopper,
   Plus,
@@ -20,7 +22,10 @@ import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { getOutletOperatingStatus } from '../../utils/outletHours';
 import {
   BulkPackage,
+  CakeDesignExample,
   CustomerReview,
+  EventDecorItem,
+  GiftCatalogItem,
   LovedCombo,
   LovedProductRank,
   MenuItem,
@@ -56,6 +61,9 @@ interface HomeViewProps {
   mostLoved?: LovedProductRank[];
   lovedCombos?: LovedCombo[];
   bulkPackages?: BulkPackage[];
+  cakeExamples?: CakeDesignExample[];
+  decorItems?: EventDecorItem[];
+  giftItems?: GiftCatalogItem[];
   favorites: string[];
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
@@ -63,6 +71,8 @@ interface HomeViewProps {
   onAddCombo?: (items: MenuItem[], comboTitle: string) => void;
   onNavigate: (route: StorefrontRoute) => void;
   onSelectCategoryAndGoMenu: (category: string) => void;
+  onSelectCakeExample?: (example: CakeDesignExample) => void;
+  onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
   onViewCredential: (cred: TrustCredential) => void;
 }
 
@@ -77,6 +87,9 @@ export function HomeView({
   mostLoved = [],
   lovedCombos = [],
   bulkPackages = [],
+  cakeExamples = [],
+  decorItems = [],
+  giftItems = [],
   favorites,
   onToggleFavorite,
   onQuickAdd,
@@ -84,6 +97,8 @@ export function HomeView({
   onAddCombo,
   onNavigate,
   onSelectCategoryAndGoMenu,
+  onSelectCakeExample,
+  onOpenDecorGifts,
   onViewCredential,
 }: HomeViewProps) {
   const [activeEventIdx, setActiveEventIdx] = useState(0);
@@ -92,6 +107,7 @@ export function HomeView({
 
   const theme = settings.theme;
   const resolvedHeroLogo = resolveSlotLogoInfo(theme, 'landingHeroBadge');
+  const resolvedMapPinLogo = resolveSlotLogoInfo(theme, 'storeMapPin');
   const logoSrc = resolvedHeroLogo.src;
   const heroLogoShape = resolvedHeroLogo.shape;
   const flagship = outlets[0];
@@ -432,6 +448,188 @@ export function HomeView({
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
+
+          {/* Admin-Marked Cake Examples + Connected Decor & Smart Age-Group Gift Hub */}
+          {(cakeExamples.some((c) => c.active) ||
+            decorItems.some((d) => d.available) ||
+            giftItems.some((g) => g.available)) && (
+            <div className="flex flex-col gap-6 pt-2">
+              {cakeExamples.filter((c) => c.active).length > 0 && (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <p
+                        className="text-[11px] font-semibold uppercase tracking-[0.16em]"
+                        style={{ color: theme.secondaryColor }}
+                      >
+                        Chef Curated &amp; Admin Marked
+                      </p>
+                      <h3
+                        className="font-display text-xl sm:text-2xl font-bold text-[#1D1B17]"
+                        style={headingStyle}
+                      >
+                        Ready-to-Load Bespoke Cake Examples
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('cake-studio')}
+                      className="text-xs font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      style={{ color: theme.primaryColor }}
+                    >
+                      <span>View All Examples &amp; Upload Photo</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                    {cakeExamples
+                      .filter((c) => c.active)
+                      .sort((a, b) => Number(b.featuredByAdmin) - Number(a.featuredByAdmin))
+                      .slice(0, 3)
+                      .map((ex) => (
+                        <article
+                          key={ex.id}
+                          className="rounded-2xl bg-white border border-[#D7C2B9]/80 overflow-hidden flex flex-col justify-between hover:-translate-y-0.5 hover:shadow-md transition-all"
+                        >
+                          <div>
+                            <div className="aspect-[4/3] w-full bg-[#F9F3EB] overflow-hidden">
+                              {ex.imageUrl ? (
+                                <img
+                                  src={ex.imageUrl}
+                                  alt={ex.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : null}
+                            </div>
+                            <div className="p-4 flex flex-col gap-1">
+                              <p className="text-[11px] font-medium text-[#6E5C53] truncate">
+                                {ex.occasion} · {ex.weightKg} kg · {ex.tiers}{' '}
+                                {ex.tiers === 1 ? 'Tier' : 'Tiers'}
+                                {ex.featuredByAdmin ? ' · Admin Marked' : ''}
+                              </p>
+                              <h4 className="font-display text-base font-bold text-[#1D1B17] leading-snug line-clamp-1">
+                                {ex.title}
+                              </h4>
+                              <p className="text-xs text-[#52443D] line-clamp-2">{ex.tagline}</p>
+                            </div>
+                          </div>
+                          <div className="mx-4 pt-3 pb-4 border-t border-[#D7C2B9]/45 flex items-center justify-between gap-2">
+                            <span className="font-mono text-sm font-bold text-[#411902] tabular-nums">
+                              ₹{ex.baseEstimateInr.toLocaleString('en-IN')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectCakeExample
+                                  ? onSelectCakeExample(ex)
+                                  : onNavigate('cake-studio')
+                              }
+                              className="px-4 py-2 rounded-full text-xs font-semibold text-white cursor-pointer"
+                              style={{ backgroundColor: theme.primaryColor }}
+                            >
+                              Customize Design
+                            </button>
+                          </div>
+                        </article>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Party Decorations Gallery Launchpad */}
+                <div className="rounded-3xl bg-white border border-[#D7C2B9]/85 p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-5 shadow-xs">
+                  <div className="w-full sm:w-44 aspect-[4/3] rounded-2xl overflow-hidden bg-[#F9F3EB] shrink-0">
+                    <img
+                      src={
+                        decorItems.find((d) => d.available && d.featured)?.image ||
+                        decorItems.find((d) => d.available)?.image ||
+                        '/src/assets/images/decor_luxury_arch_backdrop_1797497188673.jpg'
+                      }
+                      alt="Party Decorations Gallery"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex-1 flex flex-col gap-2">
+                    <p
+                      className="text-[11px] font-semibold uppercase tracking-[0.16em]"
+                      style={{ color: theme.secondaryColor }}
+                    >
+                      Party Props, Arches &amp; Neon Backdrops
+                    </p>
+                    <h4 className="font-display text-lg sm:text-xl font-bold text-[#1D1B17]">
+                      Shop Party Decorations Gallery
+                    </h4>
+                    <p className="text-xs text-[#52443D] leading-relaxed">
+                      Add balloon arches, LED backdrops, cake toppers &amp; table kits straight to your order (
+                      <span className="font-mono font-semibold tabular-nums">
+                        {decorItems.filter((d) => d.available).length}
+                      </span>{' '}
+                      curated kits ready).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenDecorGifts ? onOpenDecorGifts('decor') : onNavigate('gifts-decor')
+                      }
+                      className="self-start mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white cursor-pointer"
+                      style={{ backgroundColor: theme.primaryColor }}
+                    >
+                      <PartyPopper className="w-3.5 h-3.5" />
+                      <span>Browse Decor Gallery</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Smart Birthday Age-Group & Student Gift Finder */}
+                <div className="rounded-3xl bg-white border border-[#D7C2B9]/85 p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-5 shadow-xs">
+                  <div className="w-full sm:w-44 aspect-[4/3] rounded-2xl overflow-hidden bg-[#F9F3EB] shrink-0">
+                    <img
+                      src={
+                        giftItems.find((g) => g.available && g.isEducationalSpecial)?.image ||
+                        giftItems.find((g) => g.available)?.image ||
+                        '/src/assets/images/gift_student_educational_hamper_1797497190541.jpg'
+                      }
+                      alt="Birthday Age-Group and Student Educational Gifts"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex-1 flex flex-col gap-2">
+                    <p
+                      className="text-[11px] font-semibold uppercase tracking-[0.16em] inline-flex items-center gap-1"
+                      style={{ color: theme.secondaryColor }}
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" />
+                      <span>Smart Age-Group &amp; Student Gift Finder</span>
+                    </p>
+                    <h4 className="font-display text-lg sm:text-xl font-bold text-[#1D1B17]">
+                      Birthday, Educational &amp; Occasion Gifts
+                    </h4>
+                    <p className="text-xs text-[#52443D] leading-relaxed">
+                      Pick the right gift by age group (Kids 1-5, Junior 6-10, Teens 11-17, Students, Adults) including STEM &amp; study birthday hampers.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenDecorGifts ? onOpenDecorGifts('gifts') : onNavigate('gifts-decor')
+                      }
+                      className="self-start mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white cursor-pointer"
+                      style={{ backgroundColor: theme.secondaryColor }}
+                    >
+                      <Gift className="w-3.5 h-3.5" />
+                      <span>Find Birthday &amp; Student Gifts</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -998,6 +1196,8 @@ export function HomeView({
               <StoreLocationMap
                 outlets={outlets}
                 googleMapEmbedUrl={theme.googleMapEmbedUrl}
+                pinLogoUrl={resolvedMapPinLogo.src}
+                pinShape={resolvedMapPinLogo.shape}
                 primaryColor={theme.primaryColor}
                 secondaryColor={theme.secondaryColor}
                 surfaceColor={theme.surfaceColor}

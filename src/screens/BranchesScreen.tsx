@@ -8,6 +8,7 @@ import {
 import { useOms } from '../context/OmsContext';
 import { FLAGSHIP_GOOGLE_MAPS_URL } from '../data/extendedSeedData';
 import { Outlet, OutletScheduledClosure } from '../types/oms';
+import { resolveSlotLogoInfo } from '../utils/logoResolver';
 import {
   buildOutletHoursText,
   extract24hRangeFromHours,
@@ -353,16 +354,23 @@ export function BranchesScreen() {
           </div>
         </div>
 
-        <StoreLocationMap
-          outlets={outlets}
-          googleMapEmbedUrl={settings.theme.googleMapEmbedUrl}
-          primaryColor={settings.theme.primaryColor}
-          secondaryColor={settings.theme.secondaryColor}
-          surfaceColor="#FFFFFF"
-          displayFont={settings.theme.displayFont}
-          compact
-          onEditOutlet={openEditOutlet}
-        />
+        {(() => {
+          const mapPinLogo = resolveSlotLogoInfo(settings.theme, 'storeMapPin');
+          return (
+            <StoreLocationMap
+              outlets={outlets}
+              googleMapEmbedUrl={settings.theme.googleMapEmbedUrl}
+              pinLogoUrl={mapPinLogo.src}
+              pinShape={mapPinLogo.shape}
+              primaryColor={settings.theme.primaryColor}
+              secondaryColor={settings.theme.secondaryColor}
+              surfaceColor="#FFFFFF"
+              displayFont={settings.theme.displayFont}
+              compact
+              onEditOutlet={openEditOutlet}
+            />
+          );
+        })()}
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-gutter-lg items-stretch">
@@ -963,6 +971,7 @@ export function BranchesScreen() {
                 <AdminCoordinatePickerMap
                   lat={parsedLat}
                   lng={parsedLng}
+                  pinLogoUrl={resolveSlotLogoInfo(settings.theme, 'storeMapPin').src}
                   onPick={({ lat, lng }) => {
                     setLatInput(String(lat));
                     setLngInput(String(lng));

@@ -18,7 +18,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'orders', label: 'Orders & Kitchen', icon: 'receipt_long' },
   { id: 'products', label: 'Products & Pricing', icon: 'icecream' },
   { id: 'pos', label: 'Billing & POS', icon: 'point_of_sale' },
-  { id: 'bulk-events', label: 'Bulk & Events', icon: 'celebration' },
+  { id: 'bulk-events', label: 'Catering & Events', icon: 'celebration' },
   { id: 'cake-studio', label: 'Cake Studio & Brands', icon: 'cake' },
   { id: 'food-exhibition', label: 'Food Exhibition', icon: 'local_dining' },
   { id: 'top-picks-reviews', label: 'Top Picks & Reviews', icon: 'reviews' },
@@ -39,7 +39,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   orders: 'Orders & Kitchen Display',
   products: 'Products & Pricing',
   pos: 'Billing & Walk-in POS',
-  'bulk-events': 'Catering Studio, Decor Store & Events',
+  'bulk-events': 'Catering, Party Decor Gallery & Gift Studio',
   'cake-studio': 'Bespoke Cake Studio, Uploaded Designs & Luxury Brands',
   'food-exhibition': 'Food Exhibition, Partner Brands, Chefs & Organisers',
   'top-picks-reviews': 'Top Picks & Local Reviews',
@@ -65,6 +65,10 @@ export function LayoutShell({
   const {
     activeModule,
     setActiveModule,
+    bulkEventsTab,
+    setBulkEventsTab,
+    giftItems,
+    decorItems,
     storefrontSection,
     openStorefrontSection,
     storefrontAccount,
@@ -217,48 +221,90 @@ export function LayoutShell({
         {/* Navigation filtered by Owner Role Permissions */}
         <nav aria-label="Admin Modules" className="flex flex-col gap-1">
           {visibleNavItems.map((item) => {
-            const isActive = activeModule === item.id;
+            const isBulkParent = item.id === 'bulk-events';
+            const isGiftsDecorMode =
+              activeModule === 'bulk-events' &&
+              (bulkEventsTab === 'gifts' || bulkEventsTab === 'decor');
+            const isActive = isBulkParent
+              ? activeModule === 'bulk-events' && !isGiftsDecorMode
+              : activeModule === item.id;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectNav(item.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm rounded-md font-label text-label-md transition-all duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
-                  isActive
-                    ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
-                    : item.id === 'storefront-preview'
-                      ? 'bg-light-secondary/25 text-light-on-primary hover:bg-light-secondary/40 mt-1'
-                      : 'text-light-on-primary-container hover:bg-light-primary-container hover:translate-x-0.5'
-                }`}
-              >
-                <span className="flex items-center gap-gutter-md min-w-0">
-                  <span
-                    className={`material-symbols-outlined text-title-md shrink-0 ${
-                      isActive ? 'material-symbols-filled' : ''
+              <React.Fragment key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isBulkParent) {
+                      setBulkEventsTab('inquiries');
+                    }
+                    handleSelectNav(item.id);
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm rounded-md font-label text-label-md transition-all duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
+                    isActive
+                      ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
+                      : item.id === 'storefront-preview'
+                        ? 'bg-light-secondary/25 text-light-on-primary hover:bg-light-secondary/40 mt-1'
+                        : 'text-light-on-primary-container hover:bg-light-primary-container hover:translate-x-0.5'
+                  }`}
+                >
+                  <span className="flex items-center gap-gutter-md min-w-0">
+                    <span
+                      className={`material-symbols-outlined text-title-md shrink-0 ${
+                        isActive ? 'material-symbols-filled' : ''
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate whitespace-nowrap">{item.label}</span>
+                  </span>
+                  {item.id === 'orders' && (
+                    <span className="px-2 py-0.5 rounded-full bg-light-secondary text-light-on-secondary text-label-sm tabular-nums shrink-0">
+                      {pendingKitchenCount}
+                    </span>
+                  )}
+                  {item.id === 'bulk-events' && pendingBulkCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container text-label-sm tabular-nums shrink-0">
+                      {pendingBulkCount}
+                    </span>
+                  )}
+                  {item.id === 'inventory' && lowStockCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-label-sm tabular-nums shrink-0">
+                      {lowStockCount}
+                    </span>
+                  )}
+                </button>
+                {isBulkParent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkEventsTab('gifts');
+                      handleSelectNav('bulk-events');
+                    }}
+                    aria-current={isGiftsDecorMode ? 'page' : undefined}
+                    className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm rounded-md font-label text-label-md transition-all duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
+                      isGiftsDecorMode
+                        ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
+                        : 'text-light-on-primary-container hover:bg-light-primary-container hover:translate-x-0.5'
                     }`}
-                    aria-hidden="true"
                   >
-                    {item.icon}
-                  </span>
-                  <span className="truncate whitespace-nowrap">{item.label}</span>
-                </span>
-                {item.id === 'orders' && (
-                  <span className="px-2 py-0.5 rounded-full bg-light-secondary text-light-on-secondary text-label-sm tabular-nums shrink-0">
-                    {pendingKitchenCount}
-                  </span>
+                    <span className="flex items-center gap-gutter-md min-w-0">
+                      <span
+                        className={`material-symbols-outlined text-title-md shrink-0 ${
+                          isGiftsDecorMode ? 'material-symbols-filled' : ''
+                        }`}
+                        aria-hidden="true"
+                      >
+                        card_giftcard
+                      </span>
+                      <span className="truncate whitespace-nowrap">Gifts &amp; Party Decor</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-light-on-primary/15 text-light-on-primary text-[11px] tabular-nums shrink-0">
+                      {giftItems.length + decorItems.length}
+                    </span>
+                  </button>
                 )}
-                {item.id === 'bulk-events' && pendingBulkCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container text-label-sm tabular-nums shrink-0">
-                    {pendingBulkCount}
-                  </span>
-                )}
-                {item.id === 'inventory' && lowStockCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-label-sm tabular-nums shrink-0">
-                    {lowStockCount}
-                  </span>
-                )}
-              </button>
+              </React.Fragment>
             );
           })}
         </nav>

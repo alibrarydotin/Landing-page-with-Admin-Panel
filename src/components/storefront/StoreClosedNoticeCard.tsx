@@ -30,7 +30,7 @@ export function StoreClosedNoticeCard({
     <div
       role="status"
       aria-live="polite"
-      className={`rounded-2xl border overflow-hidden shadow-xs ${
+      className={`shrink-0 w-full rounded-2xl border shadow-xs ${
         compact ? 'p-4' : 'p-5 sm:p-6'
       }`}
       style={{
@@ -38,17 +38,23 @@ export function StoreClosedNoticeCard({
         borderColor: `${secondary}45`,
       }}
     >
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5 min-w-0">
+      <div
+        className={
+          compact
+            ? 'flex flex-col gap-3'
+            : 'flex flex-col md:flex-row md:items-center justify-between gap-4'
+        }
+      >
+        <div className="flex items-start gap-3 min-w-0">
           <div
-            className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border"
+            className={`${compact ? 'w-9 h-9' : 'w-11 h-11'} rounded-xl flex items-center justify-center shrink-0 border`}
             style={{
               backgroundColor: `${secondary}12`,
               borderColor: `${secondary}30`,
               color: secondary,
             }}
           >
-            <CalendarClock className="w-5 h-5" />
+            <CalendarClock className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
           </div>
 
           <div className="min-w-0 flex-1">

@@ -1,10 +1,14 @@
 import { STITCH_LOGO_URL } from '../data/seedData';
 import type { LandingThemeSettings, LogoSlotKey, LogoSlotSource } from '../types/oms';
 
+export const CLOUDINARY_STORE_PIN_LOGO_URL =
+  'https://res.cloudinary.com/zdwypvsx/image/upload/f_auto/q_auto/OMS_Logo_Circle.jpg';
+
 export const DEFAULT_LOGO_PLACEMENTS: Record<LogoSlotKey, LogoSlotSource> = {
   landingHeader: 'admin',
   landingHeroBadge: 'admin',
   landingFooter: 'circle',
+  storeMapPin: 'circle',
   eventsPage: 'circle',
   adminSidebar: 'admin',
   adminLogin: 'admin',
@@ -37,6 +41,12 @@ export const LOGO_SLOT_DESCRIPTORS: LogoSlotDescriptor[] = [
     label: 'Landing Page Bottom Footer',
     area: 'Website',
     description: 'Bottom footer brand logo (circle seal)',
+  },
+  {
+    key: 'storeMapPin',
+    label: 'Store Map Pin & Details Strip',
+    area: 'Website',
+    description: 'Google Map marker pin & store details emblem beneath the map',
   },
   {
     key: 'eventsPage',
@@ -88,9 +98,13 @@ export function resolveSlotLogoSrc(
   const source = resolveLogoSlotSource(theme, slot);
   const adminUrl = theme?.adminLogoUrl?.trim();
   const circleUrl = theme?.brandLogoUrl?.trim();
+  const mapPinCustomUrl = theme?.mapPinLogoUrl?.trim();
 
   if (source === 'admin') {
     return adminUrl || STITCH_LOGO_URL;
+  }
+  if (slot === 'storeMapPin') {
+    return mapPinCustomUrl || circleUrl || CLOUDINARY_STORE_PIN_LOGO_URL;
   }
   return circleUrl || STITCH_LOGO_URL;
 }

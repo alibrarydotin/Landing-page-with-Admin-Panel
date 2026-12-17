@@ -389,15 +389,79 @@ export interface OrganizedEvent {
   published: boolean;
 }
 
+export type DecorCategory =
+  | 'Balloon & Arch Setups'
+  | 'Backdrops & Neon'
+  | 'Cake Toppers & Candles'
+  | 'Table Styling & Props'
+  | 'Complete Theme Kits';
+
+export interface CatalogVariantOption {
+  label: string;
+  priceDelta: number;
+}
+
 export interface EventDecorItem {
   id: string;
   name: string;
+  category?: DecorCategory;
   occasion: string;
+  mrp?: number;
   price: number;
   stockQty: number;
   unit: string;
   description: string;
+  includesList?: string[];
+  variants?: CatalogVariantOption[];
   image?: string;
+  galleryImages?: string[];
+  featured?: boolean;
+  available: boolean;
+}
+
+export type GiftOccasion =
+  | 'Birthday'
+  | 'Student & Academic'
+  | 'Anniversary'
+  | 'Wedding & Engagement'
+  | 'Baby Shower'
+  | 'Housewarming'
+  | 'Corporate & Return Gift';
+
+export type GiftAgeGroup =
+  | 'Kids (1-5 yrs)'
+  | 'Junior (6-10 yrs)'
+  | 'Tweens & Teens (11-17 yrs)'
+  | 'Young Adults (18-25 yrs)'
+  | 'Adults & Parents (26-50 yrs)'
+  | 'Seniors (50+ yrs)'
+  | 'All Ages';
+
+export type GiftCategory =
+  | 'Educational & STEM Kits'
+  | 'Student Study & Stationery'
+  | 'Art & Creative Kits'
+  | 'Gourmet Choco & Gelato Hampers'
+  | 'Personalized Keepsakes'
+  | 'Return Gift Packs';
+
+export interface GiftCatalogItem {
+  id: string;
+  name: string;
+  category: GiftCategory;
+  occasions: GiftOccasion[];
+  ageGroups: GiftAgeGroup[];
+  isEducationalSpecial?: boolean;
+  isStudentRecommended?: boolean;
+  mrp?: number;
+  price: number;
+  stockQty: number;
+  unit: string;
+  description: string;
+  highlights?: string[];
+  variants?: CatalogVariantOption[];
+  image?: string;
+  featured: boolean;
   available: boolean;
 }
 
@@ -557,6 +621,7 @@ export type LogoSlotKey =
   | 'landingHeader'
   | 'landingHeroBadge'
   | 'landingFooter'
+  | 'storeMapPin'
   | 'eventsPage'
   | 'adminSidebar'
   | 'adminLogin'
@@ -588,6 +653,7 @@ export interface LandingThemeSettings {
   heroSubheadline: string;
   brandLogoUrl?: string;
   adminLogoUrl?: string;
+  mapPinLogoUrl?: string;
   adminLogoShape?: 'rounded' | 'circle' | 'square';
   adminBrandTitle?: string;
   adminBrandSubtitle?: string;
@@ -815,5 +881,27 @@ export interface LockedCakeDesign {
   customerName?: string;
   customerPhone?: string;
   linkedOrderId?: string;
+}
+
+export interface CakeDesignExample {
+  id: string;
+  title: string;
+  tagline: string;
+  occasion: string;
+  imageUrl: string;
+  weightKg: number;
+  tiers: 1 | 2 | 3;
+  shape: 'Round' | 'Heart' | 'Square' | 'Hexagon';
+  frostingColorHex: string;
+  accentColorHex: string;
+  recommendedBaseId?: string;
+  recommendedFillingId?: string;
+  recommendedFrostingId?: string;
+  recommendedDecorIds?: string[];
+  defaultInscription: string;
+  chefBadge?: string;
+  baseEstimateInr: number;
+  featuredByAdmin: boolean;
+  active: boolean;
 }
 

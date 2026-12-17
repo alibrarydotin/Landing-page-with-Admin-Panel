@@ -6,6 +6,7 @@ import { AboutContactView } from '../components/storefront/AboutContactView';
 import { AccountModal } from '../components/storefront/AccountModal';
 import { CartDrawer } from '../components/storefront/CartDrawer';
 import { CateringBookingView } from '../components/storefront/CateringBookingView';
+import { DecorGiftsHubView } from '../components/storefront/DecorGiftsHubView';
 import { EventsView } from '../components/storefront/EventsView';
 import { FoodExhibitionView } from '../components/storefront/FoodExhibitionView';
 import { HomeView } from '../components/storefront/HomeView';
@@ -21,6 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import {
   BulkInquiry,
+  CakeDesignExample,
   CustomerReview,
   EventDecorItem,
   LockedCakeDesign,
@@ -64,6 +66,7 @@ const STOREFRONT_ROUTES: StorefrontRoute[] = [
   'home',
   'menu',
   'cake-studio',
+  'gifts-decor',
   'top-picks',
   'catering',
   'food-exhibition',
@@ -86,8 +89,9 @@ function mapLegacySectionToRoute(section: StorefrontSection): StorefrontRoute {
     case 'home':
       return 'home';
     case 'menu':
-    case 'decor':
       return 'menu';
+    case 'decor':
+      return 'gifts-decor';
     case 'catering':
       return 'catering';
     case 'food-exhibition':
@@ -120,6 +124,7 @@ export function StorefrontPreviewScreen({
     menuCategories,
     dietaryTags,
     decorItems,
+    giftItems,
     organizedEvents,
     mostLoved,
     lovedCombos,
@@ -139,6 +144,7 @@ export function StorefrontPreviewScreen({
     eventOrganisers,
     exhibitionRegistrations,
     cakeMaterials,
+    cakeExamples,
     saveLockedCakeDesign,
     updateLockedCakeDesignStatus,
     voteExhibitionPresenter,
@@ -191,6 +197,10 @@ export function StorefrontPreviewScreen({
 
   // UI Overlays & Cross-view Filters
   const [selectedMenuCategory, setSelectedMenuCategory] = useState<string>('All');
+  const [decorGiftsInitialTab, setDecorGiftsInitialTab] = useState<'decor' | 'gifts' | undefined>(
+    undefined
+  );
+  const [prefillCakeExample, setPrefillCakeExample] = useState<CakeDesignExample | null>(null);
   const [bulkPrefill, setBulkPrefill] = useState<BulkPrefillState | null>(null);
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
@@ -726,10 +736,16 @@ export function StorefrontPreviewScreen({
           c.kind === 'custom-cake'
             ? `Custom Cake [${c.customCakeLockCode || 'BESPOKE'}] (${c.selectedVariant.label})`
             : c.kind === 'decor'
-              ? `[Decor] ${c.name}`
-              : c.selectedVariant.priceDelta > 0
-                ? `${c.name} (${c.selectedVariant.label})`
-                : c.name,
+              ? c.selectedVariant.priceDelta > 0
+                ? `[Decor] ${c.name} (${c.selectedVariant.label})`
+                : `[Decor] ${c.name}`
+              : c.kind === 'gift'
+                ? c.selectedVariant.priceDelta > 0
+                  ? `[Gift] ${c.name} (${c.selectedVariant.label})`
+                  : `[Gift] ${c.name}`
+                : c.selectedVariant.priceDelta > 0
+                  ? `${c.name} (${c.selectedVariant.label})`
+                  : c.name,
         qty: c.qty,
         unitPrice: c.unitPrice,
         notes: c.giftNote,
@@ -978,7 +994,9 @@ export function StorefrontPreviewScreen({
 
       <main className="flex-1 flex flex-col">
         {!storefrontOutletStatus.status.isOpen &&
-          ['home', 'menu', 'cake-studio', 'top-picks', 'offers'].includes(activeRoute) && (
+          ['home', 'menu', 'cake-studio', 'gifts-decor', 'top-picks', 'offers'].includes(
+            activeRoute
+          ) && (
             <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5">
               <StoreClosedNoticeCard
                 outlet={storefrontOutletStatus.outlet}
@@ -1000,6 +1018,9 @@ export function StorefrontPreviewScreen({
             mostLoved={mostLoved}
             lovedCombos={lovedCombos}
             bulkPackages={bulkPackages}
+            cakeExamples={cakeExamples}
+            decorItems={decorItems}
+            giftItems={giftItems}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onQuickAdd={handleQuickAddMenu}
@@ -1009,6 +1030,14 @@ export function StorefrontPreviewScreen({
             onSelectCategoryAndGoMenu={(cat) => {
               setSelectedMenuCategory(cat);
               navigateRoute('menu');
+            }}
+            onSelectCakeExample={(ex) => {
+              setPrefillCakeExample(ex);
+              navigateRoute('cake-studio');
+            }}
+            onOpenDecorGifts={(tab) => {
+              setDecorGiftsInitialTab(tab);
+              navigateRoute('gifts-decor');
             }}
             onViewCredential={(cred) => setViewingCredential(cred)}
           />
@@ -1029,6 +1058,10 @@ export function StorefrontPreviewScreen({
             onCustomize={(item) => setCustomizingItem(item)}
             onQuickAddDecor={handleQuickAddDecor}
             onOpenCakeStudio={() => navigateRoute('cake-studio')}
+            onOpenDecorGifts={(tab) => {
+              setDecorGiftsInitialTab(tab);
+              navigateRoute('gifts-decor');
+            }}
           />
         )}
 
@@ -1037,6 +1070,8 @@ export function StorefrontPreviewScreen({
             mode="storefront"
             theme={activeTheme}
             materials={cakeMaterials}
+            examples={cakeExamples}
+            prefillExample={prefillCakeExample}
             customerName={profile.name}
             customerPhone={profile.phone}
             isStoreOpen={storefrontOutletStatus.status.isOpen}
@@ -1046,6 +1081,33 @@ export function StorefrontPreviewScreen({
             }
             onLockDesign={saveLockedCakeDesign}
             onAddLockedCakeToCart={handleAddLockedCakeToCart}
+            onNavigateGiftsDecor={(tab) => {
+              setDecorGiftsInitialTab(tab);
+              navigateRoute('gifts-decor');
+            }}
+            onNavigateCatering={() => navigateRoute('catering')}
+            onNotify={notify}
+          />
+        )}
+
+        {activeRoute === 'gifts-decor' && (
+          <DecorGiftsHubView
+            theme={activeTheme}
+            decorItems={decorItems}
+            giftItems={giftItems}
+            cakeExamples={cakeExamples}
+            initialSection={decorGiftsInitialTab}
+            isStoreOpen={storefrontOutletStatus.status.isOpen}
+            storeClosedReopenLabel={
+              storefrontOutletStatus.status.reopenDateTimeLabel ||
+              storefrontOutletStatus.status.openLabel
+            }
+            onAddCartItem={handleAddConfiguredCartItem}
+            onSelectCakeExample={(ex) => {
+              setPrefillCakeExample(ex);
+              navigateRoute('cake-studio');
+            }}
+            onNavigate={navigateRoute}
             onNotify={notify}
           />
         )}
@@ -1074,6 +1136,11 @@ export function StorefrontPreviewScreen({
             prefill={bulkPrefill}
             onSubmitCateringBooking={handleSubmitBulkInquiry}
             onOpenFoodExhibition={() => navigateRoute('food-exhibition')}
+            onOpenCakeStudio={() => navigateRoute('cake-studio')}
+            onOpenDecorGifts={(tab) => {
+              setDecorGiftsInitialTab(tab);
+              navigateRoute('gifts-decor');
+            }}
           />
         )}
 

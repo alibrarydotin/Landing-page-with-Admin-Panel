@@ -216,7 +216,7 @@ export function CartDrawer({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-white border-b border-[#D7C2B9]/70 flex items-center justify-between gap-3">
+        <div className="px-6 py-4 bg-white border-b border-[#D7C2B9]/70 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full bg-[#411902] text-white flex items-center justify-center">
               <ShoppingBag className="w-4 h-4" />
@@ -241,7 +241,7 @@ export function CartDrawer({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5">
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
           {!isOutletOpenForOrders && outletStatus && (
             <StoreClosedNoticeCard
               outlet={outlet}
@@ -251,7 +251,11 @@ export function CartDrawer({
             />
           )}
           {items.length === 0 ? (
-            <div className="my-auto py-12 text-center flex flex-col items-center gap-4">
+            <div
+              className={`${
+                !isOutletOpenForOrders ? 'py-6' : 'py-12'
+              } text-center flex flex-col items-center gap-4`}
+            >
               <div className="w-16 h-16 rounded-full bg-[#F9F3EB] border border-[#D7C2B9] text-[#411902] flex items-center justify-center">
                 <ShoppingBag className="w-7 h-7" />
               </div>
@@ -318,6 +322,13 @@ export function CartDrawer({
                           {item.name}
                         </p>
                         <p className="text-[11px] text-[#85746C] mt-0.5">
+                          {item.kind === 'custom-cake'
+                            ? 'Bespoke Cake · '
+                            : item.kind === 'decor'
+                              ? 'Party Decor · '
+                              : item.kind === 'gift'
+                                ? 'Gift Box · '
+                                : ''}
                           {item.selectedVariant.label}
                           {item.selectedAddons.length > 0
                             ? ` · + ${item.selectedAddons.map((a) => a.name).join(', ')}`
@@ -640,7 +651,7 @@ export function CartDrawer({
 
         {/* Sticky Checkout Summary Footer */}
         {items.length > 0 && (
-          <div className="px-6 py-4 bg-white border-t border-[#D7C2B9]/80 flex flex-col gap-3">
+          <div className="px-6 py-4 bg-white border-t border-[#D7C2B9]/80 flex flex-col gap-3 shrink-0">
             <div className="flex flex-col gap-1 text-xs text-[#52443D]">
               <div className="flex justify-between">
                 <span>Items Subtotal</span>

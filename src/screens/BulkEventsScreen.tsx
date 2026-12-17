@@ -3,14 +3,89 @@ import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { IMG_DECOR_KIT } from '../data/extendedSeedData';
+import {
+  IMG_DECOR_ARCH_NEON,
+  IMG_DECOR_KIT,
+  IMG_DECOR_TABLE_TOPPER,
+  IMG_GIFT_CELEBRATION,
+  IMG_GIFT_STUDENT_EDU,
+} from '../data/extendedSeedData';
 import { IMG_EVENT_CART } from '../data/seedData';
-import { BulkInquiry, BulkPackage, EventDecorItem, OrganizedEvent } from '../types/oms';
+import {
+  BulkInquiry,
+  BulkPackage,
+  CatalogVariantOption,
+  DecorCategory,
+  EventDecorItem,
+  GiftAgeGroup,
+  GiftCatalogItem,
+  GiftCategory,
+  GiftOccasion,
+  OrganizedEvent,
+} from '../types/oms';
 import {
   validateAndProcessEventVideo,
   validateAndProcessProductImage,
 } from '../utils/imageUpload';
 import { downloadBulkEventsA4ReportPdf } from '../utils/pdfReportEngine';
+
+const DECOR_CATEGORIES: DecorCategory[] = [
+  'Balloon & Arch Setups',
+  'Backdrops & Neon',
+  'Cake Toppers & Candles',
+  'Table Styling & Props',
+  'Complete Theme Kits',
+];
+
+const GIFT_CATEGORIES: GiftCategory[] = [
+  'Educational & STEM Kits',
+  'Student Study & Stationery',
+  'Art & Creative Kits',
+  'Gourmet Choco & Gelato Hampers',
+  'Personalized Keepsakes',
+  'Return Gift Packs',
+];
+
+const GIFT_OCCASIONS: GiftOccasion[] = [
+  'Birthday',
+  'Student & Academic',
+  'Anniversary',
+  'Wedding & Engagement',
+  'Baby Shower',
+  'Housewarming',
+  'Corporate & Return Gift',
+];
+
+const GIFT_AGE_GROUPS: GiftAgeGroup[] = [
+  'Kids (1-5 yrs)',
+  'Junior (6-10 yrs)',
+  'Tweens & Teens (11-17 yrs)',
+  'Young Adults (18-25 yrs)',
+  'Adults & Parents (26-50 yrs)',
+  'Seniors (50+ yrs)',
+  'All Ages',
+];
+
+function parseVariantLines(text: string): CatalogVariantOption[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [rawLabel, rawDelta] = line.split('|');
+      const label = (rawLabel ?? '').trim();
+      const parsedDelta = Number(String(rawDelta ?? '0').replace(/[^\d.-]/g, ''));
+      return {
+        label: label || 'Standard Option',
+        priceDelta: Number.isFinite(parsedDelta) ? Math.max(0, Math.round(parsedDelta)) : 0,
+      };
+    });
+}
+
+function formatVariantLines(variants?: CatalogVariantOption[]): string {
+  if (!variants || variants.length === 0) return '';
+  return variants.map((v) => `${v.label} | ${v.priceDelta}`).join('\n');
+}
 
 const LIVE_COUNTER_OPTIONS = [
   'Live Artisanal Gelato Cart',
@@ -58,6 +133,7 @@ export function BulkEventsScreen() {
     bulkPackages,
     organizedEvents,
     decorItems,
+    giftItems,
     updateBulkInquiryStatus,
     addBulkInquiry,
     deleteBulkInquiry,
@@ -74,11 +150,20 @@ export function BulkEventsScreen() {
     updateDecorItem,
     deleteDecorItem,
     toggleDecorItemAvailable,
+    toggleDecorItemFeatured,
+    addGiftItem,
+    updateGiftItem,
+    deleteGiftItem,
+    toggleGiftItemAvailable,
+    toggleGiftItemFeatured,
+    bulkEventsTab,
+    setBulkEventsTab,
     setActiveModule,
     showToast,
   } = useOms();
 
-  const [tab, setTab] = useState<'inquiries' | 'packages' | 'decor' | 'events'>('inquiries');
+  const tab = bulkEventsTab;
+  const setTab = setBulkEventsTab;
   const [exportingPdf, setExportingPdf] = useState(false);
 
   const activeOutlet =
@@ -140,13 +225,45 @@ export function BulkEventsScreen() {
   const [editingDecor, setEditingDecor] = useState<EventDecorItem | null>(null);
   const [showDecorModal, setShowDecorModal] = useState(false);
   const [decorName, setDecorName] = useState('');
+  const [decorCategory, setDecorCategory] = useState<DecorCategory>('Complete Theme Kits');
   const [decorOccasion, setDecorOccasion] = useState('Birthday');
+  const [decorMrp, setDecorMrp] = useState('899');
   const [decorPrice, setDecorPrice] = useState('699');
   const [decorStock, setDecorStock] = useState('20');
   const [decorUnit, setDecorUnit] = useState('1 Complete Kit');
   const [decorDesc, setDecorDesc] = useState('');
+  const [decorIncludesText, setDecorIncludesText] = useState('');
+  const [decorVariantsText, setDecorVariantsText] = useState('');
+  const [decorFeatured, setDecorFeatured] = useState(false);
   const [decorImage, setDecorImage] = useState<string | undefined>(IMG_DECOR_KIT);
+  const [isDraggingDecorPhoto, setIsDraggingDecorPhoto] = useState(false);
   const decorFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Gift & Educational Store modal
+  const [editingGift, setEditingGift] = useState<GiftCatalogItem | null>(null);
+  const [showGiftModal, setShowGiftModal] = useState(false);
+  const [giftName, setGiftName] = useState('');
+  const [giftCategory, setGiftCategory] = useState<GiftCategory>('Educational & STEM Kits');
+  const [giftOccasions, setGiftOccasions] = useState<GiftOccasion[]>(['Birthday', 'Student & Academic']);
+  const [giftAgeGroups, setGiftAgeGroups] = useState<GiftAgeGroup[]>([
+    'Junior (6-10 yrs)',
+    'Tweens & Teens (11-17 yrs)',
+  ]);
+  const [giftIsEducational, setGiftIsEducational] = useState(true);
+  const [giftIsStudentRec, setGiftIsStudentRec] = useState(true);
+  const [giftMrp, setGiftMrp] = useState('1149');
+  const [giftPrice, setGiftPrice] = useState('899');
+  const [giftStock, setGiftStock] = useState('18');
+  const [giftUnit, setGiftUnit] = useState('1 Gift Box');
+  const [giftDesc, setGiftDesc] = useState('');
+  const [giftHighlightsText, setGiftHighlightsText] = useState('');
+  const [giftVariantsText, setGiftVariantsText] = useState('');
+  const [giftFeatured, setGiftFeatured] = useState(true);
+  const [giftImage, setGiftImage] = useState<string | undefined>(IMG_GIFT_STUDENT_EDU);
+  const [isDraggingGiftQuick, setIsDraggingGiftQuick] = useState(false);
+  const [isDraggingGiftModalPhoto, setIsDraggingGiftModalPhoto] = useState(false);
+  const giftFileRef = useRef<HTMLInputElement | null>(null);
+  const giftQuickFileRef = useRef<HTMLInputElement | null>(null);
 
   // Event Reel modal
   const [editingEvent, setEditingEvent] = useState<OrganizedEvent | null>(null);
@@ -256,11 +373,16 @@ export function BulkEventsScreen() {
   const openAddDecor = () => {
     setEditingDecor(null);
     setDecorName('');
+    setDecorCategory('Complete Theme Kits');
     setDecorOccasion('Birthday');
+    setDecorMrp('899');
     setDecorPrice('699');
     setDecorStock('20');
     setDecorUnit('1 Complete Kit');
     setDecorDesc('');
+    setDecorIncludesText('Metallic Balloon Garland\nLED Fairy Light Curtain\nMatching Cake Topper');
+    setDecorVariantsText('Standard Home Kit | 0\nDeluxe Grand Backdrop | 400');
+    setDecorFeatured(false);
     setDecorImage(IMG_DECOR_KIT);
     setShowDecorModal(true);
   };
@@ -268,19 +390,21 @@ export function BulkEventsScreen() {
   const openEditDecor = (d: EventDecorItem) => {
     setEditingDecor(d);
     setDecorName(d.name);
+    setDecorCategory(d.category ?? 'Complete Theme Kits');
     setDecorOccasion(d.occasion);
+    setDecorMrp(d.mrp && d.mrp > d.price ? String(d.mrp) : '');
     setDecorPrice(String(d.price));
     setDecorStock(String(d.stockQty));
     setDecorUnit(d.unit);
     setDecorDesc(d.description);
+    setDecorIncludesText((d.includesList ?? []).join('\n'));
+    setDecorVariantsText(formatVariantLines(d.variants));
+    setDecorFeatured(Boolean(d.featured));
     setDecorImage(d.image);
     setShowDecorModal(true);
   };
 
-  const handleDecorImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processDecorImageFile = async (file: File) => {
     try {
       const processed = await validateAndProcessProductImage(file);
       setDecorImage(processed.dataUrl);
@@ -290,24 +414,163 @@ export function BulkEventsScreen() {
     }
   };
 
+  const handleDecorImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processDecorImageFile(file);
+  };
+
   const handleSaveDecor = (e: React.FormEvent) => {
     e.preventDefault();
+    const includesList = decorIncludesText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const variants = parseVariantLines(decorVariantsText);
+    const offerPrice = Math.max(49, Number(decorPrice) || 499);
+    const rawMrp = Number(decorMrp);
+    const validMrp = Number.isFinite(rawMrp) && rawMrp > offerPrice ? Math.round(rawMrp) : 0;
     const payload = {
       name: decorName.trim(),
+      category: decorCategory,
       occasion: decorOccasion.trim() || 'All Parties',
-      price: Math.max(49, Number(decorPrice) || 499),
+      mrp: validMrp,
+      price: offerPrice,
       stockQty: Math.max(0, Number(decorStock) || 10),
       unit: decorUnit.trim() || '1 Pack',
       description: decorDesc.trim() || 'Curated event decoration supply ready for instant dispatch.',
+      includesList: includesList.length > 0 ? includesList : undefined,
+      variants: variants.length > 0 ? variants : undefined,
+      featured: decorFeatured,
       image: decorImage,
+      galleryImages: decorImage ? [decorImage] : undefined,
       available: editingDecor ? editingDecor.available : true,
     };
     if (editingDecor) {
-      updateDecorItem({ ...payload, id: editingDecor.id });
+      updateDecorItem({ ...editingDecor, ...payload });
     } else {
       addDecorItem(payload);
     }
     setShowDecorModal(false);
+  };
+
+  const openAddGift = (preloadedImage?: string) => {
+    const safePreloaded = typeof preloadedImage === 'string' ? preloadedImage : undefined;
+    setEditingGift(null);
+    setGiftName('');
+    setGiftCategory('Educational & STEM Kits');
+    setGiftOccasions(['Birthday', 'Student & Academic']);
+    setGiftAgeGroups(['Junior (6-10 yrs)', 'Tweens & Teens (11-17 yrs)']);
+    setGiftIsEducational(true);
+    setGiftIsStudentRec(true);
+    setGiftMrp('1149');
+    setGiftPrice('899');
+    setGiftStock('18');
+    setGiftUnit('1 Gift Box');
+    setGiftDesc('');
+    setGiftHighlightsText('STEM / Learning Activity Kit\nArtisanal Eggless Chocolate Treat\nGreeting Card Included');
+    setGiftVariantsText('Standard Gift Box | 0\nDeluxe + Engraved Name Tag | 200');
+    setGiftFeatured(true);
+    setGiftImage(safePreloaded || IMG_GIFT_STUDENT_EDU);
+    setShowGiftModal(true);
+  };
+
+  const openEditGift = (g: GiftCatalogItem) => {
+    setEditingGift(g);
+    setGiftName(g.name);
+    setGiftCategory(g.category);
+    setGiftOccasions(g.occasions.length > 0 ? g.occasions : ['Birthday']);
+    setGiftAgeGroups(g.ageGroups.length > 0 ? g.ageGroups : ['All Ages']);
+    setGiftIsEducational(Boolean(g.isEducationalSpecial));
+    setGiftIsStudentRec(Boolean(g.isStudentRecommended));
+    setGiftMrp(g.mrp && g.mrp > g.price ? String(g.mrp) : '');
+    setGiftPrice(String(g.price));
+    setGiftStock(String(g.stockQty));
+    setGiftUnit(g.unit);
+    setGiftDesc(g.description);
+    setGiftHighlightsText((g.highlights ?? []).join('\n'));
+    setGiftVariantsText(formatVariantLines(g.variants));
+    setGiftFeatured(g.featured);
+    setGiftImage(g.image || IMG_GIFT_CELEBRATION);
+    setShowGiftModal(true);
+  };
+
+  const processGiftImageFile = async (file: File, openNewModal = false) => {
+    try {
+      const processed = await validateAndProcessProductImage(file);
+      if (openNewModal) {
+        openAddGift(processed.dataUrl);
+        showToast('Gift box photo uploaded — set Title, MRP & Offer Price to publish!');
+      } else {
+        setGiftImage(processed.dataUrl);
+        showToast('Gift box photo ready');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+    }
+  };
+
+  const handleGiftImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processGiftImageFile(file, false);
+  };
+
+  const handleQuickGiftFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processGiftImageFile(file, true);
+  };
+
+  const toggleGiftOccasionItem = (occ: GiftOccasion) => {
+    setGiftOccasions((prev) =>
+      prev.includes(occ) ? (prev.length > 1 ? prev.filter((x) => x !== occ) : prev) : [...prev, occ]
+    );
+  };
+
+  const toggleGiftAgeItem = (age: GiftAgeGroup) => {
+    setGiftAgeGroups((prev) =>
+      prev.includes(age) ? (prev.length > 1 ? prev.filter((x) => x !== age) : prev) : [...prev, age]
+    );
+  };
+
+  const handleSaveGift = (e: React.FormEvent) => {
+    e.preventDefault();
+    const highlights = giftHighlightsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const variants = parseVariantLines(giftVariantsText);
+    const offerPrice = Math.max(49, Number(giftPrice) || 499);
+    const rawMrp = Number(giftMrp);
+    const validMrp = Number.isFinite(rawMrp) && rawMrp > offerPrice ? Math.round(rawMrp) : 0;
+    const payload = {
+      name: giftName.trim(),
+      category: giftCategory,
+      occasions: giftOccasions.length > 0 ? giftOccasions : (['Birthday'] as GiftOccasion[]),
+      ageGroups: giftAgeGroups.length > 0 ? giftAgeGroups : (['All Ages'] as GiftAgeGroup[]),
+      isEducationalSpecial: giftIsEducational,
+      isStudentRecommended: giftIsStudentRec,
+      mrp: validMrp,
+      price: offerPrice,
+      stockQty: Math.max(0, Number(giftStock) || 10),
+      unit: giftUnit.trim() || '1 Gift Box',
+      description: giftDesc.trim() || 'Thoughtfully curated gift hamper packed fresh for celebrations.',
+      highlights: highlights.length > 0 ? highlights : undefined,
+      variants: variants.length > 0 ? variants : undefined,
+      image: giftImage || IMG_GIFT_CELEBRATION,
+      featured: giftFeatured,
+      available: editingGift ? editingGift.available : true,
+    };
+    if (editingGift) {
+      updateGiftItem({ ...editingGift, ...payload });
+    } else {
+      addGiftItem(payload);
+    }
+    setShowGiftModal(false);
   };
 
   const openAddEvent = () => {
@@ -443,7 +706,21 @@ export function BulkEventsScreen() {
             <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
               celebration
             </span>
-            <span>Event Decor Store ({decorItems.length})</span>
+            <span>Party Decor Store ({decorItems.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('gifts')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'gifts'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              card_giftcard
+            </span>
+            <span>Gift &amp; Educational Store ({giftItems.length})</span>
           </button>
           <button
             type="button"
@@ -517,6 +794,18 @@ export function BulkEventsScreen() {
                 add
               </span>
               <span>Add Decoration Item</span>
+            </button>
+          )}
+          {tab === 'gifts' && (
+            <button
+              type="button"
+              onClick={() => openAddGift()}
+              className="inline-flex items-center gap-1 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                add
+              </span>
+              <span>Add Gift Box</span>
             </button>
           )}
           {tab === 'events' && (
@@ -832,31 +1121,65 @@ export function BulkEventsScreen() {
                       <h3 className="font-title text-title-md text-light-on-surface leading-snug">
                         {item.name}
                       </h3>
-                      <span className="font-mono text-title-md text-light-primary tabular-nums shrink-0">
-                        ₹{item.price}
-                      </span>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono text-title-md font-bold text-light-primary tabular-nums block">
+                          ₹{item.price}
+                        </span>
+                        {item.mrp && item.mrp > item.price && (
+                          <span className="font-mono text-[11px] text-light-outline tabular-nums block">
+                            <span className="line-through">MRP ₹{item.mrp}</span>
+                            {' · '}
+                            <span className="text-success font-semibold">
+                              {Math.round(((item.mrp - item.price) / item.mrp) * 100)}% OFF
+                            </span>
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <p className="font-label text-label-sm text-light-secondary">
-                      {item.unit} · Stock: {item.stockQty} left
+                      {item.category ?? 'Party Kit'} · {item.unit} · Stock: {item.stockQty} left
                     </p>
                     <p className="font-body text-body-sm text-light-on-surface-variant">
                       {item.description}
                     </p>
+                    {item.includesList && item.includesList.length > 0 && (
+                      <p className="font-body text-xs text-light-on-surface-variant/85 mt-0.5">
+                        Includes: {item.includesList.slice(0, 3).join(' · ')}
+                      </p>
+                    )}
+                    {item.variants && item.variants.length > 0 && (
+                      <p className="font-mono text-[11px] text-light-primary mt-0.5">
+                        {item.variants.length} pack variant{item.variants.length > 1 ? 's' : ''} configured
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <div className="px-gutter-lg py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant/40 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleDecorItemAvailable(item.id)}
-                    className={`px-3 py-1 rounded-full font-label text-label-sm cursor-pointer ${
-                      item.available
-                        ? 'bg-success-container text-on-success-container'
-                        : 'bg-light-error-container text-light-on-error-container'
-                    }`}
-                  >
-                    {item.available ? 'Live on Storefront' : 'Hidden'}
-                  </button>
+                <div className="px-gutter-lg py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant/40 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleDecorItemAvailable(item.id)}
+                      className={`px-3 py-1 rounded-full font-label text-label-sm cursor-pointer ${
+                        item.available
+                          ? 'bg-success-container text-on-success-container'
+                          : 'bg-light-error-container text-light-on-error-container'
+                      }`}
+                    >
+                      {item.available ? 'Live on Storefront' : 'Hidden'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleDecorItemFeatured(item.id)}
+                      className={`px-2.5 py-1 rounded-full font-label text-xs cursor-pointer ${
+                        item.featured
+                          ? 'bg-warning-container text-on-warning-container font-semibold'
+                          : 'bg-white border border-light-outline-variant text-light-on-surface-variant'
+                      }`}
+                    >
+                      {item.featured ? '★ Featured' : 'Feature'}
+                    </button>
+                  </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -868,6 +1191,219 @@ export function BulkEventsScreen() {
                     <button
                       type="button"
                       onClick={() => deleteDecorItem(item.id)}
+                      className="font-label text-label-sm text-light-error hover:underline cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: GIFT, BIRTHDAY AGE-GROUP & EDUCATIONAL STUDENT STORE */}
+      {tab === 'gifts' && (
+        <div className="flex flex-col gap-gutter-md">
+          <div className="rounded-lg bg-light-surface-container-low p-gutter-lg border border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  card_giftcard
+                </span>
+              </div>
+              <div>
+                <h2 className="font-title text-title-md text-light-on-surface">
+                  Gift Materials Upload, MRP vs Offer Price &amp; Age-Group Store
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                  Upload new gift photos, set MRP &amp; Offer Price, and assign Occasion &amp; Birthday Age Groups (Kids, Junior, Tweens, Students, Parents) synced live to your Storefront Gift Finder.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openAddGift()}
+              className="px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+            >
+              + Add Gift Box
+            </button>
+          </div>
+
+          <input
+            ref={giftQuickFileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+            onChange={handleQuickGiftFileUpload}
+            className="hidden"
+          />
+
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Drag and drop or click to upload a new Gift Box photo"
+            onClick={() => giftQuickFileRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                giftQuickFileRef.current?.click();
+              }
+            }}
+            onDragEnter={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingGiftQuick(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isDraggingGiftQuick) setIsDraggingGiftQuick(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+              setIsDraggingGiftQuick(false);
+            }}
+            onDrop={async (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingGiftQuick(false);
+              const file = e.dataTransfer?.files?.[0];
+              if (file) await processGiftImageFile(file, true);
+            }}
+            className={`rounded-lg border-2 border-dashed p-gutter-lg flex flex-col sm:flex-row items-center justify-between gap-3 transition-all cursor-pointer ${
+              isDraggingGiftQuick
+                ? 'border-light-primary bg-light-secondary-container/40 ring-2 ring-light-primary/20'
+                : 'border-light-outline-variant bg-light-surface-container-lowest hover:border-light-primary'
+            }`}
+          >
+            <div className="flex items-center gap-3 text-center sm:text-left">
+              <div className="w-11 h-11 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  add_photo_alternate
+                </span>
+              </div>
+              <div>
+                <p className="font-title text-title-sm text-light-on-surface">
+                  {isDraggingGiftQuick
+                    ? 'Drop Gift Material Photo Here to Launch Editor!'
+                    : 'Drag & Drop Gift Box Photo Here (or Click to Upload New Gift Item)'}
+                </p>
+                <p className="font-body text-xs text-light-on-surface-variant">
+                  Instantly creates a new Gift &amp; Educational Box where you can set MRP (₹), Offer Price (₹), Age Groups &amp; Occasions.
+                </p>
+              </div>
+            </div>
+            <span className="px-3.5 py-1.5 rounded-full border border-light-primary text-light-primary font-label text-label-sm whitespace-nowrap shrink-0">
+              Browse Photo
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg items-stretch">
+            {giftItems.map((gift) => (
+              <article
+                key={gift.id}
+                className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-sm overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  <div className="aspect-[4/3] w-full bg-light-surface-container-low relative overflow-hidden">
+                    {gift.image ? (
+                      <img
+                        src={gift.image}
+                        alt={gift.name}
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover ${gift.available ? '' : 'opacity-45 grayscale'}`}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center text-light-primary">
+                        <span className="material-symbols-outlined text-display-md">card_giftcard</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-gutter-lg flex flex-col gap-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-label text-[11px] font-semibold text-light-secondary truncate">
+                          {gift.category}
+                          {gift.isEducationalSpecial ? ' · Educational Special' : ''}
+                          {gift.isStudentRecommended ? ' · Student Pick' : ''}
+                        </p>
+                        <h3 className="font-title text-title-md text-light-on-surface leading-snug mt-0.5">
+                          {gift.name}
+                        </h3>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono text-title-md font-bold text-light-primary tabular-nums block">
+                          ₹{gift.price}
+                        </span>
+                        {gift.mrp && gift.mrp > gift.price && (
+                          <span className="font-mono text-[11px] text-light-outline tabular-nums block">
+                            <span className="line-through">MRP ₹{gift.mrp}</span>
+                            {' · '}
+                            <span className="text-success font-semibold">
+                              {Math.round(((gift.mrp - gift.price) / gift.mrp) * 100)}% OFF
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <p className="font-label text-xs text-light-on-surface-variant">
+                      Occasions: {gift.occasions.join(', ')}
+                    </p>
+                    <p className="font-label text-xs text-light-primary">
+                      Age Groups: {gift.ageGroups.join(', ')}
+                    </p>
+                    <p className="font-body text-body-sm text-light-on-surface-variant line-clamp-2">
+                      {gift.description}
+                    </p>
+                    <p className="font-mono text-[11px] text-light-outline mt-0.5">
+                      {gift.unit} · Stock: {gift.stockQty} left
+                      {gift.variants && gift.variants.length > 0
+                        ? ` · ${gift.variants.length} pack options`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="px-gutter-lg py-gutter-md bg-light-surface-container-low border-t border-light-outline-variant/40 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleGiftItemAvailable(gift.id)}
+                      className={`px-3 py-1 rounded-full font-label text-label-sm cursor-pointer ${
+                        gift.available
+                          ? 'bg-success-container text-on-success-container'
+                          : 'bg-light-error-container text-light-on-error-container'
+                      }`}
+                    >
+                      {gift.available ? 'Live on Storefront' : 'Hidden'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleGiftItemFeatured(gift.id)}
+                      className={`px-2.5 py-1 rounded-full font-label text-xs cursor-pointer ${
+                        gift.featured
+                          ? 'bg-warning-container text-on-warning-container font-semibold'
+                          : 'bg-white border border-light-outline-variant text-light-on-surface-variant'
+                      }`}
+                    >
+                      {gift.featured ? '★ Featured' : 'Feature'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditGift(gift)}
+                      className="font-label text-label-sm text-light-primary hover:underline cursor-pointer"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteGiftItem(gift.id)}
                       className="font-label text-label-sm text-light-error hover:underline cursor-pointer"
                     >
                       Delete
@@ -1298,7 +1834,7 @@ export function BulkEventsScreen() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md max-h-[90vh] flex flex-col rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+          <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
             <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
               <h2 className="font-headline text-headline-md text-light-on-surface">
                 {editingDecor ? 'Edit Decoration Item' : 'Add Party Decoration Supply'}
@@ -1311,11 +1847,40 @@ export function BulkEventsScreen() {
               <input
                 ref={decorFileRef}
                 type="file"
-                accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                 onChange={handleDecorImageUpload}
                 className="hidden"
               />
-              <div className="flex items-center gap-gutter-md">
+              <div
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingDecorPhoto(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!isDraggingDecorPhoto) setIsDraggingDecorPhoto(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  setIsDraggingDecorPhoto(false);
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingDecorPhoto(false);
+                  const file = e.dataTransfer?.files?.[0];
+                  if (file) await processDecorImageFile(file);
+                }}
+                className={`rounded-lg border-2 border-dashed p-3 flex flex-wrap items-center gap-gutter-md transition-colors ${
+                  isDraggingDecorPhoto
+                    ? 'border-light-primary bg-light-secondary-container/35'
+                    : 'border-light-outline-variant bg-light-surface-container-low/60'
+                }`}
+              >
                 <div className="w-24 aspect-[4/3] rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-low shrink-0">
                   {decorImage ? (
                     <img src={decorImage} alt="Preview" className="w-full h-full object-cover" />
@@ -1325,13 +1890,35 @@ export function BulkEventsScreen() {
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => decorFileRef.current?.click()}
-                  className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
-                >
-                  {decorImage ? 'Change PNG / JPEG' : 'Upload PNG / JPEG'}
-                </button>
+                <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
+                  <button
+                    type="button"
+                    onClick={() => decorFileRef.current?.click()}
+                    className="self-start px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                  >
+                    {isDraggingDecorPhoto
+                      ? 'Drop Decor Photo Now!'
+                      : decorImage
+                        ? 'Drag & Drop or Change Photo'
+                        : 'Drag & Drop or Upload PNG / JPEG'}
+                  </button>
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      { label: 'Theme Kit', url: IMG_DECOR_KIT },
+                      { label: 'Balloon Arch', url: IMG_DECOR_ARCH_NEON },
+                      { label: 'Table & Topper', url: IMG_DECOR_TABLE_TOPPER },
+                    ].map((preset) => (
+                      <button
+                        key={preset.url}
+                        type="button"
+                        onClick={() => setDecorImage(preset.url)}
+                        className="px-2 py-0.5 rounded border border-light-outline-variant text-[10px] font-label bg-white cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
               <input
                 type="text"
@@ -1341,11 +1928,22 @@ export function BulkEventsScreen() {
                 placeholder="Decoration Kit / Supply Name"
                 className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
-              <div className="grid grid-cols-2 gap-gutter-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
+                <select
+                  value={decorCategory}
+                  onChange={(e) => setDecorCategory(e.target.value as DecorCategory)}
+                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                >
+                  {DECOR_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={decorOccasion}
                   onChange={(e) => setDecorOccasion(e.target.value)}
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
                 >
                   <option>Birthday</option>
                   <option>Anniversary</option>
@@ -1358,42 +1956,407 @@ export function BulkEventsScreen() {
                   value={decorUnit}
                   onChange={(e) => setDecorUnit(e.target.value)}
                   placeholder="Unit (e.g. 1 Kit)"
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  className="px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-gutter-sm">
-                <input
-                  type="number"
-                  required
-                  min={49}
-                  value={decorPrice}
-                  onChange={(e) => setDecorPrice(e.target.value)}
-                  placeholder="Price ₹"
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
-                />
-                <input
-                  type="number"
-                  required
-                  min={0}
-                  value={decorStock}
-                  onChange={(e) => setDecorStock(e.target.value)}
-                  placeholder="Stock Qty"
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
-                />
+              <div className="grid grid-cols-3 gap-gutter-sm">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">MRP (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={decorMrp}
+                    onChange={(e) => setDecorMrp(e.target.value)}
+                    placeholder="e.g. 999"
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Offer Price (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    min={49}
+                    value={decorPrice}
+                    onChange={(e) => setDecorPrice(e.target.value)}
+                    placeholder="e.g. 699"
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Stock Qty</label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    value={decorStock}
+                    onChange={(e) => setDecorStock(e.target.value)}
+                    placeholder="Stock Qty"
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm tabular-nums"
+                  />
+                </div>
               </div>
+              {Number(decorMrp) > Number(decorPrice) && Number(decorPrice) > 0 && (
+                <p className="text-[11px] font-semibold text-success bg-success-container/35 px-3 py-1.5 rounded-md tabular-nums">
+                  Storefront Display: ₹{Number(decorPrice).toLocaleString('en-IN')} · MRP{' '}
+                  <span className="line-through">₹{Number(decorMrp).toLocaleString('en-IN')}</span> · Save ₹
+                  {(Number(decorMrp) - Number(decorPrice)).toLocaleString('en-IN')} (
+                  {Math.round(((Number(decorMrp) - Number(decorPrice)) / Number(decorMrp)) * 100)}% OFF)
+                </p>
+              )}
               <textarea
                 rows={2}
                 value={decorDesc}
                 onChange={(e) => setDecorDesc(e.target.value)}
-                placeholder="What's inside this decoration kit..."
+                placeholder="What makes this decoration kit special..."
                 className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">
+                    Inside Kit Items (one per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={decorIncludesText}
+                    onChange={(e) => setDecorIncludesText(e.target.value)}
+                    placeholder="Pastel Balloon Garland&#10;LED Neon Sign"
+                    className="w-full px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">
+                    Pack Variants (Label | Extra ₹ per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={decorVariantsText}
+                    onChange={(e) => setDecorVariantsText(e.target.value)}
+                    placeholder="Standard Kit | 0&#10;Deluxe Backdrop | 400"
+                    className="w-full px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 font-label text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={decorFeatured}
+                  onChange={(e) => setDecorFeatured(e.target.checked)}
+                  className="w-4 h-4 accent-light-primary"
+                />
+                <span>Feature on Landing Page Showcase</span>
+              </label>
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setShowDecorModal(false)} className="px-4 py-2 font-label text-label-md cursor-pointer">
                   Cancel
                 </button>
                 <button type="submit" className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer">
                   Save Decor Item
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT GIFT & EDUCATIONAL STORE MODAL */}
+      {showGiftModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-light-on-surface/45"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gift Box & Educational Hamper Editor"
+        >
+          <div className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {editingGift ? 'Edit Gift Box / Hamper' : 'Add New Gift & Educational Hamper'}
+              </h2>
+              <button type="button" onClick={() => setShowGiftModal(false)} className="cursor-pointer">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <form onSubmit={handleSaveGift} className="p-gutter-xl flex flex-col gap-3 overflow-y-auto">
+              <input
+                ref={giftFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                onChange={handleGiftImageUpload}
+                className="hidden"
+              />
+              <div
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingGiftModalPhoto(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!isDraggingGiftModalPhoto) setIsDraggingGiftModalPhoto(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  setIsDraggingGiftModalPhoto(false);
+                }}
+                onDrop={async (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingGiftModalPhoto(false);
+                  const file = e.dataTransfer?.files?.[0];
+                  if (file) await processGiftImageFile(file, false);
+                }}
+                className={`rounded-lg border-2 border-dashed p-3 flex flex-wrap items-center gap-gutter-md transition-colors ${
+                  isDraggingGiftModalPhoto
+                    ? 'border-light-primary bg-light-secondary-container/35'
+                    : 'border-light-outline-variant bg-light-surface-container-low/60'
+                }`}
+              >
+                <div className="w-24 aspect-[4/3] rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-low shrink-0">
+                  {giftImage ? (
+                    <img src={giftImage} alt="Gift preview" className="w-full h-full object-cover" />
+                  ) : null}
+                </div>
+                <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
+                  <button
+                    type="button"
+                    onClick={() => giftFileRef.current?.click()}
+                    className="self-start px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                  >
+                    {isDraggingGiftModalPhoto
+                      ? 'Drop Gift Photo Right Here!'
+                      : 'Drag & Drop or Upload Gift Photo'}
+                  </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setGiftImage(IMG_GIFT_STUDENT_EDU)}
+                      className="px-2 py-0.5 rounded border border-light-outline-variant text-[10px] font-label bg-white cursor-pointer"
+                    >
+                      Student &amp; STEM Hamper
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGiftImage(IMG_GIFT_CELEBRATION)}
+                      className="px-2 py-0.5 rounded border border-light-outline-variant text-[10px] font-label bg-white cursor-pointer"
+                    >
+                      Luxury Chocolate Gift Box
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Gift Box Title *</label>
+                  <input
+                    type="text"
+                    required
+                    value={giftName}
+                    onChange={(e) => setGiftName(e.target.value)}
+                    placeholder="e.g. Junior Explorer STEM & Truffle Hamper"
+                    className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Gift Category *</label>
+                  <select
+                    value={giftCategory}
+                    onChange={(e) => setGiftCategory(e.target.value as GiftCategory)}
+                    className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  >
+                    {GIFT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">MRP (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={giftMrp}
+                    onChange={(e) => setGiftMrp(e.target.value)}
+                    placeholder="e.g. 1199"
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Offer Price (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    min={49}
+                    value={giftPrice}
+                    onChange={(e) => setGiftPrice(e.target.value)}
+                    placeholder="e.g. 899"
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Stock Qty</label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    value={giftStock}
+                    onChange={(e) => setGiftStock(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">Unit</label>
+                  <input
+                    type="text"
+                    value={giftUnit}
+                    onChange={(e) => setGiftUnit(e.target.value)}
+                    placeholder="1 Gift Box"
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  />
+                </div>
+              </div>
+              {Number(giftMrp) > Number(giftPrice) && Number(giftPrice) > 0 && (
+                <p className="text-[11px] font-semibold text-success bg-success-container/35 px-3 py-1.5 rounded-md tabular-nums">
+                  Customer Price Preview: ₹{Number(giftPrice).toLocaleString('en-IN')} · MRP{' '}
+                  <span className="line-through">₹{Number(giftMrp).toLocaleString('en-IN')}</span> · Save ₹
+                  {(Number(giftMrp) - Number(giftPrice)).toLocaleString('en-IN')} (
+                  {Math.round(((Number(giftMrp) - Number(giftPrice)) / Number(giftMrp)) * 100)}% OFF)
+                </p>
+              )}
+
+              <div>
+                <label className="block font-label text-[11px] mb-1">
+                  Target Occasions (select all that fit)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {GIFT_OCCASIONS.map((occ) => {
+                    const active = giftOccasions.includes(occ);
+                    return (
+                      <button
+                        key={occ}
+                        type="button"
+                        onClick={() => toggleGiftOccasionItem(occ)}
+                        className={`px-2.5 py-1 rounded-md border text-[11px] font-label cursor-pointer ${
+                          active
+                            ? 'bg-light-primary text-light-on-primary border-light-primary'
+                            : 'bg-white text-light-on-surface-variant border-light-outline-variant'
+                        }`}
+                      >
+                        {occ}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-label text-[11px] mb-1">
+                  Birthday / Recipient Age Groups (select all that fit)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {GIFT_AGE_GROUPS.map((age) => {
+                    const active = giftAgeGroups.includes(age);
+                    return (
+                      <button
+                        key={age}
+                        type="button"
+                        onClick={() => toggleGiftAgeItem(age)}
+                        className={`px-2.5 py-1 rounded-md border text-[11px] font-label cursor-pointer ${
+                          active
+                            ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
+                            : 'bg-white text-light-on-surface-variant border-light-outline-variant'
+                        }`}
+                      >
+                        {age}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4 py-1">
+                <label className="inline-flex items-center gap-2 text-xs font-label cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={giftIsEducational}
+                    onChange={(e) => setGiftIsEducational(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Educational / STEM Gift</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-label cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={giftIsStudentRec}
+                    onChange={(e) => setGiftIsStudentRec(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Student Birthday Recommended</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-label cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={giftFeatured}
+                    onChange={(e) => setGiftFeatured(e.target.checked)}
+                    className="w-4 h-4 accent-light-primary"
+                  />
+                  <span>Featured Showcase</span>
+                </label>
+              </div>
+
+              <textarea
+                rows={2}
+                value={giftDesc}
+                onChange={(e) => setGiftDesc(e.target.value)}
+                placeholder="Describe this gift box and why families & students love it..."
+                className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-label text-[11px] mb-1">
+                    Inside Gift Box Highlights (1 per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={giftHighlightsText}
+                    onChange={(e) => setGiftHighlightsText(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-[11px] mb-1">
+                    Pack Variants (Label | Extra ₹ per line)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={giftVariantsText}
+                    onChange={(e) => setGiftVariantsText(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowGiftModal(false)}
+                  className="px-4 py-2 font-label text-label-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+                >
+                  Save Gift Box
                 </button>
               </div>
             </form>

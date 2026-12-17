@@ -63,6 +63,7 @@ import {
   INITIAL_BIRTHDAY_LOGS,
   INITIAL_DECOR_ITEMS,
   INITIAL_DIETARY_TAGS,
+  INITIAL_GIFT_ITEMS,
   INITIAL_HERO_SLIDES,
   INITIAL_MENU_CATEGORIES,
   INITIAL_ROLE_PERMISSIONS,
@@ -97,6 +98,7 @@ import {
   INITIAL_MASTER_CHEFS,
 } from '../data/foodExhibitionSeed';
 import {
+  INITIAL_CAKE_EXAMPLES,
   INITIAL_CAKE_MATERIALS,
   INITIAL_LOCKED_CAKE_DESIGNS,
 } from '../data/cakeStudioSeed';
@@ -105,6 +107,7 @@ import {
   BirthdayWishLog,
   BulkInquiry,
   BulkPackage,
+  CakeDesignExample,
   CakeDesignStatus,
   CakeMaterialItem,
   Campaign,
@@ -117,6 +120,7 @@ import {
   ExhibitionRegistration,
   FoodExhibitionConfig,
   FulfillmentMode,
+  GiftCatalogItem,
   Ingredient,
   LockedCakeDesign,
   LovedCombo,
@@ -156,6 +160,8 @@ interface PersistedData {
   bulkInquiries: BulkInquiry[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
+  giftItems: GiftCatalogItem[];
+  cakeExamples: CakeDesignExample[];
   cakeMaterials: CakeMaterialItem[];
   lockedCakeDesigns: LockedCakeDesign[];
   foodExhibitionConfig: FoodExhibitionConfig;
@@ -196,6 +202,8 @@ function buildDefaultData(): PersistedData {
     bulkInquiries: INITIAL_BULK_INQUIRIES,
     organizedEvents: INITIAL_ORGANIZED_EVENTS,
     decorItems: INITIAL_DECOR_ITEMS,
+    giftItems: INITIAL_GIFT_ITEMS,
+    cakeExamples: INITIAL_CAKE_EXAMPLES,
     cakeMaterials: INITIAL_CAKE_MATERIALS,
     lockedCakeDesigns: INITIAL_LOCKED_CAKE_DESIGNS,
     foodExhibitionConfig: INITIAL_FOOD_EXHIBITION_CONFIG,
@@ -282,6 +290,11 @@ function loadInitialData(): PersistedData {
               !parsedTheme.adminLogoUrl.includes('lh3.googleusercontent.com/aida/')
                 ? parsedTheme.adminLogoUrl.trim()
                 : undefined,
+            mapPinLogoUrl:
+              parsedTheme?.mapPinLogoUrl?.trim() &&
+              !parsedTheme.mapPinLogoUrl.includes('lh3.googleusercontent.com/aida/')
+                ? parsedTheme.mapPinLogoUrl.trim()
+                : undefined,
             heroSlides:
               parsedTheme?.heroSlides && parsedTheme.heroSlides.length > 0
                 ? parsedTheme.heroSlides
@@ -362,7 +375,33 @@ function loadInitialData(): PersistedData {
             createdAt: normalizeLegacyOrderTimestamp(inq.createdAt, inq.id),
           })),
           organizedEvents: hydratedEvents,
-          decorItems: parsed.decorItems ?? defaults.decorItems,
+          decorItems: (parsed.decorItems ?? defaults.decorItems).map((d) => {
+            const seedD = INITIAL_DECOR_ITEMS.find((sd) => sd.id === d.id);
+            return {
+              ...d,
+              mrp: 'mrp' in d ? d.mrp : seedD?.mrp,
+              category: d.category ?? seedD?.category ?? 'Complete Theme Kits',
+              includesList: d.includesList ?? seedD?.includesList,
+              variants: d.variants ?? seedD?.variants,
+              galleryImages: d.galleryImages ?? seedD?.galleryImages,
+              featured: d.featured ?? seedD?.featured ?? false,
+              image: d.image ?? seedD?.image,
+            };
+          }),
+          giftItems:
+            Array.isArray(parsed.giftItems) && parsed.giftItems.length > 0
+              ? parsed.giftItems.map((g) => {
+                  const seedG = INITIAL_GIFT_ITEMS.find((sg) => sg.id === g.id);
+                  return {
+                    ...g,
+                    mrp: 'mrp' in g ? g.mrp : seedG?.mrp,
+                  };
+                })
+              : defaults.giftItems,
+          cakeExamples:
+            Array.isArray(parsed.cakeExamples) && parsed.cakeExamples.length > 0
+              ? parsed.cakeExamples
+              : defaults.cakeExamples,
           cakeMaterials:
             Array.isArray(parsed.cakeMaterials) && parsed.cakeMaterials.length > 0
               ? parsed.cakeMaterials
@@ -417,9 +456,13 @@ function loadInitialData(): PersistedData {
   return defaults;
 }
 
+export type BulkEventsTab = 'inquiries' | 'packages' | 'decor' | 'gifts' | 'events';
+
 interface OmsContextValue {
   activeModule: ModuleId;
   setActiveModule: (module: ModuleId) => void;
+  bulkEventsTab: BulkEventsTab;
+  setBulkEventsTab: (tab: BulkEventsTab) => void;
   storefrontSection: StorefrontSection;
   storefrontNavNonce: number;
   setStorefrontSection: (section: StorefrontSection) => void;
@@ -447,6 +490,8 @@ interface OmsContextValue {
   bulkInquiries: BulkInquiry[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
+  giftItems: GiftCatalogItem[];
+  cakeExamples: CakeDesignExample[];
   cakeMaterials: CakeMaterialItem[];
   lockedCakeDesigns: LockedCakeDesign[];
   foodExhibitionConfig: FoodExhibitionConfig;
@@ -566,6 +611,17 @@ interface OmsContextValue {
   updateDecorItem: (item: EventDecorItem) => void;
   deleteDecorItem: (id: string) => void;
   toggleDecorItemAvailable: (id: string) => void;
+  toggleDecorItemFeatured: (id: string) => void;
+  addGiftItem: (item: Omit<GiftCatalogItem, 'id'>) => void;
+  updateGiftItem: (item: GiftCatalogItem) => void;
+  deleteGiftItem: (id: string) => void;
+  toggleGiftItemAvailable: (id: string) => void;
+  toggleGiftItemFeatured: (id: string) => void;
+  addCakeExample: (example: Omit<CakeDesignExample, 'id'>) => void;
+  updateCakeExample: (example: CakeDesignExample) => void;
+  deleteCakeExample: (id: string) => void;
+  toggleCakeExampleFeatured: (id: string) => void;
+  toggleCakeExampleActive: (id: string) => void;
   addCakeMaterial: (item: Omit<CakeMaterialItem, 'id'>) => void;
   updateCakeMaterial: (item: CakeMaterialItem) => void;
   deleteCakeMaterial: (id: string) => void;
@@ -667,6 +723,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<PersistedData>(loadInitialData);
   const [liveCloudOrders, setLiveCloudOrders] = useState<Order[]>([]);
   const [activeModule, setActiveModuleState] = useState<ModuleId>('overview');
+  const [bulkEventsTab, setBulkEventsTab] = useState<BulkEventsTab>('inquiries');
   const [storefrontSection, setStorefrontSection] = useState<StorefrontSection>('home');
   const [storefrontNavNonce, setStorefrontNavNonce] = useState<number>(0);
   const [activeRole, setActiveRoleState] = useState<string>('Store Owner');
@@ -826,6 +883,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       bulkInquiries: state.bulkInquiries,
       organizedEvents: state.organizedEvents,
       decorItems: state.decorItems,
+      giftItems: state.giftItems,
+      cakeExamples: state.cakeExamples,
       cakeMaterials: state.cakeMaterials,
       lockedCakeDesigns: state.lockedCakeDesigns,
       foodExhibitionConfig: state.foodExhibitionConfig,
@@ -1080,6 +1139,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
                   remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                if (Array.isArray(p.giftItems) && p.giftItems.length > 0)
+                  remoteUpdates.giftItems = p.giftItems as GiftCatalogItem[];
+                if (Array.isArray(p.cakeExamples) && p.cakeExamples.length > 0)
+                  remoteUpdates.cakeExamples = p.cakeExamples as CakeDesignExample[];
                 if (Array.isArray(p.cakeMaterials) && p.cakeMaterials.length > 0)
                   remoteUpdates.cakeMaterials = p.cakeMaterials as CakeMaterialItem[];
                 if (Array.isArray(p.lockedCakeDesigns))
@@ -1196,6 +1259,19 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                     ? prevAdminLogo
                     : undefined;
 
+              const rawMapPinLogo = (remoteUpdates.settings.theme.mapPinLogoUrl ?? '').trim();
+              const isExpiredAidaMapPinLogo = rawMapPinLogo.includes('lh3.googleusercontent.com/aida/');
+              const prevMapPinLogo = (prev.settings.theme.mapPinLogoUrl ?? '').trim();
+              const prevMapPinLogoValid =
+                prevMapPinLogo.length > 0 &&
+                !prevMapPinLogo.includes('lh3.googleusercontent.com/aida/');
+              const safeMapPinLogoUrl =
+                rawMapPinLogo && !isExpiredAidaMapPinLogo
+                  ? rawMapPinLogo
+                  : prevMapPinLogoValid
+                    ? prevMapPinLogo
+                    : undefined;
+
               const prevSlidesById = new Map(
                 (prev.settings.theme.heroSlides ?? []).map((s) => [s.id, s.imageUrl])
               );
@@ -1220,6 +1296,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   ...remoteUpdates.settings.theme,
                   brandLogoUrl: safeBrandLogoUrl,
                   adminLogoUrl: safeAdminLogoUrl,
+                  mapPinLogoUrl: safeMapPinLogoUrl,
                   heroSlides: nextSlides,
                 },
               };
@@ -1625,6 +1702,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
                   remoteUpdates.decorItems = p.decorItems as EventDecorItem[];
+                if (Array.isArray(p.giftItems) && p.giftItems.length > 0)
+                  remoteUpdates.giftItems = p.giftItems as GiftCatalogItem[];
+                if (Array.isArray(p.cakeExamples) && p.cakeExamples.length > 0)
+                  remoteUpdates.cakeExamples = p.cakeExamples as CakeDesignExample[];
                 if (Array.isArray(p.cakeMaterials) && p.cakeMaterials.length > 0)
                   remoteUpdates.cakeMaterials = p.cakeMaterials as CakeMaterialItem[];
                 if (Array.isArray(p.lockedCakeDesigns))
@@ -3338,6 +3419,100 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast('Decoration item visibility updated');
   };
 
+  const toggleDecorItemFeatured = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      decorItems: prev.decorItems.map((d) =>
+        d.id === id ? { ...d, featured: !d.featured } : d
+      ),
+    }));
+    showToast('Decoration featured mark updated');
+  };
+
+  const addGiftItem = (item: Omit<GiftCatalogItem, 'id'>) => {
+    const created: GiftCatalogItem = { ...item, id: `gift-${Date.now()}` };
+    setData((prev) => ({ ...prev, giftItems: [created, ...prev.giftItems] }));
+    showToast(`Added gift item "${item.name}"`);
+  };
+
+  const updateGiftItem = (item: GiftCatalogItem) => {
+    setData((prev) => ({
+      ...prev,
+      giftItems: prev.giftItems.map((g) => (g.id === item.id ? item : g)),
+    }));
+    showToast(`Updated gift "${item.name}"`);
+  };
+
+  const deleteGiftItem = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      giftItems: prev.giftItems.filter((g) => g.id !== id),
+    }));
+    showToast('Removed gift item from catalog');
+  };
+
+  const toggleGiftItemAvailable = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      giftItems: prev.giftItems.map((g) =>
+        g.id === id ? { ...g, available: !g.available } : g
+      ),
+    }));
+    showToast('Gift availability updated');
+  };
+
+  const toggleGiftItemFeatured = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      giftItems: prev.giftItems.map((g) =>
+        g.id === id ? { ...g, featured: !g.featured } : g
+      ),
+    }));
+    showToast('Gift featured spotlight updated');
+  };
+
+  const addCakeExample = (example: Omit<CakeDesignExample, 'id'>) => {
+    const created: CakeDesignExample = { ...example, id: `ex-cake-${Date.now()}` };
+    setData((prev) => ({ ...prev, cakeExamples: [created, ...prev.cakeExamples] }));
+    showToast(`Published cake example "${example.title}"`);
+  };
+
+  const updateCakeExample = (example: CakeDesignExample) => {
+    setData((prev) => ({
+      ...prev,
+      cakeExamples: prev.cakeExamples.map((e) => (e.id === example.id ? example : e)),
+    }));
+    showToast(`Updated cake example "${example.title}"`);
+  };
+
+  const deleteCakeExample = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cakeExamples: prev.cakeExamples.filter((e) => e.id !== id),
+    }));
+    showToast('Removed cake example');
+  };
+
+  const toggleCakeExampleFeatured = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cakeExamples: prev.cakeExamples.map((e) =>
+        e.id === id ? { ...e, featuredByAdmin: !e.featuredByAdmin } : e
+      ),
+    }));
+    showToast('Updated Admin Featured mark on cake example');
+  };
+
+  const toggleCakeExampleActive = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cakeExamples: prev.cakeExamples.map((e) =>
+        e.id === id ? { ...e, active: !e.active } : e
+      ),
+    }));
+    showToast('Cake example visibility updated');
+  };
+
   // Bespoke Cake Studio: Materials, Luxury Brands & Locked Custom Cake Blueprints
   const addCakeMaterial = (item: Omit<CakeMaterialItem, 'id'>) => {
     const created: CakeMaterialItem = { ...item, id: `mat-${Date.now()}` };
@@ -4459,6 +4634,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       value={{
         activeModule,
         setActiveModule,
+        bulkEventsTab,
+        setBulkEventsTab,
         storefrontSection,
         storefrontNavNonce,
         setStorefrontSection,
@@ -4486,6 +4663,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         bulkInquiries: data.bulkInquiries,
         organizedEvents: data.organizedEvents,
         decorItems: data.decorItems,
+        giftItems: data.giftItems,
+        cakeExamples: data.cakeExamples,
         cakeMaterials: data.cakeMaterials,
         lockedCakeDesigns: data.lockedCakeDesigns,
         foodExhibitionConfig: data.foodExhibitionConfig,
@@ -4571,6 +4750,17 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         updateDecorItem,
         deleteDecorItem,
         toggleDecorItemAvailable,
+        toggleDecorItemFeatured,
+        addGiftItem,
+        updateGiftItem,
+        deleteGiftItem,
+        toggleGiftItemAvailable,
+        toggleGiftItemFeatured,
+        addCakeExample,
+        updateCakeExample,
+        deleteCakeExample,
+        toggleCakeExampleFeatured,
+        toggleCakeExampleActive,
         addCakeMaterial,
         updateCakeMaterial,
         deleteCakeMaterial,

@@ -6,12 +6,12 @@ import {
   InfoWindow,
   Map as GoogleMap,
   MapMouseEvent,
-  Pin,
   useAdvancedMarkerRef,
   useApiLoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
 import { Outlet } from '../types/oms';
+import { CLOUDINARY_STORE_PIN_LOGO_URL } from '../utils/logoResolver';
 import { getOutletOperatingStatus } from '../utils/outletHours';
 
 const GOOGLE_MAPS_API_KEY =
@@ -19,6 +19,109 @@ const GOOGLE_MAPS_API_KEY =
 
 const ATTRIBUTION_IDS = ['gmp_mcp_codeassist_v1_aistudio'];
 const DEFAULT_CENTER = { lat: 24.2145649, lng: 83.0364827 };
+
+export const DEFAULT_STORE_PIN_LOGO_URL = CLOUDINARY_STORE_PIN_LOGO_URL;
+
+function BrandLogoAvatar({
+  src,
+  alt,
+  primaryColor,
+  shape = 'circle',
+  className = 'w-full h-full',
+}: {
+  src: string;
+  alt: string;
+  primaryColor: string;
+  shape?: 'circle' | 'rounded' | 'square';
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const shapeRadiusCls =
+    shape === 'circle' ? 'rounded-full' : shape === 'square' ? 'rounded-sm' : 'rounded-lg';
+
+  if (failed || !src) {
+    return (
+      <div
+        className={`${className} ${shapeRadiusCls} flex items-center justify-center font-bold text-[10px] tracking-tight text-white select-none`}
+        style={{ backgroundColor: primaryColor }}
+      >
+        OMS
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className={`${className} ${shapeRadiusCls} ${
+        shape === 'circle' ? 'object-cover' : 'object-contain'
+      } block`}
+    />
+  );
+}
+
+function BrandedMapPinMarker({
+  logoUrl,
+  label,
+  ringColor,
+  primaryColor,
+  isSelected,
+  isOpen,
+}: {
+  logoUrl: string;
+  label: string;
+  ringColor: string;
+  primaryColor: string;
+  isSelected: boolean;
+  isOpen?: boolean;
+}) {
+  return (
+    <div
+      className={`relative flex flex-col items-center cursor-pointer transition-transform duration-200 select-none ${
+        isSelected ? 'scale-110' : 'hover:scale-105'
+      }`}
+    >
+      <div
+        className={`relative rounded-full bg-white p-0.5 shadow-lg ${
+          isSelected ? 'w-12 h-12' : 'w-10 h-10'
+        }`}
+        style={{
+          border: `2.5px solid ${ringColor}`,
+          boxShadow: '0 8px 18px -4px rgba(29, 27, 23, 0.42)',
+        }}
+      >
+        <BrandLogoAvatar src={logoUrl} alt={label} primaryColor={primaryColor} />
+        {typeof isOpen === 'boolean' && (
+          <span
+            aria-hidden="true"
+            className={`absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
+              isOpen ? 'bg-emerald-500' : 'bg-rose-600'
+            }`}
+          />
+        )}
+      </div>
+      <div
+        aria-hidden="true"
+        className="w-3 h-3 rotate-45 -mt-1.5 bg-white"
+        style={{
+          borderRight: `2.5px solid ${ringColor}`,
+          borderBottom: `2.5px solid ${ringColor}`,
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="w-4 h-1 rounded-full bg-black/25 blur-[1px] mt-0.5"
+      />
+    </div>
+  );
+}
 
 function getValidCoords(outlet: Outlet): { lat: number; lng: number } | null {
   const lat = outlet.coordinates?.lat;
@@ -356,6 +459,7 @@ function OutletMarker({
   onSelect,
   primaryColor,
   secondaryColor,
+  pinLogoUrl,
   nowMs,
 }: {
   outlet: Outlet;
@@ -364,6 +468,7 @@ function OutletMarker({
   onSelect: () => void;
   primaryColor: string;
   secondaryColor: string;
+  pinLogoUrl: string;
   nowMs: number;
 }) {
   const [markerRef, marker] = useAdvancedMarkerRef();
@@ -391,46 +496,61 @@ function OutletMarker({
         ref={markerRef}
         position={position}
         onClick={handleClick}
-        title={outlet.name}
+        title={`One More Scoop — ${outlet.name}`}
         zIndex={isSelected ? 50 : 10}
       >
-        <Pin
-          background={isSelected ? secondaryColor : primaryColor}
-          borderColor="#FFFFFF"
-          glyphColor="#FFFFFF"
-          scale={isSelected ? 1.25 : 1.05}
+        <BrandedMapPinMarker
+          logoUrl={pinLogoUrl}
+          label={`One More Scoop — ${outlet.name}`}
+          ringColor={isSelected ? secondaryColor : primaryColor}
+          primaryColor={primaryColor}
+          isSelected={isSelected}
+          isOpen={opStatus.isOpen}
         />
       </AdvancedMarker>
       {infoOpen && marker && (
         <InfoWindow
           anchor={marker}
-          maxWidth={290}
+          maxWidth={300}
           onCloseClick={() => setInfoOpen(false)}
         >
           <div className="p-1 text-left flex flex-col gap-1.5 text-neutral-900">
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className="text-[10px] font-bold uppercase tracking-wider"
-                style={{ color: secondaryColor }}
+            <div className="flex items-center gap-2.5">
+              <div
+                className="w-9 h-9 rounded-full p-0.5 bg-white shrink-0 border"
+                style={{ borderColor: secondaryColor }}
               >
-                {outlet.code}
-              </span>
-              <span
-                className={`text-[10px] font-semibold ${
-                  opStatus.isOpen
-                    ? 'text-emerald-700'
-                    : opStatus.state === 'closed'
-                      ? 'text-rose-700'
-                      : 'text-amber-700'
-                }`}
-              >
-                {opStatus.statusText}
-                {opStatus.nextChangeText ? ` · ${opStatus.nextChangeText}` : ''}
-              </span>
+                <BrandLogoAvatar
+                  src={pinLogoUrl}
+                  alt="One More Scoop"
+                  primaryColor={primaryColor}
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: secondaryColor }}
+                  >
+                    {outlet.code}
+                  </span>
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      opStatus.isOpen
+                        ? 'text-emerald-700'
+                        : opStatus.state === 'closed'
+                          ? 'text-rose-700'
+                          : 'text-amber-700'
+                    }`}
+                  >
+                    {opStatus.statusText}
+                  </span>
+                </div>
+                <p className="text-sm font-bold leading-snug truncate" style={{ color: primaryColor }}>
+                  {outlet.name}
+                </p>
+              </div>
             </div>
-            <p className="text-sm font-bold leading-snug" style={{ color: primaryColor }}>
-              {outlet.name}
-            </p>
             <p className="text-xs text-neutral-700 leading-relaxed">{outlet.address}</p>
             {outlet.landmark && (
               <p className="text-[11px] text-neutral-600">Landmark: {outlet.landmark}</p>
@@ -468,6 +588,8 @@ function OutletMarker({
 interface StoreLocationMapProps {
   outlets: Outlet[];
   googleMapEmbedUrl?: string;
+  pinLogoUrl?: string;
+  pinShape?: 'circle' | 'rounded' | 'square';
   primaryColor?: string;
   secondaryColor?: string;
   surfaceColor?: string;
@@ -481,6 +603,8 @@ interface StoreLocationMapProps {
 export function StoreLocationMap({
   outlets,
   googleMapEmbedUrl,
+  pinLogoUrl = DEFAULT_STORE_PIN_LOGO_URL,
+  pinShape = 'circle',
   primaryColor = '#411902',
   secondaryColor = '#A5374F',
   surfaceColor = '#FFFFFF',
@@ -659,6 +783,7 @@ export function StoreLocationMap({
                       onSelect={() => setSelectedOutletId(outlet.id)}
                       primaryColor={primaryColor}
                       secondaryColor={secondaryColor}
+                      pinLogoUrl={pinLogoUrl}
                       nowMs={nowMs}
                     />
                   ))}
@@ -688,8 +813,32 @@ export function StoreLocationMap({
             className="px-4 py-3.5 border-t flex flex-wrap items-center justify-between gap-3 bg-[#FFFDF9]"
             style={{ borderColor: `${primaryColor}1A` }}
           >
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="min-w-0 flex-1 flex items-center gap-3">
+              <div
+                className={`relative w-11 h-11 p-0.5 bg-white shrink-0 shadow-xs ${
+                  pinShape === 'circle'
+                    ? 'rounded-full'
+                    : pinShape === 'square'
+                      ? 'rounded-md'
+                      : 'rounded-xl'
+                }`}
+                style={{ border: `2px solid ${secondaryColor}` }}
+              >
+                <BrandLogoAvatar
+                  src={pinLogoUrl}
+                  alt={`One More Scoop — ${activeOutlet.name}`}
+                  primaryColor={primaryColor}
+                  shape={pinShape}
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#DC2626] border-2 border-white flex items-center justify-center shadow-xs"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 <span
                   className="font-mono font-semibold uppercase tracking-wide"
                   style={{ color: secondaryColor }}
@@ -731,19 +880,20 @@ export function StoreLocationMap({
                   </>
                 )}
               </div>
-              <p
-                className="text-sm font-bold leading-snug mt-0.5 truncate"
-                style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
-              >
-                One More Scoop — {activeOutlet.name}
-              </p>
-              <p className="text-xs text-[#52443D] leading-snug mt-0.5">
-                {activeOutlet.address}
-                {activeOutlet.landmark ? ` (Near ${activeOutlet.landmark})` : ''}
-              </p>
-              <p className="text-[11px] font-mono text-[#7A6961] mt-1">
-                {activeOutlet.hours} · {activeOutlet.phone}
-              </p>
+                <p
+                  className="text-sm font-bold leading-snug mt-0.5 truncate"
+                  style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
+                >
+                  One More Scoop — {activeOutlet.name}
+                </p>
+                <p className="text-xs text-[#52443D] leading-snug mt-0.5">
+                  {activeOutlet.address}
+                  {activeOutlet.landmark ? ` (Near ${activeOutlet.landmark})` : ''}
+                </p>
+                <p className="text-[11px] font-mono text-[#7A6961] mt-1">
+                  {activeOutlet.hours} · {activeOutlet.phone}
+                </p>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -937,10 +1087,16 @@ export function StoreLocationMap({
 interface AdminCoordinatePickerMapProps {
   lat: number | null;
   lng: number | null;
+  pinLogoUrl?: string;
   onPick: (coords: { lat: number; lng: number }) => void;
 }
 
-export function AdminCoordinatePickerMap({ lat, lng, onPick }: AdminCoordinatePickerMapProps) {
+export function AdminCoordinatePickerMap({
+  lat,
+  lng,
+  pinLogoUrl = DEFAULT_STORE_PIN_LOGO_URL,
+  onPick,
+}: AdminCoordinatePickerMapProps) {
   const hasCoords =
     typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng);
   const center = hasCoords ? { lat, lng } : DEFAULT_CENTER;
@@ -999,7 +1155,13 @@ export function AdminCoordinatePickerMap({ lat, lng, onPick }: AdminCoordinatePi
               <MapCameraController targetCenter={center} targetZoom={17} />
               {hasCoords && (
                 <AdvancedMarker position={center} title="Selected Store Pin">
-                  <Pin background="#A5374F" borderColor="#FFFFFF" glyphColor="#FFFFFF" scale={1.15} />
+                  <BrandedMapPinMarker
+                    logoUrl={pinLogoUrl}
+                    label="One More Scoop Store Pin"
+                    ringColor="#A5374F"
+                    primaryColor="#411902"
+                    isSelected
+                  />
                 </AdvancedMarker>
               )}
             </GoogleMap>
