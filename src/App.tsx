@@ -23,6 +23,8 @@ import { InventoryRecipesScreen } from './screens/InventoryRecipesScreen';
 import { MarketingScreen } from './screens/MarketingScreen';
 import { OrdersKitchenScreen } from './screens/OrdersKitchenScreen';
 import { OverviewScreen } from './screens/OverviewScreen';
+import { CustomPageRenderer } from './components/CustomPageRenderer';
+import { PageBuilderStudioScreen } from './screens/PageBuilderStudioScreen';
 import { PlannerChatScreen } from './screens/PlannerChatScreen';
 import { PosBillingScreen } from './screens/PosBillingScreen';
 import { ProductsPricingScreen } from './screens/ProductsPricingScreen';
@@ -31,9 +33,10 @@ import { ServicesStatusScreen } from './screens/ServicesStatusScreen';
 import { SettingsRolesScreen } from './screens/SettingsRolesScreen';
 import { StorefrontPreviewScreen } from './screens/StorefrontPreviewScreen';
 import { TopPicksReviewsScreen } from './screens/TopPicksReviewsScreen';
+import { resolveCustomPages } from './utils/customPages';
 
 function ActiveScreenRouter() {
-  const { activeModule } = useOms();
+  const { activeModule, setActiveModule, settings, selectedCustomPageId } = useOms();
 
   switch (activeModule) {
     case 'overview':
@@ -70,6 +73,22 @@ function ActiveScreenRouter() {
       return <CertificationsAwardsScreen />;
     case 'services':
       return <ServicesStatusScreen />;
+    case 'page-builder':
+      return <PageBuilderStudioScreen />;
+    case 'custom-page': {
+      const customPages = resolveCustomPages(settings);
+      const selected =
+        customPages.find((p) => p.id === selectedCustomPageId) ?? customPages[0];
+      if (!selected) {
+        return <PageBuilderStudioScreen />;
+      }
+      return (
+        <CustomPageRenderer
+          page={selected}
+          onEditPageClick={() => setActiveModule('page-builder')}
+        />
+      );
+    }
     case 'settings':
       return <SettingsRolesScreen />;
     case 'storefront-preview':

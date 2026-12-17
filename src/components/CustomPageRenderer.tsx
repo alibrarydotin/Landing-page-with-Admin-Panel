@@ -1,0 +1,565 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Edit3,
+  Layers,
+  Phone,
+  Sparkles,
+  User,
+  X,
+} from 'lucide-react';
+import { useOms } from '../context/OmsContext';
+import { CustomBuiltPage, CustomPageItem } from '../types/oms';
+import {
+  getCustomPageBackgroundStyle,
+  getCustomPageButtonInlineStyle,
+} from '../utils/customPages';
+
+interface CustomPageRendererProps {
+  page: CustomBuiltPage;
+  isPreviewMode?: boolean;
+  onEditPageClick?: () => void;
+}
+
+export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
+  page,
+  isPreviewMode = false,
+  onEditPageClick,
+}) => {
+  const { settings, addBulkInquiry, showToast } = useOms();
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [bookingItem, setBookingItem] = useState<CustomPageItem | null>(null);
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [customerNotes, setCustomerNotes] = useState('');
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+
+  const visibleItems = useMemo(() => {
+    const activeOnly = page.items.filter((it) => it.active !== false);
+    if (selectedCategory === 'ALL') return activeOnly;
+    return activeOnly.filter((it) => it.category === selectedCategory);
+  }, [page.items, selectedCategory]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(page.categories || []);
+    page.items.forEach((it) => {
+      if (it.active !== false && it.category) set.add(it.category);
+    });
+    return Array.from(set);
+  }, [page.categories, page.items]);
+
+  const bgStyle = useMemo(() => getCustomPageBackgroundStyle(page), [page]);
+  const btnStyle = useMemo(() => getCustomPageButtonInlineStyle(page), [page]);
+
+  const scaleClasses = useMemo(() => {
+    if (page.fontSizeScale === 'compact') {
+      return {
+        h1: 'text-2xl md:text-3xl',
+        sub: 'text-xs md:text-sm',
+        cardTitle: 'text-base',
+        price: 'text-lg',
+      };
+    }
+    if (page.fontSizeScale === 'large') {
+      return {
+        h1: 'text-4xl md:text-5xl',
+        sub: 'text-base md:text-lg',
+        cardTitle: 'text-xl',
+        price: 'text-2xl',
+      };
+    }
+    return {
+      h1: 'text-3xl md:text-4xl',
+      sub: 'text-sm md:text-base',
+      cardTitle: 'text-lg',
+      price: 'text-xl',
+    };
+  }, [page.fontSizeScale]);
+
+  const bannerHeightClass =
+    page.bannerHeight === 'compact'
+      ? 'min-h-[190px] py-8'
+      : page.bannerHeight === 'tall'
+        ? 'min-h-[340px] py-14'
+        : 'min-h-[250px] py-11';
+
+  const handleBookingSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bookingItem) return;
+    if (!customerName.trim() || !customerPhone.trim()) {
+      showToast('Please enter your name and mobile number.');
+      return;
+    }
+    if (isPreviewMode) {
+      showToast('Preview mode: switch to live page to submit bookings.');
+      setBookingItem(null);
+      return;
+    }
+
+    const inquiryId = addBulkInquiry({
+      contactName: customerName.trim(),
+      contactPhone: customerPhone.trim(),
+      eventType: `${page.title} · ${bookingItem.title}`,
+      guestTier: 'Custom Studio Setup',
+      eventDate: eventDate || new Date().toISOString().slice(0, 10),
+      eventTime: '06:00 PM',
+      venueType: 'Banquet Hall',
+      venue: 'To be finalised with Studio Coordinator',
+      menuMix: [page.buttonLabel, bookingItem.title, bookingItem.qualityGrade],
+      guestCountNumber: 100,
+      estimatedQuote: bookingItem.price,
+      advanceAmount: Math.round(bookingItem.price * 0.25),
+      notes: `${page.buttonLabel} > ${bookingItem.title} (${bookingItem.qualityGrade}) · ₹${bookingItem.price.toLocaleString('en-IN')} ${bookingItem.unitLabel}${customerNotes.trim() ? ` | Note: ${customerNotes.trim()}` : ''}`,
+    });
+    setSubmittedRef(inquiryId);
+    setBookingItem(null);
+    setCustomerName('');
+    setCustomerPhone('');
+    setEventDate('');
+    setCustomerNotes('');
+  };
+
+  return (
+    <div
+      style={bgStyle}
+      className="min-h-[540px] rounded-2xl overflow-hidden border border-black/10 transition-colors"
+    >
+      {/* Optional Brand Header Bar */}
+      {(page.showBrandLogo || page.customHeaderNote || onEditPageClick) && (
+        <div
+          className="px-5 md:px-8 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 backdrop-blur-sm"
+          style={{
+            borderColor: `${page.primaryColor}20`,
+            backgroundColor: 'rgba(255,255,255,0.72)',
+          }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            {page.showBrandLogo && (
+              <div className="flex items-center gap-2.5">
+                {settings.theme.brandLogoUrl ? (
+                  <img
+                    src={settings.theme.brandLogoUrl}
+                    alt="One More Scoop"
+                    className="h-8 w-8 rounded-lg object-cover border border-black/10"
+                  />
+                ) : (
+                  <div
+                    className="h-8 w-8 rounded-lg flex items-center justify-center text-white font-bold text-xs"
+                    style={{ backgroundColor: page.primaryColor }}
+                  >
+                    OMS
+                  </div>
+                )}
+                <span
+                  className="text-sm font-bold tracking-wide whitespace-nowrap"
+                  style={{
+                    fontFamily: `"${page.displayFont}", serif`,
+                    color: page.primaryColor,
+                  }}
+                >
+                  One More Scoop
+                </span>
+              </div>
+            )}
+            {page.customHeaderNote && (
+              <span
+                className="text-xs font-medium opacity-75 truncate"
+                style={{ color: page.textColor }}
+              >
+                {page.showBrandLogo ? '· ' : ''}
+                {page.customHeaderNote}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onEditPageClick && (
+              <button
+                type="button"
+                onClick={onEditPageClick}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors hover:opacity-90"
+                style={{
+                  borderColor: `${page.primaryColor}35`,
+                  color: page.primaryColor,
+                  backgroundColor: 'rgba(255,255,255,0.85)',
+                }}
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Edit in Page Studio
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Optional Hero Banner */}
+      {page.showBanner ? (
+        <div
+          className={`relative px-6 md:px-10 flex items-end overflow-hidden ${bannerHeightClass}`}
+        >
+          {page.bannerImageUrl && (
+            <img
+              src={page.bannerImageUrl}
+              alt={page.title}
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+          )}
+          <div
+            className="absolute inset-0"
+            style={{
+              background: page.bannerImageUrl
+                ? `linear-gradient(180deg, rgba(20,10,4,${Math.max(0.25, (page.bannerOverlayOpacity || 55) / 100) * 0.72}) 0%, rgba(20,10,4,${Math.min(0.92, (page.bannerOverlayOpacity || 55) / 100)}) 100%)`
+                : `linear-gradient(135deg, ${page.primaryColor} 0%, #1F1209 100%)`,
+            }}
+          />
+          <div className="relative z-10 max-w-3xl text-white">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200 mb-2">
+              <span className="material-symbols-outlined text-sm">{page.icon}</span>
+              <span>{page.categoryLabel}</span>
+            </div>
+            <h1
+              className={`${scaleClasses.h1} font-bold tracking-tight text-white leading-tight`}
+              style={{ fontFamily: `"${page.displayFont}", serif` }}
+            >
+              {page.title}
+            </h1>
+            {page.subtitle && (
+              <p
+                className={`${scaleClasses.sub} text-white/85 mt-2.5 max-w-2xl leading-relaxed`}
+                style={{ fontFamily: `"${page.bodyFont}", sans-serif` }}
+              >
+                {page.subtitle}
+              </p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          className="px-6 md:px-10 pt-8 pb-6 border-b"
+          style={{ borderColor: `${page.primaryColor}1A` }}
+        >
+          <div
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.18em] mb-2"
+            style={{ color: page.primaryColor }}
+          >
+            <span className="material-symbols-outlined text-sm">{page.icon}</span>
+            <span>{page.categoryLabel}</span>
+          </div>
+          <h1
+            className={`${scaleClasses.h1} font-bold tracking-tight leading-tight`}
+            style={{
+              fontFamily: `"${page.displayFont}", serif`,
+              color: page.textColor,
+            }}
+          >
+            {page.title}
+          </h1>
+          {page.subtitle && (
+            <p
+              className={`${scaleClasses.sub} opacity-80 mt-2 max-w-2xl leading-relaxed`}
+              style={{
+                fontFamily: `"${page.bodyFont}", sans-serif`,
+                color: page.textColor,
+              }}
+            >
+              {page.subtitle}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Confirmation Notice after Booking */}
+      {submittedRef && (
+        <div className="mx-6 md:mx-10 mt-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-emerald-950">
+          <div className="flex items-center gap-2.5 text-sm">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>
+              Booking request <strong>{submittedRef}</strong> logged with our Event Team.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSubmittedRef(null)}
+            className="text-xs font-semibold text-emerald-700 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Category Filter Row + Showcase Grid */}
+      <div className="px-6 md:px-10 py-7 space-y-6">
+        {categories.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('ALL')}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border"
+              style={
+                selectedCategory === 'ALL'
+                  ? {
+                      backgroundColor: page.primaryColor,
+                      borderColor: page.primaryColor,
+                      color: '#FFFFFF',
+                    }
+                  : {
+                      backgroundColor: 'rgba(255,255,255,0.75)',
+                      borderColor: `${page.primaryColor}30`,
+                      color: page.textColor,
+                    }
+              }
+            >
+              All ({page.items.filter((it) => it.active !== false).length})
+            </button>
+            {categories.map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: page.primaryColor,
+                          borderColor: page.primaryColor,
+                          color: '#FFFFFF',
+                        }
+                      : {
+                          backgroundColor: 'rgba(255,255,255,0.75)',
+                          borderColor: `${page.primaryColor}30`,
+                          color: page.textColor,
+                        }
+                  }
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {visibleItems.length === 0 ? (
+          <div
+            className="rounded-xl border border-dashed p-10 text-center"
+            style={{
+              borderColor: `${page.primaryColor}35`,
+              backgroundColor: 'rgba(255,255,255,0.65)',
+            }}
+          >
+            <Layers className="w-8 h-8 mx-auto mb-2 opacity-50" />
+            <p className="text-sm font-semibold">No showcase items in this category yet.</p>
+            <p className="text-xs opacity-70 mt-1">
+              Add items inside Page &amp; Button Studio to display pricing and quality specs.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {visibleItems.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-2xl overflow-hidden border flex flex-col justify-between transition-transform hover:-translate-y-0.5 shadow-sm"
+                style={{
+                  backgroundColor: page.cardBgColor || '#FFFFFF',
+                  borderColor: `${page.primaryColor}20`,
+                }}
+              >
+                <div>
+                  <div className="aspect-[16/10] w-full bg-stone-100 overflow-hidden relative">
+                    {item.imageUrl ? (
+                      <img
+                        src={item.imageUrl}
+                        alt={item.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center opacity-40">
+                        <span className="material-symbols-outlined text-4xl">
+                          {page.icon}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-[0.12em]">
+                      <span style={{ color: page.primaryColor }}>
+                        {item.qualityGrade}
+                      </span>
+                      <span className="opacity-60">{item.category}</span>
+                    </div>
+                    <h3
+                      className={`${scaleClasses.cardTitle} font-bold leading-snug`}
+                      style={{
+                        fontFamily: `"${page.displayFont}", serif`,
+                        color: page.textColor,
+                      }}
+                    >
+                      {item.title}
+                    </h3>
+                    {item.description && (
+                      <p
+                        className="text-xs opacity-80 leading-relaxed line-clamp-3"
+                        style={{
+                          fontFamily: `"${page.bodyFont}", sans-serif`,
+                          color: page.textColor,
+                        }}
+                      >
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3"
+                  style={{ borderColor: `${page.primaryColor}14` }}
+                >
+                  <div>
+                    <div
+                      className={`${scaleClasses.price} font-bold tabular-nums`}
+                      style={{ color: page.primaryColor }}
+                    >
+                      ₹{item.price.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[11px] opacity-65">{item.unitLabel}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBookingItem(item)}
+                    style={btnStyle}
+                    className="px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 transition-opacity hover:opacity-90 shrink-0"
+                  >
+                    {page.showIconOnButton && (
+                      <span className="material-symbols-outlined text-[15px]">
+                        {page.icon}
+                      </span>
+                    )}
+                    <span>{item.ctaLabel || 'Book Setup'}</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Booking Modal */}
+      {bookingItem && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleBookingSubmit}
+            className="w-full max-w-md bg-white text-stone-900 rounded-2xl shadow-2xl border border-stone-200 overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#411902]" />
+                <h4 className="font-bold text-sm text-[#411902]">
+                  Book: {bookingItem.title}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookingItem(null)}
+                className="p-1 rounded-lg text-stone-500 hover:bg-stone-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3.5 text-sm">
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                    {bookingItem.qualityGrade}
+                  </div>
+                  <div className="text-xs text-stone-700">{bookingItem.unitLabel}</div>
+                </div>
+                <div className="text-lg font-bold text-[#411902] tabular-nums">
+                  ₹{bookingItem.price.toLocaleString('en-IN')}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Your Full Name *
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-stone-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    required
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="e.g., Rajesh Tiwari"
+                    className="w-full pl-9 pr-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Phone / WhatsApp *
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-stone-400 absolute left-3 top-2.5" />
+                    <input
+                      type="tel"
+                      required
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="+91 98..."
+                      className="w-full pl-9 pr-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Event Date
+                  </label>
+                  <input
+                    type="date"
+                    value={eventDate}
+                    onChange={(e) => setEventDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Customization Note (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={customerNotes}
+                  onChange={(e) => setCustomerNotes(e.target.value)}
+                  placeholder="Preferred colour theme, timing, or venue name..."
+                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setBookingItem(null)}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-stone-600 hover:bg-stone-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={btnStyle}
+                  className="px-5 py-2 text-xs font-bold"
+                >
+                  Send Booking Request
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

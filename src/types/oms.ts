@@ -17,6 +17,8 @@ export type ModuleId =
   | 'settings'
   | 'cake-studio'
   | 'services'
+  | 'page-builder'
+  | 'custom-page'
   | 'storefront-preview';
 
 export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';
@@ -275,10 +277,52 @@ export interface CateringDiscountTier {
   discountPct: number;
 }
 
+export type CateringTeamIcon = 'crown' | 'flame' | 'sparkles' | 'chef' | 'truck' | 'award';
+
+export interface CateringTeam {
+  id: string;
+  name: string;
+  captainName: string;
+  strengthCount: number;
+  maxGuestCapacity: number;
+  specialty: string;
+  icon: CateringTeamIcon;
+  active: boolean;
+}
+
+export type CateringTradition =
+  | 'Hindu Tradition'
+  | 'Muslim Tradition'
+  | 'Christian Tradition'
+  | 'Sikh / Punjabi'
+  | 'Secular / Contemporary'
+  | 'Other Custom Tradition';
+
+export type CateringInfraCategory =
+  | 'entry-gate'
+  | 'hall-carpet'
+  | 'couple-stage'
+  | 'lighting-fx'
+  | 'climate-power'
+  | 'hydration-media';
+
+export interface CateringInfraOption {
+  id: string;
+  category: CateringInfraCategory;
+  name: string;
+  designStyle: string;
+  price: number;
+  unitLabel: string;
+  materialSpec?: string;
+  icon?: string;
+  active: boolean;
+}
+
 export interface CateringPricingConfig {
   occasions: CateringOccasionRate[];
   liveCounters: CateringCounterOption[];
   decorAddons: CateringDecorAddonOption[];
+  infraCatalog: CateringInfraOption[];
   servingStyles: CateringServingStyleOption[];
   discountTiers: CateringDiscountTier[];
   staffBatchSize: number;
@@ -290,6 +334,13 @@ export interface CateringPricingConfig {
   discountAppliesToFixedAddons: boolean;
   includedDishesCount: number;
   extraDishPerGuestFee: number;
+  autoPauseWhenTeamsFull: boolean;
+  teamsFullPauseMessage: string;
+  teamsFullResumeHint: string;
+  bookingPolicyTitle: string;
+  advanceLockNote: string;
+  damageResponsibilityClause: string;
+  requirePolicyAcceptance: boolean;
 }
 
 export interface BulkInquiry {
@@ -317,6 +368,9 @@ export interface BulkInquiry {
   selectedPartnerBrand?: string;
   selectedMasterChef?: string;
   selectedEventOrganiser?: string;
+  assignedTeamId?: string;
+  assignedTeamName?: string;
+  assignedTeamStrength?: number;
   appliedPackageId?: string;
   appliedPackageTitle?: string;
   perGuestBaseRate?: number;
@@ -330,6 +384,21 @@ export interface BulkInquiry {
   discountSavings?: number;
   advancePercent?: number;
   advanceAmount?: number;
+  religionTradition?: CateringTradition;
+  customTraditionNote?: string;
+  selectedInfraIds?: string[];
+  selectedInfraItems?: {
+    id: string;
+    category: CateringInfraCategory;
+    name: string;
+    designStyle: string;
+    price: number;
+  }[];
+  infraCost?: number;
+  advancePaymentMode?: 'UPI Advance Lock' | 'Card / NetBanking' | 'Cash Token at Outlet';
+  policyAccepted?: boolean;
+  policyAcceptedAtIso?: string;
+  policyTitleSnapshot?: string;
   notes: string;
   estimatedQuote: number;
   status: 'New Inquiry' | 'Quoted' | 'Confirmed' | 'Completed';
@@ -851,7 +920,72 @@ export interface StoreSettings {
   feedbackQrUrl?: string;
   googleBucketConfig?: GoogleBucketConfig;
   storefrontServices?: StorefrontServiceConfig[];
+  customPages?: CustomBuiltPage[];
   theme: LandingThemeSettings;
+}
+
+export type CustomPageBgMode = 'solid' | 'gradient' | 'pattern-tile';
+
+export type CustomPageTilePattern =
+  | 'none'
+  | 'subtle-grid'
+  | 'diamond-tile'
+  | 'marble-dots'
+  | 'linen-weave'
+  | 'floral-jaali';
+
+export type CustomPageButtonStyle = 'solid' | 'gradient' | 'outline' | 'soft';
+
+export interface CustomPageItem {
+  id: string;
+  title: string;
+  category: string;
+  imageUrl?: string;
+  price: number;
+  unitLabel: string;
+  qualityGrade: string;
+  description: string;
+  ctaLabel: string;
+  active: boolean;
+}
+
+export interface CustomBuiltPage {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  categoryLabel: string;
+  icon: string;
+  published: boolean;
+  showInAdminSidebar: boolean;
+  showInStorefrontNav: boolean;
+  showBrandLogo: boolean;
+  customHeaderNote?: string;
+  buttonLabel: string;
+  buttonStyle: CustomPageButtonStyle;
+  buttonShape: 'pill' | 'rounded' | 'sharp';
+  buttonBorderPx: 1 | 1.5 | 2;
+  buttonBgColor: string;
+  buttonTextColor: string;
+  showIconOnButton: boolean;
+  primaryColor: string;
+  textColor: string;
+  cardBgColor: string;
+  bgMode: CustomPageBgMode;
+  bgColor: string;
+  bgGradientEnd: string;
+  tilePattern: CustomPageTilePattern;
+  tileOpacity: number;
+  showBanner: boolean;
+  bannerImageUrl?: string;
+  bannerHeight: 'compact' | 'standard' | 'tall';
+  bannerOverlayOpacity: number;
+  displayFont: DisplayFontOption;
+  bodyFont: BodyFontOption;
+  fontSizeScale: 'compact' | 'standard' | 'large';
+  categories: string[];
+  items: CustomPageItem[];
+  updatedAtIso: string;
 }
 
 export type StorefrontServiceStatus = 'active' | 'inactive' | 'coming-soon';

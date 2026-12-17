@@ -66,6 +66,12 @@ import {
   resolveCateringPricingConfig,
 } from '../utils/cateringPricing';
 import {
+  DEFAULT_CATERING_TEAMS,
+  pickBestTeamForBooking,
+  resolveCateringTeams,
+} from '../utils/cateringCapacity';
+import { resolveCustomPages } from '../utils/customPages';
+import {
   ALL_MODULE_IDS,
   FLAGSHIP_GOOGLE_MAPS_URL,
   INITIAL_BIRTHDAY_CONFIG,
@@ -122,6 +128,7 @@ import {
   Campaign,
   CateringPartnerBrand,
   CateringPricingConfig,
+  CateringTeam,
   Customer,
   CustomerReview,
   DecorCategory,
@@ -170,6 +177,7 @@ interface PersistedData {
   bulkPackages: BulkPackage[];
   bulkInquiries: BulkInquiry[];
   cateringPricing: CateringPricingConfig;
+  cateringTeams: CateringTeam[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
   giftItems: GiftCatalogItem[];
@@ -255,6 +263,7 @@ function buildDefaultData(): PersistedData {
     bulkPackages: INITIAL_BULK_PACKAGES,
     bulkInquiries: INITIAL_BULK_INQUIRIES,
     cateringPricing: DEFAULT_CATERING_PRICING_CONFIG,
+    cateringTeams: DEFAULT_CATERING_TEAMS,
     organizedEvents: INITIAL_ORGANIZED_EVENTS,
     decorItems: INITIAL_DECOR_ITEMS,
     giftItems: INITIAL_GIFT_ITEMS,
@@ -332,6 +341,7 @@ function loadInitialData(): PersistedData {
         const mergedSettings: StoreSettings = {
           ...defaults.settings,
           ...(parsed.settings ?? {}),
+          customPages: resolveCustomPages({ customPages: parsed.settings?.customPages }),
           theme: {
             ...INITIAL_THEME,
             ...(parsedTheme ?? {}),
@@ -430,6 +440,7 @@ function loadInitialData(): PersistedData {
             createdAt: normalizeLegacyOrderTimestamp(inq.createdAt, inq.id),
           })),
           cateringPricing: resolveCateringPricingConfig(parsed.cateringPricing),
+          cateringTeams: resolveCateringTeams(parsed.cateringTeams),
           organizedEvents: hydratedEvents,
           decorItems: hydrateDecorItemsList(parsed.decorItems ?? defaults.decorItems),
           giftItems:
@@ -494,11 +505,21 @@ function loadInitialData(): PersistedData {
   return defaults;
 }
 
-export type BulkEventsTab = 'inquiries' | 'packages' | 'pricing' | 'decor' | 'gifts' | 'events';
+export type BulkEventsTab =
+  | 'inquiries'
+  | 'packages'
+  | 'pricing'
+  | 'teams'
+  | 'decor'
+  | 'gifts'
+  | 'events';
 
 interface OmsContextValue {
   activeModule: ModuleId;
   setActiveModule: (module: ModuleId) => void;
+  selectedCustomPageId: string | null;
+  setSelectedCustomPageId: (pageId: string | null) => void;
+  openCustomPage: (pageId: string) => void;
   bulkEventsTab: BulkEventsTab;
   setBulkEventsTab: (tab: BulkEventsTab) => void;
   storefrontSection: StorefrontSection;
@@ -527,6 +548,7 @@ interface OmsContextValue {
   bulkPackages: BulkPackage[];
   bulkInquiries: BulkInquiry[];
   cateringPricing: CateringPricingConfig;
+  cateringTeams: CateringTeam[];
   organizedEvents: OrganizedEvent[];
   decorItems: EventDecorItem[];
   giftItems: GiftCatalogItem[];
@@ -645,6 +667,11 @@ interface OmsContextValue {
   deleteBulkInquiry: (id: string) => void;
   updateCateringPricing: (next: CateringPricingConfig) => void;
   resetCateringPricing: () => void;
+  addCateringTeam: (team: Omit<CateringTeam, 'id'>) => void;
+  updateCateringTeam: (team: CateringTeam) => void;
+  toggleCateringTeamActive: (id: string) => void;
+  deleteCateringTeam: (id: string) => void;
+  assignTeamToBulkInquiry: (inquiryId: string, teamId: string) => void;
   toggleEventPublished: (id: string) => void;
   addOrganizedEvent: (evt: Omit<OrganizedEvent, 'id' | 'published'>) => void;
   updateOrganizedEvent: (evt: OrganizedEvent) => void;
@@ -765,6 +792,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<PersistedData>(loadInitialData);
   const [liveCloudOrders, setLiveCloudOrders] = useState<Order[]>([]);
   const [activeModule, setActiveModuleState] = useState<ModuleId>('overview');
+  const [selectedCustomPageId, setSelectedCustomPageId] = useState<string | null>(null);
   const [bulkEventsTab, setBulkEventsTab] = useState<BulkEventsTab>('inquiries');
   const [storefrontSection, setStorefrontSection] = useState<StorefrontSection>('home');
   const [storefrontNavNonce, setStorefrontNavNonce] = useState<number>(0);
@@ -924,6 +952,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       bulkPackages: state.bulkPackages,
       bulkInquiries: state.bulkInquiries,
       cateringPricing: state.cateringPricing,
+      cateringTeams: state.cateringTeams,
       organizedEvents: state.organizedEvents,
       decorItems: state.decorItems,
       giftItems: state.giftItems,
@@ -1182,6 +1211,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.cateringPricing = resolveCateringPricingConfig(
                     p.cateringPricing as Partial<CateringPricingConfig>
                   );
+                if (Array.isArray(p.cateringTeams))
+                  remoteUpdates.cateringTeams = resolveCateringTeams(
+                    p.cateringTeams as CateringTeam[]
+                  );
                 if (Array.isArray(p.organizedEvents))
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
@@ -1258,6 +1291,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.settings = {
                     ...INITIAL_SETTINGS,
                     ...remoteSettings,
+                    customPages: resolveCustomPages({ customPages: remoteSettings.customPages }),
                     theme: {
                       ...INITIAL_THEME,
                       ...(rTheme ?? {}),
@@ -1753,6 +1787,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                   remoteUpdates.cateringPricing = resolveCateringPricingConfig(
                     p.cateringPricing as Partial<CateringPricingConfig>
                   );
+                if (Array.isArray(p.cateringTeams))
+                  remoteUpdates.cateringTeams = resolveCateringTeams(
+                    p.cateringTeams as CateringTeam[]
+                  );
                 if (Array.isArray(p.organizedEvents))
                   remoteUpdates.organizedEvents = p.organizedEvents as OrganizedEvent[];
                 if (Array.isArray(p.decorItems))
@@ -2031,6 +2069,15 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       setStorefrontNavNonce((n) => n + 1);
     }
     setActiveModuleState(mod);
+  };
+
+  const openCustomPage = (pageId: string) => {
+    if (!allowedModulesForActiveRole.includes('custom-page') && !allowedModulesForActiveRole.includes('page-builder')) {
+      showToast(`"${activeRole}" role does not have permission for custom studio pages`);
+      return;
+    }
+    setSelectedCustomPageId(pageId);
+    setActiveModuleState('custom-page');
   };
 
   const openStorefrontSection = (sec: StorefrontSection) => {
@@ -3404,18 +3451,46 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   const addBulkInquiry: OmsContextValue['addBulkInquiry'] = (inquiry) => {
     const uniqueSuffix = `${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 89)}`;
-    const created: BulkInquiry = {
-      ...inquiry,
-      id: `CAT-${uniqueSuffix}`,
-      status: 'New Inquiry',
-      createdAt: new Date().toISOString(),
-    };
-    setData((prev) => ({
-      ...prev,
-      bulkInquiries: [created, ...prev.bulkInquiries],
-    }));
-    showToast(`Logged catering booking ${created.id}`);
-    return created.id;
+    const createdId = `CAT-${uniqueSuffix}`;
+    setData((prev) => {
+      let assignedTeamId = inquiry.assignedTeamId;
+      let assignedTeamName = inquiry.assignedTeamName;
+      let assignedTeamStrength = inquiry.assignedTeamStrength;
+      if (!assignedTeamId) {
+        const autoTeam = pickBestTeamForBooking(
+          inquiry.eventDate,
+          inquiry.guestCountNumber || 100,
+          prev.cateringTeams,
+          prev.bulkInquiries
+        );
+        if (autoTeam) {
+          assignedTeamId = autoTeam.id;
+          assignedTeamName = autoTeam.name;
+          assignedTeamStrength = autoTeam.strengthCount;
+        }
+      } else if (!assignedTeamName) {
+        const found = prev.cateringTeams.find((t) => t.id === assignedTeamId);
+        if (found) {
+          assignedTeamName = found.name;
+          assignedTeamStrength = found.strengthCount;
+        }
+      }
+      const created: BulkInquiry = {
+        ...inquiry,
+        assignedTeamId,
+        assignedTeamName,
+        assignedTeamStrength,
+        id: createdId,
+        status: 'New Inquiry',
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        bulkInquiries: [created, ...prev.bulkInquiries],
+      };
+    });
+    showToast(`Logged catering booking ${createdId}`);
+    return createdId;
   };
 
   const deleteBulkInquiry = (id: string) => {
@@ -3441,6 +3516,83 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       cateringPricing: DEFAULT_CATERING_PRICING_CONFIG,
     }));
     showToast('Restored default catering rates & tiers');
+  };
+
+  const addCateringTeam = (team: Omit<CateringTeam, 'id'>) => {
+    const created: CateringTeam = {
+      ...team,
+      id: `team-${Date.now().toString().slice(-6)}`,
+    };
+    setData((prev) => ({
+      ...prev,
+      cateringTeams: [...prev.cateringTeams, created],
+    }));
+    showToast(`Added handling team "${created.name}" (${created.strengthCount} Crew)`);
+  };
+
+  const updateCateringTeam = (team: CateringTeam) => {
+    setData((prev) => ({
+      ...prev,
+      cateringTeams: prev.cateringTeams.map((t) => (t.id === team.id ? team : t)),
+      bulkInquiries: prev.bulkInquiries.map((inq) =>
+        inq.assignedTeamId === team.id
+          ? {
+              ...inq,
+              assignedTeamName: team.name,
+              assignedTeamStrength: team.strengthCount,
+            }
+          : inq
+      ),
+    }));
+    showToast(`Updated handling team "${team.name}"`);
+  };
+
+  const toggleCateringTeamActive = (id: string) => {
+    const target = data.cateringTeams.find((t) => t.id === id);
+    setData((prev) => ({
+      ...prev,
+      cateringTeams: prev.cateringTeams.map((t) =>
+        t.id === id ? { ...t, active: !t.active } : t
+      ),
+    }));
+    if (target) {
+      showToast(`${target.name} marked ${target.active ? 'Off-Duty / Engaged' : 'Active & Ready'}`);
+    }
+  };
+
+  const deleteCateringTeam = (id: string) => {
+    setData((prev) => ({
+      ...prev,
+      cateringTeams: prev.cateringTeams.filter((t) => t.id !== id),
+    }));
+    showToast('Removed catering handling team');
+  };
+
+  const assignTeamToBulkInquiry = (inquiryId: string, teamId: string) => {
+    setData((prev) => {
+      const team = prev.cateringTeams.find((t) => t.id === teamId);
+      return {
+        ...prev,
+        bulkInquiries: prev.bulkInquiries.map((inq) => {
+          if (inq.id !== inquiryId) return inq;
+          if (!teamId || !team) {
+            return {
+              ...inq,
+              assignedTeamId: undefined,
+              assignedTeamName: undefined,
+              assignedTeamStrength: undefined,
+            };
+          }
+          return {
+            ...inq,
+            assignedTeamId: team.id,
+            assignedTeamName: team.name,
+            assignedTeamStrength: team.strengthCount,
+          };
+        }),
+      };
+    });
+    showToast(teamId ? `Assigned team to ${inquiryId}` : `Cleared team assignment for ${inquiryId}`);
   };
 
   const toggleEventPublished = (id: string) => {
@@ -4733,6 +4885,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       value={{
         activeModule,
         setActiveModule,
+        selectedCustomPageId,
+        setSelectedCustomPageId,
+        openCustomPage,
         bulkEventsTab,
         setBulkEventsTab,
         storefrontSection,
@@ -4761,6 +4916,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         bulkPackages: data.bulkPackages,
         bulkInquiries: data.bulkInquiries,
         cateringPricing: data.cateringPricing,
+        cateringTeams: data.cateringTeams,
         organizedEvents: data.organizedEvents,
         decorItems: data.decorItems,
         giftItems: data.giftItems,
@@ -4844,6 +5000,11 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         deleteBulkInquiry,
         updateCateringPricing,
         resetCateringPricing,
+        addCateringTeam,
+        updateCateringTeam,
+        toggleCateringTeamActive,
+        deleteCateringTeam,
+        assignTeamToBulkInquiry,
         toggleEventPublished,
         addOrganizedEvent,
         updateOrganizedEvent,

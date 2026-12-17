@@ -5,6 +5,7 @@ import { useOms } from '../context/OmsContext';
 import { useTeamChat } from '../context/TeamChatContext';
 import { ModuleId } from '../types/oms';
 import { resolveSlotLogoInfo } from '../utils/logoResolver';
+import { resolveCustomPages } from '../utils/customPages';
 import { formatSecondsClock } from '../utils/mediaTools';
 
 interface NavItem {
@@ -31,6 +32,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'api-vault', label: 'API Keys & Licenses', icon: 'vpn_key' },
   { id: 'certifications', label: 'Licences & Awards', icon: 'workspace_premium' },
   { id: 'services', label: 'Services & Live Status', icon: 'toggle_on' },
+  { id: 'page-builder', label: 'Page & Button Studio', icon: 'design_services' },
   { id: 'settings', label: 'Settings, Theme & Roles', icon: 'settings' },
   { id: 'storefront-preview', label: 'Live Storefront', icon: 'web' },
 ];
@@ -53,6 +55,8 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'api-vault': 'API Keys, Payment Gateways, HTTPS & License Vault',
   certifications: 'Food Licences, Certifications & Awards (Customer PDF Showcase)',
   services: 'Services Live Status, Breakdown Notices & Coming Soon Studio',
+  'page-builder': 'Zero-Code Page & Sidebar Button Studio',
+  'custom-page': 'Custom Studio Page Showcase',
   settings: 'Landing Theme, Role Controls & Config',
   'storefront-preview': 'Live Customer Storefront & Catering Portal',
 };
@@ -67,6 +71,8 @@ export function LayoutShell({
   const {
     activeModule,
     setActiveModule,
+    selectedCustomPageId,
+    openCustomPage,
     bulkEventsTab,
     setBulkEventsTab,
     giftItems,
@@ -147,6 +153,12 @@ export function LayoutShell({
   const visibleNavItems = NAV_ITEMS.filter((item) =>
     allowedModulesForActiveRole.includes(item.id)
   );
+  const customPagesList = resolveCustomPages(settings);
+  const sidebarCustomPages = customPagesList.filter(
+    (p) => p.published && p.showInAdminSidebar
+  );
+  const activeCustomPage =
+    customPagesList.find((p) => p.id === selectedCustomPageId) ?? customPagesList[0];
 
   const resolvedAdminLogo = resolveSlotLogoInfo(settings.theme, 'adminSidebar');
   const logoSrc = resolvedAdminLogo.src;
@@ -309,6 +321,58 @@ export function LayoutShell({
               </React.Fragment>
             );
           })}
+
+          {sidebarCustomPages.length > 0 &&
+            (allowedModulesForActiveRole.includes('custom-page') ||
+              allowedModulesForActiveRole.includes('page-builder')) && (
+              <div className="mt-2 pt-2.5 border-t border-light-on-primary/15 flex flex-col gap-1">
+                <span className="px-gutter-md pb-0.5 block font-label text-[10px] uppercase tracking-[0.16em] text-light-on-primary-container/75">
+                  Custom Studio Pages
+                </span>
+                {sidebarCustomPages.map((pg) => {
+                  const active =
+                    activeModule === 'custom-page' && activeCustomPage?.id === pg.id;
+                  const shapeClass =
+                    pg.buttonShape === 'pill'
+                      ? 'rounded-full'
+                      : pg.buttonShape === 'sharp'
+                        ? 'rounded'
+                        : 'rounded-md';
+                  return (
+                    <button
+                      key={pg.id}
+                      type="button"
+                      onClick={() => {
+                        openCustomPage(pg.id);
+                        setMobileNavOpen(false);
+                      }}
+                      aria-current={active ? 'page' : undefined}
+                      className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm ${shapeClass} font-label text-label-md transition-all duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
+                        active
+                          ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
+                          : 'text-light-on-primary-container hover:bg-light-primary-container hover:translate-x-0.5'
+                      }`}
+                    >
+                      <span className="flex items-center gap-gutter-md min-w-0">
+                        {pg.showIconOnButton && (
+                          <span
+                            className={`material-symbols-outlined text-title-md shrink-0 ${
+                              active ? 'material-symbols-filled' : ''
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {pg.icon}
+                          </span>
+                        )}
+                        <span className="truncate whitespace-nowrap">
+                          {pg.buttonLabel || pg.title}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
         </nav>
       </div>
 
@@ -454,7 +518,9 @@ export function LayoutShell({
               </span>
             </button>
             <h1 className="font-headline text-headline-md text-light-on-surface truncate">
-              {MODULE_TITLES[activeModule]}
+              {activeModule === 'custom-page' && activeCustomPage
+                ? activeCustomPage.title
+                : MODULE_TITLES[activeModule]}
             </h1>
             {isStoreOwner && activeRole !== 'Store Owner' && (
               <button

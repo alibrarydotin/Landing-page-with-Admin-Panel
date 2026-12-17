@@ -3,12 +3,15 @@ import { Menu, ShoppingBag, User, X } from 'lucide-react';
 import { StorefrontCustomerAccount, StorefrontServiceConfig, StoreSettings } from '../../types/oms';
 import { StorefrontRoute } from '../../types/storefront';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
+import { resolveCustomPages } from '../../utils/customPages';
 import { getServiceControlByRoute } from '../../utils/serviceControls';
 import { getButtonInlineStyle, getHeaderStyles } from '../../utils/themeEffects';
 
 interface StorefrontHeaderProps {
   activeRoute: StorefrontRoute;
+  activeCustomPageSlug?: string | null;
   onNavigate: (route: StorefrontRoute) => void;
+  onNavigateCustomPage?: (slug: string) => void;
   cartCount: number;
   onOpenCart: () => void;
   onOpenAccount: () => void;
@@ -37,7 +40,9 @@ const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
 
 export function StorefrontHeader({
   activeRoute,
+  activeCustomPageSlug,
   onNavigate,
+  onNavigateCustomPage,
   cartCount,
   onOpenCart,
   onOpenAccount,
@@ -50,6 +55,9 @@ export function StorefrontHeader({
   onBackToThemeSettings,
 }: StorefrontHeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const customNavPages = resolveCustomPages(settings).filter(
+    (p) => p.published && p.showInStorefrontNav
+  );
   const resolvedHeaderLogo = resolveSlotLogoInfo(settings.theme, 'landingHeader');
   const logoSrc = resolvedHeaderLogo.src;
   const headerLogoClass =
@@ -148,6 +156,34 @@ export function StorefrontHeader({
               </button>
             );
           })}
+          {onNavigateCustomPage &&
+            customNavPages.slice(0, 2).map((pg) => {
+              const active =
+                activeRoute === 'custom-page' && activeCustomPageSlug === pg.slug;
+              return (
+                <button
+                  key={pg.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onNavigateCustomPage(pg.slug);
+                  }}
+                  className={`oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+                    active ? 'font-semibold' : 'text-[#52443D] hover:text-[#1D1B17]'
+                  }`}
+                  style={active ? { color: settings.theme.primaryColor } : undefined}
+                >
+                  <span>{pg.buttonLabel}</span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 right-0 -bottom-0.5 h-0.5 rounded-full"
+                      style={{ backgroundColor: settings.theme.primaryColor }}
+                    />
+                  )}
+                </button>
+              );
+            })}
         </nav>
 
         {/* Right: Account + Cart + Mobile Hamburger */}
@@ -221,6 +257,31 @@ export function StorefrontHeader({
               </button>
             );
           })}
+          {onNavigateCustomPage &&
+            customNavPages.map((pg) => {
+              const active =
+                activeRoute === 'custom-page' && activeCustomPageSlug === pg.slug;
+              return (
+                <button
+                  key={pg.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onNavigateCustomPage(pg.slug);
+                  }}
+                  className={`w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+                    active
+                      ? 'bg-[#411902] text-white'
+                      : 'text-[#1D1B17] hover:bg-[#F9F3EB]'
+                  }`}
+                >
+                  {pg.showIconOnButton && (
+                    <span className="material-symbols-outlined text-base">{pg.icon}</span>
+                  )}
+                  <span>{pg.buttonLabel}</span>
+                </button>
+              );
+            })}
           <div className="pt-2 mt-1 border-t border-[#D7C2B9]/40 flex flex-wrap gap-2">
             <button
               type="button"

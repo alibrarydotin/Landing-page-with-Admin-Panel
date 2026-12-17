@@ -23,6 +23,8 @@ import { ServiceStatusNoticeCard } from '../components/storefront/ServiceStatusN
 import { StoreClosedNoticeCard } from '../components/storefront/StoreClosedNoticeCard';
 import { StorefrontHeader } from '../components/storefront/StorefrontHeader';
 import { TestimonialsView } from '../components/storefront/TestimonialsView';
+import { CustomPageRenderer } from '../components/CustomPageRenderer';
+import { resolveCustomPages } from '../utils/customPages';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import {
@@ -143,7 +145,9 @@ export function StorefrontPreviewScreen({
     reviews: contextReviews,
     campaigns,
     bulkPackages,
+    bulkInquiries,
     cateringPricing,
+    cateringTeams,
     outlets,
     staff,
     orders: contextOrders,
@@ -179,8 +183,17 @@ export function StorefrontPreviewScreen({
   const { firebaseUser, userProfile, isAuthorizedAdmin, isEmailVerified } = useAuth();
 
   // Route State
+  const [activeCustomPageSlug, setActiveCustomPageSlug] = useState<string | null>(() => {
+    const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+    if (hash.startsWith('custom-page/')) {
+      return hash.replace('custom-page/', '') || null;
+    }
+    return null;
+  });
   const [activeRoute, setActiveRoute] = useState<StorefrontRoute>(() => {
     if (isPublic) {
+      const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+      if (hash.startsWith('custom-page/')) return 'custom-page';
       return parseStorefrontHash(window.location.hash) ?? 'home';
     }
     return mapLegacySectionToRoute(storefrontSection);
@@ -294,6 +307,13 @@ export function StorefrontPreviewScreen({
   useEffect(() => {
     if (!isPublic) return;
     const onHashChange = () => {
+      const clean = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+      if (clean.startsWith('custom-page/')) {
+        setActiveCustomPageSlug(clean.replace('custom-page/', '') || null);
+        setActiveRoute('custom-page');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
       const parsed = parseStorefrontHash(window.location.hash);
       if (parsed) {
         setActiveRoute(parsed);
@@ -379,6 +399,9 @@ export function StorefrontPreviewScreen({
   const navigateRoute = useCallback(
     (route: StorefrontRoute) => {
       setActiveRoute(route);
+      if (route !== 'custom-page') {
+        setActiveCustomPageSlug(null);
+      }
       if (isPublic) {
         const nextHash = `#${route}`;
         if (window.location.hash !== nextHash) {
@@ -389,6 +412,31 @@ export function StorefrontPreviewScreen({
     },
     [isPublic]
   );
+
+  const navigateCustomPage = useCallback(
+    (slug: string) => {
+      setActiveCustomPageSlug(slug);
+      setActiveRoute('custom-page');
+      if (isPublic) {
+        const nextHash = `#custom-page/${slug}`;
+        if (window.location.hash !== nextHash) {
+          window.history.pushState(null, '', nextHash);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [isPublic]
+  );
+
+  const customPages = useMemo(() => resolveCustomPages(settings), [settings]);
+  const activeCustomPage = useMemo(() => {
+    if (!activeCustomPageSlug) return customPages.find((p) => p.published) ?? null;
+    return (
+      customPages.find((p) => p.published && p.slug === activeCustomPageSlug) ??
+      customPages.find((p) => p.published) ??
+      null
+    );
+  }, [customPages, activeCustomPageSlug]);
 
   // Find matching POS / CRM customer record by normalized 10-digit mobile (or email fallback)
   const activeCustomerPhone =
@@ -1042,7 +1090,9 @@ export function StorefrontPreviewScreen({
     >
       <StorefrontHeader
         activeRoute={activeRoute}
+        activeCustomPageSlug={activeCustomPageSlug}
         onNavigate={navigateRoute}
+        onNavigateCustomPage={navigateCustomPage}
         cartCount={cartCount}
         onOpenCart={() => setCartOpen(true)}
         onOpenAccount={() => setAccountOpen(true)}
@@ -1234,6 +1284,8 @@ export function StorefrontPreviewScreen({
           <CateringBookingView
             config={foodExhibitionConfig}
             cateringPricing={cateringPricing}
+            cateringTeams={cateringTeams}
+            bulkInquiries={bulkInquiries}
             bulkPackages={bulkPackages}
             menuItems={menuItems}
             partnerBrands={cateringPartnerBrands}
@@ -1248,6 +1300,7 @@ export function StorefrontPreviewScreen({
                 ? `${activeRouteService.name} is temporarily paused (${activeRouteService.suspendReason || 'Scheduled break'}) · Next Start: ${formatServiceResumeDisplay(activeRouteService)}`
                 : undefined
             }
+            activeServiceControl={activeRouteService}
             onSubmitCateringBooking={handleSubmitBulkInquiry}
             onNotify={notify}
             onOpenFoodExhibition={() => navigateRoute('food-exhibition')}
@@ -1344,6 +1397,12 @@ export function StorefrontPreviewScreen({
             onSimulateNextStage={handleSimulateNextStage}
             onNavigate={navigateRoute}
           />
+        )}
+
+        {activeRoute === 'custom-page' && activeCustomPage && (
+          <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8">
+            <CustomPageRenderer page={activeCustomPage} />
+          </section>
         )}
       </main>
 

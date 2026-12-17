@@ -276,6 +276,8 @@ export const ALL_MODULE_IDS: ModuleId[] = [
   'api-vault',
   'certifications',
   'services',
+  'page-builder',
+  'custom-page',
   'settings',
   'storefront-preview',
 ];
@@ -299,6 +301,8 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, ModuleId[]> = {
     'planner-chat',
     'certifications',
     'services',
+    'page-builder',
+    'custom-page',
     'storefront-preview',
   ],
   'Kitchen Lead': [

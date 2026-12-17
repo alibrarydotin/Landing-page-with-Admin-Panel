@@ -14,7 +14,8 @@ export type StorefrontRoute =
   | 'about'
   | 'contact'
   | 'tracking'
-  | 'certifications';
+  | 'certifications'
+  | 'custom-page';
 
 export interface ProductVariantOption {
   label: string;

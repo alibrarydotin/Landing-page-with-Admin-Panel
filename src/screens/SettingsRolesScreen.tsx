@@ -86,6 +86,8 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   'api-vault': 'API Keys & Licenses Vault',
   certifications: 'Food Licences & Awards',
   services: 'Services & Live Status',
+  'page-builder': 'Page & Button Studio',
+  'custom-page': 'Custom Studio Pages',
   settings: 'Settings & Roles',
   'storefront-preview': 'Live Storefront',
 };

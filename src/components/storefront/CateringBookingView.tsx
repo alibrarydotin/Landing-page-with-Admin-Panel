@@ -1,32 +1,57 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Armchair,
   ArrowRight,
+  Award,
   Building2,
   Cake,
   Calendar,
+  CalendarClock,
+  Camera,
   Check,
   CheckCircle2,
   ChefHat,
   Clock,
+  Cloud,
   Crown,
+  Droplets,
   Flame,
+  Flower2,
   Gift,
+  Heart,
+  Layers,
+  Lightbulb,
+  Lock,
   MessageCircle,
+  Palette,
+  PauseCircle,
+  Phone,
+  ShieldAlert,
   ShieldCheck,
   Snowflake,
   Sparkles,
+  Star,
+  Truck,
+  UserCheck,
   Users,
   Utensils,
+  Wind,
+  Zap,
 } from 'lucide-react';
 import {
   BulkInquiry,
   BulkPackage,
+  CateringInfraCategory,
   CateringPartnerBrand,
   CateringPricingConfig,
+  CateringTeam,
+  CateringTeamIcon,
+  CateringTradition,
   EventOrganiserProfile,
   FoodExhibitionConfig,
   MasterChefProfile,
   MenuItem,
+  StorefrontServiceConfig,
   StoreSettings,
 } from '../../types/oms';
 import {
@@ -36,6 +61,14 @@ import {
   STORE_LOCATION,
 } from '../../types/storefront';
 import {
+  evaluateDateTeamAvailability,
+  findNextAvailableCateringDate,
+  pickBestTeamForBooking,
+} from '../../utils/cateringCapacity';
+import {
+  CATERING_INFRA_CATEGORY_META,
+  CATERING_TRADITIONS,
+  DEFAULT_CATERING_INFRA_CATALOG,
   calculateCateringEstimate,
   getGuestTierLabel,
   matchReadyPackagePreset,
@@ -45,6 +78,8 @@ import { OptimizedImage } from '../OptimizedImage';
 interface CateringBookingViewProps {
   config: FoodExhibitionConfig;
   cateringPricing: CateringPricingConfig;
+  cateringTeams: CateringTeam[];
+  bulkInquiries: BulkInquiry[];
   bulkPackages: BulkPackage[];
   menuItems: MenuItem[];
   partnerBrands: CateringPartnerBrand[];
@@ -55,6 +90,7 @@ interface CateringBookingViewProps {
   prefill?: BulkPrefillState | null;
   isServicePaused?: boolean;
   servicePauseMessage?: string;
+  activeServiceControl?: StorefrontServiceConfig;
   onSubmitCateringBooking: (
     inquiry: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'>
   ) => string;
@@ -62,6 +98,60 @@ interface CateringBookingViewProps {
   onOpenFoodExhibition: () => void;
   onOpenCakeStudio?: () => void;
   onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
+}
+
+function renderTeamIcon(icon: CateringTeamIcon, className = 'w-4 h-4') {
+  switch (icon) {
+    case 'crown':
+      return <Crown className={className} />;
+    case 'flame':
+      return <Flame className={className} />;
+    case 'chef':
+      return <ChefHat className={className} />;
+    case 'truck':
+      return <Truck className={className} />;
+    case 'award':
+      return <Award className={className} />;
+    default:
+      return <Sparkles className={className} />;
+  }
+}
+
+function renderInfraIcon(iconKey?: string, className = 'w-4 h-4') {
+  switch (iconKey) {
+    case 'flower':
+      return <Flower2 className={className} />;
+    case 'crown':
+      return <Crown className={className} />;
+    case 'star':
+      return <Star className={className} />;
+    case 'layers':
+      return <Layers className={className} />;
+    case 'armchair':
+      return <Armchair className={className} />;
+    case 'award':
+      return <Award className={className} />;
+    case 'heart':
+      return <Heart className={className} />;
+    case 'lightbulb':
+      return <Lightbulb className={className} />;
+    case 'flame':
+      return <Flame className={className} />;
+    case 'cloud':
+      return <Cloud className={className} />;
+    case 'wind':
+      return <Wind className={className} />;
+    case 'zap':
+      return <Zap className={className} />;
+    case 'droplets':
+      return <Droplets className={className} />;
+    case 'camera':
+      return <Camera className={className} />;
+    case 'palette':
+      return <Palette className={className} />;
+    default:
+      return <Sparkles className={className} />;
+  }
 }
 
 const DIETARY_OPTIONS = [
@@ -100,6 +190,8 @@ function formatLuxuryEventDate(dateStr: string): string {
 export function CateringBookingView({
   config,
   cateringPricing,
+  cateringTeams,
+  bulkInquiries,
   bulkPackages,
   menuItems,
   partnerBrands,
@@ -110,6 +202,7 @@ export function CateringBookingView({
   prefill,
   isServicePaused = false,
   servicePauseMessage,
+  activeServiceControl,
   onSubmitCateringBooking,
   onNotify,
   onOpenFoodExhibition,
@@ -142,6 +235,14 @@ export function CateringBookingView({
     () => cateringPricing.servingStyles.filter((s) => s.active),
     [cateringPricing]
   );
+  const activeInfraCatalog = useMemo(
+    () =>
+      (Array.isArray(cateringPricing.infraCatalog) && cateringPricing.infraCatalog.length > 0
+        ? cateringPricing.infraCatalog
+        : DEFAULT_CATERING_INFRA_CATALOG
+      ).filter((item) => item.active),
+    [cateringPricing]
+  );
 
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
@@ -149,6 +250,9 @@ export function CateringBookingView({
   const [eventType, setEventType] = useState(
     prefill?.eventType || activeOccasions[0]?.label || 'Wedding / Shaadi'
   );
+  const [religionTradition, setReligionTradition] =
+    useState<CateringTradition>('Hindu Tradition');
+  const [customTraditionNote, setCustomTraditionNote] = useState('');
   const [guestCount, setGuestCount] = useState<number>(350);
   const [guestInputText, setGuestInputText] = useState<string>('350');
   const [eventDate, setEventDate] = useState(() => {
@@ -162,6 +266,7 @@ export function CateringBookingView({
   const [venueType, setVenueType] =
     useState<NonNullable<BulkInquiry['venueType']>>('Banquet Hall');
   const [appliedPackage, setAppliedPackage] = useState<BulkPackage | null>(null);
+  const [preferredTeamId, setPreferredTeamId] = useState<string>('');
 
   // Step 2: Counters, Dishes & Dietary
   const [selectedCounters, setSelectedCounters] = useState<string[]>([
@@ -171,12 +276,14 @@ export function CateringBookingView({
   const [selectedDishes, setSelectedDishes] = useState<string[]>([]);
   const [dietaryPrefs, setDietaryPrefs] = useState<string[]>(['100% Pure Veg', 'Eggless Only']);
 
-  // Step 3: Styling & Specialists
+  // Step 3: Styling, Gate-to-Stage Infra & Specialists
   const [servingStyle, setServingStyle] =
     useState<NonNullable<BulkInquiry['servingStyle']>>('Live Counter Service');
   const [selectedDecor, setSelectedDecor] = useState<string[]>([
     'Candlelit & Floral Pavilion Backdrop',
   ]);
+  const [activeInfraCat, setActiveInfraCat] = useState<CateringInfraCategory>('entry-gate');
+  const [selectedInfraIds, setSelectedInfraIds] = useState<string[]>([]);
   const [selectedPartnerBrand, setSelectedPartnerBrand] = useState<string>(
     prefill?.partnerBrand || ''
   );
@@ -187,13 +294,17 @@ export function CateringBookingView({
   const [staffRequired, setStaffRequired] = useState(true);
   const [dryIceBackup, setDryIceBackup] = useState(true);
 
-  // Step 4: Host contact
+  // Step 4: Host contact, Advance Lock & Safe-Zone Policy
   const [contactName, setContactName] = useState(profile.name || '');
   const [contactPhone, setContactPhone] = useState(profile.phone || '');
   const [customerEmail, setCustomerEmail] = useState(profile.email || '');
   const [notes, setNotes] = useState(
     prefill?.packageTitle ? `Interested in setup inspired by: ${prefill.packageTitle}` : ''
   );
+  const [advancePaymentMode, setAdvancePaymentMode] = useState<
+    NonNullable<BulkInquiry['advancePaymentMode']>
+  >('UPI Advance Lock');
+  const [policyAccepted, setPolicyAccepted] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [submittedRef, setSubmittedRef] = useState<{
@@ -204,6 +315,11 @@ export function CateringBookingView({
     eventType: string;
     eventDate: string;
     guestCount: number;
+    tradition?: string;
+    infraCount?: number;
+    advanceMode?: string;
+    teamName?: string;
+    teamStrength?: number;
   } | null>(null);
 
   // Keep selections valid when Admin toggles occasions/counters/decor
@@ -234,6 +350,16 @@ export function CateringBookingView({
     [selectedDecor, activeDecorOptions]
   );
 
+  const activeSelectedInfraIds = useMemo(
+    () => selectedInfraIds.filter((id) => activeInfraCatalog.some((i) => i.id === id)),
+    [selectedInfraIds, activeInfraCatalog]
+  );
+
+  const selectedInfraItems = useMemo(
+    () => activeInfraCatalog.filter((item) => activeSelectedInfraIds.includes(item.id)),
+    [activeInfraCatalog, activeSelectedInfraIds]
+  );
+
   const toggleInList = (
     value: string,
     setter: React.Dispatch<React.SetStateAction<string[]>>
@@ -253,6 +379,7 @@ export function CateringBookingView({
           servingStyle,
           selectedCounters: activeSelectedCounters,
           selectedDecor: activeSelectedDecor,
+          selectedInfraIds: activeSelectedInfraIds,
           selectedDishesCount: selectedDishes.length,
           staffRequired,
           dryIceBackup,
@@ -265,6 +392,7 @@ export function CateringBookingView({
       servingStyle,
       activeSelectedCounters,
       activeSelectedDecor,
+      activeSelectedInfraIds,
       selectedDishes.length,
       staffRequired,
       dryIceBackup,
@@ -272,9 +400,56 @@ export function CateringBookingView({
     ]
   );
 
+  // Real-time Team Availability & Auto-Pause Guard for Selected Date
+  const dateAvailability = useMemo(
+    () =>
+      evaluateDateTeamAvailability(
+        eventDate,
+        cateringTeams,
+        bulkInquiries,
+        pricing.safeGuestCount
+      ),
+    [eventDate, cateringTeams, bulkInquiries, pricing.safeGuestCount]
+  );
+
+  const nextOpenDate = useMemo(
+    () =>
+      dateAvailability.isDateFull
+        ? findNextAvailableCateringDate(eventDate, cateringTeams, bulkInquiries)
+        : null,
+    [dateAvailability.isDateFull, eventDate, cateringTeams, bulkInquiries]
+  );
+
+  useEffect(() => {
+    if (
+      preferredTeamId &&
+      !dateAvailability.availableTeams.some((t) => t.id === preferredTeamId)
+    ) {
+      setPreferredTeamId('');
+    }
+  }, [preferredTeamId, dateAvailability.availableTeams]);
+
+  const assignedTeamPreview = useMemo(
+    () =>
+      pickBestTeamForBooking(
+        eventDate,
+        pricing.safeGuestCount,
+        cateringTeams,
+        bulkInquiries,
+        preferredTeamId || undefined
+      ),
+    [eventDate, pricing.safeGuestCount, cateringTeams, bulkInquiries, preferredTeamId]
+  );
+
+  const isAutoPausedByCapacity = Boolean(
+    cateringPricing.autoPauseWhenTeamsFull && dateAvailability.isDateFull
+  );
+  const effectiveBookingBlocked = isServicePaused || isAutoPausedByCapacity;
+
   const whatsappDigits = (
     settings.theme.footerWhatsappNumber || STORE_LOCATION.phone
   ).replace(/[^\d]/g, '');
+  const telHref = `tel:${STORE_LOCATION.phone.replace(/\s+/g, '')}`;
 
   const handleApplyReadyPackage = (pkg: BulkPackage) => {
     const preset = matchReadyPackagePreset(pkg, cateringPricing);
@@ -305,6 +480,15 @@ export function CateringBookingView({
       return;
     }
 
+    if (isAutoPausedByCapacity) {
+      const msg = nextOpenDate
+        ? `All catering teams are engaged on ${formatLuxuryEventDate(eventDate)}. Next open slot: ${formatLuxuryEventDate(nextOpenDate)}.`
+        : cateringPricing.teamsFullPauseMessage;
+      setFormError(msg);
+      onNotify?.(msg);
+      return;
+    }
+
     if (!venue.trim()) {
       const msg = 'Please enter your Event Venue Name & Landmark in Step 01.';
       setFormError(msg);
@@ -320,11 +504,25 @@ export function CateringBookingView({
       return;
     }
 
+    if (cateringPricing.requirePolicyAcceptance && !policyAccepted) {
+      const msg =
+        'Please review and accept the Package Lock, Equipment Care & Damage Liability Policy in Step 04 before locking your booking.';
+      setFormError(msg);
+      onNotify?.(msg);
+      return;
+    }
+
+    const teamToAssign = assignedTeamPreview;
     const refId = onSubmitCateringBooking({
       contactName: contactName.trim(),
       contactPhone: contactPhone.trim(),
       customerEmail: customerEmail.trim() || undefined,
       eventType,
+      religionTradition,
+      customTraditionNote:
+        religionTradition === 'Other Custom Tradition'
+          ? customTraditionNote.trim() || undefined
+          : undefined,
       guestTier: getGuestTierLabel(pricing.safeGuestCount, cateringPricing),
       guestCountNumber: pricing.safeGuestCount,
       eventDate,
@@ -342,12 +540,24 @@ export function CateringBookingView({
       selectedDishes,
       liveCounters: activeSelectedCounters,
       decorAddons: activeSelectedDecor,
+      selectedInfraIds: activeSelectedInfraIds,
+      selectedInfraItems: selectedInfraItems.map((item) => ({
+        id: item.id,
+        category: item.category,
+        name: item.name,
+        designStyle: item.designStyle,
+        price: item.price,
+      })),
+      infraCost: pricing.infraCost,
       dietaryPrefs,
       staffRequired,
       dryIceBackup,
       selectedPartnerBrand: selectedPartnerBrand || undefined,
       selectedMasterChef: selectedMasterChef || undefined,
       selectedEventOrganiser: selectedEventOrganiser || undefined,
+      assignedTeamId: teamToAssign?.id,
+      assignedTeamName: teamToAssign?.name,
+      assignedTeamStrength: teamToAssign?.strengthCount,
       appliedPackageId: appliedPackage?.id,
       appliedPackageTitle: appliedPackage?.title,
       perGuestBaseRate: pricing.effectiveMenuPerGuest,
@@ -361,8 +571,12 @@ export function CateringBookingView({
       discountSavings: pricing.discountSavings,
       advancePercent: pricing.advancePercent,
       advanceAmount: pricing.advanceAmount,
+      advancePaymentMode,
+      policyAccepted,
+      policyAcceptedAtIso: policyAccepted ? new Date().toISOString() : undefined,
+      policyTitleSnapshot: cateringPricing.bookingPolicyTitle,
       estimatedQuote: pricing.estimatedQuote,
-      notes: notes.trim() || `Point-to-point catering booking for ${eventType}.`,
+      notes: notes.trim() || `Point-to-point catering booking for ${eventType} (${religionTradition}).`,
     });
 
     setSubmittedRef({
@@ -373,6 +587,11 @@ export function CateringBookingView({
       eventType,
       eventDate,
       guestCount: pricing.safeGuestCount,
+      tradition: religionTradition,
+      infraCount: selectedInfraItems.length,
+      advanceMode: advancePaymentMode,
+      teamName: teamToAssign?.name,
+      teamStrength: teamToAssign?.strengthCount,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -472,7 +691,26 @@ export function CateringBookingView({
                   <strong className="font-mono">
                     ₹{submittedRef.total.toLocaleString('en-IN')}
                   </strong>{' '}
-                  ({cateringPricing.advancePercent}% Token Advance: ₹{submittedRef.advance.toLocaleString('en-IN')})
+                  ({cateringPricing.advancePercent}% Token Advance: ₹{submittedRef.advance.toLocaleString('en-IN')} via {submittedRef.advanceMode || 'UPI'})
+                  {submittedRef.tradition && (
+                    <>
+                      {' '}· Tradition: <strong>{submittedRef.tradition}</strong>
+                    </>
+                  )}
+                  {submittedRef.infraCount ? (
+                    <>
+                      {' '}· Gate-to-Stage Setup: <strong>{submittedRef.infraCount} items</strong>
+                    </>
+                  ) : null}
+                  {submittedRef.teamName && (
+                    <>
+                      {' '}· Assigned Team:{' '}
+                      <strong>
+                        {submittedRef.teamName}
+                        {submittedRef.teamStrength ? ` (${submittedRef.teamStrength} Specialists)` : ''}
+                      </strong>
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -480,7 +718,7 @@ export function CateringBookingView({
               {whatsappDigits && (
                 <a
                   href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
-                    `Hello One More Scoop Catering Desk! Booking Ref: ${submittedRef.id}\nOccasion: ${submittedRef.eventType}\nDate: ${submittedRef.eventDate}\nGuests: ${submittedRef.guestCount}\nPer Guest Avg: ₹${submittedRef.perGuest}\nEstimated Total: ₹${submittedRef.total.toLocaleString('en-IN')}\nToken Advance (${cateringPricing.advancePercent}%): ₹${submittedRef.advance.toLocaleString('en-IN')}`
+                    `Hello One More Scoop Catering Desk! Booking Ref: ${submittedRef.id}\nOccasion: ${submittedRef.eventType}${submittedRef.tradition ? ` (${submittedRef.tradition})` : ''}\nDate: ${submittedRef.eventDate}\nGuests: ${submittedRef.guestCount}\nPer Guest Avg: ₹${submittedRef.perGuest}\nEstimated Total: ₹${submittedRef.total.toLocaleString('en-IN')}\nToken Advance (${cateringPricing.advancePercent}%): ₹${submittedRef.advance.toLocaleString('en-IN')} [${submittedRef.advanceMode || 'UPI'}]${submittedRef.infraCount ? `\nGate-to-Stage Infra Selected: ${submittedRef.infraCount} items` : ''}${submittedRef.teamName ? `\nAssigned Team: ${submittedRef.teamName} (${submittedRef.teamStrength ?? ''} Crew)` : ''}`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -560,6 +798,49 @@ export function CateringBookingView({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Cultural & Religious Ceremony Style */}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#411902]">
+                    Ceremony Tradition &amp; Gate-to-Stage Theme Alignment
+                  </p>
+                  <span className="text-[11px] text-[#85746C]">
+                    Tailors mandap, gate blooms, seating &amp; dietary protocol
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {CATERING_TRADITIONS.map((trad) => {
+                    const active = religionTradition === trad.id;
+                    return (
+                      <button
+                        key={trad.id}
+                        type="button"
+                        onClick={() => setReligionTradition(trad.id)}
+                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#FAF4EC] border-[#411902] ring-1 ring-[#411902]'
+                            : 'bg-[#FFFDF9] border-[#D7C2B9]/80 hover:border-[#411902]/70'
+                        }`}
+                      >
+                        <p className="text-xs font-bold text-[#1D1B17]">{trad.label}</p>
+                        <p className="text-[11px] text-[#52443D] mt-0.5 leading-snug">
+                          {trad.setupNote}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+                {religionTradition === 'Other Custom Tradition' && (
+                  <input
+                    type="text"
+                    value={customTraditionNote}
+                    onChange={(e) => setCustomTraditionNote(e.target.value)}
+                    placeholder="Specify ceremony rituals, colour palette, or regional gate/stage customs..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                  />
+                )}
               </div>
 
               {/* Guest Count Slider + Exact Numeric Input + Quick Presets */}
@@ -734,6 +1015,209 @@ export function CateringBookingView({
                   placeholder="e.g., Hindalco Club Lawn / Hotel Ashoka Banquet Hall, Renukoot"
                   className="w-full px-4 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                 />
+              </div>
+
+              {/* TEAM STRENGTH & SAME-DATE AVAILABILITY SHOWCASE */}
+              <div className="pt-4 border-t border-[#D7C2B9]/55 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#FAF4EC] border border-[#D7C2B9]/70 text-[#411902] flex items-center justify-center shrink-0">
+                      <UserCheck className="w-4 h-4 text-[#A5374F]" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-base sm:text-lg font-bold text-[#1D1B17]">
+                        One More Scoop Handling Teams &amp; Live Strength
+                      </h3>
+                      <p className="text-xs text-[#52443D] tabular-nums">
+                        {dateAvailability.isDateFull
+                          ? `0 of ${dateAvailability.activeTeamsCount} Handling Teams Vacant on ${formatLuxuryEventDate(eventDate)}`
+                          : `${dateAvailability.availableTeams.length} of ${dateAvailability.activeTeamsCount} Teams Available · ${dateAvailability.freeCrewStrength} Crew Specialists Ready for ${formatLuxuryEventDate(eventDate)}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {!dateAvailability.isDateFull && preferredTeamId && (
+                    <button
+                      type="button"
+                      onClick={() => setPreferredTeamId('')}
+                      className="text-xs font-semibold text-[#A5374F] hover:underline cursor-pointer"
+                    >
+                      Auto-Assign Best Fit
+                    </button>
+                  )}
+                </div>
+
+                {/* Auto-Circulated Pause Notice when All Teams Are Engaged on Selected Date */}
+                {isAutoPausedByCapacity && !isServicePaused && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-xl border border-[#E5B8C0] bg-gradient-to-br from-[#FFF9F6] via-[#FFFFFF] to-[#FFF2F4] p-5 flex flex-col gap-4"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-[#9F1239]/10 text-[#9F1239] flex items-center justify-center shrink-0">
+                          <PauseCircle className="w-5 h-5" />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-bold uppercase tracking-[0.14em] text-[#9F1239]">
+                              Auto-Paused · All Teams Engaged
+                            </span>
+                            <span className="text-[#D7C2B9]" aria-hidden="true">·</span>
+                            <span className="font-mono font-semibold text-[#411902] tabular-nums">
+                              {formatLuxuryEventDate(eventDate)}
+                            </span>
+                          </div>
+                          <p className="font-display text-base font-bold text-[#1D1B17]">
+                            {cateringPricing.teamsFullPauseMessage}
+                          </p>
+                          <p className="text-xs text-[#52443D] flex flex-wrap items-center gap-1.5">
+                            <CalendarClock className="w-3.5 h-3.5 text-[#A5374F]" />
+                            <span>
+                              {nextOpenDate
+                                ? `Next Available Catering Slot: ${formatLuxuryEventDate(nextOpenDate)}`
+                                : cateringPricing.teamsFullResumeHint ||
+                                  activeServiceControl?.resumeLabel ||
+                                  'Pick another event date or call our store desk.'}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {nextOpenDate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEventDate(nextOpenDate);
+                              setFormError(null);
+                              onNotify?.(
+                                `Switched to next open date: ${formatLuxuryEventDate(nextOpenDate)}`
+                              );
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#411902] text-[#FCE6B8] text-xs font-semibold hover:bg-[#5C2E14] transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Calendar className="w-3.5 h-3.5" />
+                            <span>Switch to {formatLuxuryEventDate(nextOpenDate)}</span>
+                          </button>
+                        )}
+                        <a
+                          href={telHref}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#FAF2E6] text-xs font-semibold text-[#411902] whitespace-nowrap"
+                        >
+                          <Phone className="w-3.5 h-3.5 text-[#A5374F]" />
+                          <span>Call Desk</span>
+                        </a>
+                        {whatsappDigits && (
+                          <a
+                            href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
+                              `Hello One More Scoop! I checked catering availability for ${eventDate} and saw all teams are engaged. Could you check if an extra team slot is possible?`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#1E6B43] text-white text-xs font-semibold hover:opacity-95 whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Team Roster Cards with Name, Crew Strength, Capacity & Date Availability */}
+                {dateAvailability.activeTeamsCount > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {cateringTeams
+                      .filter((t) => t.active)
+                      .map((team) => {
+                        const isEngaged = dateAvailability.engagedTeams.some(
+                          (slot) => slot.team.id === team.id
+                        );
+                        const isChosen =
+                          !isEngaged && assignedTeamPreview?.id === team.id;
+                        const exceedsGuestCap = pricing.safeGuestCount > team.maxGuestCapacity;
+
+                        return (
+                          <button
+                            key={team.id}
+                            type="button"
+                            disabled={isEngaged}
+                            onClick={() => {
+                              if (!isEngaged) setPreferredTeamId(team.id);
+                            }}
+                            className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-2.5 ${
+                              isEngaged
+                                ? 'bg-[#FAF5F4] border-[#E5C9C9] opacity-75 cursor-not-allowed'
+                                : isChosen
+                                  ? 'bg-[#FAF4EC] border-[#411902] ring-1 ring-[#411902] cursor-pointer'
+                                  : 'bg-[#FFFDF9] border-[#D7C2B9]/80 hover:border-[#411902]/70 cursor-pointer'
+                            }`}
+                          >
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div
+                                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                    isEngaged
+                                      ? 'bg-[#9F1239]/10 text-[#9F1239]'
+                                      : isChosen
+                                        ? 'bg-[#411902] text-[#E6B980]'
+                                        : 'bg-[#F4ECE1] text-[#411902]'
+                                  }`}
+                                >
+                                  {renderTeamIcon(team.icon, 'w-4 h-4')}
+                                </div>
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
+                                    isEngaged
+                                      ? 'text-[#9F1239]'
+                                      : isChosen
+                                        ? 'text-[#1E6B43]'
+                                        : 'text-[#52443D]'
+                                  }`}
+                                >
+                                  {isEngaged ? (
+                                    <>
+                                      <CalendarClock className="w-3.5 h-3.5" />
+                                      <span>Engaged</span>
+                                    </>
+                                  ) : isChosen ? (
+                                    <>
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      <span>Assigned</span>
+                                    </>
+                                  ) : (
+                                    <span>Ready</span>
+                                  )}
+                                </span>
+                              </div>
+
+                              <h4 className="text-sm font-bold text-[#1D1B17] leading-snug">
+                                {team.name}
+                              </h4>
+                              <p className="text-[11px] font-mono font-semibold text-[#411902] tabular-nums">
+                                {team.strengthCount} Specialists · Up to {team.maxGuestCapacity} Guests
+                              </p>
+                              <p className="text-[11px] text-[#52443D] leading-snug">
+                                {team.specialty}
+                              </p>
+                            </div>
+
+                            <div className="pt-2 border-t border-[#D7C2B9]/40 flex items-center justify-between gap-2 text-[11px] text-[#85746C]">
+                              <span className="truncate">Lead: {team.captainName}</span>
+                              {!isEngaged && exceedsGuestCap && (
+                                <span className="text-[#B45309] font-semibold shrink-0">
+                                  +Support Crew
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1014,6 +1498,123 @@ export function CateringBookingView({
                   </span>
                 </label>
               </div>
+
+              {/* GATE-TO-STAGE INFRASTRUCTURE, FLOWERS, COUPLE SOFA, LIGHTING, CLIMATE & MEDIA */}
+              <div className="pt-5 border-t border-[#D7C2B9]/60 flex flex-col gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#A5374F]">
+                      Complete Turnkey Infrastructure · Entry Gate to Couple Stage
+                    </p>
+                    <h3 className="font-display text-lg sm:text-xl font-bold text-[#1D1B17] mt-0.5">
+                      Flowers, Kaleen Carpet, Dulha-Dulhan Sofa, Lighting FX, AC/Cooler, Silent DG &amp; Media
+                    </h3>
+                  </div>
+                  {selectedInfraItems.length > 0 && (
+                    <span className="font-mono text-xs font-bold text-[#411902] tabular-nums bg-[#FAF4EC] border border-[#D7C2B9] px-3 py-1 rounded-lg">
+                      {selectedInfraItems.length} Selected · +₹{pricing.infraCost.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </div>
+
+                {/* 6 Category Tabs */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {CATERING_INFRA_CATEGORY_META.map((cat) => {
+                    const active = activeInfraCat === cat.id;
+                    const countInCat = selectedInfraItems.filter(
+                      (it) => it.category === cat.id
+                    ).length;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setActiveInfraCat(cat.id)}
+                        className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                          active
+                            ? 'bg-[#411902] text-white border-[#411902] shadow-xs'
+                            : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                        }`}
+                      >
+                        <span className="text-xs font-bold truncate">{cat.shortLabel}</span>
+                        {countInCat > 0 && (
+                          <span
+                            className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums shrink-0 ${
+                              active
+                                ? 'bg-[#E6B980] text-[#1D140E]'
+                                : 'bg-[#FAF4EC] text-[#411902]'
+                            }`}
+                          >
+                            {countInCat}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active Category Subtitle */}
+                <p className="text-xs text-[#52443D] bg-[#FAF4EC] px-3.5 py-2 rounded-lg border border-[#D7C2B9]/50">
+                  {CATERING_INFRA_CATEGORY_META.find((c) => c.id === activeInfraCat)?.subtitle}
+                </p>
+
+                {/* Options Grid for Active Category */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {activeInfraCatalog
+                    .filter((item) => item.category === activeInfraCat)
+                    .map((item) => {
+                      const checked = activeSelectedInfraIds.includes(item.id);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => toggleInList(item.id, setSelectedInfraIds)}
+                          className={`p-4 rounded-xl border text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
+                            checked
+                              ? 'bg-[#FAF4EC] border-[#411902] ring-1 ring-[#411902]'
+                              : 'bg-[#FFFDF9] border-[#D7C2B9]/80 hover:border-[#411902]/70'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                                checked
+                                  ? 'bg-[#411902] text-[#E6B980]'
+                                  : 'bg-[#F4ECE1] text-[#411902]'
+                              }`}
+                            >
+                              {renderInfraIcon(item.icon, 'w-4 h-4')}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-bold text-[#1D1B17] leading-snug">
+                                {item.name}
+                              </p>
+                              <p className="text-[11px] text-[#52443D] mt-1 leading-snug">
+                                {item.designStyle}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5 text-[11px]">
+                                <span className="font-mono font-bold text-[#A5374F] tabular-nums">
+                                  +₹{item.price.toLocaleString('en-IN')} ({item.unitLabel})
+                                </span>
+                                {item.materialSpec && (
+                                  <span className="text-[#85746C]">· {item.materialSpec}</span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
+                              checked
+                                ? 'bg-[#411902] text-white'
+                                : 'border border-[#D7C2B9] bg-white'
+                            }`}
+                          >
+                            {checked && <Check className="w-3.5 h-3.5" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
             </div>
 
             {/* STEP 4: HOST CONTACT DETAILS */}
@@ -1080,6 +1681,76 @@ export function CateringBookingView({
                   className="w-full px-4 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                 />
               </div>
+
+              {/* Package Lock, Token Advance Mode & Admin-Safe Legal Policy Disclaimer */}
+              <div className="pt-4 border-t border-[#D7C2B9]/60 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-[#A5374F]" />
+                    <h3 className="text-sm font-bold text-[#411902]">
+                      Lock Package with {pricing.advancePercent}% Token Advance (₹
+                      {pricing.advanceAmount.toLocaleString('en-IN')})
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-mono font-semibold text-[#1E6B43] tabular-nums">
+                    Locks Crew + Gate-to-Stage Equipment
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      'UPI Advance Lock',
+                      'Card / NetBanking',
+                      'Cash Token at Outlet',
+                    ] as const
+                  ).map((mode) => {
+                    const active = advancePaymentMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setAdvancePaymentMode(mode)}
+                        className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold text-left transition-all cursor-pointer flex items-center justify-between ${
+                          active
+                            ? 'bg-[#411902] text-white border-[#411902]'
+                            : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                        }`}
+                      >
+                        <span>{mode}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-[#E6B980]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-xs text-[#52443D] leading-relaxed">
+                  {cateringPricing.advanceLockNote}
+                </p>
+
+                {/* Editable Legal Disclaimer & Damage Responsibility Clause */}
+                <div className="rounded-xl border border-[#D7C2B9] bg-[#FAF4EC] p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#411902]">
+                    <ShieldAlert className="w-4 h-4 text-[#A5374F] shrink-0" />
+                    <span>{cateringPricing.bookingPolicyTitle}</span>
+                  </div>
+                  <p className="text-xs text-[#52443D] leading-relaxed whitespace-pre-line">
+                    {cateringPricing.damageResponsibilityClause}
+                  </p>
+                  <label className="flex items-start gap-2.5 pt-2 border-t border-[#D7C2B9]/55 text-xs font-semibold text-[#1D1B17] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={policyAccepted}
+                      onChange={(e) => setPolicyAccepted(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#411902] shrink-0"
+                    />
+                    <span>
+                      I have read &amp; agree to the Package Lock Terms, Property/Equipment Care Policy, and Damage Responsibility Disclaimer above.
+                      {cateringPricing.requirePolicyAcceptance ? ' *' : ''}
+                    </span>
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1123,7 +1794,7 @@ export function CateringBookingView({
                     {eventType}
                   </h3>
                   <p className="text-[11px] text-white/60 mt-1">
-                    {servingStyle} · {venueType}
+                    {religionTradition} · {servingStyle} · {venueType}
                   </p>
                 </div>
 
@@ -1213,6 +1884,20 @@ export function CateringBookingView({
                   </div>
                 )}
 
+                {pricing.infraCost > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Flower2 className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                      <span className="truncate">
+                        Gate-to-Stage Setup ({selectedInfraItems.length})
+                      </span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0">
+                      ₹{pricing.infraCost.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+
                 {pricing.staffCost > 0 && (
                   <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
                     <span className="inline-flex items-center gap-2 min-w-0">
@@ -1259,12 +1944,32 @@ export function CateringBookingView({
                 )}
               </div>
 
-              {/* Selected Hospitality Team Strip */}
-              {(selectedPartnerBrand || selectedMasterChef || selectedEventOrganiser) && (
+              {/* Selected Hospitality Team & Handling Crew Strip */}
+              {(assignedTeamPreview ||
+                selectedPartnerBrand ||
+                selectedMasterChef ||
+                selectedEventOrganiser ||
+                effectiveBookingBlocked) && (
                 <div className="rounded-xl bg-[#E6B980]/[0.07] border border-[#E6B980]/20 px-3.5 py-3 flex flex-col gap-1.5 text-[11px] text-white/90">
                   <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-[#E6B980]">
-                    Curated Hospitality Team
+                    Curated Hospitality &amp; Crew Allocation
                   </p>
+                  {assignedTeamPreview ? (
+                    <p className="flex items-center gap-2">
+                      {renderTeamIcon(assignedTeamPreview.icon, 'w-3.5 h-3.5 text-[#6EE7B7] shrink-0')}
+                      <span className="truncate">
+                        <span className="text-white/60">Team:</span> {assignedTeamPreview.name}{' '}
+                        <span className="font-mono text-[#F5D8A8]">
+                          ({assignedTeamPreview.strengthCount} Crew)
+                        </span>
+                      </span>
+                    </p>
+                  ) : (
+                    <p className="flex items-center gap-2 text-[#FCA5A5]">
+                      <PauseCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>All catering teams engaged on {formatLuxuryEventDate(eventDate)}</span>
+                    </p>
+                  )}
                   {selectedPartnerBrand && (
                     <p className="flex items-center gap-2">
                       <Building2 className="w-3.5 h-3.5 text-[#E6B980] shrink-0" />
@@ -1311,7 +2016,7 @@ export function CateringBookingView({
                 <div className="pt-2.5 border-t border-[#E6B980]/20 grid grid-cols-2 gap-2 text-[11px]">
                   <div className="flex flex-col">
                     <span className="text-white/55 text-[10px]">
-                      {pricing.advancePercent}% Token Advance
+                      {pricing.advancePercent}% Token ({advancePaymentMode})
                     </span>
                     <span className="font-mono font-bold text-white tabular-nums">
                       ₹{pricing.advanceAmount.toLocaleString('en-IN')}
@@ -1335,13 +2040,15 @@ export function CateringBookingView({
               {/* Luminous Champagne-Gold Primary CTA */}
               <button
                 type="submit"
-                disabled={isServicePaused}
+                disabled={effectiveBookingBlocked}
                 className="group oms-hover-shine w-full py-3.5 px-5 rounded-full bg-gradient-to-r from-[#DFAD6F] via-[#F4D3A1] to-[#DCAA6A] text-[#1D120B] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-8px_rgba(230,185,128,0.5)] hover:shadow-[0_16px_34px_-8px_rgba(244,211,161,0.65)] hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
               >
                 <span>
                   {isServicePaused
                     ? 'Catering Desk Temporarily Paused'
-                    : 'Confirm & Lock Catering Booking'}
+                    : isAutoPausedByCapacity
+                      ? 'All Teams Engaged on This Date'
+                      : 'Confirm & Lock Catering Booking'}
                 </span>
                 <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
               </button>

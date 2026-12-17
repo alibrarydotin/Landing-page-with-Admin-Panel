@@ -15,7 +15,10 @@ import {
   BulkInquiry,
   BulkPackage,
   CatalogVariantOption,
+  CateringInfraCategory,
   CateringPricingConfig,
+  CateringTeam,
+  CateringTeamIcon,
   DecorCategory,
   EventDecorItem,
   GiftAgeGroup,
@@ -23,8 +26,16 @@ import {
   GiftCategory,
   GiftOccasion,
   OrganizedEvent,
+  StorefrontServiceStatus,
 } from '../types/oms';
 import {
+  evaluateDateTeamAvailability,
+  findNextAvailableCateringDate,
+  resolveCateringTeams,
+} from '../utils/cateringCapacity';
+import {
+  CATERING_INFRA_CATEGORY_META,
+  DEFAULT_CATERING_INFRA_CATALOG,
   calculateCateringEstimate,
   getGuestTierLabel,
   resolveCateringPricingConfig,
@@ -34,6 +45,7 @@ import {
   validateAndProcessProductImage,
 } from '../utils/imageUpload';
 import { downloadBulkEventsA4ReportPdf } from '../utils/pdfReportEngine';
+import { resolveStorefrontServices } from '../utils/serviceControls';
 
 const DECOR_CATEGORIES: DecorCategory[] = [
   'Balloon & Arch Setups',
@@ -112,15 +124,39 @@ function getOccasionIcon(eventType: string): string {
   return 'celebration';
 }
 
+const TEAM_ICON_OPTIONS: {
+  value: CateringTeamIcon;
+  label: string;
+  material: string;
+}[] = [
+  { value: 'crown', label: 'Royal Crown', material: 'workspace_premium' },
+  { value: 'flame', label: 'Live Station Flame', material: 'local_fire_department' },
+  { value: 'sparkles', label: 'Celebration Spark', material: 'auto_awesome' },
+  { value: 'chef', label: 'Culinary Chef', material: 'restaurant' },
+  { value: 'truck', label: 'Mobile Fleet', material: 'local_shipping' },
+  { value: 'award', label: 'Signature Guild', material: 'verified' },
+];
+
+function getTeamMaterialIcon(icon: CateringTeamIcon): string {
+  return TEAM_ICON_OPTIONS.find((opt) => opt.value === icon)?.material || 'groups';
+}
+
 export function BulkEventsScreen() {
   const { userProfile } = useAuth();
   const {
     outlets,
     selectedOutletId,
     settings,
+    updateSettings,
     bulkInquiries,
     bulkPackages,
     cateringPricing,
+    cateringTeams,
+    addCateringTeam,
+    updateCateringTeam,
+    toggleCateringTeamActive,
+    deleteCateringTeam,
+    assignTeamToBulkInquiry,
     updateCateringPricing,
     resetCateringPricing,
     organizedEvents,
@@ -158,6 +194,79 @@ export function BulkEventsScreen() {
   const setTab = setBulkEventsTab;
   const [exportingPdf, setExportingPdf] = useState(false);
 
+  const resolvedTeams = useMemo(() => resolveCateringTeams(cateringTeams), [cateringTeams]);
+  const activeTeamsList = useMemo(
+    () => resolvedTeams.filter((t) => t.active),
+    [resolvedTeams]
+  );
+  const totalCrewStrength = useMemo(
+    () => activeTeamsList.reduce((sum, t) => sum + t.strengthCount, 0),
+    [activeTeamsList]
+  );
+
+  const cateringServiceControl = useMemo(
+    () => resolveStorefrontServices(settings).find((svc) => svc.id === 'svc-catering'),
+    [settings]
+  );
+
+  const upcomingDateGroups = useMemo(() => {
+    const activeDates = Array.from(
+      new Set(
+        bulkInquiries
+          .filter((inq) => inq.status !== 'Completed' && inq.eventDate)
+          .map((inq) => inq.eventDate)
+      )
+    ).sort();
+
+    return activeDates.map((dateIso) => {
+      const availability = evaluateDateTeamAvailability(dateIso, resolvedTeams, bulkInquiries);
+      const totalGuests = availability.dateBookings.reduce(
+        (sum, b) => sum + (b.guestCountNumber || 0),
+        0
+      );
+      return { dateIso, availability, totalGuests };
+    });
+  }, [bulkInquiries, resolvedTeams]);
+
+  const fullOrConflictDatesCount = useMemo(
+    () =>
+      upcomingDateGroups.filter(
+        (g) => g.availability.isDateFull || g.availability.isOverCapacity
+      ).length,
+    [upcomingDateGroups]
+  );
+
+  const handleToggleGlobalCateringPause = () => {
+    const resolvedServices = resolveStorefrontServices(settings);
+    const current = resolvedServices.find((s) => s.id === 'svc-catering');
+    const nextStatus: StorefrontServiceStatus =
+      current?.status === 'inactive' ? 'active' : 'inactive';
+    const nextServices = resolvedServices.map((s) =>
+      s.id === 'svc-catering'
+        ? {
+            ...s,
+            status: nextStatus,
+            suspendReason:
+              nextStatus === 'inactive'
+                ? cateringPricing.teamsFullPauseMessage ||
+                  s.suspendReason ||
+                  'All One More Scoop catering teams are currently engaged.'
+                : s.suspendReason,
+            resumeLabel:
+              nextStatus === 'inactive'
+                ? cateringPricing.teamsFullResumeHint || s.resumeLabel
+                : s.resumeLabel,
+          }
+        : s
+    );
+    updateSettings({ ...settings, storefrontServices: nextServices });
+    showToast(
+      nextStatus === 'inactive'
+        ? 'Storefront Catering Booking Paused globally'
+        : 'Storefront Catering Booking Resumed Live'
+    );
+  };
+
   const activeOutlet =
     selectedOutletId === 'all'
       ? outlets[0]
@@ -183,6 +292,8 @@ export function BulkEventsScreen() {
 
   // Catering Rate Card draft & simulator (point-to-point synced with Storefront)
   const [pricingDraft, setPricingDraft] = useState<CateringPricingConfig>(cateringPricing);
+  const [activeAdminInfraCat, setActiveAdminInfraCat] =
+    useState<CateringInfraCategory>('entry-gate');
   useEffect(() => {
     setPricingDraft(cateringPricing);
   }, [cateringPricing]);
@@ -255,6 +366,67 @@ export function BulkEventsScreen() {
   const [inqAutoQuote, setInqAutoQuote] = useState(true);
   const [inqQuote, setInqQuote] = useState('14500');
   const [inqNotes, setInqNotes] = useState('');
+  const [inqTeamId, setInqTeamId] = useState<string>('');
+
+  const inqDateAvailability = useMemo(
+    () => evaluateDateTeamAvailability(inqDate, resolvedTeams, bulkInquiries, inqGuestCount),
+    [inqDate, resolvedTeams, bulkInquiries, inqGuestCount]
+  );
+
+  // Team Management Modal state
+  const [showTeamModal, setShowTeamModal] = useState(false);
+  const [editingTeam, setEditingTeam] = useState<CateringTeam | null>(null);
+  const [teamName, setTeamName] = useState('');
+  const [teamCaptain, setTeamCaptain] = useState('');
+  const [teamStrength, setTeamStrength] = useState('6');
+  const [teamMaxGuests, setTeamMaxGuests] = useState('450');
+  const [teamSpecialty, setTeamSpecialty] = useState('');
+  const [teamIcon, setTeamIcon] = useState<CateringTeamIcon>('sparkles');
+  const [teamActive, setTeamActive] = useState(true);
+
+  const openAddTeam = () => {
+    setEditingTeam(null);
+    setTeamName('');
+    setTeamCaptain('');
+    setTeamStrength('6');
+    setTeamMaxGuests('400');
+    setTeamSpecialty('Live Artisanal Gelato, Belgian Waffles & Cold-Chain Service');
+    setTeamIcon('sparkles');
+    setTeamActive(true);
+    setShowTeamModal(true);
+  };
+
+  const openEditTeam = (team: CateringTeam) => {
+    setEditingTeam(team);
+    setTeamName(team.name);
+    setTeamCaptain(team.captainName);
+    setTeamStrength(String(team.strengthCount));
+    setTeamMaxGuests(String(team.maxGuestCapacity));
+    setTeamSpecialty(team.specialty);
+    setTeamIcon(team.icon);
+    setTeamActive(team.active);
+    setShowTeamModal(true);
+  };
+
+  const handleSaveTeam = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!teamName.trim()) return;
+    const payload: Omit<CateringTeam, 'id'> = {
+      name: teamName.trim(),
+      captainName: teamCaptain.trim() || 'Senior Event Captain',
+      strengthCount: Math.max(1, Math.min(50, Math.round(Number(teamStrength) || 4))),
+      maxGuestCapacity: Math.max(25, Math.min(10000, Math.round(Number(teamMaxGuests) || 300))),
+      specialty: teamSpecialty.trim() || 'Full Live Counter & Dessert Catering',
+      icon: teamIcon,
+      active: teamActive,
+    };
+    if (editingTeam) {
+      updateCateringTeam({ ...payload, id: editingTeam.id });
+    } else {
+      addCateringTeam(payload);
+    }
+    setShowTeamModal(false);
+  };
 
   const modalEstimate = useMemo(
     () =>
@@ -371,6 +543,7 @@ export function BulkEventsScreen() {
     const advPct = cateringPricing.advancePercent;
     const finalAdvance = Math.round((finalQuote * advPct) / 100);
     const finalEffectivePerGuest = Math.round(finalQuote / modalEstimate.safeGuestCount);
+    const chosenTeam = inqTeamId ? resolvedTeams.find((t) => t.id === inqTeamId) : undefined;
     addBulkInquiry({
       contactName: inqName.trim(),
       contactPhone: inqPhone.trim(),
@@ -388,6 +561,9 @@ export function BulkEventsScreen() {
       dietaryPrefs: inqDietary,
       staffRequired: inqStaff,
       dryIceBackup: inqDryIce,
+      assignedTeamId: chosenTeam?.id,
+      assignedTeamName: chosenTeam?.name,
+      assignedTeamStrength: chosenTeam?.strengthCount,
       perGuestBaseRate: modalEstimate.effectiveMenuPerGuest,
       effectivePerGuest: finalEffectivePerGuest,
       plateSubtotal: modalEstimate.plateSubtotal,
@@ -406,6 +582,7 @@ export function BulkEventsScreen() {
     setInqPhone('');
     setInqVenue('');
     setInqNotes('');
+    setInqTeamId('');
     setInqAutoQuote(true);
     setShowInquiryModal(false);
   };
@@ -766,6 +943,22 @@ export function BulkEventsScreen() {
           </button>
           <button
             type="button"
+            onClick={() => setTab('teams')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'teams'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              groups
+            </span>
+            <span>
+              Teams &amp; Date Capacity ({activeTeamsList.length}/{resolvedTeams.length})
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('packages')}
             className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
               tab === 'packages'
@@ -870,6 +1063,18 @@ export function BulkEventsScreen() {
               <span>Log Catering Booking</span>
             </button>
           )}
+          {tab === 'teams' && (
+            <button
+              type="button"
+              onClick={openAddTeam}
+              className="inline-flex items-center gap-1 px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                group_add
+              </span>
+              <span>Add Handling Team</span>
+            </button>
+          )}
           {tab === 'packages' && (
             <button
               type="button"
@@ -963,6 +1168,18 @@ export function BulkEventsScreen() {
                 ? inq.advanceAmount
                 : Math.round((inq.estimatedQuote * advPct) / 100);
             const isEditingQuote = editingQuoteId === inq.id;
+            const dateAvail = evaluateDateTeamAvailability(
+              inq.eventDate,
+              resolvedTeams,
+              bulkInquiries,
+              inq.guestCountNumber
+            );
+            const sameDatePeers = dateAvail.dateBookings.filter((b) => b.id !== inq.id);
+            const allocatedSlot = dateAvail.engagedTeams.find(
+              (slot) => slot.booking.id === inq.id
+            );
+            const assignedTeamObj =
+              resolvedTeams.find((t) => t.id === inq.assignedTeamId) || allocatedSlot?.team;
 
             return (
               <article
@@ -1027,10 +1244,84 @@ export function BulkEventsScreen() {
                     </span>
                   </p>
 
+                  {sameDatePeers.length > 0 && inq.status !== 'Completed' && (
+                    <div
+                      className={`mb-3 px-3 py-2 rounded-md border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                        dateAvail.isOverCapacity
+                          ? 'bg-light-error-container/50 border-light-error/40 text-light-error'
+                          : 'bg-warning-container/60 border-warning/40 text-on-warning-container'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-label font-semibold">
+                        <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                          warning
+                        </span>
+                        <span>
+                          Same-Date Event Notice ({inq.eventDate}): {dateAvail.bookedCount} Bookings
+                          · {dateAvail.engagedTeams.length}/{dateAvail.activeTeamsCount} Teams Engaged
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTab('teams')}
+                        className="font-label underline hover:opacity-80 cursor-pointer"
+                      >
+                        Manage Date Teams
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Catering Handling Team Assignment Selector */}
+                  <div className="mb-3 px-3 py-2 rounded-md bg-light-surface-container-low border border-light-outline-variant/50 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="material-symbols-outlined text-body-lg text-light-primary shrink-0"
+                        aria-hidden="true"
+                      >
+                        {assignedTeamObj ? getTeamMaterialIcon(assignedTeamObj.icon) : 'groups'}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="block font-label text-[11px] text-light-on-surface-variant">
+                          Handling Team &amp; Strength
+                        </span>
+                        <span className="block font-label text-xs text-light-on-surface font-semibold truncate tabular-nums">
+                          {assignedTeamObj
+                            ? `${assignedTeamObj.name} · ${assignedTeamObj.strengthCount} Specialists (Up to ${assignedTeamObj.maxGuestCapacity}g)`
+                            : 'No Team Assigned — Assign Below'}
+                        </span>
+                      </div>
+                    </div>
+                    <select
+                      aria-label={`Assign handling team for ${inq.contactName}`}
+                      value={inq.assignedTeamId || assignedTeamObj?.id || ''}
+                      onChange={(e) => assignTeamToBulkInquiry(inq.id, e.target.value)}
+                      className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-label text-xs text-light-on-surface cursor-pointer"
+                    >
+                      <option value="">Auto / Unassigned</option>
+                      {resolvedTeams.map((team) => {
+                        const takenElsewhere = dateAvail.engagedTeams.some(
+                          (slot) => slot.team.id === team.id && slot.booking.id !== inq.id
+                        );
+                        return (
+                          <option key={team.id} value={team.id}>
+                            {team.name} ({team.strengthCount} Crew)
+                            {takenElsewhere ? ' — Busy on Date' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
                   <div className="rounded-md bg-light-surface-container-low p-gutter-md mb-3 flex flex-col gap-1.5">
                     {inq.appliedPackageTitle && (
                       <p className="font-label text-label-sm text-light-primary">
                         Package Ref: {inq.appliedPackageTitle}
+                      </p>
+                    )}
+                    {inq.religionTradition && (
+                      <p className="font-label text-label-sm text-light-primary">
+                        Tradition: {inq.religionTradition}
+                        {inq.customTraditionNote ? ` (${inq.customTraditionNote})` : ''}
                       </p>
                     )}
                     <p className="font-label text-label-sm text-light-on-surface">
@@ -1044,6 +1335,14 @@ export function BulkEventsScreen() {
                     {inq.decorAddons && inq.decorAddons.length > 0 && (
                       <p className="font-body text-body-sm text-light-secondary">
                         Decor Add-ons: {inq.decorAddons.join(', ')}
+                      </p>
+                    )}
+                    {inq.selectedInfraItems && inq.selectedInfraItems.length > 0 && (
+                      <p className="font-body text-body-sm text-light-primary">
+                        Gate-to-Stage Setup ({inq.selectedInfraItems.length}):{' '}
+                        {inq.selectedInfraItems
+                          .map((it) => `${it.name} (₹${it.price.toLocaleString('en-IN')})`)
+                          .join(' · ')}
                       </p>
                     )}
                     {inq.dietaryPrefs && inq.dietaryPrefs.length > 0 && (
@@ -1061,6 +1360,7 @@ export function BulkEventsScreen() {
 
                     {(inq.plateSubtotal !== undefined ||
                       inq.countersCost !== undefined ||
+                      inq.infraCost !== undefined ||
                       inq.discountSavings !== undefined) && (
                       <div className="pt-1.5 mt-1 border-t border-light-outline-variant/40 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-light-on-surface-variant tabular-nums">
                         {inq.plateSubtotal !== undefined && (
@@ -1075,6 +1375,9 @@ export function BulkEventsScreen() {
                         {inq.decorCost !== undefined && inq.decorCost > 0 && (
                           <span>Decor: ₹{inq.decorCost.toLocaleString('en-IN')}</span>
                         )}
+                        {inq.infraCost !== undefined && inq.infraCost > 0 && (
+                          <span>Gate-to-Stage: ₹{inq.infraCost.toLocaleString('en-IN')}</span>
+                        )}
                         {inq.staffCost !== undefined && inq.staffCost > 0 && (
                           <span>Staff: ₹{inq.staffCost.toLocaleString('en-IN')}</span>
                         )}
@@ -1088,6 +1391,13 @@ export function BulkEventsScreen() {
                           </span>
                         )}
                       </div>
+                    )}
+
+                    {(inq.advancePaymentMode || inq.policyAccepted) && (
+                      <p className="font-label text-[11px] text-success pt-0.5">
+                        {inq.advancePaymentMode ? `Lock Mode: ${inq.advancePaymentMode}` : 'Advance Locked'}
+                        {inq.policyAccepted ? ' · Damage Liability & Policy Accepted ✓' : ''}
+                      </p>
                     )}
 
                     {(inq.selectedPartnerBrand ||
@@ -1194,6 +1504,475 @@ export function BulkEventsScreen() {
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* TAB 1B: HANDLING TEAMS, SAME-DATE COLLISION GUARD & AUTO-PAUSE */}
+      {tab === 'teams' && (
+        <div className="flex flex-col gap-gutter-xl">
+          {/* 3-Column Executive Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg">
+            <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex items-start gap-3">
+              <div className="w-11 h-11 rounded-md bg-light-primary/10 text-light-primary flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  groups
+                </span>
+              </div>
+              <div className="min-w-0">
+                <p className="font-label text-label-sm text-light-on-surface-variant uppercase tracking-wider">
+                  Active Teams &amp; Crew Strength
+                </p>
+                <h3 className="font-display text-headline-sm text-light-on-surface mt-0.5 tabular-nums">
+                  {activeTeamsList.length} of {resolvedTeams.length} Active Teams
+                </h3>
+                <p className="font-mono text-xs text-light-primary mt-1 tabular-nums">
+                  {totalCrewStrength} Total Handling Specialists Ready
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex items-start gap-3">
+              <div
+                className={`w-11 h-11 rounded-md flex items-center justify-center shrink-0 ${
+                  fullOrConflictDatesCount > 0
+                    ? 'bg-warning-container text-on-warning-container'
+                    : 'bg-success-container text-on-success-container'
+                }`}
+              >
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  event_busy
+                </span>
+              </div>
+              <div className="min-w-0">
+                <p className="font-label text-label-sm text-light-on-surface-variant uppercase tracking-wider">
+                  Same-Date Schedule &amp; Lockouts
+                </p>
+                <h3 className="font-display text-headline-sm text-light-on-surface mt-0.5 tabular-nums">
+                  {upcomingDateGroups.length} Upcoming Event Dates
+                </h3>
+                <p className="font-body text-xs text-light-on-surface-variant mt-1 tabular-nums">
+                  {fullOrConflictDatesCount === 0
+                    ? 'Zero date conflicts — all dates have vacant teams'
+                    : `${fullOrConflictDatesCount} date(s) at 100% team capacity — auto-paused online`}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col justify-between gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-md flex items-center justify-center shrink-0 ${
+                      cateringServiceControl?.status === 'inactive'
+                        ? 'bg-light-error-container text-light-error'
+                        : 'bg-success-container text-on-success-container'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                      {cateringServiceControl?.status === 'inactive'
+                        ? 'pause_circle'
+                        : 'verified'}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-label text-label-sm text-light-on-surface-variant uppercase tracking-wider">
+                      Storefront Catering Gate
+                    </p>
+                    <h3 className="font-title text-title-md text-light-on-surface mt-0.5">
+                      {cateringServiceControl?.status === 'inactive'
+                        ? 'Paused Manually'
+                        : 'Live & Accepting Slots'}
+                    </h3>
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleGlobalCateringPause}
+                  className={`px-3 py-1.5 rounded-full font-label text-xs cursor-pointer ${
+                    cateringServiceControl?.status === 'inactive'
+                      ? 'bg-success text-white'
+                      : 'bg-light-error-container text-light-error hover:bg-light-error hover:text-white'
+                  }`}
+                >
+                  {cateringServiceControl?.status === 'inactive'
+                    ? 'Resume Catering Online'
+                    : 'Pause All Catering'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('services')}
+                  className="px-3 py-1.5 rounded-full border border-light-outline-variant font-label text-xs text-light-on-surface-variant hover:text-light-on-surface cursor-pointer"
+                >
+                  Services Control
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Auto-Pause Circulation Policy Card */}
+          <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                    shield_lock
+                  </span>
+                </div>
+                <div>
+                  <h2 className="font-title text-title-lg text-light-on-surface">
+                    Auto-Pause Circulation &amp; Overbooking Guard
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                    When every active handling team is engaged on a chosen date (or marked stand-by), One More Scoop automatically circulates your pause notice on the customer Catering Studio and blocks new bookings for that date.
+                  </p>
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-md bg-light-surface-container-low border border-light-outline-variant/60 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={pricingDraft.autoPauseWhenTeamsFull}
+                  onChange={(e) => {
+                    const next = {
+                      ...pricingDraft,
+                      autoPauseWhenTeamsFull: e.target.checked,
+                    };
+                    setPricingDraft(next);
+                    updateCateringPricing(resolveCateringPricingConfig(next));
+                  }}
+                  className="w-4 h-4 accent-light-primary"
+                />
+                <span className="font-label text-xs font-semibold text-light-on-surface">
+                  Auto-Pause When All Teams Engaged
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <div>
+                <label className="block font-label text-label-sm text-light-on-surface-variant mb-1">
+                  Auto-Pause Notice Shown to Customers (One Line)
+                </label>
+                <input
+                  type="text"
+                  value={pricingDraft.teamsFullPauseMessage}
+                  onChange={(e) =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      teamsFullPauseMessage: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-sm text-light-on-surface-variant mb-1">
+                  Fallback Next-Availability Hint (when no date slot open)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={pricingDraft.teamsFullResumeHint}
+                    onChange={(e) =>
+                      setPricingDraft((prev) => ({
+                        ...prev,
+                        teamsFullResumeHint: e.target.value,
+                      }))
+                    }
+                    className="flex-1 px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => updateCateringPricing(resolveCateringPricingConfig(pricingDraft))}
+                    className="px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer shrink-0"
+                  >
+                    Save Guard Copy
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Same-Date Event Collision & Dispatch Timeline */}
+          <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="material-symbols-outlined text-title-lg text-light-primary"
+                  aria-hidden="true"
+                >
+                  calendar_view_day
+                </span>
+                <div>
+                  <h2 className="font-title text-title-lg text-light-on-surface">
+                    Same-Date Dispatch Board &amp; Crew Allocation
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Review all events sharing a calendar date to prevent double-booking any handling crew.
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono text-xs text-light-on-surface-variant tabular-nums">
+                {upcomingDateGroups.length} Active Dates Scheduled
+              </span>
+            </div>
+
+            {upcomingDateGroups.length === 0 ? (
+              <div className="rounded-md bg-light-surface-container-low p-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">
+                No active upcoming bookings yet — every active catering team is vacant across all upcoming dates.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {upcomingDateGroups.map(({ dateIso, availability, totalGuests }) => {
+                  const capacityPct =
+                    availability.activeTeamsCount > 0
+                      ? Math.min(
+                          100,
+                          Math.round(
+                            (availability.bookedCount / availability.activeTeamsCount) * 100
+                          )
+                        )
+                      : 100;
+                  const nextOpen = findNextAvailableCateringDate(
+                    dateIso,
+                    resolvedTeams,
+                    bulkInquiries
+                  );
+
+                  return (
+                    <div
+                      key={dateIso}
+                      className={`rounded-md p-gutter-md border flex flex-col gap-3 ${
+                        availability.isOverCapacity
+                          ? 'bg-light-error-container/25 border-light-error/50'
+                          : availability.isDateFull
+                            ? 'bg-warning-container/35 border-warning/45'
+                            : 'bg-light-surface-container-low border-light-outline-variant/60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="font-mono text-title-sm font-bold text-light-on-surface tabular-nums">
+                            {dateIso}
+                          </span>
+                          <span className="font-label text-xs text-light-on-surface-variant tabular-nums">
+                            {availability.bookedCount}/{availability.activeTeamsCount} Teams Engaged ·{' '}
+                            {totalGuests.toLocaleString('en-IN')} Total Guests ·{' '}
+                            {availability.freeCrewStrength} Crew Vacant
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`font-label text-xs font-semibold ${
+                              availability.isOverCapacity
+                                ? 'text-light-error'
+                                : availability.isDateFull
+                                  ? 'text-on-warning-container'
+                                  : 'text-success'
+                            }`}
+                          >
+                            {availability.isOverCapacity
+                              ? 'Over-Capacity Alert — Rebalance Date'
+                              : availability.isDateFull
+                                ? '100% Booked · Auto-Paused on Storefront'
+                                : `${availability.availableTeams.length} Team Slot(s) Open`}
+                          </span>
+                          {availability.isDateFull && nextOpen && (
+                            <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                              · Next Open: {nextOpen}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="w-full h-1.5 rounded-full bg-light-surface-variant overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${
+                            availability.isOverCapacity
+                              ? 'bg-light-error'
+                              : availability.isDateFull
+                                ? 'bg-warning'
+                                : 'bg-light-primary'
+                          }`}
+                          style={{ width: `${capacityPct}%` }}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {availability.dateBookings.map((booking) => {
+                          const slot = availability.engagedTeams.find(
+                            (s) => s.booking.id === booking.id
+                          );
+                          const effectiveTeam =
+                            resolvedTeams.find((t) => t.id === booking.assignedTeamId) ||
+                            slot?.team;
+
+                          return (
+                            <div
+                              key={booking.id}
+                              className="p-2.5 rounded bg-light-surface-container-lowest border border-light-outline-variant/50 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-label text-xs font-semibold text-light-on-surface truncate">
+                                  {booking.contactName} · {booking.eventType}
+                                </p>
+                                <p className="font-body text-[11px] text-light-on-surface-variant truncate tabular-nums">
+                                  {booking.venue} · {booking.guestCountNumber ?? '—'} Guests ·{' '}
+                                  {booking.status}
+                                </p>
+                              </div>
+                              <select
+                                aria-label={`Dispatch team for ${booking.contactName} on ${dateIso}`}
+                                value={booking.assignedTeamId || effectiveTeam?.id || ''}
+                                onChange={(e) =>
+                                  assignTeamToBulkInquiry(booking.id, e.target.value)
+                                }
+                                className="px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-label text-[11px] text-light-on-surface shrink-0 cursor-pointer"
+                              >
+                                <option value="">Unassigned</option>
+                                {resolvedTeams.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name} ({t.strengthCount})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Catering Handling Teams Roster */}
+          <div className="flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-title text-title-lg text-light-on-surface">
+                  One More Scoop Catering Handling Teams
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Every active team name &amp; crew strength here is showcased live on the customer Catering Studio before booking.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openAddTeam}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                  add
+                </span>
+                <span>New Handling Team</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg items-stretch">
+              {resolvedTeams.map((team) => {
+                const assignedUpcoming = bulkInquiries.filter(
+                  (inq) =>
+                    inq.status !== 'Completed' &&
+                    (inq.assignedTeamId === team.id ||
+                      upcomingDateGroups.some((g) =>
+                        g.availability.engagedTeams.some(
+                          (slot) => slot.team.id === team.id && slot.booking.id === inq.id
+                        )
+                      ))
+                );
+
+                return (
+                  <article
+                    key={team.id}
+                    className={`rounded-lg p-gutter-xl border shadow-sm flex flex-col justify-between gap-gutter-md ${
+                      team.active
+                        ? 'bg-light-surface-container-lowest border-light-outline-variant/60'
+                        : 'bg-light-surface-container-low border-light-outline-variant/40 opacity-75'
+                    }`}
+                  >
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="w-11 h-11 rounded-md bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0">
+                          <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                            {getTeamMaterialIcon(team.icon)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleCateringTeamActive(team.id)}
+                          className={`px-3 py-1 rounded-full font-label text-xs cursor-pointer ${
+                            team.active
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-light-surface-variant text-light-on-surface-variant'
+                          }`}
+                        >
+                          {team.active ? 'Active Duty' : 'Off-Duty / Stand-By'}
+                        </button>
+                      </div>
+
+                      <div>
+                        <h3 className="font-title text-title-md text-light-on-surface">
+                          {team.name}
+                        </h3>
+                        <p className="font-label text-xs text-light-secondary mt-0.5">
+                          Lead Captain: {team.captainName}
+                        </p>
+                      </div>
+
+                      <div className="rounded-md bg-light-surface-container-low p-3 grid grid-cols-2 gap-2 border border-light-outline-variant/40">
+                        <div>
+                          <span className="block font-label text-[11px] text-light-on-surface-variant">
+                            Crew Strength
+                          </span>
+                          <span className="font-mono text-title-sm font-bold text-light-primary tabular-nums">
+                            {team.strengthCount} Specialists
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block font-label text-[11px] text-light-on-surface-variant">
+                            Max Guest Cap
+                          </span>
+                          <span className="font-mono text-title-sm font-bold text-light-on-surface tabular-nums">
+                            Up to {team.maxGuestCapacity}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="font-body text-body-sm text-light-on-surface-variant">
+                        {team.specialty}
+                      </p>
+
+                      <p className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                        Assigned Upcoming Events: {assignedUpcoming.length}
+                      </p>
+                    </div>
+
+                    <div className="pt-3 border-t border-light-outline-variant/40 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditTeam(team)}
+                        className="font-label text-xs text-light-primary hover:underline cursor-pointer"
+                      >
+                        Edit Team &amp; Strength
+                      </button>
+                      {resolvedTeams.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => deleteCateringTeam(team.id)}
+                          className="font-label text-xs text-light-error hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
@@ -2104,6 +2883,270 @@ export function BulkEventsScreen() {
               </label>
             </div>
           </div>
+
+          {/* 5. Gate-to-Stage Event Infrastructure Menu, Designs & Prices */}
+          <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-title text-title-lg text-light-on-surface">
+                  Gate-to-Stage Flowers, Couple Sofa, Lighting, Climate, Silent DG &amp; Media List
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Customers browse and add these items directly while customizing Catering. Click &ldquo;Save &amp; Sync Live&rdquo; above after editing.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setPricingDraft((prev) => ({
+                    ...prev,
+                    infraCatalog: [
+                      ...(Array.isArray(prev.infraCatalog) && prev.infraCatalog.length > 0
+                        ? prev.infraCatalog
+                        : DEFAULT_CATERING_INFRA_CATALOG),
+                      {
+                        id: `inf-${Date.now()}`,
+                        category: activeAdminInfraCat,
+                        name: 'New Gate / Stage / Utility Setup',
+                        designStyle: 'Describe visual design, floral freshness, or rig rating',
+                        price: 3500,
+                        unitLabel: 'per setup',
+                        materialSpec: 'Premium Grade Spec',
+                        icon: 'sparkles',
+                        active: true,
+                      },
+                    ],
+                  }))
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-xs cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                  add
+                </span>
+                <span>Add Setup Item</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {CATERING_INFRA_CATEGORY_META.map((cat) => {
+                const active = activeAdminInfraCat === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setActiveAdminInfraCat(cat.id)}
+                    className={`px-3.5 py-1.5 rounded-full font-label text-xs border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-light-primary text-light-on-primary border-light-primary'
+                        : 'bg-light-surface-container-low border-light-outline-variant text-light-on-surface hover:border-light-primary'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(Array.isArray(pricingDraft.infraCatalog) && pricingDraft.infraCatalog.length > 0
+                ? pricingDraft.infraCatalog
+                : DEFAULT_CATERING_INFRA_CATALOG
+              )
+                .filter((it) => it.category === activeAdminInfraCat)
+                .map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-md bg-light-surface-container-low border border-light-outline-variant/60 flex flex-col gap-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        type="text"
+                        value={item.name}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            infraCatalog: prev.infraCatalog.map((x) =>
+                              x.id === item.id ? { ...x, name: e.target.value } : x
+                            ),
+                          }))
+                        }
+                        className="flex-1 px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-title font-bold text-xs"
+                      />
+                      <label className="inline-flex items-center gap-1 font-label text-[11px] cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={item.active}
+                          onChange={(e) =>
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              infraCatalog: prev.infraCatalog.map((x) =>
+                                x.id === item.id ? { ...x, active: e.target.checked } : x
+                              ),
+                            }))
+                          }
+                          className="accent-light-primary"
+                        />
+                        <span>Active</span>
+                      </label>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={item.designStyle}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          infraCatalog: prev.infraCatalog.map((x) =>
+                            x.id === item.id ? { ...x, designStyle: e.target.value } : x
+                          ),
+                        }))
+                      }
+                      placeholder="Design look, flower freshness, or technical capacity"
+                      className="w-full px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface-bright text-xs"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        value={item.price}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            infraCatalog: prev.infraCatalog.map((x) =>
+                              x.id === item.id
+                                ? { ...x, price: Math.max(0, Number(e.target.value) || 0) }
+                                : x
+                            ),
+                          }))
+                        }
+                        className="w-24 px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-right tabular-nums"
+                      />
+                      <input
+                        type="text"
+                        value={item.unitLabel}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            infraCatalog: prev.infraCatalog.map((x) =>
+                              x.id === item.id ? { ...x, unitLabel: e.target.value } : x
+                            ),
+                          }))
+                        }
+                        placeholder="per setup"
+                        className="flex-1 min-w-[90px] px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={item.materialSpec || ''}
+                        onChange={(e) =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            infraCatalog: prev.infraCatalog.map((x) =>
+                              x.id === item.id ? { ...x, materialSpec: e.target.value } : x
+                            ),
+                          }))
+                        }
+                        placeholder="Material grade"
+                        className="flex-1 min-w-[110px] px-2 py-1 rounded border border-light-outline-variant bg-light-surface-bright text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPricingDraft((prev) => ({
+                            ...prev,
+                            infraCatalog: prev.infraCatalog.filter((x) => x.id !== item.id),
+                          }))
+                        }
+                        className="font-label text-xs text-light-error hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          {/* 6. Editable Admin-Safe Legal Policy, Advance Lock & Damage Liability Disclaimer */}
+          <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-title text-title-lg text-light-on-surface">
+                  Editable Booking Policy, Advance Lock &amp; Damage Liability Disclaimer (Admin Safe-Zone)
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Protects Admin from property/equipment damage liability. Shown with a mandatory acceptance checkbox before customers lock a package.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 font-label text-xs text-light-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pricingDraft.requirePolicyAcceptance}
+                  onChange={(e) =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      requirePolicyAcceptance: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 accent-light-primary"
+                />
+                <span>Mandatory Acceptance Before Booking</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-label font-semibold text-light-on-surface mb-1">
+                  Policy Headline
+                </label>
+                <input
+                  type="text"
+                  value={pricingDraft.bookingPolicyTitle}
+                  onChange={(e) =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      bookingPolicyTitle: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-bright text-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-label font-semibold text-light-on-surface mb-1">
+                  Advance Payment Lock Guarantee Note
+                </label>
+                <input
+                  type="text"
+                  value={pricingDraft.advanceLockNote}
+                  onChange={(e) =>
+                    setPricingDraft((prev) => ({
+                      ...prev,
+                      advanceLockNote: e.target.value,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-bright text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-label text-xs font-semibold text-light-on-surface mb-1">
+                Damage Responsibility &amp; Legal Disclaimer Clause (Fully Editable)
+              </label>
+              <textarea
+                rows={4}
+                value={pricingDraft.damageResponsibilityClause}
+                onChange={(e) =>
+                  setPricingDraft((prev) => ({
+                    ...prev,
+                    damageResponsibilityClause: e.target.value,
+                  }))
+                }
+                className="w-full px-3.5 py-2.5 rounded-md border border-light-outline-variant bg-light-surface-bright text-sm leading-relaxed"
+              />
+            </div>
+          </div>
         </div>
       )}
 
@@ -2681,6 +3724,56 @@ export function BulkEventsScreen() {
                     Use Formula ₹
                   </button>
                 )}
+              </div>
+
+              {/* Same-Date Availability & Team Assignment Selector */}
+              <div
+                className={`rounded-md p-3 border flex flex-col gap-2 ${
+                  inqDateAvailability.isDateFull
+                    ? 'bg-light-error-container/30 border-light-error/40'
+                    : 'bg-light-surface-container-low border-light-outline-variant/60'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span
+                    className={`inline-flex items-center gap-1.5 font-label font-semibold tabular-nums ${
+                      inqDateAvailability.isDateFull ? 'text-light-error' : 'text-light-on-surface'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-body-md" aria-hidden="true">
+                      {inqDateAvailability.isDateFull ? 'warning' : 'groups'}
+                    </span>
+                    <span>
+                      {inqDate}: {inqDateAvailability.availableTeams.length} of{' '}
+                      {inqDateAvailability.activeTeamsCount} Handling Teams Vacant (
+                      {inqDateAvailability.freeCrewStrength} Specialists Ready)
+                    </span>
+                  </span>
+                </div>
+                <select
+                  value={inqTeamId}
+                  onChange={(e) => setInqTeamId(e.target.value)}
+                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-label text-xs"
+                >
+                  <option value="">
+                    Auto-Assign Best Available Team (
+                    {inqDateAvailability.availableTeams[0]
+                      ? `${inqDateAvailability.availableTeams[0].name} · ${inqDateAvailability.availableTeams[0].strengthCount} Crew`
+                      : 'Waitlist / None Free'}
+                    )
+                  </option>
+                  {resolvedTeams.map((team) => {
+                    const busyOnDate = inqDateAvailability.engagedTeams.some(
+                      (slot) => slot.team.id === team.id
+                    );
+                    return (
+                      <option key={team.id} value={team.id}>
+                        {team.name} — {team.strengthCount} Crew (Up to {team.maxGuestCapacity}g)
+                        {busyOnDate ? ' [Already Engaged on Date]' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-gutter-sm">
@@ -3682,6 +4775,146 @@ export function BulkEventsScreen() {
                   className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
                 >
                   {editingEvent ? 'Save Changes' : 'Publish to Gallery'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT CATERING HANDLING TEAM MODAL */}
+      {showTeamModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-light-on-surface/40"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/60 shadow-xl overflow-hidden">
+            <div className="px-gutter-xl py-gutter-lg bg-light-surface-container-low border-b border-light-outline-variant/60 flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {editingTeam ? 'Edit Catering Handling Team' : 'Add Catering Handling Team'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowTeamModal(false)}
+                aria-label="Close"
+                className="cursor-pointer"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <form onSubmit={handleSaveTeam} className="p-gutter-xl flex flex-col gap-gutter-md">
+              <div>
+                <label className="block font-label text-label-sm mb-1">Team Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  placeholder="e.g. Royal Shahi Gelato Brigade"
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
+                <div>
+                  <label className="block font-label text-label-sm mb-1">Captain / Lead</label>
+                  <input
+                    type="text"
+                    value={teamCaptain}
+                    onChange={(e) => setTeamCaptain(e.target.value)}
+                    placeholder="Chef / Lead Name"
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-label-sm mb-1">Crew Strength</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    required
+                    value={teamStrength}
+                    onChange={(e) => setTeamStrength(e.target.value)}
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-label-sm mb-1">Max Guests</label>
+                  <input
+                    type="number"
+                    min={25}
+                    max={10000}
+                    step={25}
+                    required
+                    value={teamMaxGuests}
+                    onChange={(e) => setTeamMaxGuests(e.target.value)}
+                    className="w-full px-gutter-sm py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1.5">Team Badge Icon</label>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {TEAM_ICON_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setTeamIcon(opt.value)}
+                      className={`p-2 rounded-md border flex flex-col items-center gap-1 cursor-pointer transition-colors ${
+                        teamIcon === opt.value
+                          ? 'bg-light-primary text-light-on-primary border-light-primary'
+                          : 'bg-light-surface-container-low text-light-on-surface-variant border-light-outline-variant'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                        {opt.material}
+                      </span>
+                      <span className="font-label text-[10px] leading-tight text-center">
+                        {opt.label.split(' ')[0]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1">
+                  Station Specialty &amp; Setup Scope
+                </label>
+                <input
+                  type="text"
+                  value={teamSpecialty}
+                  onChange={(e) => setTeamSpecialty(e.target.value)}
+                  placeholder="e.g. Grand Weddings, Sangeet & Illuminated Live Dessert Carts"
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-2 font-body text-body-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={teamActive}
+                  onChange={(e) => setTeamActive(e.target.checked)}
+                  className="w-4 h-4 accent-light-primary"
+                />
+                <span>Active Duty — Show Team &amp; Crew Strength on Customer Storefront</span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTeamModal(false)}
+                  className="px-4 py-2 font-label text-label-md cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-label text-label-md cursor-pointer"
+                >
+                  {editingTeam ? 'Save Team Changes' : 'Create Handling Team'}
                 </button>
               </div>
             </form>

@@ -15,6 +15,7 @@ import {
   StaffMember,
   StoreSettings,
 } from '../types/oms';
+import { DEFAULT_CUSTOM_PAGES } from '../utils/customPages';
 
 import {
   FLAGSHIP_GOOGLE_MAPS_URL,
@@ -1867,5 +1868,6 @@ export const INITIAL_SETTINGS: StoreSettings = {
   showFeedbackQrOnBill: true,
   feedbackQrUrl: '',
   storefrontServices: DEFAULT_STOREFRONT_SERVICES,
+  customPages: DEFAULT_CUSTOM_PAGES,
   theme: INITIAL_THEME,
 };
