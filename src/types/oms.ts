@@ -16,6 +16,7 @@ export type ModuleId =
   | 'certifications'
   | 'settings'
   | 'cake-studio'
+  | 'services'
   | 'storefront-preview';
 
 export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';
@@ -782,7 +783,45 @@ export interface StoreSettings {
   showFeedbackQrOnBill?: boolean;
   feedbackQrUrl?: string;
   googleBucketConfig?: GoogleBucketConfig;
+  storefrontServices?: StorefrontServiceConfig[];
   theme: LandingThemeSettings;
+}
+
+export type StorefrontServiceStatus = 'active' | 'inactive' | 'coming-soon';
+
+export type StorefrontServiceCategory =
+  | 'Core Storefront'
+  | 'Celebration & Events'
+  | 'Upcoming Live Studio';
+
+export type StorefrontServiceRouteKey =
+  | 'menu'
+  | 'cake-studio'
+  | 'gifts-decor'
+  | 'catering'
+  | 'food-exhibition'
+  | 'events'
+  | 'offers'
+  | 'custom';
+
+export interface StorefrontServiceConfig {
+  id: string;
+  name: string;
+  tagline: string;
+  category: StorefrontServiceCategory;
+  routeKey: StorefrontServiceRouteKey;
+  status: StorefrontServiceStatus;
+  suspendReason?: string;
+  resumeAtIso?: string;
+  resumeLabel?: string;
+  youtubeUrl?: string;
+  posterImageUrl?: string;
+  preBookEnabled?: boolean;
+  batchPriceInr?: number;
+  preBookUnitLabel?: string;
+  highlightNote?: string;
+  isBuiltIn?: boolean;
+  updatedAtIso?: string;
 }
 
 export type StorefrontSection =

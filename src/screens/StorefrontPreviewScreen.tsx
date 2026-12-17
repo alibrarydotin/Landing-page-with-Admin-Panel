@@ -15,6 +15,11 @@ import { MostLovedView } from '../components/storefront/MostLovedView';
 import { OffersView } from '../components/storefront/OffersView';
 import { OrderTrackingView } from '../components/storefront/OrderTrackingView';
 import { ProductModal } from '../components/storefront/ProductModal';
+import {
+  ComingSoonPreBookPayload,
+  ComingSoonShowcase,
+} from '../components/storefront/ComingSoonShowcase';
+import { ServiceStatusNoticeCard } from '../components/storefront/ServiceStatusNoticeCard';
 import { StoreClosedNoticeCard } from '../components/storefront/StoreClosedNoticeCard';
 import { StorefrontHeader } from '../components/storefront/StorefrontHeader';
 import { TestimonialsView } from '../components/storefront/TestimonialsView';
@@ -43,6 +48,12 @@ import {
   phonesMatch,
 } from '../utils/occasionCalendar';
 import { getStorefrontOrderingStatus } from '../utils/outletHours';
+import {
+  formatServiceResumeDisplay,
+  getServiceControlByRoute,
+  isRouteOrderingBlocked,
+  resolveStorefrontServices,
+} from '../utils/serviceControls';
 import {
   DEFAULT_CUSTOMER_PROFILE,
   LS_CART_KEY,
@@ -221,6 +232,19 @@ export function StorefrontPreviewScreen({
   const storefrontOutletStatus = useMemo(
     () => getStorefrontOrderingStatus(outlets, nowMs),
     [outlets, nowMs]
+  );
+
+  const storefrontServices = useMemo(
+    () => resolveStorefrontServices(settings),
+    [settings]
+  );
+  const activeRouteService = useMemo(
+    () => getServiceControlByRoute(storefrontServices, activeRoute),
+    [storefrontServices, activeRoute]
+  );
+  const menuPausedService = useMemo(
+    () => isRouteOrderingBlocked(storefrontServices, 'menu'),
+    [storefrontServices]
   );
 
   const footerTapRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
@@ -572,6 +596,20 @@ export function StorefrontPreviewScreen({
       notify(`Sorry for the inconvenience — online orders are closed (${reopen}).`);
       return;
     }
+    const itemRouteKey =
+      incoming.kind === 'custom-cake'
+        ? 'cake-studio'
+        : incoming.kind === 'decor' || incoming.kind === 'gift'
+          ? 'gifts-decor'
+          : 'menu';
+    const pausedTarget =
+      isRouteOrderingBlocked(storefrontServices, itemRouteKey) || menuPausedService;
+    if (pausedTarget) {
+      notify(
+        `${pausedTarget.name} is temporarily paused (${pausedTarget.suspendReason || 'Maintenance'}) — Next Start: ${formatServiceResumeDisplay(pausedTarget)}`
+      );
+      return;
+    }
     setCart((prev) => {
       const match = prev.find((c) => c.cartItemId === incoming.cartItemId);
       if (match) {
@@ -721,6 +759,12 @@ export function StorefrontPreviewScreen({
         storefrontOutletStatus.status.reopenDateTimeLabel ||
         storefrontOutletStatus.status.openLabel;
       notify(`Online ordering is currently closed — reopens ${reopen}.`);
+      return;
+    }
+    if (menuPausedService) {
+      notify(
+        `Online ordering is temporarily paused (${menuPausedService.suspendReason || 'Maintenance'}) — Next Start: ${formatServiceResumeDisplay(menuPausedService)}.`
+      );
       return;
     }
     const omsOrder = createPosOrder({
@@ -892,6 +936,24 @@ export function StorefrontPreviewScreen({
     notify('Message sent to Renukoot Parlour Admin Desk!');
   };
 
+  const handlePreBookComingSoonService = (payload: ComingSoonPreBookPayload): string => {
+    const refId = `PRE-${Math.floor(1000 + Math.random() * 9000)}`;
+    addBulkInquiry({
+      contactName: payload.customerName,
+      contactPhone: payload.customerPhone,
+      customerEmail: profile.email || undefined,
+      eventType: `Pre-Book · ${payload.serviceName}`,
+      guestTier: `${payload.packCount} ${payload.packCount === 1 ? 'Pack' : 'Packs'} · Live Batch`,
+      eventDate: payload.preferredDate,
+      venue: outlets[0]?.name || 'Renukoot Flagship · Live Studio Counter',
+      menuMix: [payload.serviceName, payload.flavourPreference],
+      notes: `Ref: ${refId}${payload.notes ? ` · Note: ${payload.notes}` : ''}`,
+      estimatedQuote: payload.estimatedAmount,
+    });
+    notify(`Pre-booked ${payload.serviceName} (${refId}) — we will ping before pouring live!`);
+    return refId;
+  };
+
   const handleSaveProfile = (next: CustomerProfile) => {
     setProfile(next);
     if (storefrontAccount) {
@@ -988,6 +1050,7 @@ export function StorefrontPreviewScreen({
         customerAvatar={profile.avatarUrl}
         storefrontAccount={storefrontAccount}
         settings={settings}
+        services={storefrontServices}
         isAdminPreview={!isPublic}
         onBackToThemeSettings={() => setActiveModule('settings')}
       />
@@ -1006,6 +1069,26 @@ export function StorefrontPreviewScreen({
             </div>
           )}
 
+        {activeRouteService?.status === 'inactive' && (
+          <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5">
+            <ServiceStatusNoticeCard
+              service={activeRouteService}
+              theme={activeTheme}
+              onBrowseActive={() => navigateRoute('home')}
+            />
+          </div>
+        )}
+
+        {activeRouteService?.status === 'coming-soon' && (
+          <ComingSoonShowcase
+            services={[activeRouteService]}
+            theme={activeTheme}
+            defaultCustomerName={profile.name}
+            defaultCustomerPhone={profile.phone}
+            onPreBookService={handlePreBookComingSoonService}
+          />
+        )}
+
         {activeRoute === 'home' && (
           <HomeView
             settings={settings}
@@ -1021,11 +1104,15 @@ export function StorefrontPreviewScreen({
             cakeExamples={cakeExamples}
             decorItems={decorItems}
             giftItems={giftItems}
+            services={storefrontServices}
+            defaultCustomerName={profile.name}
+            defaultCustomerPhone={profile.phone}
             favorites={favorites}
             onToggleFavorite={handleToggleFavorite}
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
             onAddCombo={handleAddComboToCart}
+            onPreBookService={handlePreBookComingSoonService}
             onNavigate={navigateRoute}
             onSelectCategoryAndGoMenu={(cat) => {
               setSelectedMenuCategory(cat);
@@ -1074,10 +1161,20 @@ export function StorefrontPreviewScreen({
             prefillExample={prefillCakeExample}
             customerName={profile.name}
             customerPhone={profile.phone}
-            isStoreOpen={storefrontOutletStatus.status.isOpen}
+            isStoreOpen={
+              storefrontOutletStatus.status.isOpen &&
+              !menuPausedService &&
+              !isRouteOrderingBlocked(storefrontServices, 'cake-studio')
+            }
             storeClosedReopenLabel={
-              storefrontOutletStatus.status.reopenDateTimeLabel ||
-              storefrontOutletStatus.status.openLabel
+              isRouteOrderingBlocked(storefrontServices, 'cake-studio')
+                ? formatServiceResumeDisplay(
+                    isRouteOrderingBlocked(storefrontServices, 'cake-studio')!
+                  )
+                : menuPausedService
+                  ? formatServiceResumeDisplay(menuPausedService)
+                  : storefrontOutletStatus.status.reopenDateTimeLabel ||
+                    storefrontOutletStatus.status.openLabel
             }
             onLockDesign={saveLockedCakeDesign}
             onAddLockedCakeToCart={handleAddLockedCakeToCart}
@@ -1097,10 +1194,20 @@ export function StorefrontPreviewScreen({
             giftItems={giftItems}
             cakeExamples={cakeExamples}
             initialSection={decorGiftsInitialTab}
-            isStoreOpen={storefrontOutletStatus.status.isOpen}
+            isStoreOpen={
+              storefrontOutletStatus.status.isOpen &&
+              !menuPausedService &&
+              !isRouteOrderingBlocked(storefrontServices, 'gifts-decor')
+            }
             storeClosedReopenLabel={
-              storefrontOutletStatus.status.reopenDateTimeLabel ||
-              storefrontOutletStatus.status.openLabel
+              isRouteOrderingBlocked(storefrontServices, 'gifts-decor')
+                ? formatServiceResumeDisplay(
+                    isRouteOrderingBlocked(storefrontServices, 'gifts-decor')!
+                  )
+                : menuPausedService
+                  ? formatServiceResumeDisplay(menuPausedService)
+                  : storefrontOutletStatus.status.reopenDateTimeLabel ||
+                    storefrontOutletStatus.status.openLabel
             }
             onAddCartItem={handleAddConfiguredCartItem}
             onSelectCakeExample={(ex) => {
@@ -1263,7 +1370,22 @@ export function StorefrontPreviewScreen({
         settings={settings}
         packagingFeeInr={settings.packagingFeeInr}
         outlet={storefrontOutletStatus.outlet}
-        outletStatus={storefrontOutletStatus.status}
+        outletStatus={
+          menuPausedService
+            ? {
+                ...storefrontOutletStatus.status,
+                isOpen: false,
+                state: 'paused',
+                shortBadge: 'Paused',
+                statusText: `${menuPausedService.name} Paused`,
+                closureTitle: `${menuPausedService.name} Temporarily Paused`,
+                closureReason:
+                  menuPausedService.suspendReason || 'Temporary maintenance in progress.',
+                reopenAtIso: menuPausedService.resumeAtIso,
+                reopenDateTimeLabel: formatServiceResumeDisplay(menuPausedService),
+              }
+            : storefrontOutletStatus.status
+        }
         theme={activeTheme}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateCartQty}

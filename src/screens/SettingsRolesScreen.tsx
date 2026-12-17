@@ -85,6 +85,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   'planner-chat': 'Planner & Team Chat',
   'api-vault': 'API Keys & Licenses Vault',
   certifications: 'Food Licences & Awards',
+  services: 'Services & Live Status',
   settings: 'Settings & Roles',
   'storefront-preview': 'Live Storefront',
 };

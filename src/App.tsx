@@ -27,6 +27,7 @@ import { PlannerChatScreen } from './screens/PlannerChatScreen';
 import { PosBillingScreen } from './screens/PosBillingScreen';
 import { ProductsPricingScreen } from './screens/ProductsPricingScreen';
 import { ReportsAnalyticsScreen } from './screens/ReportsAnalyticsScreen';
+import { ServicesStatusScreen } from './screens/ServicesStatusScreen';
 import { SettingsRolesScreen } from './screens/SettingsRolesScreen';
 import { StorefrontPreviewScreen } from './screens/StorefrontPreviewScreen';
 import { TopPicksReviewsScreen } from './screens/TopPicksReviewsScreen';
@@ -67,6 +68,8 @@ function ActiveScreenRouter() {
       return <ApiLicenseVaultScreen />;
     case 'certifications':
       return <CertificationsAwardsScreen />;
+    case 'services':
+      return <ServicesStatusScreen />;
     case 'settings':
       return <SettingsRolesScreen />;
     case 'storefront-preview':

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Menu, ShoppingBag, User, X } from 'lucide-react';
-import { StorefrontCustomerAccount, StoreSettings } from '../../types/oms';
+import { StorefrontCustomerAccount, StorefrontServiceConfig, StoreSettings } from '../../types/oms';
 import { StorefrontRoute } from '../../types/storefront';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
+import { getServiceControlByRoute } from '../../utils/serviceControls';
 import { getButtonInlineStyle, getHeaderStyles } from '../../utils/themeEffects';
 
 interface StorefrontHeaderProps {
@@ -15,6 +16,7 @@ interface StorefrontHeaderProps {
   customerAvatar?: string;
   storefrontAccount?: StorefrontCustomerAccount | null;
   settings: StoreSettings;
+  services?: StorefrontServiceConfig[];
   isAdminPreview?: boolean;
   onBackToThemeSettings?: () => void;
 }
@@ -43,6 +45,7 @@ export function StorefrontHeader({
   customerAvatar,
   storefrontAccount,
   settings,
+  services = [],
   isAdminPreview = false,
   onBackToThemeSettings,
 }: StorefrontHeaderProps) {
@@ -102,12 +105,20 @@ export function StorefrontHeader({
             const active =
               activeRoute === item.route ||
               (item.route === 'contact' && activeRoute === 'about');
+            const svc = getServiceControlByRoute(services, item.route);
             return (
               <button
                 key={item.route}
                 type="button"
                 onClick={() => handleNav(item.route)}
-                className={`oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                title={
+                  svc?.status === 'inactive'
+                    ? `${svc.name} temporarily paused`
+                    : svc?.status === 'coming-soon'
+                      ? `${svc.name} coming soon`
+                      : undefined
+                }
+                className={`oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
                   active
                     ? 'font-semibold'
                     : 'text-[#52443D] hover:text-[#1D1B17]'
@@ -115,6 +126,18 @@ export function StorefrontHeader({
                 style={active ? { color: settings.theme.primaryColor } : undefined}
               >
                 <span>{item.label}</span>
+                {svc?.status === 'inactive' && (
+                  <span
+                    aria-label="Service paused"
+                    className="w-1.5 h-1.5 rounded-full bg-[#E11D48] shrink-0"
+                  />
+                )}
+                {svc?.status === 'coming-soon' && (
+                  <span
+                    aria-label="Coming soon"
+                    className="w-1.5 h-1.5 rounded-full bg-[#D97706] shrink-0"
+                  />
+                )}
                 {active && (
                   <span
                     aria-hidden="true"

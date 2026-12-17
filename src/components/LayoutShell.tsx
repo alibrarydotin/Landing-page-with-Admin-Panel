@@ -30,6 +30,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'planner-chat', label: 'Planner & Team Chat', icon: 'calendar_month' },
   { id: 'api-vault', label: 'API Keys & Licenses', icon: 'vpn_key' },
   { id: 'certifications', label: 'Licences & Awards', icon: 'workspace_premium' },
+  { id: 'services', label: 'Services & Live Status', icon: 'toggle_on' },
   { id: 'settings', label: 'Settings, Theme & Roles', icon: 'settings' },
   { id: 'storefront-preview', label: 'Live Storefront', icon: 'web' },
 ];
@@ -51,6 +52,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'planner-chat': 'Date Planner Chart & Real-Time Team Chat',
   'api-vault': 'API Keys, Payment Gateways, HTTPS & License Vault',
   certifications: 'Food Licences, Certifications & Awards (Customer PDF Showcase)',
+  services: 'Services Live Status, Breakdown Notices & Coming Soon Studio',
   settings: 'Landing Theme, Role Controls & Config',
   'storefront-preview': 'Live Customer Storefront & Catering Portal',
 };

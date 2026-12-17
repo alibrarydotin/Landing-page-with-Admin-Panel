@@ -25,6 +25,7 @@ import {
   IMG_WALNUT_WAFFLE,
   INITIAL_THEME,
 } from './extendedSeedData';
+import { DEFAULT_STOREFRONT_SERVICES } from '../utils/serviceControls';
 
 export const STITCH_LOGO_URL = '/assets/aistudio/Circular_One_More_Scoop_Logo_72ecf2f7.png';
 
@@ -1865,5 +1866,6 @@ export const INITIAL_SETTINGS: StoreSettings = {
   showOccasionQuoteOnBill: true,
   showFeedbackQrOnBill: true,
   feedbackQrUrl: '',
+  storefrontServices: DEFAULT_STOREFRONT_SERVICES,
   theme: INITIAL_THEME,
 };

@@ -31,6 +31,7 @@ import {
   MenuItem,
   OrganizedEvent,
   Outlet,
+  StorefrontServiceConfig,
   StoreSettings,
   TrustCredential,
 } from '../../types/oms';
@@ -38,6 +39,7 @@ import {
   STORE_LOCATION,
   StorefrontRoute,
 } from '../../types/storefront';
+import { formatServiceResumeDisplay } from '../../utils/serviceControls';
 import {
   getButtonInlineStyle,
   getCardEffectClasses,
@@ -48,6 +50,7 @@ import { CinematicHeroCarousel } from '../CinematicHeroCarousel';
 import { MenuThumbnail } from '../MenuThumbnail';
 import { PdfThumbnailPreview } from '../PdfThumbnailPreview';
 import { StoreLocationMap, buildDirectionsUrl } from '../StoreLocationMap';
+import { ComingSoonPreBookPayload, ComingSoonShowcase } from './ComingSoonShowcase';
 import { ProductCard } from './ProductCard';
 
 interface HomeViewProps {
@@ -64,11 +67,15 @@ interface HomeViewProps {
   cakeExamples?: CakeDesignExample[];
   decorItems?: EventDecorItem[];
   giftItems?: GiftCatalogItem[];
+  services?: StorefrontServiceConfig[];
+  defaultCustomerName?: string;
+  defaultCustomerPhone?: string;
   favorites: string[];
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
   onAddCombo?: (items: MenuItem[], comboTitle: string) => void;
+  onPreBookService?: (payload: ComingSoonPreBookPayload) => string;
   onNavigate: (route: StorefrontRoute) => void;
   onSelectCategoryAndGoMenu: (category: string) => void;
   onSelectCakeExample?: (example: CakeDesignExample) => void;
@@ -90,11 +97,15 @@ export function HomeView({
   cakeExamples = [],
   decorItems = [],
   giftItems = [],
+  services = [],
+  defaultCustomerName = '',
+  defaultCustomerPhone = '',
   favorites,
   onToggleFavorite,
   onQuickAdd,
   onCustomize,
   onAddCombo,
+  onPreBookService,
   onNavigate,
   onSelectCategoryAndGoMenu,
   onSelectCakeExample,
@@ -310,6 +321,34 @@ export function HomeView({
               {theme.heroSubheadline}
             </p>
             {heroCtaButtons}
+          </div>
+        </section>
+      )}
+
+      {/* LIVE SERVICE ADVISORY STRIP (Whenever any service is paused by Admin) */}
+      {services.some((s) => s.status === 'inactive') && (
+        <section className="bg-[#FFF2F4] border-b border-[#E5B8C0] py-3.5">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-2">
+            {services
+              .filter((s) => s.status === 'inactive')
+              .map((paused) => (
+                <div
+                  key={paused.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#881337]"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold uppercase tracking-wider text-[#9F1239]">
+                      Paused · {paused.name}:
+                    </span>
+                    <span className="text-[#411902]">
+                      {paused.suspendReason || 'Temporary maintenance in progress.'}
+                    </span>
+                  </div>
+                  <span className="font-semibold text-[#9F1239] tabular-nums">
+                    Next Start: {formatServiceResumeDisplay(paused)}
+                  </span>
+                </div>
+              ))}
           </div>
         </section>
       )}
@@ -632,6 +671,17 @@ export function HomeView({
           )}
         </div>
       </section>
+
+      {/* COMING SOON & YOUTUBE LIVE STUDIOS (e.g., Live "American Candies") */}
+      {onPreBookService && (
+        <ComingSoonShowcase
+          services={services}
+          theme={theme}
+          defaultCustomerName={defaultCustomerName}
+          defaultCustomerPhone={defaultCustomerPhone}
+          onPreBookService={onPreBookService}
+        />
+      )}
 
       {/* SECTION 3: 2 LUXURY SMART EDITORIAL SHOWCASE FOLIOS */}
       <section className="py-14 sm:py-16">
