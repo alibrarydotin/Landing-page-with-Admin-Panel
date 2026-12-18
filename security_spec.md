@@ -20,3 +20,7 @@
 10. **Immutable Owner Tampering**: Update `/orders/ord_1` attempting to rewrite `customerUid`.
 11. **Value Poisoning**: Update `/storeConfig/main` setting `storeName` to a 5,000-char string or boolean.
 12. **Audit Log Tampering**: Staff attempts `update` or `delete` on `/adminSessions/{sessionId}`.
+13. **Private Margin Leakage**: Unauthenticated visitor or Customer reads `/catalogueItems/{itemId}/privateMeta/{metaId}`.
+14. **Client Quote Amount Tampering**: Customer updates `/quotations/{quoteId}` trying to modify `grandTotalInr`, `discountValue`, or `items` instead of approval fields only.
+15. **Vendor Payout Exposure**: Customer lists `/paymentLedger` where `direction == 'vendor_payout'`.
+

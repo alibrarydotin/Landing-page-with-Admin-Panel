@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
+  CheckCircle2,
   Copy,
+  Edit3,
   ExternalLink,
+  Eye,
+  Grid,
   ImagePlus,
   LayoutTemplate,
   Monitor,
@@ -10,41 +15,66 @@ import {
   Save,
   Search,
   Sparkles,
+  Star,
   Tablet,
   Trash2,
   Type,
   Upload,
-  X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { CustomPageRenderer } from '../components/CustomPageRenderer';
 import { PageIconDisplay } from '../components/PageIconDisplay';
+import { CatalogueItemEditor } from '../components/pageBuilder/CatalogueItemEditor';
+import { HierarchyTreePane } from '../components/pageBuilder/HierarchyTreePane';
 import {
-  CustomBuiltPage,
+  deleteCatalogueCategory,
+  deleteCatalogueItem,
+  deleteCataloguePage,
+  deleteCatalogueSubcategory,
+  duplicateCatalogueItem,
+  formatCataloguePriceDisplay,
+  formatMasterPricingUnit,
+  sanitizeFirestoreId,
+  saveCatalogueCategory,
+  saveCatalogueItem,
+  saveCataloguePage,
+  saveCatalogueSubcategory,
+  seed21DomainCatalogues,
+  subscribeMasterCatalogue,
+  syncLegacyCataloguesToMaster,
+  toCustomBuiltPageAdapter,
+  uploadCatalogueMediaFile,
+} from '../services/masterCatalogueService';
+import {
+  BodyFontOption,
+  CatalogueCategoryDoc,
+  CatalogueItemDoc,
+  CatalogueSubcategoryDoc,
   CustomIconGroup,
   CustomPageBgMode,
   CustomPageButtonStyle,
-  CustomPageItem,
   CustomPageTilePattern,
   CustomUploadedIcon,
+  DisplayFontOption,
+  MasterCataloguePageDoc,
+  MasterInteractionMode,
+  MasterPageType,
+  MasterPublishStatus,
 } from '../types/oms';
 import {
   CUSTOM_PAGE_IMAGE_PRESETS,
   CUSTOM_PAGE_TILE_OPTIONS,
   ICON_SIZE_PRESETS,
   clampIconSizePx,
-  createBlankCustomPage,
   getCustomPageButtonInlineStyle,
   resolveAllIcons,
   resolveCustomPages,
 } from '../utils/customPages';
-import {
-  validateAndProcessCustomIconFile,
-  validateAndProcessHeroImage,
-  validateAndProcessProductImage,
-} from '../utils/imageUpload';
+import { validateAndProcessCustomIconFile } from '../utils/imageUpload';
 
-type StudioTab = 'button' | 'theme' | 'typography' | 'catalog';
+type InspectorTab = 'general' | 'button' | 'theme' | 'typography';
+type CenterMode = 'items' | 'preview';
 
 const ICON_GROUP_OPTIONS: Array<{ id: 'ALL' | CustomIconGroup; label: string }> = [
   { id: 'ALL', label: 'All' },
@@ -56,16 +86,56 @@ const ICON_GROUP_OPTIONS: Array<{ id: 'ALL' | CustomIconGroup; label: string }> 
   { id: 'Custom Uploaded', label: 'My Added' },
 ];
 
-export const PageBuilderStudioScreen: React.FC = () => {
-  const { settings, updateSettings, openCustomPage, showToast } = useOms();
-  const savedPages = useMemo(
-    () => resolveCustomPages(settings),
-    [settings]
-  );
+const DISPLAY_FONTS: DisplayFontOption[] = [
+  'Playfair Display',
+  'Fraunces',
+  'Cormorant Garamond',
+  'Bodoni Moda',
+  'Outfit',
+  'Bricolage Grotesque',
+];
 
-  const [pages, setPages] = useState<CustomBuiltPage[]>(savedPages);
-  const [selectedId, setSelectedId] = useState<string>(savedPages[0]?.id || '');
-  const [studioTab, setStudioTab] = useState<StudioTab>('button');
+const BODY_FONTS: BodyFontOption[] = [
+  'Plus Jakarta Sans',
+  'Raleway',
+  'DM Sans',
+  'Manrope',
+  'Lora',
+  'Source Serif 4',
+];
+
+export const PageBuilderStudioScreen: React.FC = () => {
+  const { userProfile } = useAuth();
+  const {
+    settings,
+    updateSettings,
+    menuItems,
+    decorItems,
+    giftItems,
+    openCustomPage,
+    showToast,
+  } = useOms();
+
+  const [pages, setPages] = useState<MasterCataloguePageDoc[]>([]);
+  const [categories, setCategories] = useState<CatalogueCategoryDoc[]>([]);
+  const [subcategories, setSubcategories] = useState<CatalogueSubcategoryDoc[]>([]);
+  const [items, setItems] = useState<CatalogueItemDoc[]>([]);
+
+  const [selectedPageId, setSelectedPageId] = useState<string>('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | 'ALL'>('ALL');
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string | 'ALL'>('ALL');
+  const [treeSearch, setTreeSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | MasterPublishStatus>('ALL');
+
+  const [centerMode, setCenterMode] = useState<CenterMode>('items');
+  const [previewWidth, setPreviewWidth] = useState<'desktop' | 'tablet'>('desktop');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('general');
+  const [editingItem, setEditingItem] = useState<CatalogueItemDoc | null>(null);
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [confirmDeletePage, setConfirmDeletePage] = useState(false);
+
+  // Icon Library controls
   const [iconSearch, setIconSearch] = useState('');
   const [iconGroupFilter, setIconGroupFilter] = useState<'ALL' | CustomIconGroup>('ALL');
   const [showAddIconPanel, setShowAddIconPanel] = useState(false);
@@ -77,23 +147,55 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const [newIconSizePx, setNewIconSizePx] = useState<number>(20);
   const [uploadingCustomIcon, setUploadingCustomIcon] = useState(false);
 
-  const [previewWidth, setPreviewWidth] = useState<'desktop' | 'tablet'>('desktop');
-  const [newCategoryInput, setNewCategoryInput] = useState('');
-  const [uploadingBanner, setUploadingBanner] = useState(false);
-  const [uploadingItemId, setUploadingItemId] = useState<string | null>(null);
-  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
-
   useEffect(() => {
-    setPages(savedPages);
-    if (!savedPages.some((p) => p.id === selectedId) && savedPages[0]) {
-      setSelectedId(savedPages[0].id);
-    }
-  }, [savedPages]);
+    const unsub = subscribeMasterCatalogue({ publishedOnly: false }, (snap) => {
+      setPages(snap.pages);
+      setCategories(snap.categories);
+      setSubcategories(snap.subcategories);
+      setItems(snap.items);
+      setSelectedPageId((prev) =>
+        prev && snap.pages.some((p) => p.id === prev) ? prev : snap.pages[0]?.id || ''
+      );
+    });
+    return unsub;
+  }, []);
 
   const activePage = useMemo(
-    () => pages.find((p) => p.id === selectedId) ?? pages[0] ?? null,
-    [pages, selectedId]
+    () => pages.find((p) => p.id === selectedPageId) ?? pages[0] ?? null,
+    [pages, selectedPageId]
   );
+
+  const pageCategories = useMemo(
+    () =>
+      categories
+        .filter((c) => activePage && c.pageId === activePage.id)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [categories, activePage]
+  );
+
+  const filteredItems = useMemo(() => {
+    if (!activePage) return [];
+    const q = treeSearch.trim().toLowerCase();
+    return items
+      .filter((it) => {
+        if (it.pageId !== activePage.id) return false;
+        if (selectedCategoryId !== 'ALL' && it.categoryId !== selectedCategoryId) return false;
+        if (selectedSubcategoryId !== 'ALL' && it.subcategoryId !== selectedSubcategoryId)
+          return false;
+        if (!q) return true;
+        return (
+          it.title.toLowerCase().includes(q) ||
+          it.skuCode.toLowerCase().includes(q) ||
+          it.shortDescription.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [activePage, items, selectedCategoryId, selectedSubcategoryId, treeSearch]);
+
+  const adaptedPreviewPage = useMemo(() => {
+    if (!activePage) return null;
+    return toCustomBuiltPageAdapter(activePage, categories, items);
+  }, [activePage, categories, items]);
 
   const allIcons = useMemo(
     () => resolveAllIcons(settings.customIconLibrary),
@@ -103,9 +205,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const filteredIcons = useMemo(() => {
     const q = iconSearch.trim().toLowerCase();
     return allIcons.filter((ic) => {
-      if (iconGroupFilter !== 'ALL' && ic.group !== iconGroupFilter) {
-        return false;
-      }
+      if (iconGroupFilter !== 'ALL' && ic.group !== iconGroupFilter) return false;
       if (!q) return true;
       return (
         ic.label.toLowerCase().includes(q) ||
@@ -115,63 +215,304 @@ export const PageBuilderStudioScreen: React.FC = () => {
     });
   }, [allIcons, iconGroupFilter, iconSearch]);
 
-  const updateDraftPage = (patch: Partial<CustomBuiltPage>) => {
+  const syncSidebarBridge = (nextPages: MasterCataloguePageDoc[]) => {
+    const sidebarPages = nextPages
+      .filter((p) => p.status === 'published' && (p.showInAdminSidebar || p.showInStorefrontNav))
+      .slice(0, 14)
+      .map((p) => toCustomBuiltPageAdapter(p, categories, items));
+
+    if (sidebarPages.length > 0) {
+      updateSettings({
+        ...settings,
+        customPages: sidebarPages,
+      });
+    }
+  };
+
+  const handleUpdatePageField = (patch: Partial<MasterCataloguePageDoc>) => {
     if (!activePage) return;
-    const updatedAtIso = new Date().toISOString();
-    setPages((prev) =>
-      prev.map((p) =>
-        p.id === activePage.id ? { ...p, ...patch, updatedAtIso } : p
-      )
-    );
-    setHasUnsavedEdits(true);
-  };
-
-  const commitPagesToSettings = (nextPages: CustomBuiltPage[], message: string) => {
-    setPages(nextPages);
-    updateSettings({
-      ...settings,
-      customPages: nextPages,
-    });
-    setHasUnsavedEdits(false);
-    showToast(message);
-  };
-
-  const handleSaveCurrent = () => {
-    commitPagesToSettings(
-      pages,
-      `Saved "${activePage?.title || 'Custom Page'}" to Admin Sidebar & Storefront`
-    );
-  };
-
-  const handleCreateNewPage = () => {
-    const fresh = createBlankCustomPage(pages.length);
-    const nextPages = [...pages, fresh];
-    setSelectedId(fresh.id);
-    commitPagesToSettings(nextPages, `Created new studio page "${fresh.title}"`);
-  };
-
-  const handleDuplicatePage = () => {
-    if (!activePage) return;
-    const ts = Date.now();
-    const clone: CustomBuiltPage = {
+    const updated: MasterCataloguePageDoc = {
       ...activePage,
-      id: `cp-${ts}`,
-      slug: `${activePage.slug}-copy-${String(ts).slice(-3)}`,
-      title: `${activePage.title} (Copy)`,
-      buttonLabel: `${activePage.buttonLabel} Copy`,
-      items: activePage.items.map((it, idx) => ({ ...it, id: `cpi-${ts}-${idx}` })),
+      ...patch,
       updatedAtIso: new Date().toISOString(),
     };
-    const nextPages = [...pages, clone];
-    setSelectedId(clone.id);
-    commitPagesToSettings(nextPages, `Duplicated "${activePage.title}"`);
+    setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   };
 
-  const handleDeletePage = () => {
+  const handleSaveActivePage = async (overrideStatus?: MasterPublishStatus) => {
     if (!activePage) return;
-    const remaining = pages.filter((p) => p.id !== activePage.id);
-    setSelectedId(remaining[0]?.id || '');
-    commitPagesToSettings(remaining, `Deleted "${activePage.title}"`);
+    const toSave: MasterCataloguePageDoc = {
+      ...activePage,
+      status: overrideStatus || activePage.status,
+      updatedAtIso: new Date().toISOString(),
+    };
+    const res = await saveCataloguePage(toSave);
+    const nextPages = pages.map((p) => (p.id === toSave.id ? toSave : p));
+    syncSidebarBridge(nextPages);
+    showToast(
+      res.syncedToCloud
+        ? `Saved "${toSave.title}" to Master Catalogue & Sidebar.`
+        : `Saved "${toSave.title}" locally (deploy Firestore rules to sync live).`
+    );
+  };
+
+  const handleCreatePage = async () => {
+    const uid = userProfile?.uid || 'local_admin';
+    const nowIso = new Date().toISOString();
+    const num = pages.length + 1;
+    const id = sanitizeFirestoreId(`custom_${Date.now()}`, 'mpg');
+    const freshPage: MasterCataloguePageDoc = {
+      id,
+      slug: `service-catalogue-${num}`,
+      pageCode: `P${num}`,
+      title: `New Service Catalogue ${num}`,
+      subtitle: 'Curated luxury event offerings & custom packages.',
+      categoryLabel: 'Custom Business Catalogue',
+      pageType: 'hybrid_showcase',
+      defaultInteractionMode: 'event_enquiry',
+      status: 'draft',
+      sortOrder: num * 10,
+      showInAdminSidebar: true,
+      showInStorefrontNav: false,
+      showInCatalogueHub: true,
+      showBrandLogo: true,
+      customHeaderNote: `P${num} • MASTER CATALOGUE`,
+      icon: 'celebration',
+      iconSizePx: 18,
+      buttonLabel: `Catalogue ${num}`,
+      buttonStyle: 'outline',
+      buttonShape: 'pill',
+      buttonBorderPx: 1.5,
+      buttonBgColor: '#411902',
+      buttonTextColor: '#411902',
+      showIconOnButton: true,
+      primaryColor: '#411902',
+      textColor: '#1D1B17',
+      cardBgColor: '#FFFFFF',
+      bgMode: 'pattern-tile',
+      bgColor: '#FFF8F0',
+      bgGradientEnd: '#F3E5D5',
+      tilePattern: 'subtle-grid',
+      tileOpacity: 6,
+      showBanner: true,
+      bannerImageUrl: CUSTOM_PAGE_IMAGE_PRESETS[0]?.url,
+      bannerHeight: 'compact',
+      bannerOverlayOpacity: 50,
+      displayFont: 'Playfair Display',
+      bodyFont: 'Plus Jakarta Sans',
+      fontSizeScale: 'standard',
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+
+    await saveCataloguePage(freshPage);
+    const defaultCatId = sanitizeFirestoreId(`${id}_signature`, 'mcat');
+    await saveCatalogueCategory({
+      id: defaultCatId,
+      pageId: id,
+      name: 'Signature Offerings',
+      slug: 'signature-offerings',
+      sortOrder: 10,
+      active: true,
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    });
+    const defaultSubId = sanitizeFirestoreId(`${defaultCatId}_standard`, 'msub');
+    await saveCatalogueSubcategory({
+      id: defaultSubId,
+      pageId: id,
+      categoryId: defaultCatId,
+      name: 'Standard Tier',
+      slug: 'standard-tier',
+      sortOrder: 10,
+      active: true,
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    });
+
+    setSelectedPageId(id);
+    setSelectedCategoryId('ALL');
+    setSelectedSubcategoryId('ALL');
+    showToast(`Created new Master Page "${freshPage.title}".`);
+  };
+
+  const handleCreateCategory = async (pageId: string, name: string) => {
+    const uid = userProfile?.uid || 'local_admin';
+    const nowIso = new Date().toISOString();
+    const catId = sanitizeFirestoreId(`${pageId}_${name}_${Date.now().toString(36)}`, 'mcat');
+    const cat: CatalogueCategoryDoc = {
+      id: catId,
+      pageId,
+      name,
+      slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60) || 'category',
+      sortOrder: (categories.filter((c) => c.pageId === pageId).length + 1) * 10,
+      active: true,
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+    await saveCatalogueCategory(cat);
+    const subId = sanitizeFirestoreId(`${catId}_general`, 'msub');
+    await saveCatalogueSubcategory({
+      id: subId,
+      pageId,
+      categoryId: catId,
+      name: 'General',
+      slug: 'general',
+      sortOrder: 10,
+      active: true,
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    });
+    setSelectedCategoryId(catId);
+    showToast(`Added category "${name}"`);
+  };
+
+  const handleCreateSubcategory = async (pageId: string, categoryId: string, name: string) => {
+    const uid = userProfile?.uid || 'local_admin';
+    const nowIso = new Date().toISOString();
+    const subId = sanitizeFirestoreId(`${categoryId}_${name}_${Date.now().toString(36)}`, 'msub');
+    await saveCatalogueSubcategory({
+      id: subId,
+      pageId,
+      categoryId,
+      name,
+      slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60) || 'subcategory',
+      sortOrder: (subcategories.filter((s) => s.categoryId === categoryId).length + 1) * 10,
+      active: true,
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    });
+    setSelectedSubcategoryId(subId);
+    showToast(`Added subcategory "${name}"`);
+  };
+
+  const handleCreateNewItem = async (
+    targetPageId?: string,
+    targetCatId?: string,
+    targetSubId?: string
+  ) => {
+    const pgId = targetPageId || activePage?.id;
+    if (!pgId) return;
+    const uid = userProfile?.uid || 'local_admin';
+    const nowIso = new Date().toISOString();
+
+    let catId =
+      targetCatId ||
+      (selectedCategoryId !== 'ALL' ? selectedCategoryId : pageCategories[0]?.id);
+    if (!catId) {
+      catId = sanitizeFirestoreId(`${pgId}_general`, 'mcat');
+      await saveCatalogueCategory({
+        id: catId,
+        pageId: pgId,
+        name: 'General Services',
+        slug: 'general-services',
+        sortOrder: 10,
+        active: true,
+        createdByUid: uid,
+        updatedByUid: uid,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      });
+    }
+
+    let subId =
+      targetSubId ||
+      (selectedSubcategoryId !== 'ALL'
+        ? selectedSubcategoryId
+        : subcategories.find((s) => s.categoryId === catId)?.id);
+    if (!subId) {
+      subId = sanitizeFirestoreId(`${catId}_standard`, 'msub');
+      await saveCatalogueSubcategory({
+        id: subId,
+        pageId: pgId,
+        categoryId: catId,
+        name: 'Standard',
+        slug: 'standard',
+        sortOrder: 10,
+        active: true,
+        createdByUid: uid,
+        updatedByUid: uid,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      });
+    }
+
+    const pg = pages.find((p) => p.id === pgId);
+    const freshItem: CatalogueItemDoc = {
+      id: sanitizeFirestoreId(`svc_${Date.now().toString(36)}`, 'mitem'),
+      skuCode: `OMS-${pg?.pageCode || 'X'}-${items.length + 1}`,
+      pageId: pgId,
+      categoryId: catId,
+      subcategoryId: subId,
+      title: 'New Curated Event Service',
+      shortDescription: 'Describe inclusions, setup dimensions, or plate count.',
+      detailedDescription: 'Full service delivery with dedicated One More Scoop quality crew.',
+      mainImageUrl: CUSTOM_PAGE_IMAGE_PRESETS[0]?.url || '',
+      galleryImages: CUSTOM_PAGE_IMAGE_PRESETS[0]?.url ? [CUSTOM_PAGE_IMAGE_PRESETS[0].url] : [],
+      basePrice: 15000,
+      pricingType: 'fixed_price',
+      unitLabel: 'per setup',
+      qualityGrade: 'A++ Boutique Standard',
+      interactionMode: 'inherit_page',
+      minQty: 1,
+      maxQty: 100,
+      gstConfig: { applicable: true, gstRatePercent: 18, taxMode: 'exclusive' },
+      variants: [],
+      addons: [],
+      customerVisibleInfo: '',
+      tags: [],
+      availabilityStatus: 'available',
+      featuredPopular: false,
+      sortOrder: (filteredItems.length + 1) * 10,
+      status: 'published',
+      ctaLabel: 'Add to Event Plan',
+      defaultVendorIds: [],
+      eligibleOutletIds: ['all'],
+      createdByUid: uid,
+      updatedByUid: uid,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+    setEditingItem(freshItem);
+  };
+
+  const handleSeed21Domains = async () => {
+    setIsSeeding(true);
+    try {
+      const res = await seed21DomainCatalogues(false);
+      showToast(`Initialized ${res.pagesCount} Master Domains & ${res.itemsCount} starter services.`);
+    } finally {
+      setIsSeeding(false);
+    }
+  };
+
+  const handleSyncLegacy = async () => {
+    setIsSeeding(true);
+    try {
+      const res = await syncLegacyCataloguesToMaster({
+        customPages: resolveCustomPages(settings),
+        products: menuItems,
+        decorItems,
+        giftItems,
+      });
+      showToast(
+        `Synced ${res.importedPages} custom pages & ${res.importedItems} existing products/decor/gifts into Master Catalogue.`
+      );
+    } finally {
+      setIsSeeding(false);
+    }
   };
 
   const handleBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -180,82 +521,12 @@ export const PageBuilderStudioScreen: React.FC = () => {
     if (!file || !activePage) return;
     setUploadingBanner(true);
     try {
-      const processed = await validateAndProcessHeroImage(file);
-      updateDraftPage({ bannerImageUrl: processed.dataUrl, showBanner: true });
-      showToast('Banner image ready — click Save Page Changes to sync');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Banner upload failed.');
+      const url = await uploadCatalogueMediaFile(file, 'pages');
+      handleUpdatePageField({ bannerImageUrl: url, showBanner: true });
+      showToast('Banner updated — click Save Page to publish.');
     } finally {
       setUploadingBanner(false);
     }
-  };
-
-  const handleItemImageUpload = async (
-    itemId: string,
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !activePage) return;
-    setUploadingItemId(itemId);
-    try {
-      const processed = await validateAndProcessProductImage(file);
-      updateDraftPage({
-        items: activePage.items.map((it) =>
-          it.id === itemId ? { ...it, imageUrl: processed.dataUrl } : it
-        ),
-      });
-      showToast('Item image updated.');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Image upload failed.');
-    } finally {
-      setUploadingItemId(null);
-    }
-  };
-
-  const handleAddCategory = () => {
-    if (!activePage) return;
-    const clean = newCategoryInput.trim();
-    if (!clean) return;
-    if (activePage.categories.includes(clean)) {
-      setNewCategoryInput('');
-      return;
-    }
-    updateDraftPage({ categories: [...activePage.categories, clean] });
-    setNewCategoryInput('');
-  };
-
-  const handleAddItem = () => {
-    if (!activePage) return;
-    const newItem: CustomPageItem = {
-      id: `cpi-${Date.now()}`,
-      title: 'New Custom Showcase Item',
-      category: activePage.categories[0] || 'Featured',
-      imageUrl: CUSTOM_PAGE_IMAGE_PRESETS[0]?.url,
-      price: 2500,
-      unitLabel: 'per setup',
-      qualityGrade: 'A++ Premium Grade',
-      description: 'Add your material specification, seating/lighting details & quality guarantee.',
-      ctaLabel: 'Book Setup',
-      active: true,
-    };
-    updateDraftPage({ items: [...activePage.items, newItem] });
-  };
-
-  const handleUpdateItem = (itemId: string, patch: Partial<CustomPageItem>) => {
-    if (!activePage) return;
-    updateDraftPage({
-      items: activePage.items.map((it) =>
-        it.id === itemId ? { ...it, ...patch } : it
-      ),
-    });
-  };
-
-  const handleDeleteItem = (itemId: string) => {
-    if (!activePage) return;
-    updateDraftPage({
-      items: activePage.items.filter((it) => it.id !== itemId),
-    });
   };
 
   const handleCustomIconFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -267,12 +538,12 @@ export const PageBuilderStudioScreen: React.FC = () => {
       const res = await validateAndProcessCustomIconFile(file);
       setNewIconUploadedUrl(res.dataUrl);
       if (!newIconLabel.trim()) {
-        const cleanBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
-        setNewIconLabel(cleanBase.slice(0, 24) || 'Custom Icon');
+        setNewIconLabel(
+          file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 24) || 'Custom Icon'
+        );
       }
-      showToast('Icon ready — review size & click Save Icon to Library.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not load icon file.');
+      showToast(err instanceof Error ? err.message : 'Icon upload failed.');
     } finally {
       setUploadingCustomIcon(false);
     }
@@ -283,336 +554,615 @@ export const PageBuilderStudioScreen: React.FC = () => {
       newIconMode === 'upload'
         ? newIconUploadedUrl.trim()
         : newIconSymbolCode.trim().toLowerCase().replace(/\s+/g, '_');
-
     if (!value) {
-      showToast(
-        newIconMode === 'upload'
-          ? 'Please upload an icon file (PNG, WebP, JPEG, or SVG).'
-          : 'Please enter a valid Material icon name.'
-      );
+      showToast('Please provide an icon image or Material symbol name.');
       return;
     }
-
-    const label =
-      newIconLabel.trim() ||
-      (newIconMode === 'symbol' ? value.replace(/_/g, ' ') : 'Brand Icon');
-    const safeSize = clampIconSizePx(newIconSizePx, 20);
-
     const entry: CustomUploadedIcon = {
       id: `ci-${Date.now()}`,
-      label,
+      label: newIconLabel.trim() || 'Custom Icon',
       group: newIconGroup,
       kind: newIconMode === 'upload' ? 'image' : 'symbol',
       value,
-      defaultSizePx: safeSize,
+      defaultSizePx: clampIconSizePx(newIconSizePx, 20),
       createdAtIso: new Date().toISOString(),
     };
-
-    const nextLibrary = [entry, ...(settings.customIconLibrary || [])];
-    const nextPages = activePage
-      ? pages.map((p) =>
-          p.id === activePage.id
-            ? {
-                ...p,
-                icon: entry.value,
-                iconSizePx: safeSize,
-                showIconOnButton: true,
-                updatedAtIso: new Date().toISOString(),
-              }
-            : p
-        )
-      : pages;
-
-    setPages(nextPages);
-    updateSettings({
-      ...settings,
-      customIconLibrary: nextLibrary,
-      customPages: nextPages,
-    });
-    setHasUnsavedEdits(false);
+    const nextLib = [entry, ...(settings.customIconLibrary || [])];
+    updateSettings({ ...settings, customIconLibrary: nextLib });
+    handleUpdatePageField({ icon: entry.value, iconSizePx: entry.defaultSizePx });
     setShowAddIconPanel(false);
     setNewIconLabel('');
     setNewIconUploadedUrl('');
-    showToast(`Added "${label}" (${safeSize}px) to Icon Library & applied!`);
-  };
-
-  const handleDeleteCustomIcon = (recordId: string, valueToClear: string) => {
-    const nextLibrary = (settings.customIconLibrary || []).filter(
-      (c) => c.id !== recordId
-    );
-    const nextPages = pages.map((p) =>
-      p.icon === valueToClear ? { ...p, icon: 'auto_awesome' } : p
-    );
-    setPages(nextPages);
-    updateSettings({
-      ...settings,
-      customIconLibrary: nextLibrary,
-      customPages: nextPages,
-    });
-    showToast('Removed custom icon from library.');
+    showToast(`Added "${entry.label}" to Icon Library.`);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Studio Top Bar */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-[#8B4A1E]">
-            <Sparkles className="w-4 h-4" />
-            <span>Create Page &amp; Sidebar Button Studio</span>
-          </div>
-          <h2 className="text-xl font-bold text-[#1D1B17] mt-1 font-serif">
-            Design Custom Pages, Left Sidebar Buttons, Themes, Tiles &amp; Catalogs
-          </h2>
-          <p className="text-xs text-stone-600 mt-0.5">
-            Build standalone showcases without coding — configure button shape, icons, tile patterns, banners, brand logo visibility, fonts, quality grades &amp; live pricing.
+          <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#A5374F]">
+            Central Master Catalogue Builder
+          </span>
+          <h1 className="font-headline text-title-lg text-[#411902]">
+            Create Page &amp; Sidebar Button Studio
+          </h1>
+          <p className="text-xs text-light-on-surface-variant">
+            Manage all 21 business domains (A–U), categories, subcategories, rich service pricing,
+            and storefront design from one unified builder.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleCreateNewPage}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-800"
-          >
-            <Plus className="w-4 h-4" />
-            New Blank Page
-          </button>
+        {activePage && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-light-outline-variant bg-[#FFF8F0] p-0.5">
+              <button
+                type="button"
+                onClick={() => setCenterMode('items')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                  centerMode === 'items'
+                    ? 'bg-[#411902] text-white'
+                    : 'text-[#411902]'
+                }`}
+              >
+                <Grid className="w-3.5 h-3.5" />
+                Items ({filteredItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCenterMode('preview')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                  centerMode === 'preview'
+                    ? 'bg-[#411902] text-white'
+                    : 'text-[#411902]'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Live Customer Preview
+              </button>
+            </div>
 
-          {activePage && (
-            <>
-              <button
-                type="button"
-                onClick={handleDuplicatePage}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-700"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                Duplicate
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (hasUnsavedEdits) handleSaveCurrent();
-                  openCustomPage(activePage.id);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#411902]/30 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-[#411902]"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Open Page View
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveCurrent}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#411902] hover:bg-[#5B2606] text-xs font-bold text-white shadow-xs"
-              >
-                <Save className="w-3.5 h-3.5" />
-                {hasUnsavedEdits ? 'Save & Sync Changes*' : 'Saved & Synced'}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Page Selector Strip */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-3 flex flex-wrap items-center gap-2">
-        <span className="text-xs font-bold uppercase tracking-wider text-stone-500 px-2">
-          Your Pages ({pages.length}):
-        </span>
-        {pages.map((pg) => {
-          const selected = activePage?.id === pg.id;
-          return (
             <button
-              key={pg.id}
               type="button"
-              onClick={() => setSelectedId(pg.id)}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                selected
-                  ? 'bg-[#411902] text-white border-[#411902]'
-                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-              }`}
+              onClick={() => void handleSaveActivePage('published')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#411902] text-white text-xs font-semibold hover:bg-[#5B2606] cursor-pointer"
             >
-              <PageIconDisplay icon={pg.icon} sizePx={15} />
-              <span>{pg.buttonLabel || pg.title}</span>
-              {!pg.published && (
-                <span className="text-[10px] opacity-75">(Draft)</span>
-              )}
+              <Save className="w-3.5 h-3.5" />
+              Save &amp; Publish
             </button>
-          );
-        })}
-        {pages.length === 0 && (
-          <span className="text-xs text-stone-500 px-2">
-            No custom pages yet — click &ldquo;New Blank Page&rdquo; to design your first page.
-          </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                syncSidebarBridge(pages);
+                openCustomPage(activePage.id);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-white text-xs font-semibold text-[#411902] hover:bg-[#FFF8F0] cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Open Page
+            </button>
+          </div>
         )}
       </div>
 
-      {activePage && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* Left Studio Controls */}
-          <div className="xl:col-span-5 bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-            {/* Control Tabs */}
-            <div className="grid grid-cols-4 border-b border-stone-200 bg-stone-50">
-              {(
-                [
-                  { id: 'button', label: 'Button', icon: LayoutTemplate },
-                  { id: 'theme', label: 'Tile & Banner', icon: Palette },
-                  { id: 'typography', label: 'Fonts & Logo', icon: Type },
-                  { id: 'catalog', label: 'Prices', icon: Plus },
-                ] as const
-              ).map((t) => {
-                const Icon = t.icon;
-                const active = studioTab === t.id;
-                return (
+      {/* 3-Pane Master Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT PANE: Hierarchy Tree */}
+        <div className="lg:col-span-3">
+          <HierarchyTreePane
+            pages={pages}
+            categories={categories}
+            subcategories={subcategories}
+            items={items}
+            selectedPageId={activePage?.id || ''}
+            selectedCategoryId={selectedCategoryId}
+            selectedSubcategoryId={selectedSubcategoryId}
+            searchQuery={treeSearch}
+            statusFilter={statusFilter}
+            onSearchChange={setTreeSearch}
+            onStatusFilterChange={setStatusFilter}
+            onSelectPage={(id) => {
+              setSelectedPageId(id);
+              setConfirmDeletePage(false);
+            }}
+            onSelectCategory={setSelectedCategoryId}
+            onSelectSubcategory={setSelectedSubcategoryId}
+            onCreatePage={() => void handleCreatePage()}
+            onCreateCategory={(pgId, name) => void handleCreateCategory(pgId, name)}
+            onCreateSubcategory={(pgId, catId, name) =>
+              void handleCreateSubcategory(pgId, catId, name)
+            }
+            onCreateItemInSubcategory={(pgId, catId, subId) =>
+              void handleCreateNewItem(pgId, catId, subId)
+            }
+            onDeleteCategory={(catId) => {
+              void deleteCatalogueCategory(catId);
+              if (selectedCategoryId === catId) setSelectedCategoryId('ALL');
+              showToast('Category deleted.');
+            }}
+            onDeleteSubcategory={(subId) => {
+              void deleteCatalogueSubcategory(subId);
+              if (selectedSubcategoryId === subId) setSelectedSubcategoryId('ALL');
+              showToast('Subcategory deleted.');
+            }}
+            onSeed21Domains={handleSeed21Domains}
+            onSyncLegacy={handleSyncLegacy}
+            isSeeding={isSeeding}
+          />
+        </div>
+
+        {/* CENTER PANE: Item Grid OR Live Customer Preview */}
+        <div className="lg:col-span-5 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden min-h-[620px] flex flex-col">
+          {!activePage ? (
+            <div className="p-10 text-center text-sm text-light-on-surface-variant">
+              Select or create a Master Catalogue page on the left to start.
+            </div>
+          ) : centerMode === 'items' ? (
+            <>
+              {/* Category / Subcategory Breadcrumb & Add Item Bar */}
+              <div className="p-4 border-b border-light-outline-variant bg-[#FFF8F0] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#A5374F]">
+                      {activePage.pageCode} • {activePage.categoryLabel}
+                    </span>
+                    <h2 className="font-headline text-title-md text-[#411902] truncate">
+                      {activePage.title}
+                    </h2>
+                  </div>
                   <button
-                    key={t.id}
                     type="button"
-                    onClick={() => setStudioTab(t.id)}
-                    className={`py-3 px-2 flex flex-col items-center gap-1 text-[11px] font-bold border-b-2 transition-colors ${
-                      active
-                        ? 'border-[#411902] text-[#411902] bg-white'
-                        : 'border-transparent text-stone-500 hover:text-stone-800'
+                    onClick={() => void handleCreateNewItem()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#A5374F] text-white text-xs font-semibold hover:opacity-95 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Service / Item
+                  </button>
+                </div>
+
+                {/* Filter chips */}
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategoryId('ALL');
+                      setSelectedSubcategoryId('ALL');
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                      selectedCategoryId === 'ALL'
+                        ? 'bg-[#411902] text-white'
+                        : 'bg-white border border-light-outline-variant text-[#411902]'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
-                    <span>{t.label}</span>
+                    All Categories
                   </button>
-                );
-              })}
+                  {pageCategories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId(cat.id);
+                        setSelectedSubcategoryId('ALL');
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer ${
+                        selectedCategoryId === cat.id
+                          ? 'bg-[#411902] text-white'
+                          : 'bg-white border border-light-outline-variant text-[#411902]'
+                      }`}
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Items List */}
+              <div className="p-4 space-y-3 overflow-y-auto flex-1 max-h-[720px]">
+                {filteredItems.length === 0 ? (
+                  <div className="py-14 text-center border border-dashed border-light-outline-variant rounded-xl">
+                    <Sparkles className="w-7 h-7 mx-auto mb-2 text-[#D7A16B]" />
+                    <p className="text-sm font-semibold text-[#411902]">
+                      No items in this view yet
+                    </p>
+                    <p className="text-xs text-light-on-surface-variant mb-3">
+                      Click "Add Service / Item" above to add offerings with variants, GST &amp; multi-pricing.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateNewItem()}
+                      className="inline-flex items-center gap-1 px-4 py-2 rounded-lg bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Create First Item
+                    </button>
+                  </div>
+                ) : (
+                  filteredItems.map((it) => {
+                    const catName =
+                      categories.find((c) => c.id === it.categoryId)?.name || 'Category';
+                    const subName =
+                      subcategories.find((s) => s.id === it.subcategoryId)?.name || 'Subcategory';
+                    return (
+                      <div
+                        key={it.id}
+                        className="rounded-xl border border-light-outline-variant bg-white p-3 hover:border-[#411902]/50 transition flex gap-3"
+                      >
+                        <div className="w-24 h-24 rounded-lg overflow-hidden bg-[#FFF8F0] shrink-0 border border-light-outline-variant/60">
+                          {it.mainImageUrl ? (
+                            <img
+                              src={it.mainImageUrl}
+                              alt={it.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-xs text-light-on-surface-variant">
+                              No Photo
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                <span className="text-[10px] font-mono text-light-on-surface-variant">
+                                  {catName} › {subName}
+                                </span>
+                                {it.featuredPopular && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">
+                                    <Star className="w-2.5 h-2.5" /> Featured
+                                  </span>
+                                )}
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold capitalize ${
+                                    it.status === 'published'
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : it.status === 'draft'
+                                        ? 'bg-amber-50 text-amber-700'
+                                        : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {it.status}
+                                </span>
+                              </div>
+                              <h3 className="font-title text-sm font-bold text-[#1D1B17] truncate">
+                                {it.title}
+                              </h3>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="font-mono font-bold text-sm text-[#411902] tabular-nums">
+                                {formatCataloguePriceDisplay(it)}
+                              </p>
+                              <p className="text-[10px] text-light-on-surface-variant">
+                                {formatMasterPricingUnit(it.pricingType, it.unitLabel)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <p className="text-xs text-light-on-surface-variant line-clamp-2 mt-1">
+                            {it.shortDescription}
+                          </p>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 pt-2 border-t border-light-outline-variant/50">
+                            <span className="text-[11px] font-mono text-light-on-surface-variant">
+                              GST {it.gstConfig?.gstRatePercent ?? 18}% •{' '}
+                              {it.variants?.length || 0} variants • {it.addons?.length || 0} add-ons
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingItem(it)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await duplicateCatalogueItem(it);
+                                  showToast(`Duplicated "${it.title}"`);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-light-outline-variant text-xs font-semibold text-[#411902] cursor-pointer"
+                                title="Duplicate Item"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await saveCatalogueItem({
+                                    ...it,
+                                    status: it.status === 'archived' ? 'published' : 'archived',
+                                  });
+                                  showToast(
+                                    it.status === 'archived' ? 'Restored to Published' : 'Archived item'
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-light-outline-variant text-xs font-semibold text-light-on-surface-variant cursor-pointer"
+                                title={it.status === 'archived' ? 'Unarchive' : 'Archive'}
+                              >
+                                <Archive className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          ) : (
+            /* LIVE PREVIEW TAB */
+            <div className="flex flex-col flex-1">
+              <div className="px-4 py-2.5 border-b border-light-outline-variant bg-[#FFF8F0] flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#411902]">
+                  Live Storefront Page Preview
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewWidth('desktop')}
+                    className={`p-1.5 rounded ${
+                      previewWidth === 'desktop' ? 'bg-[#411902] text-white' : 'bg-white'
+                    }`}
+                  >
+                    <Monitor className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewWidth('tablet')}
+                    className={`p-1.5 rounded ${
+                      previewWidth === 'tablet' ? 'bg-[#411902] text-white' : 'bg-white'
+                    }`}
+                  >
+                    <Tablet className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-auto p-3 bg-slate-100">
+                <div
+                  className={`mx-auto transition-all ${
+                    previewWidth === 'tablet' ? 'max-w-md' : 'w-full'
+                  }`}
+                >
+                  {adaptedPreviewPage && (
+                    <CustomPageRenderer
+                      page={adaptedPreviewPage}
+                      masterPage={activePage}
+                      masterCategories={pageCategories}
+                      masterSubcategories={subcategories.filter((s) => s.pageId === activePage.id)}
+                      masterItems={items.filter((i) => i.pageId === activePage.id)}
+                      isAdminPreview
+                    />
+                  )}
+                </div>
+              </div>
             </div>
+          )}
+        </div>
 
-            <div className="p-5 pb-6 space-y-5">
-              {/* TAB 1: BUTTON & SIDEBAR DESIGNER */}
-              {studioTab === 'button' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* RIGHT PANE: Contextual Inspector (Page Settings, Button & 50+ Icons, Theme & Banner, Typography) */}
+        <div className="lg:col-span-4 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden flex flex-col min-h-[620px]">
+          {activePage ? (
+            <>
+              {/* Inspector Tabs */}
+              <div className="grid grid-cols-4 border-b border-light-outline-variant bg-[#FFF8F0]">
+                {[
+                  { id: 'general', label: 'Page', icon: LayoutTemplate },
+                  { id: 'button', label: 'Icons', icon: Sparkles },
+                  { id: 'theme', label: 'Theme', icon: Palette },
+                  { id: 'typography', label: 'Fonts', icon: Type },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const active = inspectorTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setInspectorTab(tab.id as InspectorTab)}
+                      className={`py-2.5 px-2 flex flex-col items-center gap-1 text-[11px] font-semibold border-b-2 transition cursor-pointer ${
+                        active
+                          ? 'border-[#411902] bg-white text-[#411902]'
+                          : 'border-transparent text-light-on-surface-variant hover:text-[#411902]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-4 max-h-[720px] flex-1">
+                {inspectorTab === 'general' && (
+                  <div className="space-y-3">
                     <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Left-Sidebar Button Label
+                      <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                        Page Title
                       </label>
                       <input
                         type="text"
-                        value={activePage.buttonLabel}
-                        onChange={(e) => updateDraftPage({ buttonLabel: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
+                        value={activePage.title}
+                        onChange={(e) => handleUpdatePageField({ title: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-sm"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        URL Slug
+                      <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                        Subtitle / Tagline
                       </label>
-                      <input
-                        type="text"
-                        value={activePage.slug}
-                        onChange={(e) =>
-                          updateDraftPage({
-                            slug: e.target.value
-                              .toLowerCase()
-                              .replace(/[^a-z0-9-]/g, '-'),
-                          })
-                        }
-                        className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm font-mono"
+                      <textarea
+                        rows={2}
+                        value={activePage.subtitle}
+                        onChange={(e) => handleUpdatePageField({ subtitle: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-sm"
                       />
                     </div>
-                  </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Page Code
+                        </label>
+                        <input
+                          type="text"
+                          value={activePage.pageCode}
+                          onChange={(e) => handleUpdatePageField({ pageCode: e.target.value })}
+                          className="w-full px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Sort Order
+                        </label>
+                        <input
+                          type="number"
+                          value={activePage.sortOrder}
+                          onChange={(e) =>
+                            handleUpdatePageField({ sortOrder: Number(e.target.value) || 0 })
+                          }
+                          className="w-full px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-mono"
+                        />
+                      </div>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Page Hero Title
-                    </label>
-                    <input
-                      type="text"
-                      value={activePage.title}
-                      onChange={(e) => updateDraftPage({ title: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
-                    />
-                  </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Page Behaviour Type
+                        </label>
+                        <select
+                          value={activePage.pageType}
+                          onChange={(e) =>
+                            handleUpdatePageField({
+                              pageType: e.target.value as MasterPageType,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-light-outline-variant text-xs bg-white"
+                        >
+                          <option value="event_service">Event Service</option>
+                          <option value="hybrid_showcase">Hybrid Showcase</option>
+                          <option value="retail_menu">Retail Menu</option>
+                          <option value="venue_directory">Venue Directory</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Default Customer CTA
+                        </label>
+                        <select
+                          value={activePage.defaultInteractionMode}
+                          onChange={(e) =>
+                            handleUpdatePageField({
+                              defaultInteractionMode: e.target.value as MasterInteractionMode,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-light-outline-variant text-xs bg-white"
+                        >
+                          <option value="event_enquiry">Add to Event Plan</option>
+                          <option value="direct_purchase">Direct Order Cart</option>
+                          <option value="both">Dual (Cart + Event Plan)</option>
+                        </select>
+                      </div>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Subtitle / Description
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={activePage.subtitle}
-                      onChange={(e) => updateDraftPage({ subtitle: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Category Eyebrow Tag
-                    </label>
-                    <input
-                      type="text"
-                      value={activePage.categoryLabel}
-                      onChange={(e) => updateDraftPage({ categoryLabel: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm"
-                    />
-                  </div>
-
-                  {/* Placement & Status Checkboxes */}
-                  <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2.5 text-xs">
-                    <label className="flex items-center justify-between gap-2 cursor-pointer font-semibold text-stone-800">
-                      <span>Show Button in Admin Left Sidebar</span>
-                      <input
-                        type="checkbox"
-                        checked={activePage.showInAdminSidebar}
-                        onChange={(e) =>
-                          updateDraftPage({ showInAdminSidebar: e.target.checked })
-                        }
-                        className="w-4 h-4 accent-[#411902]"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-2 cursor-pointer font-semibold text-stone-800">
-                      <span>Show Link in Customer Storefront Nav</span>
-                      <input
-                        type="checkbox"
-                        checked={activePage.showInStorefrontNav}
-                        onChange={(e) =>
-                          updateDraftPage({ showInStorefrontNav: e.target.checked })
-                        }
-                        className="w-4 h-4 accent-[#411902]"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-2 cursor-pointer font-semibold text-stone-800">
-                      <span>Page Published (Live)</span>
-                      <input
-                        type="checkbox"
-                        checked={activePage.published}
-                        onChange={(e) =>
-                          updateDraftPage({ published: e.target.checked })
-                        }
-                        className="w-4 h-4 accent-[#411902]"
-                      />
-                    </label>
-                  </div>
-
-                  {/* Button Style Controls */}
-                  <div className="p-3.5 rounded-xl border border-stone-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-stone-600">
-                        Button Design &amp; Preview
+                    <div className="space-y-2 pt-2 border-t border-light-outline-variant/60">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-light-on-surface-variant block">
+                        Navigation &amp; Publishing Toggles
                       </span>
-                      <label className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                      <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
+                        <span>Show in Admin Sidebar</span>
                         <input
                           type="checkbox"
-                          checked={activePage.showIconOnButton}
+                          checked={activePage.showInAdminSidebar}
                           onChange={(e) =>
-                            updateDraftPage({ showIconOnButton: e.target.checked })
+                            handleUpdatePageField({ showInAdminSidebar: e.target.checked })
                           }
-                          className="accent-[#411902]"
                         />
-                        Show Icon
+                      </label>
+                      <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
+                        <span>Show in Storefront Header Nav</span>
+                        <input
+                          type="checkbox"
+                          checked={activePage.showInStorefrontNav}
+                          onChange={(e) =>
+                            handleUpdatePageField({ showInStorefrontNav: e.target.checked })
+                          }
+                        />
+                      </label>
+                      <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
+                        <span>Show in All-Services Hub</span>
+                        <input
+                          type="checkbox"
+                          checked={activePage.showInCatalogueHub}
+                          onChange={(e) =>
+                            handleUpdatePageField({ showInCatalogueHub: e.target.checked })
+                          }
+                        />
                       </label>
                     </div>
 
-                    {/* Page CTA Button Preview Box */}
-                    <div className="p-3 rounded-xl bg-[#FAF4EC] border border-stone-200 flex items-center justify-center">
+                    <div className="pt-3 border-t border-light-outline-variant/60 flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        style={getCustomPageButtonInlineStyle(activePage)}
-                        className="px-4 py-2 text-xs font-bold inline-flex items-center gap-2"
+                        onClick={() =>
+                          void handleSaveActivePage(
+                            activePage.status === 'archived' ? 'published' : 'archived'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-semibold text-light-on-surface-variant cursor-pointer"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        {activePage.status === 'archived' ? 'Unarchive Page' : 'Archive Page'}
+                      </button>
+
+                      {!confirmDeletePage ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePage(true)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 text-xs font-semibold cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete Page
+                        </button>
+                      ) : (
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteCataloguePage(activePage.id);
+                              setConfirmDeletePage(false);
+                              showToast(`Deleted "${activePage.title}"`);
+                            }}
+                            className="px-2.5 py-1 rounded bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePage(false)}
+                            className="px-2 py-1 rounded border text-xs cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {inspectorTab === 'button' && (
+                  <div className="space-y-4">
+                    {/* Live Button Preview */}
+                    <div className="p-3 rounded-xl bg-[#FFF8F0] border border-[#D7A16B]/50 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#411902]">
+                        Button Preview
+                      </span>
+                      <button
+                        type="button"
+                        style={getCustomPageButtonInlineStyle(
+                          toCustomBuiltPageAdapter(activePage, categories, items)
+                        )}
+                        className="inline-flex items-center gap-2 px-4 py-1.5 text-xs font-semibold"
                       >
                         {activePage.showIconOnButton && (
                           <PageIconDisplay
@@ -620,1163 +1170,435 @@ export const PageBuilderStudioScreen: React.FC = () => {
                             sizePx={activePage.iconSizePx}
                           />
                         )}
-                        <span>{activePage.buttonLabel || 'Custom Button'}</span>
+                        {activePage.buttonLabel}
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[11px] font-bold text-stone-600 mb-1">
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Button Label
+                        </label>
+                        <input
+                          type="text"
+                          value={activePage.buttonLabel}
+                          onChange={(e) => handleUpdatePageField({ buttonLabel: e.target.value })}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-light-outline-variant text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
                           Style
                         </label>
                         <select
                           value={activePage.buttonStyle}
                           onChange={(e) =>
-                            updateDraftPage({
+                            handleUpdatePageField({
                               buttonStyle: e.target.value as CustomPageButtonStyle,
                             })
                           }
-                          className="w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-light-outline-variant text-xs bg-white"
                         >
-                          <option value="solid">Solid Fill</option>
-                          <option value="gradient">Gradient</option>
                           <option value="outline">Outline</option>
-                          <option value="soft">Soft Tint</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-stone-600 mb-1">
-                          Shape
-                        </label>
-                        <select
-                          value={activePage.buttonShape}
-                          onChange={(e) =>
-                            updateDraftPage({
-                              buttonShape: e.target.value as 'pill' | 'rounded' | 'sharp',
-                            })
-                          }
-                          className="w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs"
-                        >
-                          <option value="rounded">Rounded</option>
-                          <option value="pill">Pill</option>
-                          <option value="sharp">Sharp Box</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-stone-600 mb-1">
-                          Outline px
-                        </label>
-                        <select
-                          value={activePage.buttonBorderPx}
-                          onChange={(e) =>
-                            updateDraftPage({
-                              buttonBorderPx: Number(e.target.value) as 1 | 1.5 | 2,
-                            })
-                          }
-                          className="w-full px-2 py-1.5 rounded-lg border border-stone-300 text-xs"
-                        >
-                          <option value={1}>1px Fine</option>
-                          <option value={1.5}>1.5px Medium</option>
-                          <option value={2}>2px Bold</option>
+                          <option value="solid">Solid Fill</option>
+                          <option value="gradient">Rich Gradient</option>
+                          <option value="soft">Soft Pill</option>
                         </select>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-stone-600 mb-1">
-                          Button Fill / Border Color
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="color"
-                            value={activePage.buttonBgColor}
-                            onChange={(e) =>
-                              updateDraftPage({ buttonBgColor: e.target.value })
-                            }
-                            className="h-8 w-10 rounded border border-stone-300 cursor-pointer"
-                          />
-                          <input
-                            type="text"
-                            value={activePage.buttonBgColor}
-                            onChange={(e) =>
-                              updateDraftPage({ buttonBgColor: e.target.value })
-                            }
-                            className="w-full px-2 py-1 rounded border border-stone-300 text-xs font-mono"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-stone-600 mb-1">
-                          Button Text Color
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="color"
-                            value={activePage.buttonTextColor}
-                            onChange={(e) =>
-                              updateDraftPage({ buttonTextColor: e.target.value })
-                            }
-                            className="h-8 w-10 rounded border border-stone-300 cursor-pointer"
-                          />
-                          <input
-                            type="text"
-                            value={activePage.buttonTextColor}
-                            onChange={(e) =>
-                              updateDraftPage({ buttonTextColor: e.target.value })
-                            }
-                            className="w-full px-2 py-1 rounded border border-stone-300 text-xs font-mono"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Advanced Business Icon Library (50 Built-in + Custom Upload + Size Definition) */}
-                  <div className="p-3.5 rounded-xl border border-stone-200 bg-white space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <label className="text-xs font-bold text-stone-800 block">
-                          Business Icon Library ({allIcons.length})
-                        </label>
-                        <span className="text-[11px] text-stone-500">
-                          50+ curated hospitality icons · custom upload · px sizing
+                    {/* Icon Size Definition */}
+                    <div className="p-3 rounded-xl bg-[#FFF8F0] border border-light-outline-variant space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#411902]">Icon Size Definition</span>
+                        <span className="font-mono font-bold text-[#411902]">
+                          {activePage.iconSizePx} px
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowAddIconPanel((v) => !v)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                          showAddIconPanel
-                            ? 'bg-stone-200 text-stone-800'
-                            : 'bg-[#411902] text-white hover:bg-[#5B2606]'
-                        }`}
-                      >
-                        {showAddIconPanel ? (
-                          <>
-                            <X className="w-3.5 h-3.5" />
-                            Close
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="w-3.5 h-3.5" />
-                            Add Icon
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Icon Size Definition Panel */}
-                    <div className="p-3 rounded-xl bg-[#FAF4EC] border border-stone-200 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <div className="w-9 h-9 rounded-lg bg-white border border-stone-200 flex items-center justify-center shrink-0">
-                            <PageIconDisplay
-                              icon={activePage.icon}
-                              sizePx={activePage.iconSizePx}
-                              className="text-[#411902]"
-                            />
-                          </div>
-                          <div>
-                            <div className="text-[11px] font-bold text-stone-800">
-                              Icon Size Definition
-                            </div>
-                            <div className="text-[10px] text-stone-500">
-                              Live size on sidebar, nav &amp; CTA button
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            min={12}
-                            max={36}
-                            value={clampIconSizePx(activePage.iconSizePx, 18)}
-                            onChange={(e) =>
-                              updateDraftPage({
-                                iconSizePx: clampIconSizePx(Number(e.target.value), 18),
-                              })
-                            }
-                            aria-label="Icon size in pixels"
-                            className="w-14 px-2 py-1 rounded-lg border border-stone-300 bg-white text-xs font-bold text-center tabular-nums"
-                          />
-                          <span className="text-[11px] font-bold text-stone-600">px</span>
-                        </div>
-                      </div>
-
                       <input
                         type="range"
                         min={12}
                         max={36}
-                        value={clampIconSizePx(activePage.iconSizePx, 18)}
+                        value={activePage.iconSizePx}
                         onChange={(e) =>
-                          updateDraftPage({
+                          handleUpdatePageField({
                             iconSizePx: clampIconSizePx(Number(e.target.value), 18),
                           })
                         }
-                        aria-label="Adjust icon pixel size"
                         className="w-full accent-[#411902]"
                       />
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {ICON_SIZE_PRESETS.map((preset) => {
-                          const selected =
-                            clampIconSizePx(activePage.iconSizePx, 18) === preset.px;
-                          return (
-                            <button
-                              key={preset.label}
-                              type="button"
-                              onClick={() => updateDraftPage({ iconSizePx: preset.px })}
-                              className={`px-2 py-1 rounded-md text-[10px] font-bold border tabular-nums transition-colors ${
-                                selected
-                                  ? 'bg-[#411902] text-white border-[#411902]'
-                                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
-                              }`}
-                            >
-                              {preset.label} · {preset.px}px
-                            </button>
-                          );
-                        })}
+                      <div className="flex flex-wrap gap-1">
+                        {ICON_SIZE_PRESETS.map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => handleUpdatePageField({ iconSizePx: p.px })}
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                              activePage.iconSizePx === p.px
+                                ? 'bg-[#411902] text-white'
+                                : 'bg-white border border-light-outline-variant text-[#411902]'
+                            }`}
+                          >
+                            {p.label} • {p.px}px
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    {/* Add New Custom Icon Composer */}
-                    {showAddIconPanel && (
-                      <div className="p-3.5 rounded-xl bg-amber-50/60 border border-[#411902]/25 space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#411902]">
-                            Add New Icon to Library
-                          </span>
-                          <div className="inline-flex rounded-lg border border-stone-300 bg-white p-0.5">
+                    {/* Icon Library Header + Add Custom Icon */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#411902]">
+                          Icon Library ({allIcons.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddIconPanel(!showAddIconPanel)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#A5374F] hover:underline cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" /> Add Custom Icon
+                        </button>
+                      </div>
+
+                      {showAddIconPanel && (
+                        <div className="p-3 rounded-xl border border-[#D7A16B] bg-[#FFF8F0] space-y-2">
+                          <div className="flex gap-1">
                             <button
                               type="button"
                               onClick={() => setNewIconMode('upload')}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                              className={`flex-1 py-1 rounded text-xs font-semibold cursor-pointer ${
                                 newIconMode === 'upload'
                                   ? 'bg-[#411902] text-white'
-                                  : 'text-stone-600'
+                                  : 'bg-white text-[#411902]'
                               }`}
                             >
-                              Upload PNG / SVG
+                              Upload PNG/SVG
                             </button>
                             <button
                               type="button"
                               onClick={() => setNewIconMode('symbol')}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                              className={`flex-1 py-1 rounded text-xs font-semibold cursor-pointer ${
                                 newIconMode === 'symbol'
                                   ? 'bg-[#411902] text-white'
-                                  : 'text-stone-600'
+                                  : 'bg-white text-[#411902]'
                               }`}
                             >
-                              Icon Code
+                              Symbol Code
                             </button>
                           </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                              Icon Label *
-                            </label>
-                            <input
-                              type="text"
-                              value={newIconLabel}
-                              onChange={(e) => setNewIconLabel(e.target.value)}
-                              placeholder="e.g., Royal Mandap / Cone"
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                              Category Group
-                            </label>
-                            <select
-                              value={newIconGroup}
-                              onChange={(e) =>
-                                setNewIconGroup(e.target.value as CustomIconGroup)
-                              }
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
-                            >
-                              <option value="Custom Uploaded">Custom Uploaded</option>
-                              <option value="Desserts & Café">Desserts &amp; Café</option>
-                              <option value="Catering & Events">Catering &amp; Events</option>
-                              <option value="Decor & Lighting">Decor &amp; Lighting</option>
-                              <option value="Infra & Utilities">Infra &amp; Utilities</option>
-                              <option value="Gifts & VIP">Gifts &amp; VIP</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        {newIconMode === 'upload' ? (
-                          <div className="flex flex-wrap items-center gap-3">
-                            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#411902] text-white text-xs font-bold cursor-pointer hover:bg-[#5A2405]">
+                          <input
+                            type="text"
+                            value={newIconLabel}
+                            onChange={(e) => setNewIconLabel(e.target.value)}
+                            placeholder="Icon Name"
+                            className="w-full px-2.5 py-1.5 rounded border border-light-outline-variant bg-white text-xs"
+                          />
+                          {newIconMode === 'upload' ? (
+                            <label className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded border border-dashed border-[#411902] bg-white text-xs font-semibold text-[#411902] cursor-pointer">
                               <Upload className="w-3.5 h-3.5" />
-                              <span>
-                                {uploadingCustomIcon
-                                  ? 'Processing...'
-                                  : 'Choose PNG / WebP / SVG'}
-                              </span>
+                              {uploadingCustomIcon ? 'Processing...' : 'Choose Icon File'}
                               <input
                                 type="file"
-                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                                className="hidden"
+                                accept="image/*"
                                 onChange={handleCustomIconFileSelect}
+                                className="hidden"
                               />
                             </label>
-                            {newIconUploadedUrl && (
-                              <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-stone-200">
-                                <PageIconDisplay
-                                  icon={newIconUploadedUrl}
-                                  sizePx={newIconSizePx}
-                                />
-                                <span className="text-[11px] font-semibold text-emerald-700">
-                                  Ready ({newIconSizePx}px)
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="flex items-end gap-2.5">
-                            <div className="flex-1">
-                              <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                                Material Symbol ID (e.g. bakery_dining, local_shipping)
-                              </label>
-                              <input
-                                type="text"
-                                value={newIconSymbolCode}
-                                onChange={(e) => setNewIconSymbolCode(e.target.value)}
-                                placeholder="local_shipping"
-                                className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-mono"
-                              />
-                            </div>
-                            <div className="w-10 h-10 rounded-lg bg-white border border-stone-200 flex items-center justify-center shrink-0">
-                              <PageIconDisplay
-                                icon={newIconSymbolCode.trim() || 'auto_awesome'}
-                                sizePx={newIconSizePx}
-                                className="text-[#411902]"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-bold text-stone-700">
-                              Default Size:
-                            </span>
+                          ) : (
                             <input
-                              type="number"
-                              min={12}
-                              max={36}
-                              value={newIconSizePx}
-                              onChange={(e) =>
-                                setNewIconSizePx(clampIconSizePx(Number(e.target.value), 20))
-                              }
-                              className="w-14 px-2 py-1 rounded-lg border border-stone-300 bg-white text-xs font-bold text-center tabular-nums"
+                              type="text"
+                              value={newIconSymbolCode}
+                              onChange={(e) => setNewIconSymbolCode(e.target.value)}
+                              placeholder="Material Symbol code (e.g. diamond)"
+                              className="w-full px-2.5 py-1.5 rounded border border-light-outline-variant bg-white text-xs font-mono"
                             />
-                            <span className="text-[11px] text-stone-600">px</span>
-                          </div>
+                          )}
                           <button
                             type="button"
                             onClick={handleAddCustomIconToLibrary}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#411902] hover:bg-[#5B2606] text-white text-xs font-bold"
+                            className="w-full py-1.5 rounded bg-[#411902] text-white text-xs font-semibold cursor-pointer"
                           >
-                            <Save className="w-3.5 h-3.5" />
-                            Save Icon &amp; Apply
+                            Save to Library
                           </button>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {/* Search & Business Category Filter */}
-                    <div className="space-y-2">
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
+                        <Search className="w-3.5 h-3.5 text-light-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={iconSearch}
                           onChange={(e) => setIconSearch(e.target.value)}
-                          placeholder="Search 50+ icons (cake, sofa, flower, AC, water, gift)..."
-                          className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-300 text-xs bg-stone-50 focus:bg-white"
+                          placeholder="Search 50+ icons..."
+                          className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-light-outline-variant text-xs"
                         />
                       </div>
 
-                      <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
-                        {ICON_GROUP_OPTIONS.map((grp) => {
-                          if (
-                            grp.id === 'Custom Uploaded' &&
-                            !(settings.customIconLibrary && settings.customIconLibrary.length > 0)
-                          ) {
-                            return null;
-                          }
-                          const active = iconGroupFilter === grp.id;
+                      <div className="flex flex-wrap gap-1">
+                        {ICON_GROUP_OPTIONS.map((grp) => (
+                          <button
+                            key={grp.id}
+                            type="button"
+                            onClick={() => setIconGroupFilter(grp.id)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                              iconGroupFilter === grp.id
+                                ? 'bg-[#411902] text-white'
+                                : 'bg-[#FFF8F0] text-[#411902]'
+                            }`}
+                          >
+                            {grp.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 max-h-64 overflow-y-auto p-1 border border-light-outline-variant rounded-xl bg-white">
+                        {filteredIcons.map((ic) => {
+                          const selected = activePage.icon === ic.id;
                           return (
                             <button
-                              key={grp.id}
+                              key={`${ic.group}-${ic.id}`}
                               type="button"
-                              onClick={() => setIconGroupFilter(grp.id)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors ${
-                                active
+                              onClick={() =>
+                                handleUpdatePageField({
+                                  icon: ic.id,
+                                  ...(ic.defaultSizePx ? { iconSizePx: ic.defaultSizePx } : {}),
+                                })
+                              }
+                              className={`p-2 rounded-lg border text-center flex flex-col items-center gap-1 transition cursor-pointer ${
+                                selected
                                   ? 'bg-[#411902] text-white border-[#411902]'
-                                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                                  : 'bg-white text-[#411902] border-light-outline-variant hover:bg-[#FFF8F0]'
                               }`}
                             >
-                              {grp.label}
+                              <PageIconDisplay icon={ic.id} sizePx={18} />
+                              <span className="text-[10px] leading-tight line-clamp-1">
+                                {ic.label}
+                              </span>
                             </button>
                           );
                         })}
                       </div>
                     </div>
-
-                    {/* Icon Picker Grid */}
-                    <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 min-h-[340px] max-h-[660px] overflow-y-auto p-2.5 border border-stone-200 rounded-xl bg-stone-50">
-                      {filteredIcons.map((ic, idx) => {
-                        const active = activePage.icon === ic.id;
-                        return (
-                          <div key={ic.customRecordId || `${ic.id}-${idx}`} className="relative group">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateDraftPage({
-                                  icon: ic.id,
-                                  ...(ic.defaultSizePx
-                                    ? { iconSizePx: ic.defaultSizePx }
-                                    : {}),
-                                })
-                              }
-                              title={`${ic.label} · ${ic.group}`}
-                              className={`w-full p-2 rounded-lg flex flex-col items-center gap-1 text-[10px] font-semibold border transition-all ${
-                                active
-                                  ? 'bg-[#411902] text-white border-[#411902] shadow-xs'
-                                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
-                              }`}
-                            >
-                              <PageIconDisplay icon={ic.id} sizePx={22} filled={active} />
-                              <span className="truncate w-full text-center">
-                                {ic.label}
-                              </span>
-                            </button>
-                            {ic.isUserCustom && ic.customRecordId && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteCustomIcon(ic.customRecordId!, ic.id);
-                                }}
-                                title="Remove custom icon"
-                                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] opacity-0 group-hover:opacity-100 flex items-center justify-center shadow-xs transition-opacity"
-                              >
-                                ×
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {filteredIcons.length === 0 && (
-                        <div className="col-span-full py-10 text-center text-xs text-stone-500">
-                          No icons match &ldquo;{iconSearch}&rdquo;. Try another keyword or click <strong>Add Icon</strong> above.
-                        </div>
-                      )}
-                    </div>
                   </div>
+                )}
 
-                  {pages.length > 0 && (
-                    <div className="pt-2 border-t border-stone-200 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={handleDeletePage}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 hover:bg-rose-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Delete This Page
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 2: THEME, BACKGROUND, TILE PATTERN & BANNER */}
-              {studioTab === 'theme' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Primary Accent Color
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={activePage.primaryColor}
-                          onChange={(e) =>
-                            updateDraftPage({ primaryColor: e.target.value })
-                          }
-                          className="h-9 w-11 rounded border border-stone-300 cursor-pointer"
-                        />
-                        <input
-                          type="text"
-                          value={activePage.primaryColor}
-                          onChange={(e) =>
-                            updateDraftPage({ primaryColor: e.target.value })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Text Ink Color
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={activePage.textColor}
-                          onChange={(e) =>
-                            updateDraftPage({ textColor: e.target.value })
-                          }
-                          className="h-9 w-11 rounded border border-stone-300 cursor-pointer"
-                        />
-                        <input
-                          type="text"
-                          value={activePage.textColor}
-                          onChange={(e) =>
-                            updateDraftPage({ textColor: e.target.value })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Background Mode
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          { id: 'solid', label: 'Solid Color' },
-                          { id: 'gradient', label: 'Soft Gradient' },
-                          { id: 'pattern-tile', label: 'Tile Pattern' },
-                        ] as { id: CustomPageBgMode; label: string }[]
-                      ).map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => updateDraftPage({ bgMode: m.id })}
-                          className={`py-2 px-2 rounded-lg text-xs font-bold border ${
-                            activePage.bgMode === m.id
-                              ? 'bg-[#411902] text-white border-[#411902]'
-                              : 'bg-stone-50 text-stone-700 border-stone-200'
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Page Background Color
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={activePage.bgColor}
-                          onChange={(e) =>
-                            updateDraftPage({ bgColor: e.target.value })
-                          }
-                          className="h-9 w-11 rounded border border-stone-300 cursor-pointer"
-                        />
-                        <input
-                          type="text"
-                          value={activePage.bgColor}
-                          onChange={(e) =>
-                            updateDraftPage({ bgColor: e.target.value })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Card Surface Color
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={activePage.cardBgColor}
-                          onChange={(e) =>
-                            updateDraftPage({ cardBgColor: e.target.value })
-                          }
-                          className="h-9 w-11 rounded border border-stone-300 cursor-pointer"
-                        />
-                        <input
-                          type="text"
-                          value={activePage.cardBgColor}
-                          onChange={(e) =>
-                            updateDraftPage({ cardBgColor: e.target.value })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {activePage.bgMode === 'gradient' && (
-                    <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Gradient End Color
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={activePage.bgGradientEnd}
-                          onChange={(e) =>
-                            updateDraftPage({ bgGradientEnd: e.target.value })
-                          }
-                          className="h-9 w-11 rounded border border-stone-300 cursor-pointer"
-                        />
-                        <input
-                          type="text"
-                          value={activePage.bgGradientEnd}
-                          onChange={(e) =>
-                            updateDraftPage({ bgGradientEnd: e.target.value })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {activePage.bgMode === 'pattern-tile' && (
-                    <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-3">
+                {inspectorTab === 'theme' && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-xs font-bold text-stone-700 mb-1">
-                          Background Tile Texture
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Primary Brand Ink
+                        </label>
+                        <input
+                          type="color"
+                          value={activePage.primaryColor}
+                          onChange={(e) => handleUpdatePageField({ primaryColor: e.target.value })}
+                          className="w-full h-9 rounded border border-light-outline-variant cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Page Canvas Color
+                        </label>
+                        <input
+                          type="color"
+                          value={activePage.bgColor}
+                          onChange={(e) => handleUpdatePageField({ bgColor: e.target.value })}
+                          className="w-full h-9 rounded border border-light-outline-variant cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                        Surface Mode
+                      </label>
+                      <select
+                        value={activePage.bgMode}
+                        onChange={(e) =>
+                          handleUpdatePageField({ bgMode: e.target.value as CustomPageBgMode })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-xs bg-white"
+                      >
+                        <option value="pattern-tile">Architectural Tile Texture</option>
+                        <option value="solid">Clean Solid Fill</option>
+                        <option value="gradient">Warm Gradient</option>
+                      </select>
+                    </div>
+
+                    {activePage.bgMode === 'pattern-tile' && (
+                      <div>
+                        <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                          Tile Pattern Style
                         </label>
                         <select
                           value={activePage.tilePattern}
                           onChange={(e) =>
-                            updateDraftPage({
+                            handleUpdatePageField({
                               tilePattern: e.target.value as CustomPageTilePattern,
                             })
                           }
-                          className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs bg-white"
+                          className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-xs bg-white"
                         >
-                          {CUSTOM_PAGE_TILE_OPTIONS.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
+                          {CUSTOM_PAGE_TILE_OPTIONS.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.label}
                             </option>
                           ))}
                         </select>
                       </div>
-                      <div>
-                        <div className="flex justify-between text-xs font-semibold text-stone-600 mb-1">
-                          <span>Tile Pattern Intensity</span>
-                          <span className="tabular-nums">{activePage.tileOpacity}%</span>
-                        </div>
+                    )}
+
+                    <div className="pt-2 border-t border-light-outline-variant/60 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-[#411902]">Hero Banner</label>
                         <input
-                          type="range"
-                          min={2}
-                          max={15}
-                          value={Math.min(15, activePage.tileOpacity)}
-                          onChange={(e) =>
-                            updateDraftPage({ tileOpacity: Number(e.target.value) })
-                          }
-                          className="w-full accent-[#411902]"
+                          type="checkbox"
+                          checked={activePage.showBanner}
+                          onChange={(e) => handleUpdatePageField({ showBanner: e.target.checked })}
                         />
                       </div>
-                    </div>
-                  )}
 
-                  {/* Top Banner Section */}
-                  <div className="p-3.5 rounded-xl border border-stone-200 space-y-3">
-                    <label className="flex items-center justify-between text-xs font-bold text-stone-800 cursor-pointer">
-                      <span>Show Top Hero Banner Above Page</span>
-                      <input
-                        type="checkbox"
-                        checked={activePage.showBanner}
-                        onChange={(e) =>
-                          updateDraftPage({ showBanner: e.target.checked })
-                        }
-                        className="w-4 h-4 accent-[#411902]"
-                      />
-                    </label>
-
-                    {activePage.showBanner && (
-                      <>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-stone-600 mb-1">
-                              Banner Height
-                            </label>
-                            <select
-                              value={activePage.bannerHeight}
-                              onChange={(e) =>
-                                updateDraftPage({
-                                  bannerHeight: e.target.value as
-                                    | 'compact'
-                                    | 'standard'
-                                    | 'tall',
-                                })
-                              }
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
-                            >
-                              <option value="compact">Compact</option>
-                              <option value="standard">Standard</option>
-                              <option value="tall">Grand Showcase</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-stone-600 mb-1">
-                              Banner Overlay ({activePage.bannerOverlayOpacity}%)
-                            </label>
-                            <input
-                              type="range"
-                              min={25}
-                              max={85}
-                              value={activePage.bannerOverlayOpacity}
-                              onChange={(e) =>
-                                updateDraftPage({
-                                  bannerOverlayOpacity: Number(e.target.value),
-                                })
-                              }
-                              className="w-full mt-2 accent-[#411902]"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#411902] text-white text-xs font-bold cursor-pointer hover:bg-[#5A2405]">
-                            <ImagePlus className="w-3.5 h-3.5" />
-                            <span>
-                              {uploadingBanner ? 'Optimizing...' : 'Upload Banner Photo'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp"
-                              className="hidden"
-                              onChange={handleBannerUpload}
-                            />
-                          </label>
-                          <input
-                            type="text"
-                            value={activePage.bannerImageUrl || ''}
-                            onChange={(e) =>
-                              updateDraftPage({ bannerImageUrl: e.target.value })
-                            }
-                            placeholder="Or paste banner image URL"
-                            className="flex-1 px-2.5 py-2 rounded-lg border border-stone-300 text-xs"
-                          />
-                        </div>
-
-                        <div>
-                          <span className="block text-[11px] font-bold text-stone-600 mb-1.5">
-                            Quick Studio Banner Presets
-                          </span>
-                          <div className="grid grid-cols-4 gap-1.5">
-                            {CUSTOM_PAGE_IMAGE_PRESETS.slice(0, 4).map((preset) => (
-                              <button
-                                key={preset.url}
-                                type="button"
-                                onClick={() =>
-                                  updateDraftPage({ bannerImageUrl: preset.url })
-                                }
-                                className="rounded-lg overflow-hidden border border-stone-200 hover:border-[#411902] aspect-video relative group"
-                                title={preset.label}
-                              >
-                                <img
-                                  src={preset.url}
-                                  alt={preset.label}
-                                  className="w-full h-full object-cover"
-                                />
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 3: FONTS, TEXT SCALE & LOGO BRANDING */}
-              {studioTab === 'typography' && (
-                <div className="space-y-4">
-                  <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3">
-                    <label className="flex items-center justify-between text-xs font-bold text-stone-800 cursor-pointer">
-                      <span>Show Store Brand Logo &amp; Name Header</span>
-                      <input
-                        type="checkbox"
-                        checked={activePage.showBrandLogo}
-                        onChange={(e) =>
-                          updateDraftPage({ showBrandLogo: e.target.checked })
-                        }
-                        className="w-4 h-4 accent-[#411902]"
-                      />
-                    </label>
-                    <p className="text-[11px] text-stone-600">
-                      Turn OFF for a pure white-label look or vendor catalog without One More Scoop branding at the top.
-                    </p>
-                    <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Custom Header Note
+                      <label className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-lg border border-[#411902] text-[#411902] text-xs font-semibold cursor-pointer hover:bg-[#FFF8F0]">
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        {uploadingBanner ? 'Uploading...' : 'Upload Custom Hero Banner'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleBannerUpload}
+                          className="hidden"
+                        />
                       </label>
-                      <input
-                        type="text"
-                        value={activePage.customHeaderNote || ''}
-                        onChange={(e) =>
-                          updateDraftPage({ customHeaderNote: e.target.value })
-                        }
-                        placeholder="e.g., Certified Royal Wedding Infrastructure"
-                        className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs bg-white"
-                      />
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {CUSTOM_PAGE_IMAGE_PRESETS.slice(0, 6).map((preset) => (
+                          <button
+                            key={preset.url}
+                            type="button"
+                            onClick={() =>
+                              handleUpdatePageField({
+                                bannerImageUrl: preset.url,
+                                showBanner: true,
+                              })
+                            }
+                            className="rounded overflow-hidden border border-light-outline-variant h-12 cursor-pointer"
+                            title={preset.label}
+                          >
+                            <img
+                              src={preset.url}
+                              alt={preset.label}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
+                )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {inspectorTab === 'typography' && (
+                  <div className="space-y-4">
                     <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
-                        Heading Display Font
+                      <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                        Display Headline Font
                       </label>
                       <select
                         value={activePage.displayFont}
                         onChange={(e) =>
-                          updateDraftPage({
-                            displayFont: e.target
-                              .value as CustomBuiltPage['displayFont'],
+                          handleUpdatePageField({
+                            displayFont: e.target.value as DisplayFontOption,
                           })
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs"
+                        className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-sm bg-white"
                       >
-                        <option value="Playfair Display">Playfair Display (Royal Serif)</option>
-                        <option value="Cormorant Garamond">Cormorant Garamond (Editorial)</option>
-                        <option value="Lora">Lora (Classic Warm)</option>
-                        <option value="Plus Jakarta Sans">Plus Jakarta Sans (Modern)</option>
+                        {DISPLAY_FONTS.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
                       </select>
                     </div>
+
                     <div>
-                      <label className="block text-xs font-bold text-stone-700 mb-1">
+                      <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
                         Body Copy Font
                       </label>
                       <select
                         value={activePage.bodyFont}
                         onChange={(e) =>
-                          updateDraftPage({
-                            bodyFont: e.target.value as CustomBuiltPage['bodyFont'],
-                          })
+                          handleUpdatePageField({ bodyFont: e.target.value as BodyFontOption })
                         }
-                        className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs"
+                        className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-sm bg-white"
                       >
-                        <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
-                        <option value="Raleway">Raleway</option>
-                        <option value="Inter">Inter</option>
-                        <option value="DM Sans">DM Sans</option>
+                        {BODY_FONTS.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
                       </select>
                     </div>
-                  </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Typography Size Scale
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          { id: 'compact', label: 'Compact' },
-                          { id: 'standard', label: 'Standard' },
-                          { id: 'large', label: 'Large Display' },
-                        ] as const
-                      ).map((sc) => (
-                        <button
-                          key={sc.id}
-                          type="button"
-                          onClick={() => updateDraftPage({ fontSizeScale: sc.id })}
-                          className={`py-2 px-3 rounded-lg text-xs font-bold border ${
-                            activePage.fontSizeScale === sc.id
-                              ? 'bg-[#411902] text-white border-[#411902]'
-                              : 'bg-stone-50 text-stone-700 border-stone-200'
-                          }`}
-                        >
-                          {sc.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 4: CATEGORIES, QUALITY GRADES & PRICES */}
-              {studioTab === 'catalog' && (
-                <div className="space-y-4">
-                  {/* Category Tags Manager */}
-                  <div className="p-3.5 rounded-xl bg-stone-50 border border-stone-200 space-y-2.5">
-                    <span className="block text-xs font-bold text-stone-700">
-                      Page Categories
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {activePage.categories.map((cat) => (
-                        <span
-                          key={cat}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-xs font-semibold text-stone-800"
-                        >
-                          {cat}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateDraftPage({
-                                categories: activePage.categories.filter(
-                                  (c) => c !== cat
-                                ),
-                              })
-                            }
-                            className="text-stone-400 hover:text-rose-600 ml-0.5"
-                          >
-                            ×
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newCategoryInput}
-                        onChange={(e) => setNewCategoryInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddCategory();
-                          }
-                        }}
-                        placeholder="Add category (e.g., Lighting, Flowers)"
-                        className="flex-1 px-3 py-1.5 rounded-lg border border-stone-300 text-xs bg-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddCategory}
-                        className="px-3 py-1.5 rounded-lg bg-stone-800 text-white text-xs font-bold"
+                    <div>
+                      <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
+                        Type Size Scale
+                      </label>
+                      <select
+                        value={activePage.fontSizeScale}
+                        onChange={(e) =>
+                          handleUpdatePageField({
+                            fontSizeScale: e.target.value as 'compact' | 'standard' | 'large',
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-sm bg-white"
                       >
-                        Add
-                      </button>
+                        <option value="compact">Compact</option>
+                        <option value="standard">Standard Editorial</option>
+                        <option value="large">Large Showcase</option>
+                      </select>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2 text-xs text-emerald-900">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                      <span>
+                        Changes saved here automatically style both the Admin showcase preview and
+                        live Customer Storefront pages.
+                      </span>
                     </div>
                   </div>
-
-                  {/* Items List */}
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-stone-600">
-                      Items &amp; Price List ({activePage.items.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleAddItem}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#411902] text-white text-xs font-bold"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Add Item
-                    </button>
-                  </div>
-
-                  <div className="space-y-3">
-                    {activePage.items.map((item) => (
-                      <div
-                        key={item.id}
-                        className="p-3.5 rounded-xl border border-stone-200 bg-white space-y-2.5"
-                      >
-                        <div className="flex items-start gap-3">
-                          <div className="w-16 h-16 rounded-lg overflow-hidden bg-stone-100 border border-stone-200 shrink-0 relative">
-                            {item.imageUrl ? (
-                              <img
-                                src={item.imageUrl}
-                                alt={item.title}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : null}
-                            <label className="absolute inset-0 bg-black/45 opacity-0 hover:opacity-100 flex items-center justify-center text-white text-[10px] font-bold cursor-pointer transition-opacity">
-                              {uploadingItemId === item.id ? '...' : 'Upload'}
-                              <input
-                                type="file"
-                                accept="image/png,image/jpeg,image/webp"
-                                className="hidden"
-                                onChange={(e) => handleItemImageUpload(item.id, e)}
-                              />
-                            </label>
-                          </div>
-
-                          <div className="flex-1 min-w-0 space-y-2">
-                            <input
-                              type="text"
-                              value={item.title}
-                              onChange={(e) =>
-                                handleUpdateItem(item.id, { title: e.target.value })
-                              }
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs font-bold"
-                              placeholder="Item Title"
-                            />
-                            <div className="grid grid-cols-2 gap-2">
-                              <select
-                                value={item.category}
-                                onChange={(e) =>
-                                  handleUpdateItem(item.id, {
-                                    category: e.target.value,
-                                  })
-                                }
-                                className="px-2 py-1 rounded-lg border border-stone-300 text-xs"
-                              >
-                                {(activePage.categories.length > 0
-                                  ? activePage.categories
-                                  : ['Featured']
-                                ).map((cat) => (
-                                  <option key={cat} value={cat}>
-                                    {cat}
-                                  </option>
-                                ))}
-                              </select>
-                              <input
-                                type="text"
-                                value={item.qualityGrade}
-                                onChange={(e) =>
-                                  handleUpdateItem(item.id, {
-                                    qualityGrade: e.target.value,
-                                  })
-                                }
-                                className="px-2 py-1 rounded-lg border border-stone-300 text-xs"
-                                placeholder="Quality Grade (e.g. A++ Fresh)"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2">
-                          <div>
-                            <label className="block text-[10px] font-bold text-stone-500">
-                              Price (₹)
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={item.price}
-                              onChange={(e) =>
-                                handleUpdateItem(item.id, {
-                                  price: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="w-full px-2 py-1 rounded-lg border border-stone-300 text-xs font-bold tabular-nums"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-stone-500">
-                              Unit Label
-                            </label>
-                            <input
-                              type="text"
-                              value={item.unitLabel}
-                              onChange={(e) =>
-                                handleUpdateItem(item.id, { unitLabel: e.target.value })
-                              }
-                              className="w-full px-2 py-1 rounded-lg border border-stone-300 text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-stone-500">
-                              Button CTA
-                            </label>
-                            <input
-                              type="text"
-                              value={item.ctaLabel}
-                              onChange={(e) =>
-                                handleUpdateItem(item.id, { ctaLabel: e.target.value })
-                              }
-                              className="w-full px-2 py-1 rounded-lg border border-stone-300 text-xs"
-                            />
-                          </div>
-                        </div>
-
-                        <textarea
-                          rows={2}
-                          value={item.description}
-                          onChange={(e) =>
-                            handleUpdateItem(item.id, { description: e.target.value })
-                          }
-                          placeholder="Material specs, flower freshness, coverage or dimensions..."
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 text-xs"
-                        />
-
-                        <div className="flex items-center justify-between pt-1">
-                          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-700 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={item.active}
-                              onChange={(e) =>
-                                handleUpdateItem(item.id, { active: e.target.checked })
-                              }
-                              className="accent-[#411902]"
-                            />
-                            Visible on Page
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteItem(item.id)}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Live Interactive Page Preview */}
-          <div className="xl:col-span-7 xl:sticky xl:top-4 space-y-3">
-            <div className="bg-white rounded-2xl border border-stone-200 px-4 py-2.5 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-stone-700">
-                <span>Live Interactive Canvas Preview</span>
-                <span className="text-stone-400">·</span>
-                <span className="font-mono text-stone-500">/{activePage.slug}</span>
+                )}
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setPreviewWidth('desktop')}
-                  className={`p-1.5 rounded-lg ${
-                    previewWidth === 'desktop'
-                      ? 'bg-[#411902] text-white'
-                      : 'text-stone-500 hover:bg-stone-100'
-                  }`}
-                  title="Desktop preview"
-                >
-                  <Monitor className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewWidth('tablet')}
-                  className={`p-1.5 rounded-lg ${
-                    previewWidth === 'tablet'
-                      ? 'bg-[#411902] text-white'
-                      : 'text-stone-500 hover:bg-stone-100'
-                  }`}
-                  title="Tablet preview"
-                >
-                  <Tablet className="w-4 h-4" />
-                </button>
-              </div>
+            </>
+          ) : (
+            <div className="p-8 text-center text-xs text-light-on-surface-variant">
+              Select a Master Page to edit button styling, icons, theme, and typography.
             </div>
-
-            <div
-              className={`mx-auto transition-all duration-200 ${
-                previewWidth === 'tablet' ? 'max-w-[680px]' : 'w-full'
-              }`}
-            >
-              <CustomPageRenderer page={activePage} isPreviewMode />
-            </div>
-          </div>
+          )}
         </div>
+      </div>
+
+      {/* Item Editor Drawer */}
+      {editingItem && (
+        <CatalogueItemEditor
+          item={editingItem}
+          categories={categories}
+          subcategories={subcategories}
+          onSave={async (updated, privateMeta) => {
+            await saveCatalogueItem(updated, privateMeta);
+            setEditingItem(null);
+            showToast(`Saved "${updated.title}" to Master Catalogue.`);
+          }}
+          onDuplicate={async (src) => {
+            const copy = await duplicateCatalogueItem(src);
+            setEditingItem(copy);
+            showToast(`Duplicated "${src.title}".`);
+          }}
+          onDelete={async (id) => {
+            await deleteCatalogueItem(id);
+            setEditingItem(null);
+            showToast('Item deleted.');
+          }}
+          onClose={() => setEditingItem(null)}
+        />
       )}
     </div>
   );

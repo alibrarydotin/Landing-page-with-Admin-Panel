@@ -506,6 +506,8 @@ function loadInitialData(): PersistedData {
 }
 
 export type BulkEventsTab =
+  | 'master-enquiries'
+  | 'event-projects'
   | 'inquiries'
   | 'packages'
   | 'pricing'

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
+import { EventFunctionsManager } from '../components/events/EventFunctionsManager';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -12,6 +13,15 @@ import {
 } from '../data/extendedSeedData';
 import { IMG_EVENT_CART } from '../data/seedData';
 import {
+  convertEnquiryToEventProject,
+  saveCustomerEnquiry,
+  saveEventProject,
+  subscribeEnquiries,
+  subscribeEventProjects,
+  syncPublicInboxToEnquiries,
+  updateEnquiryStatus,
+} from '../services/eventManagementService';
+import {
   BulkInquiry,
   BulkPackage,
   CatalogVariantOption,
@@ -19,8 +29,11 @@ import {
   CateringPricingConfig,
   CateringTeam,
   CateringTeamIcon,
+  CustomerEnquiryDoc,
+  CustomerEnquiryStatus,
   DecorCategory,
   EventDecorItem,
+  EventProjectDoc,
   GiftAgeGroup,
   GiftCatalogItem,
   GiftCategory,
@@ -142,7 +155,7 @@ function getTeamMaterialIcon(icon: CateringTeamIcon): string {
 }
 
 export function BulkEventsScreen() {
-  const { userProfile } = useAuth();
+  const { userProfile, firebaseUser } = useAuth();
   const {
     outlets,
     selectedOutletId,
@@ -193,6 +206,52 @@ export function BulkEventsScreen() {
   const tab = bulkEventsTab;
   const setTab = setBulkEventsTab;
   const [exportingPdf, setExportingPdf] = useState(false);
+
+  // Master Enquiries & Multi-Function Event Projects State
+  const [masterEnquiries, setMasterEnquiries] = useState<CustomerEnquiryDoc[]>([]);
+  const [eventProjects, setEventProjects] = useState<EventProjectDoc[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
+  const [enquirySearch, setEnquirySearch] = useState('');
+  const [enquiryStatusFilter, setEnquiryStatusFilter] = useState<'ALL' | CustomerEnquiryStatus>('ALL');
+  const [showNewMasterEnquiryForm, setShowNewMasterEnquiryForm] = useState(false);
+  const [newEnqForm, setNewEnqForm] = useState({
+    customerName: '',
+    customerPhone: '',
+    customerEmail: '',
+    eventTitle: '',
+    eventType: 'Wedding',
+    eventStartDate: new Date(Date.now() + 25 * 86400000).toISOString().slice(0, 10),
+    venueText: '',
+    estimatedGuestCount: 250,
+    estimatedTotalInr: 150000,
+    notes: '',
+  });
+  const [showNewProjectForm, setShowNewProjectForm] = useState(false);
+  const [newProjForm, setNewProjForm] = useState({
+    title: '',
+    eventType: 'Wedding',
+    clientName: '',
+    clientPhone: '',
+    clientEmail: '',
+    startDate: new Date(Date.now() + 25 * 86400000).toISOString().slice(0, 10),
+    primaryVenueName: '',
+    totalEstimatedGuests: 300,
+    targetBudgetInr: 250000,
+  });
+
+  useEffect(() => {
+    void syncPublicInboxToEnquiries().then((count) => {
+      if (count > 0) {
+        showToast(`Synced ${count} new storefront visitor enquiries into Inbox.`);
+      }
+    });
+    const u1 = subscribeEnquiries({}, setMasterEnquiries);
+    const u2 = subscribeEventProjects({}, setEventProjects);
+    return () => {
+      u1();
+      u2();
+    };
+  }, [showToast]);
 
   const resolvedTeams = useMemo(() => resolveCateringTeams(cateringTeams), [cateringTeams]);
   const activeTeamsList = useMemo(
@@ -929,6 +988,34 @@ export function BulkEventsScreen() {
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-light-surface-container-low">
           <button
             type="button"
+            onClick={() => setTab('master-enquiries')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'master-enquiries'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              inbox
+            </span>
+            <span>Enquiries Inbox ({masterEnquiries.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('event-projects')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'event-projects'
+                ? 'bg-light-primary text-light-on-primary shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              celebration
+            </span>
+            <span>Event &amp; Wedding Projects ({eventProjects.length})</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('inquiries')}
             className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
               tab === 'inquiries'
@@ -1151,6 +1238,497 @@ export function BulkEventsScreen() {
           )}
         </div>
       </div>
+
+      {/* MASTER TAB A: CUSTOMER ENQUIRIES INBOX */}
+      {tab === 'master-enquiries' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-xl border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={enquirySearch}
+                onChange={(e) => setEnquirySearch(e.target.value)}
+                placeholder="Search enquiry code, client name, phone, venue..."
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs w-64"
+              />
+              <select
+                value={enquiryStatusFilter}
+                onChange={(e) =>
+                  setEnquiryStatusFilter(e.target.value as 'ALL' | CustomerEnquiryStatus)
+                }
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs bg-white"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="New">New</option>
+                <option value="Under Review">Under Review</option>
+                <option value="Quoted">Quoted</option>
+                <option value="Converted to Project">Converted to Project</option>
+                <option value="Archived">Archived</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const n = await syncPublicInboxToEnquiries();
+                  showToast(
+                    n > 0
+                      ? `Synced ${n} public storefront enquiries.`
+                      : 'Public enquiry inbox is up to date.'
+                  );
+                }}
+                className="px-3.5 py-1.5 rounded-full border border-stone-300 text-xs font-semibold hover:bg-stone-50 cursor-pointer"
+              >
+                Sync Public Leads
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewMasterEnquiryForm((p) => !p)}
+                className="px-4 py-1.5 rounded-full bg-[#411902] text-white text-xs font-bold cursor-pointer"
+              >
+                + Log Direct Enquiry
+              </button>
+            </div>
+          </div>
+
+          {showNewMasterEnquiryForm && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const nowIso = new Date().toISOString();
+                const enq: CustomerEnquiryDoc = {
+                  id: `enq_${Date.now().toString(36)}`,
+                  enquiryCode: `ENQ-${Math.floor(1000 + Math.random() * 9000)}`,
+                  source: 'admin_walkin',
+                  customerUid: firebaseUser?.uid || 'walkin_client',
+                  customerName: newEnqForm.customerName.trim(),
+                  customerPhone: newEnqForm.customerPhone.trim(),
+                  ...(newEnqForm.customerEmail.trim()
+                    ? { customerEmail: newEnqForm.customerEmail.trim() }
+                    : {}),
+                  eventTitle:
+                    newEnqForm.eventTitle.trim() ||
+                    `${newEnqForm.customerName.trim()} — ${newEnqForm.eventType}`,
+                  eventType: newEnqForm.eventType,
+                  eventStartDate: newEnqForm.eventStartDate,
+                  venueText: newEnqForm.venueText.trim() || 'Renukoot Venue TBD',
+                  estimatedGuestCount: Math.max(1, newEnqForm.estimatedGuestCount),
+                  items: [],
+                  estimatedTotalInr: Math.max(0, newEnqForm.estimatedTotalInr),
+                  notes: newEnqForm.notes.trim(),
+                  status: 'New',
+                  createdAtIso: nowIso,
+                  updatedAtIso: nowIso,
+                };
+                await saveCustomerEnquiry(enq);
+                setShowNewMasterEnquiryForm(false);
+                showToast(`Logged enquiry ${enq.enquiryCode}`);
+              }}
+              className="bg-white rounded-xl border border-stone-200 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3"
+            >
+              <input
+                type="text"
+                required
+                value={newEnqForm.customerName}
+                onChange={(e) =>
+                  setNewEnqForm({ ...newEnqForm, customerName: e.target.value })
+                }
+                placeholder="Client Name *"
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+              />
+              <input
+                type="tel"
+                required
+                value={newEnqForm.customerPhone}
+                onChange={(e) =>
+                  setNewEnqForm({ ...newEnqForm, customerPhone: e.target.value })
+                }
+                placeholder="Client Phone *"
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+              />
+              <input
+                type="text"
+                value={newEnqForm.eventTitle}
+                onChange={(e) =>
+                  setNewEnqForm({ ...newEnqForm, eventTitle: e.target.value })
+                }
+                placeholder="Event Title (e.g. Sharma Wedding)"
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+              />
+              <select
+                value={newEnqForm.eventType}
+                onChange={(e) =>
+                  setNewEnqForm({ ...newEnqForm, eventType: e.target.value })
+                }
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs bg-white"
+              >
+                <option value="Wedding">Wedding / Shaadi</option>
+                <option value="Engagement">Engagement / Roka</option>
+                <option value="Birthday">Birthday Party</option>
+                <option value="Corporate">Corporate Event</option>
+              </select>
+              <input
+                type="date"
+                value={newEnqForm.eventStartDate}
+                onChange={(e) =>
+                  setNewEnqForm({ ...newEnqForm, eventStartDate: e.target.value })
+                }
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
+              />
+              <input
+                type="text"
+                value={newEnqForm.venueText}
+                onChange={(e) =>
+                  setNewEnqForm({ ...newEnqForm, venueText: e.target.value })
+                }
+                placeholder="Venue / Area"
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+              />
+              <input
+                type="number"
+                value={newEnqForm.estimatedGuestCount}
+                onChange={(e) =>
+                  setNewEnqForm({
+                    ...newEnqForm,
+                    estimatedGuestCount: Number(e.target.value) || 100,
+                  })
+                }
+                placeholder="Guest Count"
+                className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
+              />
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-[#411902] text-white text-xs font-bold cursor-pointer"
+              >
+                Save Enquiry
+              </button>
+            </form>
+          )}
+
+          {(() => {
+            const q = enquirySearch.trim().toLowerCase();
+            const list = masterEnquiries.filter((e) => {
+              if (enquiryStatusFilter !== 'ALL' && e.status !== enquiryStatusFilter) return false;
+              if (!q) return true;
+              return `${e.enquiryCode} ${e.customerName} ${e.customerPhone} ${e.eventTitle} ${e.venueText}`
+                .toLowerCase()
+                .includes(q);
+            });
+            if (list.length === 0) {
+              return (
+                <div className="bg-white rounded-xl border border-dashed border-stone-300 p-10 text-center text-xs text-stone-500">
+                  No master enquiries match the current filter. Storefront Event Plan Basket submissions and direct admin leads appear here.
+                </div>
+              );
+            }
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {list.map((enq) => (
+                  <div
+                    key={enq.id}
+                    className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <span className="font-mono text-xs font-bold text-[#A5374F]">
+                          {enq.enquiryCode} • {enq.source === 'storefront_basket' ? 'Storefront Basket' : 'Admin Desk'}
+                        </span>
+                        <h3 className="font-bold text-base text-[#411902]">
+                          {enq.eventTitle}
+                        </h3>
+                        <p className="text-xs text-stone-600">
+                          {enq.customerName} · {enq.customerPhone} · Date: {enq.eventStartDate} ·{' '}
+                          {enq.estimatedGuestCount} Guests
+                        </p>
+                        <p className="text-[11px] text-stone-500">Venue: {enq.venueText}</p>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-mono text-sm font-bold text-[#411902] block">
+                          Est. ₹{enq.estimatedTotalInr.toLocaleString('en-IN')}
+                        </span>
+                        <select
+                          value={enq.status}
+                          onChange={(e) =>
+                            void updateEnquiryStatus(
+                              enq.id,
+                              e.target.value as CustomerEnquiryStatus
+                            )
+                          }
+                          className="mt-1 px-2 py-1 rounded border border-stone-300 text-[11px] bg-white font-semibold"
+                        >
+                          <option value="New">New</option>
+                          <option value="Under Review">Under Review</option>
+                          <option value="Quoted">Quoted</option>
+                          <option value="Converted to Project">Converted to Project</option>
+                          <option value="Archived">Archived</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {enq.items.length > 0 && (
+                      <div className="rounded-xl bg-[#FAF6F0] p-2.5 space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-stone-500 block">
+                          Shortlisted Services ({enq.items.length})
+                        </span>
+                        {enq.items.map((it, idx) => (
+                          <div key={idx} className="flex justify-between text-[11px] text-stone-700">
+                            <span className="truncate pr-2">
+                              {it.qty}× {it.titleSnapshot}{' '}
+                              {it.functionPreference ? `(${it.functionPreference})` : ''}
+                            </span>
+                            <span className="font-mono shrink-0">
+                              ₹{(it.unitPriceSnapshot * it.qty).toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
+                      <span className="text-[11px] text-stone-500 truncate max-w-xs">
+                        {enq.notes || 'No custom brief note'}
+                      </span>
+                      {enq.linkedEventProjectId ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProjectId(enq.linkedEventProjectId!);
+                            setTab('event-projects');
+                          }}
+                          className="px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer"
+                        >
+                          Open Event Project →
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const proj = await convertEnquiryToEventProject(enq);
+                            setSelectedProjectId(proj.id);
+                            setTab('event-projects');
+                            showToast(
+                              `Converted ${enq.enquiryCode} into Event Project ${proj.projectCode}!`
+                            );
+                          }}
+                          className="px-4 py-1.5 rounded-full bg-[#411902] hover:bg-[#5A2405] text-white text-xs font-bold cursor-pointer"
+                        >
+                          Convert to Event Project →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* MASTER TAB B: EVENT & WEDDING PROJECTS WORKSPACE */}
+      {tab === 'event-projects' && (
+        <div className="space-y-4">
+          {(() => {
+            const activeProj = eventProjects.find((p) => p.id === selectedProjectId) || null;
+            if (activeProj) {
+              return (
+                <EventFunctionsManager
+                  project={activeProj}
+                  allProjects={eventProjects}
+                  onBackToProjects={() => setSelectedProjectId('')}
+                  onOpenQuotations={() => setActiveModule('quotations-payments')}
+                />
+              );
+            }
+
+            return (
+              <>
+                <div className="bg-white rounded-xl border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-bold text-sm text-[#411902]">
+                      Multi-Function Wedding &amp; Event Projects
+                    </h3>
+                    <p className="text-xs text-stone-500">
+                      Manage Haldi, Mehendi, Sangeet, Wedding &amp; Reception ceremonies, assign vendors with date conflict checks, checklists, and guests.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewProjectForm((p) => !p)}
+                    className="px-4 py-2 rounded-full bg-[#411902] text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Create Event Project
+                  </button>
+                </div>
+
+                {showNewProjectForm && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const uid = firebaseUser?.uid || 'local_admin';
+                      const nowIso = new Date().toISOString();
+                      const proj: EventProjectDoc = {
+                        id: `proj_${Date.now().toString(36)}`,
+                        projectCode: `EVT-${Math.floor(1000 + Math.random() * 9000)}`,
+                        title: newProjForm.title.trim(),
+                        eventType: newProjForm.eventType,
+                        clientUid: uid,
+                        clientName: newProjForm.clientName.trim(),
+                        clientPhone: newProjForm.clientPhone.trim(),
+                        ...(newProjForm.clientEmail.trim()
+                          ? { clientEmail: newProjForm.clientEmail.trim() }
+                          : {}),
+                        startDate: newProjForm.startDate,
+                        endDate: newProjForm.startDate,
+                        primaryVenueName: newProjForm.primaryVenueName.trim() || 'Venue TBD',
+                        totalEstimatedGuests: Math.max(1, newProjForm.totalEstimatedGuests),
+                        targetBudgetInr: Math.max(0, newProjForm.targetBudgetInr),
+                        coordinatorUid: uid,
+                        coordinatorName: userProfile?.displayName || 'Event Desk',
+                        status: 'Planning',
+                        createdByUid: uid,
+                        updatedByUid: uid,
+                        createdAtIso: nowIso,
+                        updatedAtIso: nowIso,
+                      };
+                      await saveEventProject(proj);
+                      setShowNewProjectForm(false);
+                      setSelectedProjectId(proj.id);
+                      showToast(`Created Event Project ${proj.projectCode}`);
+                    }}
+                    className="bg-white rounded-xl border border-stone-200 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={newProjForm.title}
+                      onChange={(e) =>
+                        setNewProjForm({ ...newProjForm, title: e.target.value })
+                      }
+                      placeholder="Event Project Title *"
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={newProjForm.clientName}
+                      onChange={(e) =>
+                        setNewProjForm({ ...newProjForm, clientName: e.target.value })
+                      }
+                      placeholder="Client Name *"
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+                    />
+                    <input
+                      type="tel"
+                      required
+                      value={newProjForm.clientPhone}
+                      onChange={(e) =>
+                        setNewProjForm({ ...newProjForm, clientPhone: e.target.value })
+                      }
+                      placeholder="Client Phone *"
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+                    />
+                    <select
+                      value={newProjForm.eventType}
+                      onChange={(e) =>
+                        setNewProjForm({ ...newProjForm, eventType: e.target.value })
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs bg-white"
+                    >
+                      <option value="Wedding">Wedding / Shaadi</option>
+                      <option value="Birthday">Birthday Party</option>
+                      <option value="Corporate">Corporate Event</option>
+                      <option value="Engagement">Engagement</option>
+                    </select>
+                    <input
+                      type="date"
+                      value={newProjForm.startDate}
+                      onChange={(e) =>
+                        setNewProjForm({ ...newProjForm, startDate: e.target.value })
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={newProjForm.primaryVenueName}
+                      onChange={(e) =>
+                        setNewProjForm({ ...newProjForm, primaryVenueName: e.target.value })
+                      }
+                      placeholder="Primary Venue / Lawn"
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs"
+                    />
+                    <input
+                      type="number"
+                      value={newProjForm.targetBudgetInr}
+                      onChange={(e) =>
+                        setNewProjForm({
+                          ...newProjForm,
+                          targetBudgetInr: Number(e.target.value) || 0,
+                        })
+                      }
+                      placeholder="Target Budget ₹"
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 text-xs font-mono"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-lg bg-[#411902] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Create &amp; Open Functions
+                    </button>
+                  </form>
+                )}
+
+                {eventProjects.length === 0 ? (
+                  <div className="bg-white rounded-xl border border-dashed border-stone-300 p-10 text-center text-xs text-stone-500">
+                    No Event Projects yet. Convert an inquiry from Enquiries Inbox or create a new wedding/corporate project above.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {eventProjects.map((proj) => (
+                      <div
+                        key={proj.id}
+                        className="bg-white rounded-2xl border border-stone-200 hover:border-[#411902] p-4 flex flex-col justify-between gap-3 transition"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-bold text-[#A5374F]">
+                              {proj.projectCode} • {proj.eventType}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#FAF6F0] text-[10px] font-bold text-[#411902]">
+                              {proj.status}
+                            </span>
+                          </div>
+                          <h4 className="font-bold text-base text-[#411902] mt-1">
+                            {proj.title}
+                          </h4>
+                          <p className="text-xs text-stone-600 mt-1">
+                            {proj.clientName} · {proj.clientPhone}
+                          </p>
+                          <p className="text-[11px] text-stone-500 mt-0.5">
+                            {proj.startDate} • {proj.primaryVenueName} • {proj.totalEstimatedGuests} Pax
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-3 border-t border-stone-100">
+                          <span className="font-mono text-xs font-bold text-stone-700">
+                            Budget: ₹{proj.targetBudgetInr.toLocaleString('en-IN')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedProjectId(proj.id)}
+                            className="px-3.5 py-1.5 rounded-full bg-[#411902] text-white text-xs font-bold cursor-pointer"
+                          >
+                            Manage Functions →
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
 
       {/* TAB 1: CATERING & BULK INQUIRIES INBOX */}
       {tab === 'inquiries' && (

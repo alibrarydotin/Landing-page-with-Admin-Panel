@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Menu, ShoppingBag, User, X } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, ChevronRight, Menu, ShoppingBag, User, X } from 'lucide-react';
 import { PageIconDisplay } from '../PageIconDisplay';
-import { StorefrontCustomerAccount, StorefrontServiceConfig, StoreSettings } from '../../types/oms';
+import {
+  MasterCataloguePageDoc,
+  StorefrontCustomerAccount,
+  StorefrontServiceConfig,
+  StoreSettings,
+} from '../../types/oms';
 import { StorefrontRoute } from '../../types/storefront';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { resolveCustomPages } from '../../utils/customPages';
@@ -15,6 +20,9 @@ interface StorefrontHeaderProps {
   onNavigateCustomPage?: (slug: string) => void;
   cartCount: number;
   onOpenCart: () => void;
+  eventBasketCount?: number;
+  onOpenEventBasket?: () => void;
+  customMasterPages?: MasterCataloguePageDoc[];
   onOpenAccount: () => void;
   customerName?: string;
   customerAvatar?: string;
@@ -27,6 +35,7 @@ interface StorefrontHeaderProps {
 
 const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
   { route: 'home', label: 'Home' },
+  { route: 'catalogue-hub', label: 'All Services' },
   { route: 'menu', label: 'Menu' },
   { route: 'cake-studio', label: 'Cakes' },
   { route: 'gifts-decor', label: 'Gifts & Decor' },
@@ -46,6 +55,9 @@ export function StorefrontHeader({
   onNavigateCustomPage,
   cartCount,
   onOpenCart,
+  eventBasketCount = 0,
+  onOpenEventBasket,
+  customMasterPages = [],
   onOpenAccount,
   customerName,
   customerAvatar,
@@ -60,9 +72,41 @@ export function StorefrontHeader({
   const [canScrollRight, setCanScrollRight] = useState(false);
   const navScrollRef = useRef<HTMLElement | null>(null);
 
-  const customNavPages = resolveCustomPages(settings).filter(
+  const legacyCustomNavPages = resolveCustomPages(settings).filter(
     (p) => p.published && p.showInStorefrontNav
   );
+  const customNavPages = (() => {
+    const map = new Map<
+      string,
+      { id: string; slug: string; buttonLabel: string; showIconOnButton: boolean; icon: string; iconSizePx?: number }
+    >();
+    customMasterPages
+      .filter((p) => p.status === 'published' && p.showInStorefrontNav)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .forEach((p) =>
+        map.set(p.slug, {
+          id: p.id,
+          slug: p.slug,
+          buttonLabel: p.buttonLabel || p.title,
+          showIconOnButton: p.showIconOnButton,
+          icon: p.icon,
+          iconSizePx: p.iconSizePx,
+        })
+      );
+    legacyCustomNavPages.forEach((p) => {
+      if (!map.has(p.slug)) {
+        map.set(p.slug, {
+          id: p.id,
+          slug: p.slug,
+          buttonLabel: p.buttonLabel,
+          showIconOnButton: p.showIconOnButton,
+          icon: p.icon,
+          iconSizePx: p.iconSizePx,
+        });
+      }
+    });
+    return Array.from(map.values());
+  })();
   const resolvedHeaderLogo = resolveSlotLogoInfo(settings.theme, 'landingHeader');
   const logoSrc = resolvedHeaderLogo.src;
   const headerLogoClass =
@@ -306,6 +350,23 @@ export function StorefrontHeader({
             )}
             <span className="truncate">{displayName ? displayName : 'Account'}</span>
           </button>
+
+          {onOpenEventBasket && (
+            <button
+              type="button"
+              onClick={onOpenEventBasket}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                eventBasketCount > 0
+                  ? 'border-[#A5374F] bg-[#FFF2F5] text-[#A5374F] hover:bg-[#FFE5EC]'
+                  : 'border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-[#411902]'
+              }`}
+              title="Open Multi-Service Event Plan Basket"
+            >
+              <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Event Plan</span>
+              <span className="font-mono tabular-nums">({eventBasketCount})</span>
+            </button>
+          )}
 
           <button
             type="button"

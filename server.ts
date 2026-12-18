@@ -714,6 +714,103 @@ async function startServer() {
     }
   );
 
+  // Public Storefront Multi-Service Event Enquiry Inbox (Visitor Bridge -> Staff Inbox Sync)
+  const PUBLIC_ENQUIRIES_FILE = path.join(CAKE_DIR, 'public_enquiries_inbox.json');
+
+  const readPublicEnquiryInbox = (): Array<Record<string, unknown>> => {
+    try {
+      ensureCakeDir();
+      if (!fs.existsSync(PUBLIC_ENQUIRIES_FILE)) return [];
+      const parsed = JSON.parse(fs.readFileSync(PUBLIC_ENQUIRIES_FILE, 'utf8'));
+      return Array.isArray(parsed) ? (parsed as Array<Record<string, unknown>>) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  app.post(
+    '/api/enquiries/submit',
+    express.json({ limit: '512kb' }),
+    (req: Request, res: Response) => {
+      try {
+        const body = (req.body || {}) as Record<string, unknown>;
+        const customerName = String(body.customerName || '').trim().slice(0, 120);
+        const customerPhone = String(body.customerPhone || '').trim().slice(0, 30);
+        const eventTitle = String(body.eventTitle || '').trim().slice(0, 160);
+        if (customerName.length < 2 || customerPhone.length < 6 || eventTitle.length < 2) {
+          res.status(400).json({
+            ok: false,
+            error: 'Customer name, valid mobile number, and event title are required.',
+          });
+          return;
+        }
+        const items = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+        const nowIso = new Date().toISOString();
+        const enquiry = {
+          id:
+            typeof body.id === 'string' && /^[a-zA-Z0-9_-]{4,80}$/.test(body.id)
+              ? body.id
+              : `enq_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+          enquiryCode: String(body.enquiryCode || `ENQ-${Math.floor(1000 + Math.random() * 9000)}`).slice(0, 40),
+          source: 'storefront_basket',
+          customerUid: String(body.customerUid || `guest_${crypto.randomBytes(4).toString('hex')}`).slice(0, 120),
+          customerName,
+          customerPhone,
+          ...(body.customerEmail ? { customerEmail: String(body.customerEmail).trim().slice(0, 254) } : {}),
+          eventTitle,
+          eventType: String(body.eventType || 'Wedding').trim().slice(0, 80),
+          eventStartDate: String(body.eventStartDate || nowIso.slice(0, 10)).slice(0, 40),
+          venueText: String(body.venueText || 'Venue TBD').trim().slice(0, 240),
+          estimatedGuestCount: Math.max(1, Math.min(100000, Number(body.estimatedGuestCount || 100))),
+          items,
+          estimatedTotalInr: Math.max(0, Number(body.estimatedTotalInr || 0)),
+          notes: String(body.notes || '').trim().slice(0, 2000),
+          status: 'New',
+          createdAtIso: nowIso,
+          updatedAtIso: nowIso,
+        };
+
+        const existing = readPublicEnquiryInbox().filter((e) => e.id !== enquiry.id);
+        fs.writeFileSync(PUBLIC_ENQUIRIES_FILE, JSON.stringify([enquiry, ...existing].slice(0, 200)));
+        res.json({ ok: true, enquiry });
+      } catch (err) {
+        console.error('Public enquiry submit error:', err);
+        res.status(500).json({ ok: false, error: 'Unable to submit enquiry.' });
+      }
+    }
+  );
+
+  app.get('/api/enquiries/public-inbox', async (req: Request, res: Response) => {
+    const authCheck = await verifyStaffRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const enquiries = readPublicEnquiryInbox().filter((e) => !e._synced);
+    res.json({ ok: true, enquiries });
+  });
+
+  app.post(
+    '/api/enquiries/mark-synced',
+    express.json({ limit: '128kb' }),
+    async (req: Request, res: Response) => {
+      const authCheck = await verifyStaffRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+        return;
+      }
+      const ids = Array.isArray((req.body as { ids?: unknown[] })?.ids)
+        ? new Set((req.body as { ids: string[] }).ids)
+        : new Set<string>();
+      const existing = readPublicEnquiryInbox();
+      const updated = existing.map((item) =>
+        ids.has(String(item.id || '')) ? { ...item, _synced: true } : item
+      );
+      fs.writeFileSync(PUBLIC_ENQUIRIES_FILE, JSON.stringify(updated));
+      res.json({ ok: true });
+    }
+  );
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({

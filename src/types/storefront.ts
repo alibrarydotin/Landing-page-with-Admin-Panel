@@ -1,4 +1,4 @@
-import { LockedCakeDesign, OrderStatus } from './oms';
+import { LockedCakeDesign, MasterPricingType, OrderStatus } from './oms';
 
 export type StorefrontRoute =
   | 'home'
@@ -15,6 +15,7 @@ export type StorefrontRoute =
   | 'contact'
   | 'tracking'
   | 'certifications'
+  | 'catalogue-hub'
   | 'custom-page';
 
 export interface ProductVariantOption {
@@ -39,9 +40,30 @@ export interface CartItem {
   giftNote?: string;
   qty: number;
   unitPrice: number;
-  kind: 'menu' | 'decor' | 'gift' | 'custom-cake';
+  kind: 'menu' | 'decor' | 'gift' | 'custom-cake' | 'master-catalogue';
   customCakeLockCode?: string;
   customCakeSpec?: LockedCakeDesign;
+}
+
+export interface EventEnquiryBasketItem {
+  basketItemId: string;
+  catalogueItemId: string;
+  pageId: string;
+  pageTitle: string;
+  categoryName: string;
+  subcategoryName: string;
+  title: string;
+  image?: string;
+  basePrice: number;
+  pricingType: MasterPricingType;
+  unitLabel: string;
+  selectedVariantId?: string;
+  selectedVariantLabel?: string;
+  selectedAddons: Array<{ id: string; title: string; price: number; qty: number }>;
+  qty: number;
+  unitPrice: number;
+  functionPreference?: string;
+  specialInstructions?: string;
 }
 
 export interface CustomerProfile {

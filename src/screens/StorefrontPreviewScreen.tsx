@@ -24,15 +24,25 @@ import { StoreClosedNoticeCard } from '../components/storefront/StoreClosedNotic
 import { StorefrontHeader } from '../components/storefront/StorefrontHeader';
 import { TestimonialsView } from '../components/storefront/TestimonialsView';
 import { CustomPageRenderer } from '../components/CustomPageRenderer';
+import { CatalogueHubView } from '../components/storefront/CatalogueHubView';
+import { CatalogueItemDetailModal } from '../components/storefront/CatalogueItemDetailModal';
+import { EventEnquiryBasketDrawer } from '../components/storefront/EventEnquiryBasketDrawer';
+import {
+  MasterCatalogueSnapshot,
+  subscribeMasterCatalogue,
+  toCustomBuiltPageAdapter,
+} from '../services/masterCatalogueService';
 import { resolveCustomPages } from '../utils/customPages';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import {
   BulkInquiry,
   CakeDesignExample,
+  CatalogueItemDoc,
   CustomerReview,
   EventDecorItem,
   LockedCakeDesign,
+  MasterCataloguePageDoc,
   MenuItem,
   StorefrontSection,
   TrustCredential,
@@ -41,6 +51,7 @@ import {
   BulkPrefillState,
   CartItem,
   CustomerProfile,
+  EventEnquiryBasketItem,
   OrderRecord,
   StorefrontRoute,
 } from '../types/storefront';
@@ -76,8 +87,11 @@ import {
   getStorefrontCssVars,
 } from '../utils/themeEffects';
 
+const LS_EVENT_BASKET_KEY = 'oms_event_enquiry_basket_v1';
+
 const STOREFRONT_ROUTES: StorefrontRoute[] = [
   'home',
+  'catalogue-hub',
   'menu',
   'cake-studio',
   'gifts-decor',
@@ -237,6 +251,32 @@ export function StorefrontPreviewScreen({
   const [viewingCredential, setViewingCredential] = useState<TrustCredential | null>(null);
   const [localToast, setLocalToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [masterCatalogue, setMasterCatalogue] = useState<MasterCatalogueSnapshot>({
+    pages: [],
+    categories: [],
+    subcategories: [],
+    items: [],
+    source: 'local',
+  });
+  const [eventBasket, setEventBasket] = useState<EventEnquiryBasketItem[]>(() =>
+    readStoredJson<EventEnquiryBasketItem[]>(LS_EVENT_BASKET_KEY, [])
+  );
+  const [eventBasketOpen, setEventBasketOpen] = useState(false);
+  const [selectedMasterModal, setSelectedMasterModal] = useState<{
+    item: CatalogueItemDoc;
+    page: MasterCataloguePageDoc | null;
+    categoryName: string;
+    subcategoryName: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeMasterCatalogue({ publishedOnly: true }, setMasterCatalogue);
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    writeStoredJson(LS_EVENT_BASKET_KEY, eventBasket);
+  }, [eventBasket]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -429,14 +469,37 @@ export function StorefrontPreviewScreen({
   );
 
   const customPages = useMemo(() => resolveCustomPages(settings), [settings]);
+  const activeMasterPage = useMemo(() => {
+    const pubPages = masterCatalogue.pages
+      .filter((p) => p.status === 'published')
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    if (!activeCustomPageSlug) return null;
+    return pubPages.find((p) => p.slug === activeCustomPageSlug) ?? null;
+  }, [masterCatalogue.pages, activeCustomPageSlug]);
+
   const activeCustomPage = useMemo(() => {
+    if (activeMasterPage) {
+      return toCustomBuiltPageAdapter(
+        activeMasterPage,
+        masterCatalogue.categories,
+        masterCatalogue.items
+      );
+    }
     if (!activeCustomPageSlug) return customPages.find((p) => p.published) ?? null;
     return (
       customPages.find((p) => p.published && p.slug === activeCustomPageSlug) ??
       customPages.find((p) => p.published) ??
       null
     );
-  }, [customPages, activeCustomPageSlug]);
+  }, [activeMasterPage, masterCatalogue, customPages, activeCustomPageSlug]);
+
+  const handleAddToEventBasket = useCallback(
+    (entry: EventEnquiryBasketItem) => {
+      setEventBasket((prev) => [...prev, entry]);
+      notify(`Added "${entry.title}" to Event Plan Basket`);
+    },
+    [notify]
+  );
 
   // Find matching POS / CRM customer record by normalized 10-digit mobile (or email fallback)
   const activeCustomerPhone =
@@ -1095,6 +1158,9 @@ export function StorefrontPreviewScreen({
         onNavigateCustomPage={navigateCustomPage}
         cartCount={cartCount}
         onOpenCart={() => setCartOpen(true)}
+        eventBasketCount={eventBasket.length}
+        onOpenEventBasket={() => setEventBasketOpen(true)}
+        customMasterPages={masterCatalogue.pages}
         onOpenAccount={() => setAccountOpen(true)}
         customerName={profile.name}
         customerAvatar={profile.avatarUrl}
@@ -1399,9 +1465,60 @@ export function StorefrontPreviewScreen({
           />
         )}
 
+        {activeRoute === 'catalogue-hub' && (
+          <CatalogueHubView
+            pages={masterCatalogue.pages}
+            categories={masterCatalogue.categories}
+            items={masterCatalogue.items}
+            onOpenMasterPage={navigateCustomPage}
+            onSelectItem={(item, pg) => {
+              const catName =
+                masterCatalogue.categories.find((c) => c.id === item.categoryId)?.name ||
+                pg.categoryLabel;
+              const subName =
+                masterCatalogue.subcategories.find((s) => s.id === item.subcategoryId)?.name ||
+                'Signature';
+              setSelectedMasterModal({
+                item,
+                page: pg,
+                categoryName: catName,
+                subcategoryName: subName,
+              });
+            }}
+          />
+        )}
+
         {activeRoute === 'custom-page' && activeCustomPage && (
           <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8">
-            <CustomPageRenderer page={activeCustomPage} />
+            <CustomPageRenderer
+              page={activeCustomPage}
+              isAdminPreview={!isPublic}
+              masterPage={activeMasterPage ?? undefined}
+              masterCategories={
+                activeMasterPage
+                  ? masterCatalogue.categories.filter((c) => c.pageId === activeMasterPage.id)
+                  : undefined
+              }
+              masterSubcategories={
+                activeMasterPage
+                  ? masterCatalogue.subcategories.filter((s) => s.pageId === activeMasterPage.id)
+                  : undefined
+              }
+              masterItems={
+                activeMasterPage
+                  ? masterCatalogue.items.filter((i) => i.pageId === activeMasterPage.id)
+                  : undefined
+              }
+              onSelectMasterItem={(item, categoryName, subcategoryName) =>
+                setSelectedMasterModal({
+                  item,
+                  page: activeMasterPage,
+                  categoryName,
+                  subcategoryName,
+                })
+              }
+              onAddToEnquiryBasket={handleAddToEventBasket}
+            />
           </section>
         )}
       </main>
@@ -1500,6 +1617,58 @@ export function StorefrontPreviewScreen({
           onClose={() => setViewingCredential(null)}
         />
       )}
+
+      {selectedMasterModal && (
+        <CatalogueItemDetailModal
+          item={selectedMasterModal.item}
+          page={selectedMasterModal.page}
+          categoryName={selectedMasterModal.categoryName}
+          subcategoryName={selectedMasterModal.subcategoryName}
+          onClose={() => setSelectedMasterModal(null)}
+          onAddToQuickCart={({
+            item,
+            qty,
+            selectedVariantLabel,
+            finalUnitPrice,
+            specialInstructions,
+          }) => {
+            const label = selectedVariantLabel || item.unitLabel || 'Standard';
+            handleAddConfiguredCartItem({
+              cartItemId: `mc::${item.id}::${label}`,
+              menuItemId: item.id,
+              name: selectedVariantLabel ? `${item.title} (${selectedVariantLabel})` : item.title,
+              category: selectedMasterModal.categoryName,
+              image: item.mainImageUrl,
+              basePrice: item.basePrice,
+              selectedVariant: { label, priceDelta: finalUnitPrice - item.basePrice },
+              selectedAddons: [],
+              giftNote: specialInstructions,
+              qty,
+              unitPrice: finalUnitPrice,
+              kind: 'master-catalogue',
+            });
+          }}
+          onAddToEnquiryBasket={handleAddToEventBasket}
+        />
+      )}
+
+      <EventEnquiryBasketDrawer
+        open={eventBasketOpen}
+        items={eventBasket}
+        customerUid={firebaseUser?.uid}
+        defaultName={profile.name}
+        defaultPhone={profile.phone}
+        defaultEmail={profile.email}
+        isEmailVerified={isEmailVerified}
+        onClose={() => setEventBasketOpen(false)}
+        onRemoveItem={(basketItemId) =>
+          setEventBasket((prev) => prev.filter((item) => item.basketItemId !== basketItemId))
+        }
+        onClearBasket={() => setEventBasket([])}
+        onSubmitted={(code) => {
+          notify(`Event Enquiry ${code} submitted to One More Scoop Planner Desk!`);
+        }}
+      />
 
       {/* Clean Toast Notification */}
       {visibleToast && (

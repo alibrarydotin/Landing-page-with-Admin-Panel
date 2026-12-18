@@ -4,13 +4,23 @@ import {
   Edit3,
   Layers,
   Phone,
+  Search,
   Sparkles,
   User,
   X,
 } from 'lucide-react';
 import { useOms } from '../context/OmsContext';
+import { formatMasterPricingUnit } from '../services/masterCatalogueService';
+import {
+  CatalogueCategoryDoc,
+  CatalogueItemDoc,
+  CatalogueSubcategoryDoc,
+  CustomBuiltPage,
+  CustomPageItem,
+  MasterCataloguePageDoc,
+} from '../types/oms';
+import { EventEnquiryBasketItem } from '../types/storefront';
 import { PageIconDisplay } from './PageIconDisplay';
-import { CustomBuiltPage, CustomPageItem } from '../types/oms';
 import {
   getCustomPageBackgroundStyle,
   getCustomPageButtonInlineStyle,
@@ -19,16 +29,41 @@ import {
 interface CustomPageRendererProps {
   page: CustomBuiltPage;
   isPreviewMode?: boolean;
+  isAdminPreview?: boolean;
   onEditPageClick?: () => void;
+  masterPage?: MasterCataloguePageDoc;
+  masterCategories?: CatalogueCategoryDoc[];
+  masterSubcategories?: CatalogueSubcategoryDoc[];
+  masterItems?: CatalogueItemDoc[];
+  onSelectMasterItem?: (
+    item: CatalogueItemDoc,
+    categoryName: string,
+    subcategoryName: string
+  ) => void;
+  onAddToEnquiryBasket?: (item: EventEnquiryBasketItem) => void;
 }
 
 export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   page,
   isPreviewMode = false,
+  isAdminPreview = false,
   onEditPageClick,
+  masterPage,
+  masterCategories,
+  masterSubcategories,
+  masterItems,
+  onSelectMasterItem,
+  onAddToEnquiryBasket,
 }) => {
   const { settings, addBulkInquiry, showToast } = useOms();
+  const effectivePreviewMode = isPreviewMode || isAdminPreview;
+  const hasMasterHierarchy = Boolean(masterPage && masterItems);
+
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+
   const [bookingItem, setBookingItem] = useState<CustomPageItem | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -36,6 +71,41 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   const [customerNotes, setCustomerNotes] = useState('');
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
 
+  const activeMasterCategories = useMemo(
+    () =>
+      (masterCategories || [])
+        .filter((c) => c.active !== false)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [masterCategories]
+  );
+
+  const activeMasterSubcategories = useMemo(() => {
+    const base = (masterSubcategories || [])
+      .filter((s) => s.active !== false)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    if (selectedCategoryId === 'ALL') return base;
+    return base.filter((s) => s.categoryId === selectedCategoryId);
+  }, [masterSubcategories, selectedCategoryId]);
+
+  const activeMasterItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return (masterItems || [])
+      .filter((it) => {
+        if (it.status !== 'published') return false;
+        if (selectedCategoryId !== 'ALL' && it.categoryId !== selectedCategoryId) return false;
+        if (selectedSubcategoryId !== 'ALL' && it.subcategoryId !== selectedSubcategoryId) {
+          return false;
+        }
+        if (q) {
+          const hay = `${it.title} ${it.shortDescription} ${it.tags.join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [masterItems, selectedCategoryId, selectedSubcategoryId, searchQuery]);
+
+  // Legacy items fallback when rendered without masterItems
   const visibleItems = useMemo(() => {
     const activeOnly = page.items.filter((it) => it.active !== false);
     if (selectedCategory === 'ALL') return activeOnly;
@@ -85,6 +155,54 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
         ? 'min-h-[340px] py-14'
         : 'min-h-[250px] py-11';
 
+  const getCategoryName = (categoryId: string) =>
+    activeMasterCategories.find((c) => c.id === categoryId)?.name || page.categoryLabel;
+
+  const getSubcategoryName = (subcategoryId: string) =>
+    (masterSubcategories || []).find((s) => s.id === subcategoryId)?.name || 'General';
+
+  const handleOpenMasterItem = (item: CatalogueItemDoc) => {
+    const catName = getCategoryName(item.categoryId);
+    const subName = getSubcategoryName(item.subcategoryId);
+    if (onSelectMasterItem) {
+      onSelectMasterItem(item, catName, subName);
+      return;
+    }
+    if (onAddToEnquiryBasket) {
+      onAddToEnquiryBasket({
+        basketItemId: `eb_${item.id}_${Date.now().toString(36)}`,
+        catalogueItemId: item.id,
+        pageId: item.pageId,
+        pageTitle: masterPage?.title || page.title,
+        categoryName: catName,
+        subcategoryName: subName,
+        title: item.title,
+        image: item.mainImageUrl,
+        basePrice: item.basePrice,
+        selectedAddons: [],
+        qty: Math.max(1, item.minQty || 1),
+        unitPrice: item.basePrice,
+        pricingType: item.pricingType,
+        unitLabel: formatMasterPricingUnit(item.pricingType, item.unitLabel),
+        functionPreference: 'Wedding / Reception',
+      });
+      showToast(`Added ${item.title} to Event Plan Basket`);
+      return;
+    }
+    setBookingItem({
+      id: item.id,
+      title: item.title,
+      category: catName,
+      description: item.shortDescription,
+      price: item.basePrice,
+      unitLabel: formatMasterPricingUnit(item.pricingType, item.unitLabel),
+      qualityGrade: subName,
+      imageUrl: item.mainImageUrl,
+      ctaLabel: item.ctaLabel || 'Add to Event Plan',
+      active: item.status === 'published',
+    });
+  };
+
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookingItem) return;
@@ -92,7 +210,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
       showToast('Please enter your name and mobile number.');
       return;
     }
-    if (isPreviewMode) {
+    if (effectivePreviewMode) {
       showToast('Preview mode: switch to live page to submit bookings.');
       setBookingItem(null);
       return;
@@ -124,7 +242,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   return (
     <div
       style={bgStyle}
-      className={`${isPreviewMode ? 'flex flex-col' : 'min-h-[420px] flex flex-col'} rounded-2xl overflow-hidden border border-black/10 transition-colors`}
+      className={`${effectivePreviewMode ? 'flex flex-col' : 'min-h-[420px] flex flex-col'} rounded-2xl overflow-hidden border border-black/10 transition-colors`}
     >
       {/* Optional Brand Header Bar */}
       {(page.showBrandLogo || page.customHeaderNote || onEditPageClick) && (
@@ -289,40 +407,268 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
         </div>
       )}
 
-      {/* Category Filter Row + Showcase Grid */}
-      <div className="px-6 md:px-10 py-7 space-y-6">
-        {categories.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('ALL')}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border"
-              style={
-                selectedCategory === 'ALL'
-                  ? {
-                      backgroundColor: page.primaryColor,
-                      borderColor: page.primaryColor,
-                      color: '#FFFFFF',
-                    }
-                  : {
-                      backgroundColor: 'rgba(255,255,255,0.75)',
-                      borderColor: `${page.primaryColor}30`,
-                      color: page.textColor,
-                    }
-              }
-            >
-              All ({page.items.filter((it) => it.active !== false).length})
-            </button>
-            {categories.map((cat) => {
-              const active = selectedCategory === cat;
-              return (
+      {/* Category -> Subcategory Filter Row + Showcase Grid */}
+      <div className="px-6 md:px-10 py-7 space-y-5">
+        {hasMasterHierarchy ? (
+          <>
+            {/* Search & Level-1 Category Pills */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  key={cat}
                   type="button"
-                  onClick={() => setSelectedCategory(cat)}
+                  onClick={() => {
+                    setSelectedCategoryId('ALL');
+                    setSelectedSubcategoryId('ALL');
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer"
+                  style={
+                    selectedCategoryId === 'ALL'
+                      ? {
+                          backgroundColor: page.primaryColor,
+                          borderColor: page.primaryColor,
+                          color: '#FFFFFF',
+                        }
+                      : {
+                          backgroundColor: 'rgba(255,255,255,0.8)',
+                          borderColor: `${page.primaryColor}30`,
+                          color: page.textColor,
+                        }
+                  }
+                >
+                  All ({(masterItems || []).filter((i) => i.status === 'published').length})
+                </button>
+                {activeMasterCategories.map((cat) => {
+                  const active = selectedCategoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId(cat.id);
+                        setSelectedSubcategoryId('ALL');
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: page.primaryColor,
+                              borderColor: page.primaryColor,
+                              color: '#FFFFFF',
+                            }
+                          : {
+                              backgroundColor: 'rgba(255,255,255,0.8)',
+                              borderColor: `${page.primaryColor}30`,
+                              color: page.textColor,
+                            }
+                      }
+                    >
+                      {cat.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Search in ${page.title}...`}
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-black/15 bg-white/90 text-xs focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Level-2 Subcategory Pills */}
+            {activeMasterSubcategories.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pl-1 border-l-2" style={{ borderColor: `${page.primaryColor}45` }}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSubcategoryId('ALL')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    selectedSubcategoryId === 'ALL'
+                      ? 'bg-stone-800 text-white'
+                      : 'bg-white/75 text-stone-700 hover:bg-white border border-black/10'
+                  }`}
+                >
+                  All Subcategories
+                </button>
+                {activeMasterSubcategories.map((sub) => {
+                  const active = selectedSubcategoryId === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setSelectedSubcategoryId(sub.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                        active
+                          ? 'bg-stone-800 text-white'
+                          : 'bg-white/75 text-stone-700 hover:bg-white border border-black/10'
+                      }`}
+                    >
+                      {sub.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Master Items Grid */}
+            {activeMasterItems.length === 0 ? (
+              <div
+                className="rounded-xl border border-dashed p-10 text-center"
+                style={{
+                  borderColor: `${page.primaryColor}35`,
+                  backgroundColor: 'rgba(255,255,255,0.65)',
+                }}
+              >
+                <Layers className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                <p className="text-sm font-semibold">No services match this selection yet.</p>
+                <p className="text-xs opacity-70 mt-1">
+                  Adjust category/subcategory filters or add items in Create Page Studio.
+                </p>
+              </div>
+            ) : (
+              <div
+                className={
+                  effectivePreviewMode
+                    ? 'grid grid-cols-1 sm:grid-cols-2 gap-5'
+                    : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'
+                }
+              >
+                {activeMasterItems.map((item) => {
+                  const catName = getCategoryName(item.categoryId);
+                  const subName = getSubcategoryName(item.subcategoryId);
+                  const unitText = formatMasterPricingUnit(item.pricingType, item.unitLabel);
+                  const hasVariantsOrAddons =
+                    (item.variants?.filter((v) => v.active).length || 0) > 0 ||
+                    (item.addons?.filter((a) => a.active).length || 0) > 0;
+                  const galleryCount = 1 + (item.galleryImages?.length || 0);
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl overflow-hidden border flex flex-col justify-between transition-transform hover:-translate-y-0.5 shadow-sm"
+                      style={{
+                        backgroundColor: page.cardBgColor || '#FFFFFF',
+                        borderColor: `${page.primaryColor}20`,
+                      }}
+                    >
+                      <div
+                        className="cursor-pointer"
+                        onClick={() => handleOpenMasterItem(item)}
+                      >
+                        <div className="aspect-[16/10] w-full bg-stone-100 overflow-hidden relative">
+                          {item.mainImageUrl ? (
+                            <img
+                              src={item.mainImageUrl}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center opacity-45">
+                              <PageIconDisplay icon={page.icon} sizePx={36} />
+                            </div>
+                          )}
+                          <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
+                            {item.featuredPopular && (
+                              <span className="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold uppercase tracking-wider shadow-xs">
+                                Popular
+                              </span>
+                            )}
+                            {item.availabilityStatus !== 'available' && (
+                              <span className="px-2 py-0.5 rounded bg-stone-900/80 text-white text-[10px] font-semibold capitalize">
+                                {item.availabilityStatus.replace('_', ' ')}
+                              </span>
+                            )}
+                          </div>
+                          {galleryCount > 1 && (
+                            <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-mono">
+                              {galleryCount} photos
+                            </span>
+                          )}
+                        </div>
+                        <div className="p-5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.08em]">
+                            <span style={{ color: page.primaryColor }}>
+                              {catName} · {subName}
+                            </span>
+                            {hasVariantsOrAddons && (
+                              <span className="opacity-70 text-[10px]">Customisable</span>
+                            )}
+                          </div>
+                          <h3
+                            className={`${scaleClasses.cardTitle} font-bold leading-snug`}
+                            style={{
+                              fontFamily: `"${page.displayFont}", serif`,
+                              color: page.textColor,
+                            }}
+                          >
+                            {item.title}
+                          </h3>
+                          {item.shortDescription && (
+                            <p
+                              className="text-xs opacity-80 leading-relaxed line-clamp-3"
+                              style={{
+                                fontFamily: `"${page.bodyFont}", sans-serif`,
+                                color: page.textColor,
+                              }}
+                            >
+                              {item.shortDescription}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className="px-4 sm:px-5 pb-5 pt-3 border-t flex flex-wrap items-center justify-between gap-2.5"
+                        style={{ borderColor: `${page.primaryColor}14` }}
+                      >
+                        <div className="min-w-0">
+                          <div
+                            className={`${scaleClasses.price} font-bold tabular-nums`}
+                            style={{ color: page.primaryColor }}
+                          >
+                            {item.pricingType === 'custom_quotation'
+                              ? 'On Request'
+                              : item.pricingType === 'starting_from'
+                                ? `From ₹${item.basePrice.toLocaleString('en-IN')}`
+                                : `₹${item.basePrice.toLocaleString('en-IN')}`}
+                          </div>
+                          <div className="text-[11px] opacity-65">{unitText}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenMasterItem(item)}
+                          style={btnStyle}
+                          className="px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0 cursor-pointer"
+                        >
+                          {page.showIconOnButton && (
+                            <PageIconDisplay
+                              icon={page.icon}
+                              sizePx={page.iconSizePx || 16}
+                            />
+                          )}
+                          <span>{item.ctaLabel || 'View & Plan'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {categories.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('ALL')}
                   className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border"
                   style={
-                    active
+                    selectedCategory === 'ALL'
                       ? {
                           backgroundColor: page.primaryColor,
                           borderColor: page.primaryColor,
@@ -335,209 +681,235 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                         }
                   }
                 >
-                  {cat}
+                  All ({page.items.filter((it) => it.active !== false).length})
                 </button>
-              );
-            })}
-          </div>
-        )}
-
-        {visibleItems.length === 0 ? (
-          <div
-            className="rounded-xl border border-dashed p-10 text-center"
-            style={{
-              borderColor: `${page.primaryColor}35`,
-              backgroundColor: 'rgba(255,255,255,0.65)',
-            }}
-          >
-            <Layers className="w-8 h-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm font-semibold">No showcase items in this category yet.</p>
-            <p className="text-xs opacity-70 mt-1">
-              Add items inside Page &amp; Button Studio to display pricing and quality specs.
-            </p>
-          </div>
-        ) : visibleItems.length === 1 ? (
-          (() => {
-            const item = visibleItems[0];
-            return (
-              <div
-                key={item.id}
-                className="rounded-2xl overflow-hidden border grid grid-cols-1 md:grid-cols-12 shadow-sm transition-transform hover:-translate-y-0.5"
-                style={{
-                  backgroundColor: page.cardBgColor || '#FFFFFF',
-                  borderColor: `${page.primaryColor}20`,
-                }}
-              >
-                <div className="md:col-span-5 aspect-[16/10] md:aspect-auto md:min-h-[240px] w-full bg-stone-100 overflow-hidden relative">
-                  {item.imageUrl ? (
-                    <img
-                      src={item.imageUrl}
-                      alt={item.title}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center opacity-45">
-                      <PageIconDisplay icon={page.icon} sizePx={40} />
-                    </div>
-                  )}
-                </div>
-                <div className="md:col-span-7 flex flex-col justify-between">
-                  <div className="p-5 sm:p-6 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.1em]">
-                      <span style={{ color: page.primaryColor }}>
-                        {item.qualityGrade}
-                      </span>
-                      <span className="opacity-65">{item.category}</span>
-                    </div>
-                    <h3
-                      className={`${scaleClasses.cardTitle} font-bold leading-snug`}
-                      style={{
-                        fontFamily: `"${page.displayFont}", serif`,
-                        color: page.textColor,
-                      }}
-                    >
-                      {item.title}
-                    </h3>
-                    {item.description && (
-                      <p
-                        className="text-xs sm:text-sm opacity-80 leading-relaxed"
-                        style={{
-                          fontFamily: `"${page.bodyFont}", sans-serif`,
-                          color: page.textColor,
-                        }}
-                      >
-                        {item.description}
-                      </p>
-                    )}
-                  </div>
-                  <div
-                    className="px-5 sm:px-6 pb-5 pt-3.5 border-t flex flex-wrap items-center justify-between gap-3"
-                    style={{ borderColor: `${page.primaryColor}14` }}
-                  >
-                    <div className="min-w-0">
-                      <div
-                        className={`${scaleClasses.price} font-bold tabular-nums`}
-                        style={{ color: page.primaryColor }}
-                      >
-                        ₹{item.price.toLocaleString('en-IN')}
-                      </div>
-                      <div className="text-[11px] opacity-65">{item.unitLabel}</div>
-                    </div>
+                {categories.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
                     <button
+                      key={cat}
                       type="button"
-                      onClick={() => setBookingItem(item)}
-                      style={btnStyle}
-                      className="px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0"
+                      onClick={() => setSelectedCategory(cat)}
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: page.primaryColor,
+                              borderColor: page.primaryColor,
+                              color: '#FFFFFF',
+                            }
+                          : {
+                              backgroundColor: 'rgba(255,255,255,0.75)',
+                              borderColor: `${page.primaryColor}30`,
+                              color: page.textColor,
+                            }
+                      }
                     >
-                      {page.showIconOnButton && (
-                        <PageIconDisplay
-                          icon={page.icon}
-                          sizePx={page.iconSizePx || 16}
-                        />
-                      )}
-                      <span>{item.ctaLabel || 'Book Setup'}</span>
+                      {cat}
                     </button>
-                  </div>
-                </div>
+                  );
+                })}
               </div>
-            );
-          })()
-        ) : (
-          <div
-            className={
-              isPreviewMode
-                ? 'grid grid-cols-1 sm:grid-cols-2 gap-5'
-                : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'
-            }
-          >
-            {visibleItems.map((item) => (
+            )}
+
+            {visibleItems.length === 0 ? (
               <div
-                key={item.id}
-                className="rounded-2xl overflow-hidden border flex flex-col justify-between transition-transform hover:-translate-y-0.5 shadow-sm"
+                className="rounded-xl border border-dashed p-10 text-center"
                 style={{
-                  backgroundColor: page.cardBgColor || '#FFFFFF',
-                  borderColor: `${page.primaryColor}20`,
+                  borderColor: `${page.primaryColor}35`,
+                  backgroundColor: 'rgba(255,255,255,0.65)',
                 }}
               >
-                <div>
-                  <div className="aspect-[16/10] w-full bg-stone-100 overflow-hidden relative">
-                    {item.imageUrl ? (
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center opacity-45">
-                        <PageIconDisplay icon={page.icon} sizePx={36} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="p-5 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.1em]">
-                      <span style={{ color: page.primaryColor }}>
-                        {item.qualityGrade}
-                      </span>
-                      <span className="opacity-65">{item.category}</span>
-                    </div>
-                    <h3
-                      className={`${scaleClasses.cardTitle} font-bold leading-snug`}
-                      style={{
-                        fontFamily: `"${page.displayFont}", serif`,
-                        color: page.textColor,
-                      }}
-                    >
-                      {item.title}
-                    </h3>
-                    {item.description && (
-                      <p
-                        className="text-xs opacity-80 leading-relaxed line-clamp-3"
-                        style={{
-                          fontFamily: `"${page.bodyFont}", sans-serif`,
-                          color: page.textColor,
-                        }}
-                      >
-                        {item.description}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  className="px-4 sm:px-5 pb-5 pt-3 border-t flex flex-wrap items-center justify-between gap-2.5"
-                  style={{ borderColor: `${page.primaryColor}14` }}
-                >
-                  <div className="min-w-0">
-                    <div
-                      className={`${scaleClasses.price} font-bold tabular-nums`}
-                      style={{ color: page.primaryColor }}
-                    >
-                      ₹{item.price.toLocaleString('en-IN')}
-                    </div>
-                    <div className="text-[11px] opacity-65">{item.unitLabel}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setBookingItem(item)}
-                    style={btnStyle}
-                    className="px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0"
-                  >
-                    {page.showIconOnButton && (
-                      <PageIconDisplay
-                        icon={page.icon}
-                        sizePx={page.iconSizePx || 16}
-                      />
-                    )}
-                    <span>{item.ctaLabel || 'Book Setup'}</span>
-                  </button>
-                </div>
+                <Layers className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                <p className="text-sm font-semibold">No showcase items in this category yet.</p>
+                <p className="text-xs opacity-70 mt-1">
+                  Add items inside Create Page &amp; Button Studio to display pricing and quality specs.
+                </p>
               </div>
-            ))}
-          </div>
+            ) : visibleItems.length === 1 ? (
+              (() => {
+                const item = visibleItems[0];
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl overflow-hidden border grid grid-cols-1 md:grid-cols-12 shadow-sm transition-transform hover:-translate-y-0.5"
+                    style={{
+                      backgroundColor: page.cardBgColor || '#FFFFFF',
+                      borderColor: `${page.primaryColor}20`,
+                    }}
+                  >
+                    <div className="md:col-span-5 aspect-[16/10] md:aspect-auto md:min-h-[240px] w-full bg-stone-100 overflow-hidden relative">
+                      {item.imageUrl ? (
+                        <img
+                          src={item.imageUrl}
+                          alt={item.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center opacity-45">
+                          <PageIconDisplay icon={page.icon} sizePx={40} />
+                        </div>
+                      )}
+                    </div>
+                    <div className="md:col-span-7 flex flex-col justify-between">
+                      <div className="p-5 sm:p-6 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.1em]">
+                          <span style={{ color: page.primaryColor }}>
+                            {item.qualityGrade}
+                          </span>
+                          <span className="opacity-65">{item.category}</span>
+                        </div>
+                        <h3
+                          className={`${scaleClasses.cardTitle} font-bold leading-snug`}
+                          style={{
+                            fontFamily: `"${page.displayFont}", serif`,
+                            color: page.textColor,
+                          }}
+                        >
+                          {item.title}
+                        </h3>
+                        {item.description && (
+                          <p
+                            className="text-xs sm:text-sm opacity-80 leading-relaxed"
+                            style={{
+                              fontFamily: `"${page.bodyFont}", sans-serif`,
+                              color: page.textColor,
+                            }}
+                          >
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+                      <div
+                        className="px-5 sm:px-6 pb-5 pt-3.5 border-t flex flex-wrap items-center justify-between gap-3"
+                        style={{ borderColor: `${page.primaryColor}14` }}
+                      >
+                        <div className="min-w-0">
+                          <div
+                            className={`${scaleClasses.price} font-bold tabular-nums`}
+                            style={{ color: page.primaryColor }}
+                          >
+                            ₹{item.price.toLocaleString('en-IN')}
+                          </div>
+                          <div className="text-[11px] opacity-65">{item.unitLabel}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setBookingItem(item)}
+                          style={btnStyle}
+                          className="px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0"
+                        >
+                          {page.showIconOnButton && (
+                            <PageIconDisplay
+                              icon={page.icon}
+                              sizePx={page.iconSizePx || 16}
+                            />
+                          )}
+                          <span>{item.ctaLabel || 'Book Setup'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <div
+                className={
+                  effectivePreviewMode
+                    ? 'grid grid-cols-1 sm:grid-cols-2 gap-5'
+                    : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'
+                }
+              >
+                {visibleItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-2xl overflow-hidden border flex flex-col justify-between transition-transform hover:-translate-y-0.5 shadow-sm"
+                    style={{
+                      backgroundColor: page.cardBgColor || '#FFFFFF',
+                      borderColor: `${page.primaryColor}20`,
+                    }}
+                  >
+                    <div>
+                      <div className="aspect-[16/10] w-full bg-stone-100 overflow-hidden relative">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center opacity-45">
+                            <PageIconDisplay icon={page.icon} sizePx={36} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.1em]">
+                          <span style={{ color: page.primaryColor }}>
+                            {item.qualityGrade}
+                          </span>
+                          <span className="opacity-65">{item.category}</span>
+                        </div>
+                        <h3
+                          className={`${scaleClasses.cardTitle} font-bold leading-snug`}
+                          style={{
+                            fontFamily: `"${page.displayFont}", serif`,
+                            color: page.textColor,
+                          }}
+                        >
+                          {item.title}
+                        </h3>
+                        {item.description && (
+                          <p
+                            className="text-xs opacity-80 leading-relaxed line-clamp-3"
+                            style={{
+                              fontFamily: `"${page.bodyFont}", sans-serif`,
+                              color: page.textColor,
+                            }}
+                          >
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className="px-4 sm:px-5 pb-5 pt-3 border-t flex flex-wrap items-center justify-between gap-2.5"
+                      style={{ borderColor: `${page.primaryColor}14` }}
+                    >
+                      <div className="min-w-0">
+                        <div
+                          className={`${scaleClasses.price} font-bold tabular-nums`}
+                          style={{ color: page.primaryColor }}
+                        >
+                          ₹{item.price.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[11px] opacity-65">{item.unitLabel}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBookingItem(item)}
+                        style={btnStyle}
+                        className="px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0"
+                      >
+                        {page.showIconOnButton && (
+                          <PageIconDisplay
+                            icon={page.icon}
+                            sizePx={page.iconSizePx || 16}
+                          />
+                        )}
+                        <span>{item.ctaLabel || 'Book Setup'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      {/* Booking Modal */}
+      {/* Booking Modal Fallback */}
       {bookingItem && (
         <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
           <form

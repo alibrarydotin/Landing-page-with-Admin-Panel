@@ -14,15 +14,30 @@ import {
   MapPin,
   Package,
   Phone,
+  Receipt,
   Save,
   ShieldCheck,
+  Sparkles,
   Store,
   User,
   UserCheck,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { Customer, MenuItem, StoreSettings } from '../../types/oms';
+import { subscribeEnquiries } from '../../services/eventManagementService';
+import {
+  submitClientQuotationResponse,
+  subscribePaymentLedger,
+  subscribeQuotations,
+} from '../../services/quotationPaymentService';
+import {
+  Customer,
+  CustomerEnquiryDoc,
+  MenuItem,
+  PaymentLedgerEntryDoc,
+  QuotationDoc,
+  StoreSettings,
+} from '../../types/oms';
 import {
   CustomerProfile,
   LOCAL_AREAS,
@@ -104,9 +119,14 @@ export function AccountModal({
     signOutAdmin,
   } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'orders' | 'favorites' | 'auth'>(() =>
+  const [activeTab, setActiveTab] = useState<'profile' | 'orders' | 'enquiries' | 'favorites' | 'auth'>(() =>
     isPublic && (!firebaseUser || !isEmailVerified || isAuthorizedAdmin) ? 'auth' : 'profile'
   );
+  const [customerEnquiries, setCustomerEnquiries] = useState<CustomerEnquiryDoc[]>([]);
+  const [customerQuotes, setCustomerQuotes] = useState<QuotationDoc[]>([]);
+  const [customerReceipts, setCustomerReceipts] = useState<PaymentLedgerEntryDoc[]>([]);
+  const [quoteActionBusyId, setQuoteActionBusyId] = useState<string | null>(null);
+  const [quoteResponseNote, setQuoteResponseNote] = useState<Record<string, string>>({});
   const [authSubTab, setAuthSubTab] = useState<'signin' | 'signup' | 'reset'>('signin');
   const pendingAdminRedirectRef = useRef(false);
 
@@ -155,6 +175,25 @@ export function AccountModal({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, isPublic, firebaseUser, isEmailVerified, isAuthorizedAdmin, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const uidFilter = firebaseUser?.uid;
+    if (!uidFilter) {
+      setCustomerEnquiries([]);
+      setCustomerQuotes([]);
+      setCustomerReceipts([]);
+      return;
+    }
+    const u1 = subscribeEnquiries({ customerUidOnly: uidFilter }, setCustomerEnquiries);
+    const u2 = subscribeQuotations({ clientUidOnly: uidFilter }, setCustomerQuotes);
+    const u3 = subscribePaymentLedger({ clientUidOnly: uidFilter }, setCustomerReceipts);
+    return () => {
+      u1();
+      u2();
+      u3();
+    };
+  }, [open, firebaseUser?.uid]);
 
   useEffect(() => {
     if (!open || !pendingAdminRedirectRef.current) return;
@@ -472,6 +511,11 @@ export function AccountModal({
             [
               { id: 'profile', label: 'My Profile', count: null },
               { id: 'orders', label: 'Recent Orders', count: orders.length },
+              {
+                id: 'enquiries',
+                label: 'Event Quotes & Receipts',
+                count: customerEnquiries.length + customerQuotes.length,
+              },
               { id: 'favorites', label: 'Saved Favorites', count: favoriteItems.length },
               {
                 id: 'auth',
@@ -762,6 +806,221 @@ export function AccountModal({
                     </button>
                   </div>
                 ))
+              )}
+            </div>
+          )}
+
+          {activeTab === 'enquiries' && (
+            <div className="flex flex-col gap-5">
+              {!firebaseUser ? (
+                <div className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-6 text-center space-y-3">
+                  <Sparkles className="w-8 h-8 text-[#A5374F] mx-auto" />
+                  <p className="text-sm font-semibold text-[#411902]">
+                    Sign in to view your submitted Event Enquiries, Quotations &amp; Payment Receipts
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('auth')}
+                    className="px-5 py-2 rounded-full bg-[#411902] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Sign In / Create Account
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Quotations awaiting approval / history */}
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#411902] flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#A5374F]" />
+                      Event Quotations ({customerQuotes.length})
+                    </h3>
+                    {customerQuotes.length === 0 ? (
+                      <p className="text-xs text-[#6E5B4F] bg-white rounded-xl border border-[#E7D8CD] p-3.5">
+                        No event quotations generated yet. Shortlist services in All Services and click Event Plan to request one.
+                      </p>
+                    ) : (
+                      customerQuotes.map((q) => (
+                        <div
+                          key={q.id}
+                          className="rounded-2xl bg-white border border-[#D7C2B9] p-4 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <span className="font-mono text-xs font-bold text-[#A5374F]">
+                                {q.quoteNumber} • v{q.version}
+                              </span>
+                              <h4 className="font-bold text-sm text-[#411902]">{q.eventTitle}</h4>
+                              <p className="text-[11px] text-[#6E5B4F]">
+                                Valid until {q.validUntilDate} • {q.items.length} services
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <span className="font-mono text-base font-bold text-[#411902] tabular-nums block">
+                                ₹{q.grandTotalInr.toLocaleString('en-IN')}
+                              </span>
+                              <span
+                                className={`inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  q.status === 'Approved by Client'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : q.status === 'Revision Requested'
+                                      ? 'bg-amber-50 text-amber-800'
+                                      : 'bg-sky-50 text-sky-700'
+                                }`}
+                              >
+                                {q.status}
+                              </span>
+                            </div>
+                          </div>
+
+                          {q.milestones.length > 0 && (
+                            <div className="rounded-xl bg-[#FAF6F0] p-2.5 space-y-1">
+                              <span className="text-[10px] font-bold uppercase text-[#6E5B4F] block">
+                                Payment Schedule
+                              </span>
+                              {q.milestones.map((m) => (
+                                <div key={m.id} className="flex justify-between text-[11px]">
+                                  <span>
+                                    {m.label} ({m.percent}%)
+                                  </span>
+                                  <span className="font-mono font-semibold">
+                                    ₹{m.amountInr.toLocaleString('en-IN')}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {q.status === 'Sent to Client' && (
+                            <div className="space-y-2 pt-2 border-t border-[#E7D8CD]">
+                              <input
+                                type="text"
+                                value={quoteResponseNote[q.id] || ''}
+                                onChange={(e) =>
+                                  setQuoteResponseNote((prev) => ({
+                                    ...prev,
+                                    [q.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Optional note or requested tweak..."
+                                className="w-full px-3 py-1.5 rounded-lg border border-[#D7C2B9] text-xs"
+                              />
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  disabled={quoteActionBusyId === q.id}
+                                  onClick={async () => {
+                                    setQuoteActionBusyId(q.id);
+                                    try {
+                                      await submitClientQuotationResponse(
+                                        q,
+                                        'Approved',
+                                        quoteResponseNote[q.id]
+                                      );
+                                    } finally {
+                                      setQuoteActionBusyId(null);
+                                    }
+                                  }}
+                                  className="px-4 py-1.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  Approve Quotation
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={quoteActionBusyId === q.id}
+                                  onClick={async () => {
+                                    setQuoteActionBusyId(q.id);
+                                    try {
+                                      await submitClientQuotationResponse(
+                                        q,
+                                        'Changes Requested',
+                                        quoteResponseNote[q.id] || 'Please review requested edits'
+                                      );
+                                    } finally {
+                                      setQuoteActionBusyId(null);
+                                    }
+                                  }}
+                                  className="px-4 py-1.5 rounded-full border border-[#D7C2B9] bg-white text-[#411902] text-xs font-semibold cursor-pointer"
+                                >
+                                  Request Changes
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Submitted Event Enquiries */}
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#411902]">
+                      Submitted Event Enquiries ({customerEnquiries.length})
+                    </h3>
+                    {customerEnquiries.length === 0 ? (
+                      <p className="text-xs text-[#6E5B4F] bg-white rounded-xl border border-[#E7D8CD] p-3.5">
+                        No event basket enquiries submitted from this account yet.
+                      </p>
+                    ) : (
+                      customerEnquiries.map((enq) => (
+                        <div
+                          key={enq.id}
+                          className="rounded-xl bg-white border border-[#E7D8CD] p-3.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-mono text-[11px] font-bold text-[#A5374F]">
+                              {enq.enquiryCode} • {enq.eventStartDate}
+                            </span>
+                            <p className="text-xs font-bold text-[#411902] truncate">
+                              {enq.eventTitle}
+                            </p>
+                            <p className="text-[11px] text-[#6E5B4F]">
+                              {enq.items.length} services • Est. ₹
+                              {enq.estimatedTotalInr.toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full bg-[#FAF6F0] border border-[#D7C2B9] text-[10px] font-bold text-[#411902] shrink-0">
+                            {enq.status}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Verified Client Payment Receipts */}
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#411902] flex items-center gap-1.5">
+                      <Receipt className="w-3.5 h-3.5 text-emerald-700" />
+                      Verified Payment Receipts ({customerReceipts.length})
+                    </h3>
+                    {customerReceipts.length === 0 ? (
+                      <p className="text-xs text-[#6E5B4F] bg-white rounded-xl border border-[#E7D8CD] p-3.5">
+                        Recorded advances and settlement receipts will appear here.
+                      </p>
+                    ) : (
+                      customerReceipts.map((rec) => (
+                        <div
+                          key={rec.id}
+                          className="rounded-xl bg-white border border-[#E7D8CD] p-3.5 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <span className="font-mono text-[11px] font-bold text-emerald-700">
+                              {rec.receiptCode} • {rec.paymentDate}
+                            </span>
+                            <p className="text-xs font-semibold text-[#1D1B17]">
+                              {rec.paymentMode} {rec.referenceNo ? `(${rec.referenceNo})` : ''}
+                            </p>
+                            {rec.milestoneLabel && (
+                              <p className="text-[11px] text-[#6E5B4F]">{rec.milestoneLabel}</p>
+                            )}
+                          </div>
+                          <span className="font-mono text-sm font-bold text-[#411902] tabular-nums">
+                            ₹{rec.amountInr.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
               )}
             </div>
           )}

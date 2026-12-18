@@ -13,29 +13,32 @@ interface NavItem {
   id: ModuleId;
   label: string;
   icon: string;
+  section?: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'overview', label: 'Overview', icon: 'dashboard' },
-  { id: 'orders', label: 'Orders & Kitchen', icon: 'receipt_long' },
-  { id: 'products', label: 'Products & Pricing', icon: 'icecream' },
-  { id: 'pos', label: 'Billing & POS', icon: 'point_of_sale' },
-  { id: 'bulk-events', label: 'Catering & Events', icon: 'celebration' },
-  { id: 'cake-studio', label: 'Cake Studio & Brands', icon: 'cake' },
-  { id: 'food-exhibition', label: 'Food Exhibition', icon: 'local_dining' },
-  { id: 'top-picks-reviews', label: 'Top Picks & Reviews', icon: 'reviews' },
-  { id: 'customers', label: 'Customers & Loyalty', icon: 'group' },
-  { id: 'inventory', label: 'Inventory & Recipes', icon: 'inventory_2' },
-  { id: 'marketing', label: 'Marketing & Birthday', icon: 'campaign' },
-  { id: 'reports', label: 'Analytics, Social & SEO', icon: 'bar_chart' },
-  { id: 'branches', label: 'Branches & Zones', icon: 'store' },
-  { id: 'planner-chat', label: 'Planner & Team Chat', icon: 'calendar_month' },
-  { id: 'api-vault', label: 'API Keys & Licenses', icon: 'vpn_key' },
-  { id: 'certifications', label: 'Licences & Awards', icon: 'workspace_premium' },
-  { id: 'services', label: 'Services & Live Status', icon: 'toggle_on' },
-  { id: 'page-builder', label: 'Page & Button Studio', icon: 'design_services' },
-  { id: 'settings', label: 'Settings, Theme & Roles', icon: 'settings' },
-  { id: 'storefront-preview', label: 'Live Storefront', icon: 'web' },
+  { id: 'overview', label: 'Overview', icon: 'dashboard', section: 'Operations & POS' },
+  { id: 'orders', label: 'Orders & Kitchen', icon: 'receipt_long', section: 'Operations & POS' },
+  { id: 'products', label: 'Products & Pricing', icon: 'icecream', section: 'Operations & POS' },
+  { id: 'pos', label: 'Billing & POS', icon: 'point_of_sale', section: 'Operations & POS' },
+  { id: 'inventory', label: 'Inventory & Recipes', icon: 'inventory_2', section: 'Operations & POS' },
+  { id: 'page-builder', label: 'Create Page & Studio', icon: 'design_services', section: 'Catalogue & Studios' },
+  { id: 'cake-studio', label: 'Cake Studio & Brands', icon: 'cake', section: 'Catalogue & Studios' },
+  { id: 'food-exhibition', label: 'Food Exhibition', icon: 'local_dining', section: 'Catalogue & Studios' },
+  { id: 'bulk-events', label: 'Catering & Events', icon: 'celebration', section: 'Events, Vendors & Billing' },
+  { id: 'vendors-venues', label: 'Vendors, Venues & Assets', icon: 'domain', section: 'Events, Vendors & Billing' },
+  { id: 'quotations-payments', label: 'Quotations & Payments', icon: 'request_quote', section: 'Events, Vendors & Billing' },
+  { id: 'customers', label: 'Customers & Loyalty', icon: 'group', section: 'Customers & Growth' },
+  { id: 'top-picks-reviews', label: 'Top Picks & Reviews', icon: 'reviews', section: 'Customers & Growth' },
+  { id: 'marketing', label: 'Marketing & Birthday', icon: 'campaign', section: 'Customers & Growth' },
+  { id: 'reports', label: 'Analytics, Social & SEO', icon: 'bar_chart', section: 'Customers & Growth' },
+  { id: 'branches', label: 'Branches & Zones', icon: 'store', section: 'Team & Governance' },
+  { id: 'planner-chat', label: 'Planner & Team Chat', icon: 'calendar_month', section: 'Team & Governance' },
+  { id: 'api-vault', label: 'API Keys & Licenses', icon: 'vpn_key', section: 'Team & Governance' },
+  { id: 'certifications', label: 'Licences & Awards', icon: 'workspace_premium', section: 'Team & Governance' },
+  { id: 'services', label: 'Services & Live Status', icon: 'toggle_on', section: 'Team & Governance' },
+  { id: 'settings', label: 'Settings, Theme & Roles', icon: 'settings', section: 'Team & Governance' },
+  { id: 'storefront-preview', label: 'Live Storefront', icon: 'web', section: 'Team & Governance' },
 ];
 
 const MODULE_TITLES: Record<ModuleId, string> = {
@@ -43,7 +46,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   orders: 'Orders & Kitchen Display',
   products: 'Products & Pricing',
   pos: 'Billing & Walk-in POS',
-  'bulk-events': 'Catering, Party Decor Gallery & Gift Studio',
+  'bulk-events': 'Enquiries, Multi-Function Weddings, Catering & Events',
   'cake-studio': 'Bespoke Cake Studio, Uploaded Designs & Luxury Brands',
   'food-exhibition': 'Food Exhibition, Partner Brands, Chefs & Organisers',
   'top-picks-reviews': 'Top Picks & Local Reviews',
@@ -56,8 +59,10 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'api-vault': 'API Keys, Payment Gateways, HTTPS & License Vault',
   certifications: 'Food Licences, Certifications & Awards (Customer PDF Showcase)',
   services: 'Services Live Status, Breakdown Notices & Coming Soon Studio',
-  'page-builder': 'Create Page & Sidebar Button Studio',
+  'page-builder': 'Create Page & Master Catalogue Studio',
   'custom-page': 'Custom Studio Page Showcase',
+  'vendors-venues': 'Vendors, Venues, Halls & Equipment Conflict Directory',
+  'quotations-payments': 'Event Quotations, A4 PDF Proposals & Payment Ledger',
   settings: 'Landing Theme, Role Controls & Config',
   'storefront-preview': 'Live Customer Storefront & Catering Portal',
 };
@@ -235,7 +240,9 @@ export function LayoutShell({
 
         {/* Navigation filtered by Owner Role Permissions */}
         <nav aria-label="Admin Modules" className="flex flex-col gap-1">
-          {visibleNavItems.map((item) => {
+          {visibleNavItems.map((item, idx) => {
+            const prevSection = idx > 0 ? visibleNavItems[idx - 1].section : undefined;
+            const showSectionHeader = item.section && item.section !== prevSection;
             const isBulkParent = item.id === 'bulk-events';
             const isGiftsDecorMode =
               activeModule === 'bulk-events' &&
@@ -245,6 +252,13 @@ export function LayoutShell({
               : activeModule === item.id;
             return (
               <React.Fragment key={item.id}>
+                {showSectionHeader && (
+                  <div className={`${idx > 0 ? 'mt-2.5 pt-2 border-t border-light-on-primary/10' : ''} px-gutter-md pb-0.5`}>
+                    <span className="font-label text-[10px] uppercase tracking-[0.16em] text-light-on-primary-container/70">
+                      {item.section}
+                    </span>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {

@@ -33,6 +33,8 @@ import { ServicesStatusScreen } from './screens/ServicesStatusScreen';
 import { SettingsRolesScreen } from './screens/SettingsRolesScreen';
 import { StorefrontPreviewScreen } from './screens/StorefrontPreviewScreen';
 import { TopPicksReviewsScreen } from './screens/TopPicksReviewsScreen';
+import { QuotationsPaymentsScreen } from './screens/QuotationsPaymentsScreen';
+import { VendorsVenuesScreen } from './screens/VendorsVenuesScreen';
 import { resolveCustomPages } from './utils/customPages';
 
 function ActiveScreenRouter() {
@@ -89,6 +91,10 @@ function ActiveScreenRouter() {
         />
       );
     }
+    case 'vendors-venues':
+      return <VendorsVenuesScreen />;
+    case 'quotations-payments':
+      return <QuotationsPaymentsScreen />;
     case 'settings':
       return <SettingsRolesScreen />;
     case 'storefront-preview':

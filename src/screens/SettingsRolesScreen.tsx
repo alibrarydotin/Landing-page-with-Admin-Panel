@@ -88,6 +88,8 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   services: 'Services & Live Status',
   'page-builder': 'Page & Button Studio',
   'custom-page': 'Custom Studio Pages',
+  'vendors-venues': 'Vendors, Venues & Assets',
+  'quotations-payments': 'Quotations & Payments',
   settings: 'Settings & Roles',
   'storefront-preview': 'Live Storefront',
 };

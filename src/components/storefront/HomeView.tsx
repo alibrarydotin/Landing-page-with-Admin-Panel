@@ -277,6 +277,15 @@ export function HomeView({
         <Crown className="w-4 h-4 text-[#FEB693] shrink-0" />
         <span>Most Loved Picks</span>
       </button>
+
+      <button
+        type="button"
+        onClick={() => onNavigate('catalogue-hub')}
+        className="inline-flex items-center gap-2 rounded-full px-6 py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-[#FEB693]/55 backdrop-blur-sm text-[#FFFDF9] font-title text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      >
+        <Sparkles className="w-4 h-4 text-[#FEB693] shrink-0" />
+        <span>Explore All 21 Event Services</span>
+      </button>
     </div>
   );
 

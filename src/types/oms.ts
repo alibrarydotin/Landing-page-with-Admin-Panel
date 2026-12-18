@@ -19,6 +19,8 @@ export type ModuleId =
   | 'services'
   | 'page-builder'
   | 'custom-page'
+  | 'vendors-venues'
+  | 'quotations-payments'
   | 'storefront-preview';
 
 export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';
@@ -1168,4 +1170,553 @@ export interface CakeDesignExample {
   featuredByAdmin: boolean;
   active: boolean;
 }
+
+// ============================================================================
+// MASTER DYNAMIC CATALOGUE, MULTI-FUNCTION EVENTS, VENDORS, VENUES & QUOTES
+// ============================================================================
+
+export type MasterPageType =
+  | 'retail_menu'
+  | 'event_service'
+  | 'hybrid_showcase'
+  | 'venue_directory';
+
+export type MasterInteractionMode = 'direct_purchase' | 'event_enquiry' | 'both';
+
+export type MasterPublishStatus = 'draft' | 'published' | 'archived';
+
+export type MasterPricingType =
+  | 'fixed_price'
+  | 'per_person'
+  | 'per_plate'
+  | 'per_hour'
+  | 'per_day'
+  | 'per_unit'
+  | 'per_sqft'
+  | 'starting_from'
+  | 'custom_quotation';
+
+export type MasterAvailabilityStatus =
+  | 'available'
+  | 'seasonal'
+  | 'booked_out'
+  | 'on_request';
+
+export interface CatalogueItemVariant {
+  id: string;
+  label: string;
+  priceDelta: number;
+  pricingMode?: 'delta' | 'override';
+  unitLabelOverride?: string;
+  isDefault?: boolean;
+  active: boolean;
+}
+
+export interface CatalogueItemAddon {
+  id: string;
+  title: string;
+  price: number;
+  pricingType: MasterPricingType;
+  maxQty: number;
+  active: boolean;
+}
+
+export interface CatalogueGstConfig {
+  applicable: boolean;
+  gstRatePercent: 0 | 5 | 12 | 18 | 28;
+  taxMode: 'exclusive' | 'inclusive';
+  hsnSacCode?: string;
+}
+
+export interface CatalogueSpecItem {
+  label: string;
+  value: string;
+}
+
+export interface MasterCataloguePageDoc {
+  id: string;
+  slug: string;
+  pageCode: string;
+  title: string;
+  subtitle: string;
+  categoryLabel: string;
+  pageType: MasterPageType;
+  defaultInteractionMode: MasterInteractionMode;
+  status: MasterPublishStatus;
+  sortOrder: number;
+  showInAdminSidebar: boolean;
+  showInStorefrontNav: boolean;
+  showInCatalogueHub: boolean;
+  showBrandLogo: boolean;
+  customHeaderNote?: string;
+  icon: string;
+  iconSizePx: number;
+  buttonLabel: string;
+  buttonStyle: CustomPageButtonStyle;
+  buttonShape: 'pill' | 'rounded' | 'sharp';
+  buttonBorderPx: 1 | 1.5 | 2;
+  buttonBgColor: string;
+  buttonTextColor: string;
+  showIconOnButton: boolean;
+  primaryColor: string;
+  textColor: string;
+  cardBgColor: string;
+  bgMode: CustomPageBgMode;
+  bgColor: string;
+  bgGradientEnd: string;
+  tilePattern: CustomPageTilePattern;
+  tileOpacity: number;
+  showBanner: boolean;
+  bannerImageUrl?: string;
+  bannerHeight: 'compact' | 'standard' | 'tall';
+  bannerOverlayOpacity: number;
+  displayFont: DisplayFontOption;
+  bodyFont: BodyFontOption;
+  fontSizeScale: 'compact' | 'standard' | 'large';
+  legacyCustomPageId?: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface CatalogueCategoryDoc {
+  id: string;
+  pageId: string;
+  name: string;
+  slug: string;
+  description?: string;
+  icon?: string;
+  sortOrder: number;
+  active: boolean;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface CatalogueSubcategoryDoc {
+  id: string;
+  pageId: string;
+  categoryId: string;
+  name: string;
+  slug: string;
+  description?: string;
+  sortOrder: number;
+  active: boolean;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface CatalogueItemDoc {
+  id: string;
+  skuCode: string;
+  pageId: string;
+  categoryId: string;
+  subcategoryId: string;
+  title: string;
+  shortDescription: string;
+  detailedDescription: string;
+  mainImageUrl: string;
+  galleryImages: string[];
+  videoPreviewUrl?: string;
+  basePrice: number;
+  compareAtPrice?: number;
+  pricingType: MasterPricingType;
+  unitLabel: string;
+  qualityGrade: string;
+  interactionMode: 'inherit_page' | MasterInteractionMode;
+  minQty: number;
+  maxQty: number;
+  gstConfig: CatalogueGstConfig;
+  variants: CatalogueItemVariant[];
+  addons: CatalogueItemAddon[];
+  customerVisibleInfo: string;
+  specifications?: CatalogueSpecItem[];
+  tags: string[];
+  availabilityStatus: MasterAvailabilityStatus;
+  featuredPopular: boolean;
+  sortOrder: number;
+  status: MasterPublishStatus;
+  ctaLabel: string;
+  defaultVendorIds: string[];
+  eligibleOutletIds: string[];
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface CatalogueItemPrivateMetaDoc {
+  itemId: string;
+  internalAdminNotes: string;
+  costPriceInr: number;
+  preferredVendorId?: string;
+  updatedByUid: string;
+  updatedAtIso: string;
+}
+
+export interface EnquiryLineItem {
+  catalogueItemId: string;
+  pageId: string;
+  pageTitleSnapshot: string;
+  categoryNameSnapshot: string;
+  subcategoryNameSnapshot: string;
+  titleSnapshot: string;
+  mainImageUrl?: string;
+  selectedVariantId?: string;
+  selectedVariantLabel?: string;
+  selectedAddons: Array<{ id: string; title: string; price: number; qty: number }>;
+  qty: number;
+  unitPriceSnapshot: number;
+  pricingTypeSnapshot: MasterPricingType;
+  unitLabelSnapshot: string;
+  functionPreference?: string;
+  specialInstructions?: string;
+}
+
+export type CustomerEnquiryStatus =
+  | 'New'
+  | 'Contacted'
+  | 'Converted to Project'
+  | 'Quoted'
+  | 'Closed';
+
+export interface CustomerEnquiryDoc {
+  id: string;
+  enquiryCode: string;
+  source: 'storefront_basket' | 'quick_page_cta' | 'catering_wizard' | 'admin_walkin';
+  customerUid: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  eventTitle: string;
+  eventType: string;
+  eventStartDate: string;
+  eventEndDate?: string;
+  venueText: string;
+  venueId?: string;
+  cityArea?: string;
+  estimatedGuestCount: number;
+  budgetRange?: string;
+  items: EnquiryLineItem[];
+  estimatedTotalInr: number;
+  notes: string;
+  status: CustomerEnquiryStatus;
+  linkedEventProjectId?: string;
+  linkedQuoteId?: string;
+  assignedCoordinatorUid?: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export type EventProjectStatus =
+  | 'Enquiry'
+  | 'Planning'
+  | 'Quoted'
+  | 'Confirmed'
+  | 'In Execution'
+  | 'Completed'
+  | 'Cancelled';
+
+export interface EventProjectDoc {
+  id: string;
+  projectCode: string;
+  title: string;
+  eventType: string;
+  clientUid: string;
+  clientName: string;
+  clientPhone: string;
+  clientEmail?: string;
+  startDate: string;
+  endDate: string;
+  primaryVenueId?: string;
+  primaryVenueName: string;
+  cityArea?: string;
+  totalEstimatedGuests: number;
+  targetBudgetInr: number;
+  coordinatorUid: string;
+  coordinatorName: string;
+  status: EventProjectStatus;
+  linkedEnquiryId?: string;
+  activeQuoteId?: string;
+  notes?: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export type EventFunctionStatus =
+  | 'Planned'
+  | 'Confirmed'
+  | 'In Progress'
+  | 'Completed'
+  | 'Cancelled';
+
+export interface EventFunctionDoc {
+  id: string;
+  projectId: string;
+  functionName: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  venueId?: string;
+  venueHallName: string;
+  guestCount: number;
+  themeOrTradition: string;
+  sortOrder: number;
+  status: EventFunctionStatus;
+  notes?: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export type ServiceSelectionStatus =
+  | 'Shortlisted'
+  | 'Vendor Assigned'
+  | 'Confirmed'
+  | 'On-Site'
+  | 'Completed';
+
+export interface FunctionServiceSelectionDoc {
+  id: string;
+  projectId: string;
+  functionId: string;
+  cataloguePageId: string;
+  catalogueCategoryId: string;
+  catalogueItemId: string;
+  titleSnapshot: string;
+  pricingTypeSnapshot: MasterPricingType;
+  unitLabelSnapshot: string;
+  variantLabel?: string;
+  addonsSummary?: string;
+  qty: number;
+  unitRateInr: number;
+  gstRatePercent: number;
+  lineTotalInr: number;
+  assignedVendorId?: string;
+  assignedVendorName?: string;
+  vendorCostInr?: number;
+  status: ServiceSelectionStatus;
+  notes?: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface EventChecklistTaskDoc {
+  id: string;
+  projectId: string;
+  functionId?: string;
+  title: string;
+  dueDate: string;
+  assigneeName: string;
+  priority: 'High' | 'Medium' | 'Low';
+  completed: boolean;
+  notes?: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface EventGuestDoc {
+  id: string;
+  projectId: string;
+  guestName: string;
+  phone?: string;
+  side: 'Bride' | 'Groom' | 'VIP' | 'Corporate' | 'Host Family';
+  rsvpStatus: 'Invited' | 'Confirmed' | 'Declined';
+  paxCount: number;
+  hotelRoomNo?: string;
+  pickupDetails?: string;
+  dietaryPreference?: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface VendorProfileDoc {
+  id: string;
+  businessName: string;
+  contactPerson: string;
+  phone: string;
+  email?: string;
+  city: string;
+  serviceAreas: string[];
+  vendorCategory: string;
+  linkedCataloguePageIds: string[];
+  linkedCatalogueItemIds: string[];
+  rateCardNotes: string;
+  defaultRateInr: number;
+  rating: number;
+  gstin?: string;
+  kycVerified: boolean;
+  blockedDates: string[];
+  payoutSummaryNote?: string;
+  active: boolean;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface VenueSpaceItem {
+  id: string;
+  name: string;
+  indoorOutdoor: 'Indoor AC' | 'Open Lawn' | 'Semi-Covered' | 'Poolside / Terrace';
+  capacitySeating: number;
+  capacityFloating: number;
+  areaSqFt: number;
+  baseRentalInr: number;
+}
+
+export interface VenueProfileDoc {
+  id: string;
+  name: string;
+  venueType: 'Banquet Hall' | 'Wedding Lawn' | 'Resort' | 'Hotel' | 'Farmhouse' | 'Community Hall';
+  city: string;
+  address: string;
+  googleMapsUrl?: string;
+  spaces: VenueSpaceItem[];
+  parkingCapacityCars: number;
+  roomsAvailableCount: number;
+  cateringPolicy: 'in_house_only' | 'outside_allowed' | 'panel_royalty';
+  decorPolicy: string;
+  photos: string[];
+  floorplanUrl?: string;
+  contactManagerName: string;
+  contactPhone: string;
+  published: boolean;
+  active: boolean;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface EquipmentAssetDoc {
+  id: string;
+  name: string;
+  category: string;
+  totalUnitsOwned: number;
+  unitLabel: string;
+  dailyRentalRateInr: number;
+  linkedCatalogueItemId?: string;
+  notes?: string;
+  active: boolean;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface QuotationLineItem {
+  id: string;
+  functionId: string;
+  functionName: string;
+  catalogueItemId?: string;
+  title: string;
+  description?: string;
+  pricingType: MasterPricingType;
+  unitLabel: string;
+  qty: number;
+  unitRateInr: number;
+  gstRatePercent: number;
+  taxMode: 'exclusive' | 'inclusive';
+  isOptional: boolean;
+  optionalSelectedByClient?: boolean;
+  lineSubtotalInr: number;
+  lineTaxInr: number;
+  lineTotalInr: number;
+}
+
+export interface QuotationMilestone {
+  id: string;
+  label: string;
+  percent: number;
+  amountInr: number;
+  dueWhen: string;
+}
+
+export type QuotationStatus =
+  | 'Draft'
+  | 'Sent to Client'
+  | 'Revision Requested'
+  | 'Approved by Client'
+  | 'Expired'
+  | 'Cancelled';
+
+export interface QuotationDoc {
+  id: string;
+  quoteNumber: string;
+  version: number;
+  projectId: string;
+  enquiryId?: string;
+  clientUid: string;
+  clientName: string;
+  clientPhone: string;
+  clientEmail?: string;
+  eventTitle: string;
+  eventDateRange: string;
+  venueName: string;
+  gstSupplyType: 'intra_state' | 'inter_state';
+  items: QuotationLineItem[];
+  additionalCharges: Array<{ id: string; label: string; amountInr: number }>;
+  discountType: 'flat' | 'percent';
+  discountValue: number;
+  discountReason?: string;
+  subtotalInr: number;
+  discountAmountInr: number;
+  additionalChargesTotalInr: number;
+  taxableValueInr: number;
+  cgstInr: number;
+  sgstInr: number;
+  igstInr: number;
+  grandTotalInr: number;
+  optionalItemsTotalInr: number;
+  milestones: QuotationMilestone[];
+  termsAndConditions: string;
+  validUntilDate: string;
+  status: QuotationStatus;
+  clientApprovalStatus: 'Pending' | 'Approved' | 'Changes Requested';
+  clientApprovalNote?: string;
+  clientRespondedAtIso?: string;
+  createdByUid: string;
+  updatedByUid: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface PaymentLedgerEntryDoc {
+  id: string;
+  receiptCode: string;
+  direction: 'client_receipt' | 'vendor_payout';
+  projectId: string;
+  projectTitle: string;
+  quoteId?: string;
+  vendorId?: string;
+  vendorName?: string;
+  clientUid: string;
+  partyName: string;
+  amountInr: number;
+  paymentMode: 'UPI' | 'Bank Transfer' | 'Cash' | 'Card' | 'Cheque';
+  referenceNo?: string;
+  paymentDate: string;
+  milestoneLabel?: string;
+  status: 'Verified' | 'Pending Clearance' | 'Reversed';
+  notes?: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
 

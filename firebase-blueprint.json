@@ -526,6 +526,208 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["assetId", "dataUrl", "mimeType", "byteSize", "updatedBy", "createdAt"]
+    },
+    "CataloguePage": {
+      "title": "CataloguePage",
+      "description": "Master dynamic catalogue domain page (A-U or custom) powering Create Page, Admin Sidebar, and Storefront views.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "slug": { "type": "string", "maxLength": 120 },
+        "pageCode": { "type": "string", "maxLength": 16 },
+        "title": { "type": "string", "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "categoryLabel": { "type": "string", "maxLength": 80 },
+        "pageType": { "type": "string", "enum": ["retail_menu", "event_service", "hybrid_showcase", "venue_directory"] },
+        "defaultInteractionMode": { "type": "string", "enum": ["direct_purchase", "event_enquiry", "both"] },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "sortOrder": { "type": "number" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "pageCode", "title", "pageType", "defaultInteractionMode", "status", "sortOrder", "createdByUid", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "CatalogueCategory": {
+      "title": "CatalogueCategory",
+      "description": "Level-1 category under a Master Catalogue Page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "pageId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 120 },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "pageId", "name", "slug", "sortOrder", "active", "createdByUid", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "CatalogueSubcategory": {
+      "title": "CatalogueSubcategory",
+      "description": "Level-2 subcategory nested inside a Catalogue Category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "pageId": { "type": "string", "maxLength": 128 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 120 },
+        "sortOrder": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "pageId", "categoryId", "name", "slug", "sortOrder", "active", "createdByUid", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "CatalogueItem": {
+      "title": "CatalogueItem",
+      "description": "Dynamic service/product item with variants, add-ons, multi-pricing modes, gallery, and GST config.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "skuCode": { "type": "string", "maxLength": 64 },
+        "pageId": { "type": "string", "maxLength": 128 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "subcategoryId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "basePrice": { "type": "number" },
+        "pricingType": { "type": "string", "enum": ["fixed_price", "per_person", "per_plate", "per_hour", "per_day", "per_unit", "per_sqft", "starting_from", "custom_quotation"] },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "skuCode", "pageId", "categoryId", "subcategoryId", "title", "basePrice", "pricingType", "status", "createdByUid", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "CatalogueItemPrivateMeta": {
+      "title": "CatalogueItemPrivateMeta",
+      "description": "Staff-only private internal notes and cost price isolated from public catalogueItems.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 128 },
+        "internalAdminNotes": { "type": "string", "maxLength": 2000 },
+        "costPriceInr": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "internalAdminNotes", "costPriceInr", "updatedByUid", "updatedAt"]
+    },
+    "CustomerEnquiry": {
+      "title": "CustomerEnquiry",
+      "description": "Customer event enquiry submitted from storefront basket or admin walk-in.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "enquiryCode": { "type": "string", "maxLength": 40 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "eventTitle": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["New", "Contacted", "Converted to Project", "Quoted", "Closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "enquiryCode", "customerUid", "customerName", "customerPhone", "eventTitle", "status", "createdAt", "updatedAt"]
+    },
+    "EventProject": {
+      "title": "EventProject",
+      "description": "Multi-function wedding, corporate, or private celebration project.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectCode": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 160 },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Enquiry", "Planning", "Quoted", "Confirmed", "In Execution", "Completed", "Cancelled"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectCode", "title", "clientUid", "status", "createdByUid", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "VendorProfile": {
+      "title": "VendorProfile",
+      "description": "Partner vendor profile linked to catalogue pages/items and date availability.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessName", "phone", "active", "createdAt", "updatedAt"]
+    },
+    "VenueProfile": {
+      "title": "VenueProfile",
+      "description": "Venue / Banquet Hall profile with multi-space capacity, policies, and photos.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "published": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "published", "active", "createdAt", "updatedAt"]
+    },
+    "EquipmentAsset": {
+      "title": "EquipmentAsset",
+      "description": "Own tent, decor, seating, or climate control rental asset inventory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "totalUnitsOwned": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "totalUnitsOwned", "active", "createdAt", "updatedAt"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Versioned event quotation with CGST/SGST/IGST, milestones, and client approval tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "quoteNumber": { "type": "string", "maxLength": 40 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "grandTotalInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["Draft", "Sent to Client", "Revision Requested", "Approved by Client", "Expired", "Cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "quoteNumber", "projectId", "clientUid", "grandTotalInr", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentLedgerEntry": {
+      "title": "PaymentLedgerEntry",
+      "description": "Recorded client receipt or vendor payout entry linked to an Event Project.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "receiptCode": { "type": "string", "maxLength": 40 },
+        "direction": { "type": "string", "enum": ["client_receipt", "vendor_payout"] },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "clientUid": { "type": "string", "maxLength": 128 },
+        "amountInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["Verified", "Pending Clearance", "Reversed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "receiptCode", "direction", "projectId", "clientUid", "amountInr", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -580,6 +782,54 @@
     "/mediaAssets/{assetId}": {
       "schema": { "$ref": "#/entities/MediaAsset" },
       "description": "Content-addressed uploaded images referenced by workspaceModules documents."
+    },
+    "/cataloguePages/{pageId}": {
+      "schema": { "$ref": "#/entities/CataloguePage" },
+      "description": "Master dynamic catalogue domain pages manageable via Create Page Studio."
+    },
+    "/catalogueCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CatalogueCategory" },
+      "description": "Master catalogue categories nested under Master Pages."
+    },
+    "/catalogueSubcategories/{subcategoryId}": {
+      "schema": { "$ref": "#/entities/CatalogueSubcategory" },
+      "description": "Master catalogue subcategories nested under Categories."
+    },
+    "/catalogueItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogueItem" },
+      "description": "Publicly readable published Master Catalogue services & products."
+    },
+    "/catalogueItems/{itemId}/privateMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/CatalogueItemPrivateMeta" },
+      "description": "Staff-only private internal notes & cost data under Master Catalogue items."
+    },
+    "/enquiries/{enquiryId}": {
+      "schema": { "$ref": "#/entities/CustomerEnquiry" },
+      "description": "Customer multi-service event enquiries."
+    },
+    "/eventProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/EventProject" },
+      "description": "Multi-function weddings, corporate & private event projects with functions, services, tasks, and guests subcollections."
+    },
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/VendorProfile" },
+      "description": "Staff-managed partner vendor directory & availability calendar."
+    },
+    "/venues/{venueId}": {
+      "schema": { "$ref": "#/entities/VenueProfile" },
+      "description": "Wedding lawns, banquet halls & destination venue profiles."
+    },
+    "/equipmentAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/EquipmentAsset" },
+      "description": "Staff-managed tent, decor, seating & audio/climate asset inventory."
+    },
+    "/quotations/{quoteId}": {
+      "schema": { "$ref": "#/entities/Quotation" },
+      "description": "Versioned event quotations accessible by owning client or staff."
+    },
+    "/paymentLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/PaymentLedgerEntry" },
+      "description": "Manual UTR/cash/bank client receipts and vendor payout ledger entries."
     }
   }
 }

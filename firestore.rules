@@ -30,39 +30,82 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNum(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isListMax(val, maxLen) {
+      return val is list && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNum(data, key, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= 0 && data[key] <= maxVal);
+    }
+
+    function isOptList(data, key, maxLen) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxLen);
+    }
+
+    function hasAuditStamps(data) {
+      return isStr(data.createdByUid, 1, 128) &&
+        isStr(data.updatedByUid, 1, 128) &&
+        data.updatedByUid == request.auth.uid &&
+        isStr(data.createdAtIso, 10, 40) &&
+        isStr(data.updatedAtIso, 10, 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isBootstrappedOwner() {
       return isVerifiedUser() && request.auth.token.email in ['alibrary.in@gmail.com', 'hashcracker444@gmail.com'];
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
     function isAdmin() {
       return isBootstrappedOwner() || (
         isVerifiedUser() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Store Owner'
+        hasUserDoc() &&
+        userDoc().role == 'Store Owner'
       );
     }
 
     function isStaff() {
       return isAdmin() || (
         isVerifiedUser() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Outlet Manager', 'Kitchen Lead', 'POS Cashier']
+        hasUserDoc() &&
+        userDoc().role in ['Outlet Manager', 'Kitchen Lead', 'POS Cashier']
       );
+    }
+
+    function staffOutletDataMatches(u, targetOutletId) {
+      return u.role in ['Outlet Manager', 'Kitchen Lead', 'POS Cashier'] &&
+        'outletId' in u &&
+        (
+          u.outletId == 'all' ||
+          u.outletId == targetOutletId ||
+          (u.outletId == 'out_renukoot' && targetOutletId == 'outlet-01')
+        );
     }
 
     function staffOutletMatches(targetOutletId) {
       return isVerifiedUser() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['Outlet Manager', 'Kitchen Lead', 'POS Cashier'] &&
-        'outletId' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
-        (
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.outletId == 'all' ||
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.outletId == targetOutletId ||
-          (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.outletId == 'out_renukoot' &&
-            targetOutletId == 'outlet-01'
-          )
-        );
+        hasUserDoc() &&
+        staffOutletDataMatches(userDoc(), targetOutletId);
     }
 
     function canAccessOutlet(targetOutletId) {
@@ -133,49 +176,42 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidOrder(data) {
+    function isValidOrderKeys(data) {
       return data.keys().hasAll(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'itemsSummary', 'items', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'createdByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'customerPhone', 'address', 'itemsSummary', 'items', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'cancelledAtIso', 'cancelledBy', 'cancelReason', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 40 &&
-        data.outletId is string && data.outletId.size() >= 1 && data.outletId.size() <= 64 && isValidId(data.outletId) &&
-        data.channel is string && data.channel in ['Android App', 'Website', 'Walk-in POS'] &&
-        data.fulfillment is string && data.fulfillment in ['delivery', 'pickup'] &&
-        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
-        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30)) &&
-        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
-        data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 500 &&
-        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map &&
-        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
-        (!('pointsRedeemed' in data) || (data.pointsRedeemed is number && data.pointsRedeemed >= 0 && data.pointsRedeemed <= 1000000)) &&
-        (!('loyaltyDiscount' in data) || (data.loyaltyDiscount is number && data.loyaltyDiscount >= 0 && data.loyaltyDiscount <= 1000000)) &&
-        data.total is number && data.total >= 0 && data.total <= 10000000 &&
-        data.status is string && data.status in ['Queued', 'Preparing', 'Ready', 'Delivering', 'Completed', 'Cancelled'] &&
-        data.paymentMethod is string && data.paymentMethod in ['UPI', 'Card', 'Cash', 'Online Paid'] &&
-        data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40 &&
-        data.prepMinutesElapsed is number && data.prepMinutesElapsed >= 0 && data.prepMinutesElapsed <= 1440 &&
-        (!('cancelledAtIso' in data) || (data.cancelledAtIso is string && data.cancelledAtIso.size() <= 40)) &&
-        (!('cancelledBy' in data) || (data.cancelledBy is string && data.cancelledBy.size() <= 120)) &&
-        (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 240)) &&
-        (!('lastEditedAtIso' in data) || (data.lastEditedAtIso is string && data.lastEditedAtIso.size() <= 40)) &&
-        (!('lastEditedBy' in data) || (data.lastEditedBy is string && data.lastEditedBy.size() <= 120)) &&
-        (!('reprintCount' in data) || (data.reprintCount is number && data.reprintCount >= 0 && data.reprintCount <= 10000)) &&
-        (!('editHistory' in data) || (data.editHistory is list && data.editHistory.size() <= 30)) &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128)) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.keys().hasOnly(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'customerPhone', 'address', 'itemsSummary', 'items', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'cancelledAtIso', 'cancelledBy', 'cancelReason', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']);
+    }
+
+    function isValidOrderCore(data) {
+      return (isStr(data.orderId, 1, 40) && isStr(data.outletId, 1, 64) && isValidId(data.outletId)) &&
+        (data.channel in ['Android App', 'Website', 'Walk-in POS'] && data.fulfillment in ['delivery', 'pickup']) &&
+        (isStr(data.customerName, 1, 120) && isOptStr(data, 'customerPhone', 30) && isOptStr(data, 'address', 300)) &&
+        (isStr(data.itemsSummary, 1, 500) && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map) &&
+        (isOptStr(data, 'promoCode', 40) && isOptNum(data, 'pointsRedeemed', 1000000) && isOptNum(data, 'loyaltyDiscount', 1000000) && isNum(data.total, 0, 10000000));
+    }
+
+    function isValidOrderMeta(data) {
+      return (data.status in ['Queued', 'Preparing', 'Ready', 'Delivering', 'Completed', 'Cancelled'] && data.paymentMethod in ['UPI', 'Card', 'Cash', 'Online Paid']) &&
+        (isStr(data.createdAtIso, 10, 40) && isNum(data.prepMinutesElapsed, 0, 1440)) &&
+        (isOptStr(data, 'cancelledAtIso', 40) && isOptStr(data, 'cancelledBy', 120) && isOptStr(data, 'cancelReason', 240)) &&
+        (isOptStr(data, 'lastEditedAtIso', 40) && isOptStr(data, 'lastEditedBy', 120) && isOptNum(data, 'reprintCount', 10000) && isOptList(data, 'editHistory', 30)) &&
+        (isStr(data.createdByUid, 1, 128) && (!('updatedByUid' in data) || (isStr(data.updatedByUid, 1, 128) && data.updatedByUid == request.auth.uid)) &&
+          data.createdAt is timestamp && data.updatedAt is timestamp);
+    }
+
+    function isValidOrder(data) {
+      return (isValidOrderKeys(data) && isValidOrderCore(data)) && isValidOrderMeta(data);
     }
 
     function isValidCateringInquiry(data) {
       return data.keys().hasAll(['customerUid', 'eventName', 'eventType', 'eventDate', 'guestCount', 'status', 'estimatedBudget', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['customerUid', 'eventName', 'eventType', 'eventDate', 'guestCount', 'status', 'estimatedBudget', 'createdAt', 'updatedAt']) &&
-        data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
-        data.eventName is string && data.eventName.size() >= 1 && data.eventName.size() <= 140 &&
-        data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 80 &&
-        data.eventDate is string && data.eventDate.size() >= 4 && data.eventDate.size() <= 40 &&
-        data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 50000 &&
-        data.status is string && data.status in ['New', 'Quoted', 'Confirmed', 'Completed', 'Cancelled'] &&
-        data.estimatedBudget is number && data.estimatedBudget >= 0 && data.estimatedBudget <= 50000000 &&
+        isStr(data.customerUid, 1, 128) &&
+        isStr(data.eventName, 1, 140) &&
+        isStr(data.eventType, 1, 80) &&
+        isStr(data.eventDate, 4, 40) &&
+        isNum(data.guestCount, 1, 50000) &&
+        data.status in ['New', 'Quoted', 'Confirmed', 'Completed', 'Cancelled'] &&
+        isNum(data.estimatedBudget, 0, 50000000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -183,19 +219,24 @@ service cloud.firestore {
     function isValidAdminSession(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'signedInAt']) &&
         data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'signedInAt']) &&
-        data.uid is string && data.uid == request.auth.uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
-        data.email is string && data.email == request.auth.token.email && data.email.size() >= 3 && data.email.size() <= 254 &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-        data.role is string && data.role in ['Store Owner', 'Outlet Manager', 'Kitchen Lead', 'POS Cashier'] &&
+        isStr(data.uid, 1, 128) && data.uid == request.auth.uid &&
+        isStr(data.email, 3, 254) && data.email == request.auth.token.email &&
+        isStr(data.displayName, 1, 120) &&
+        data.role in ['Store Owner', 'Outlet Manager', 'Kitchen Lead', 'POS Cashier'] &&
         data.signedInAt is timestamp;
+    }
+
+    function inviteMatches(inv, targetRole) {
+      return inv.active == true &&
+        inv.email == request.auth.token.email &&
+        inv.role == targetRole;
     }
 
     function matchesActiveStaffInvite(data) {
       return ('inviteId' in data) &&
+        isValidId(data.inviteId) &&
         exists(/databases/$(database)/documents/staffInvites/$(data.inviteId)) &&
-        get(/databases/$(database)/documents/staffInvites/$(data.inviteId)).data.active == true &&
-        get(/databases/$(database)/documents/staffInvites/$(data.inviteId)).data.email == request.auth.token.email &&
-        get(/databases/$(database)/documents/staffInvites/$(data.inviteId)).data.role == data.role;
+        inviteMatches(get(/databases/$(database)/documents/staffInvites/$(data.inviteId)).data, data.role);
     }
 
     // ---------------------------------------------------------
@@ -733,6 +774,902 @@ service cloud.firestore {
 
       allow delete: if isAdmin() && isValidId(assetId);
     }
+
+    // ---------------------------------------------------------
+    // 15. Master Catalogue Pages (/cataloguePages/{pageId})
+    // ---------------------------------------------------------
+    function isValidCataloguePageKeys(data) {
+      return data.keys().hasAll([
+          'id', 'slug', 'pageCode', 'title', 'subtitle', 'categoryLabel', 'pageType',
+          'defaultInteractionMode', 'status', 'sortOrder', 'showInAdminSidebar',
+          'showInStorefrontNav', 'showInCatalogueHub', 'showBrandLogo', 'icon', 'iconSizePx',
+          'buttonLabel', 'buttonStyle', 'buttonShape', 'buttonBorderPx', 'buttonBgColor',
+          'buttonTextColor', 'showIconOnButton', 'primaryColor', 'textColor', 'cardBgColor',
+          'bgMode', 'bgColor', 'bgGradientEnd', 'tilePattern', 'tileOpacity', 'showBanner',
+          'bannerHeight', 'bannerOverlayOpacity', 'displayFont', 'bodyFont', 'fontSizeScale',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'slug', 'pageCode', 'title', 'subtitle', 'categoryLabel', 'pageType',
+          'defaultInteractionMode', 'status', 'sortOrder', 'showInAdminSidebar',
+          'showInStorefrontNav', 'showInCatalogueHub', 'showBrandLogo', 'customHeaderNote',
+          'icon', 'iconSizePx', 'buttonLabel', 'buttonStyle', 'buttonShape', 'buttonBorderPx',
+          'buttonBgColor', 'buttonTextColor', 'showIconOnButton', 'primaryColor', 'textColor',
+          'cardBgColor', 'bgMode', 'bgColor', 'bgGradientEnd', 'tilePattern', 'tileOpacity',
+          'showBanner', 'bannerImageUrl', 'bannerHeight', 'bannerOverlayOpacity',
+          'displayFont', 'bodyFont', 'fontSizeScale', 'legacyCustomPageId',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidCataloguePageMeta(data, pageId) {
+      return data.id is string && data.id == pageId && isValidId(data.id) &&
+        isStr(data.slug, 1, 120) &&
+        isStr(data.pageCode, 1, 20) &&
+        isStr(data.title, 1, 120) &&
+        isStr(data.subtitle, 0, 300) &&
+        isStr(data.categoryLabel, 1, 100) &&
+        data.pageType in ['retail_menu', 'event_service', 'hybrid_showcase', 'venue_directory'] &&
+        data.defaultInteractionMode in ['direct_purchase', 'event_enquiry', 'both'] &&
+        data.status in ['draft', 'published', 'archived'] &&
+        isNum(data.sortOrder, 0, 10000) &&
+        data.showInAdminSidebar is bool &&
+        data.showInStorefrontNav is bool &&
+        data.showInCatalogueHub is bool &&
+        data.showBrandLogo is bool &&
+        isOptStr(data, 'customHeaderNote', 300) &&
+        isOptStr(data, 'legacyCustomPageId', 128);
+    }
+
+    function isValidCataloguePageStyle(data) {
+      return (isStr(data.icon, 1, 160000) && isNum(data.iconSizePx, 10, 64)) &&
+        (isStr(data.buttonLabel, 1, 80) && isStr(data.buttonStyle, 1, 40) && data.buttonShape in ['pill', 'rounded', 'sharp'] && isNum(data.buttonBorderPx, 1, 4)) &&
+        (isStr(data.buttonBgColor, 0, 32) && isStr(data.buttonTextColor, 0, 32) && data.showIconOnButton is bool) &&
+        (isStr(data.primaryColor, 0, 32) && isStr(data.textColor, 0, 32) && isStr(data.cardBgColor, 0, 32)) &&
+        (data.bgMode in ['solid', 'gradient', 'pattern-tile'] && isStr(data.bgColor, 0, 32) && isStr(data.bgGradientEnd, 0, 32) && isStr(data.tilePattern, 0, 40) && isNum(data.tileOpacity, 0, 100)) &&
+        (data.showBanner is bool && isOptStr(data, 'bannerImageUrl', 250000) && data.bannerHeight in ['compact', 'standard', 'tall'] && isNum(data.bannerOverlayOpacity, 0, 100)) &&
+        (isStr(data.displayFont, 0, 60) && isStr(data.bodyFont, 0, 60) && data.fontSizeScale in ['compact', 'standard', 'large']) &&
+        hasAuditStamps(data);
+    }
+
+    function isValidCataloguePage(data, pageId) {
+      return (isValidCataloguePageKeys(data) && isValidCataloguePageMeta(data, pageId)) &&
+        isValidCataloguePageStyle(data);
+    }
+
+    match /cataloguePages/{pageId} {
+      allow get: if isValidId(pageId) && (existing().status == 'published' || isStaff());
+      allow list: if resource.data.status == 'published' || isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(pageId) &&
+        isStaff() &&
+        isValidCataloguePage(incoming(), pageId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(pageId) &&
+        isStaff() &&
+        isValidCataloguePage(incoming(), pageId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(pageId);
+    }
+
+    // ---------------------------------------------------------
+    // 16. Master Catalogue Categories (/catalogueCategories/{categoryId})
+    // ---------------------------------------------------------
+    function isValidCatalogueCategory(data, categoryId) {
+      return (data.keys().hasAll(['id', 'pageId', 'name', 'slug', 'sortOrder', 'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'pageId', 'name', 'slug', 'description', 'icon', 'sortOrder', 'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'])) &&
+        (data.id is string && data.id == categoryId && isValidId(data.id) && data.pageId is string && isValidId(data.pageId)) &&
+        (isStr(data.name, 1, 120) && isStr(data.slug, 1, 120) && isOptStr(data, 'description', 400) && isOptStr(data, 'icon', 120)) &&
+        (isNum(data.sortOrder, 0, 10000) && data.active is bool && hasAuditStamps(data));
+    }
+
+    match /catalogueCategories/{categoryId} {
+      allow get: if isValidId(categoryId) && (existing().active == true || isStaff());
+      allow list: if resource.data.active == true || isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(categoryId) &&
+        isStaff() &&
+        isValidCatalogueCategory(incoming(), categoryId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(categoryId) &&
+        isStaff() &&
+        isValidCatalogueCategory(incoming(), categoryId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // ---------------------------------------------------------
+    // 17. Master Catalogue Subcategories (/catalogueSubcategories/{subcategoryId})
+    // ---------------------------------------------------------
+    function isValidCatalogueSubcategory(data, subcategoryId) {
+      return (data.keys().hasAll(['id', 'pageId', 'categoryId', 'name', 'slug', 'sortOrder', 'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['id', 'pageId', 'categoryId', 'name', 'slug', 'description', 'sortOrder', 'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'])) &&
+        (data.id is string && data.id == subcategoryId && isValidId(data.id) && data.pageId is string && isValidId(data.pageId) && data.categoryId is string && isValidId(data.categoryId)) &&
+        (isStr(data.name, 1, 120) && isStr(data.slug, 1, 120) && isOptStr(data, 'description', 400)) &&
+        (isNum(data.sortOrder, 0, 10000) && data.active is bool && hasAuditStamps(data));
+    }
+
+    match /catalogueSubcategories/{subcategoryId} {
+      allow get: if isValidId(subcategoryId) && (existing().active == true || isStaff());
+      allow list: if resource.data.active == true || isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(subcategoryId) &&
+        isStaff() &&
+        isValidCatalogueSubcategory(incoming(), subcategoryId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(subcategoryId) &&
+        isStaff() &&
+        isValidCatalogueSubcategory(incoming(), subcategoryId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(subcategoryId);
+    }
+
+    // ---------------------------------------------------------
+    // 18. Master Catalogue Items (/catalogueItems/{itemId}) + Private Meta
+    // ---------------------------------------------------------
+    function isValidCatalogueItemKeys(data) {
+      return data.keys().hasAll([
+          'id', 'skuCode', 'pageId', 'categoryId', 'subcategoryId', 'title',
+          'shortDescription', 'detailedDescription', 'mainImageUrl', 'galleryImages',
+          'basePrice', 'pricingType', 'unitLabel', 'qualityGrade', 'interactionMode',
+          'minQty', 'maxQty', 'gstConfig', 'variants', 'addons', 'customerVisibleInfo',
+          'tags', 'availabilityStatus', 'featuredPopular', 'sortOrder', 'status',
+          'ctaLabel', 'defaultVendorIds', 'eligibleOutletIds',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'skuCode', 'pageId', 'categoryId', 'subcategoryId', 'title',
+          'shortDescription', 'detailedDescription', 'mainImageUrl', 'galleryImages',
+          'videoPreviewUrl', 'basePrice', 'compareAtPrice', 'pricingType', 'unitLabel',
+          'qualityGrade', 'interactionMode', 'minQty', 'maxQty', 'gstConfig',
+          'variants', 'addons', 'customerVisibleInfo', 'specifications', 'tags',
+          'availabilityStatus', 'featuredPopular', 'sortOrder', 'status', 'ctaLabel',
+          'defaultVendorIds', 'eligibleOutletIds',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidCatalogueItemCore(data, itemId) {
+      return (data.id is string && data.id == itemId && isValidId(data.id) && data.pageId is string && isValidId(data.pageId) && data.categoryId is string && isValidId(data.categoryId) && data.subcategoryId is string && isValidId(data.subcategoryId)) &&
+        (isStr(data.skuCode, 1, 64) && isStr(data.title, 1, 160) && isStr(data.shortDescription, 0, 400) && isStr(data.detailedDescription, 0, 4000)) &&
+        (isStr(data.mainImageUrl, 0, 250000) && isListMax(data.galleryImages, 12) && isOptStr(data, 'videoPreviewUrl', 2000)) &&
+        (isNum(data.basePrice, 0, 50000000) && isOptNum(data, 'compareAtPrice', 50000000) && isStr(data.unitLabel, 1, 60) && isStr(data.qualityGrade, 0, 80));
+    }
+
+    function isValidCatalogueItemConfig(data) {
+      return (data.pricingType in ['fixed_price', 'per_person', 'per_plate', 'per_hour', 'per_day', 'per_unit', 'per_sqft', 'starting_from', 'custom_quotation'] &&
+          data.interactionMode in ['inherit_page', 'direct_purchase', 'event_enquiry', 'both'] &&
+          data.availabilityStatus in ['available', 'seasonal', 'booked_out', 'on_request'] &&
+          data.status in ['draft', 'published', 'archived']) &&
+        (isNum(data.minQty, 1, 100000) && isNum(data.maxQty, 1, 500000) && data.gstConfig is map && isListMax(data.variants, 40) && isListMax(data.addons, 40)) &&
+        (isStr(data.customerVisibleInfo, 0, 1500) && isOptList(data, 'specifications', 30) && isListMax(data.tags, 20) && data.featuredPopular is bool && isNum(data.sortOrder, 0, 10000) && isStr(data.ctaLabel, 1, 60)) &&
+        (isListMax(data.defaultVendorIds, 20) && isListMax(data.eligibleOutletIds, 30) && hasAuditStamps(data));
+    }
+
+    function isValidCatalogueItem(data, itemId) {
+      return (isValidCatalogueItemKeys(data) && isValidCatalogueItemCore(data, itemId)) &&
+        isValidCatalogueItemConfig(data);
+    }
+
+    function isValidCatalogueItemPrivateMeta(data, itemId) {
+      return (data.keys().hasAll(['itemId', 'internalAdminNotes', 'costPriceInr', 'updatedByUid', 'updatedAtIso', 'updatedAt']) &&
+          data.keys().hasOnly(['itemId', 'internalAdminNotes', 'costPriceInr', 'preferredVendorId', 'updatedByUid', 'updatedAtIso', 'updatedAt'])) &&
+        (data.itemId is string && data.itemId == itemId && isValidId(data.itemId)) &&
+        (isStr(data.internalAdminNotes, 0, 2000) && isNum(data.costPriceInr, 0, 50000000) && isOptStr(data, 'preferredVendorId', 128)) &&
+        (isStr(data.updatedByUid, 1, 128) && data.updatedByUid == request.auth.uid && isStr(data.updatedAtIso, 10, 40) && data.updatedAt is timestamp);
+    }
+
+    match /catalogueItems/{itemId} {
+      allow get: if isValidId(itemId) && (existing().status == 'published' || isStaff());
+      allow list: if resource.data.status == 'published' || isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(itemId) &&
+        isStaff() &&
+        isValidCatalogueItem(incoming(), itemId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(itemId) &&
+        isStaff() &&
+        isValidCatalogueItem(incoming(), itemId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(itemId);
+
+      match /privateMeta/{metaId} {
+        allow get: if isVerifiedUser() && isValidId(itemId) && isValidId(metaId) && isStaff();
+        allow list: if isStaff();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(itemId) &&
+          isValidId(metaId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/catalogueItems/$(itemId)) &&
+          isValidCatalogueItemPrivateMeta(incoming(), itemId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(itemId) &&
+          isValidId(metaId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/catalogueItems/$(itemId)) &&
+          isValidCatalogueItemPrivateMeta(incoming(), itemId) &&
+          incoming().itemId == existing().itemId &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin() && isValidId(itemId) && isValidId(metaId);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 19. Customer Multi-Service Enquiries (/enquiries/{enquiryId})
+    // ---------------------------------------------------------
+    function isValidCustomerEnquiryKeys(data) {
+      return data.keys().hasAll([
+          'id', 'enquiryCode', 'source', 'customerUid', 'customerName', 'customerPhone',
+          'eventTitle', 'eventType', 'eventStartDate', 'venueText', 'estimatedGuestCount',
+          'items', 'estimatedTotalInr', 'notes', 'status',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'enquiryCode', 'source', 'customerUid', 'customerName', 'customerPhone',
+          'customerEmail', 'eventTitle', 'eventType', 'eventStartDate', 'eventEndDate',
+          'venueText', 'venueId', 'cityArea', 'estimatedGuestCount', 'budgetRange',
+          'items', 'estimatedTotalInr', 'notes', 'status', 'linkedEventProjectId',
+          'linkedQuoteId', 'assignedCoordinatorUid', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidCustomerEnquiryBody(data, enquiryId) {
+      return (data.id is string && data.id == enquiryId && isValidId(data.id) && isStr(data.enquiryCode, 1, 40) &&
+          data.source in ['storefront_basket', 'quick_page_cta', 'catering_wizard', 'admin_walkin'] &&
+          data.status in ['New', 'Contacted', 'Converted to Project', 'Quoted', 'Closed']) &&
+        (isStr(data.customerUid, 1, 128) && isStr(data.customerName, 1, 120) && isStr(data.customerPhone, 6, 30) && isOptStr(data, 'customerEmail', 254)) &&
+        (isStr(data.eventTitle, 1, 160) && isStr(data.eventType, 1, 80) && isStr(data.eventStartDate, 4, 40) && isOptStr(data, 'eventEndDate', 40)) &&
+        (isStr(data.venueText, 0, 240) && isOptStr(data, 'venueId', 128) && isOptStr(data, 'cityArea', 120) && isNum(data.estimatedGuestCount, 1, 100000)) &&
+        (isOptStr(data, 'budgetRange', 80) && isListMax(data.items, 80) && isNum(data.estimatedTotalInr, 0, 100000000) && isStr(data.notes, 0, 2000)) &&
+        (isOptStr(data, 'linkedEventProjectId', 128) && isOptStr(data, 'linkedQuoteId', 128) && isOptStr(data, 'assignedCoordinatorUid', 128)) &&
+        (isStr(data.createdAtIso, 10, 40) && isStr(data.updatedAtIso, 10, 40) && data.createdAt is timestamp && data.updatedAt is timestamp);
+    }
+
+    function isValidCustomerEnquiry(data, enquiryId) {
+      return isValidCustomerEnquiryKeys(data) && isValidCustomerEnquiryBody(data, enquiryId);
+    }
+
+    match /enquiries/{enquiryId} {
+      allow get: if isVerifiedUser() && isValidId(enquiryId) && (
+        existing().customerUid == request.auth.uid || isStaff()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.customerUid == request.auth.uid || isStaff()
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(enquiryId) &&
+        isValidCustomerEnquiry(incoming(), enquiryId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isStaff() ||
+          (incoming().customerUid == request.auth.uid && incoming().status == 'New')
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(enquiryId) &&
+        isStaff() &&
+        isValidCustomerEnquiry(incoming(), enquiryId) &&
+        incoming().id == existing().id &&
+        incoming().customerUid == existing().customerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(enquiryId);
+    }
+
+    // ---------------------------------------------------------
+    // 20. Event & Wedding Projects + Nested Subcollections (/eventProjects/{projectId})
+    // ---------------------------------------------------------
+    function isValidEventProjectKeys(data) {
+      return data.keys().hasAll([
+          'id', 'projectCode', 'title', 'eventType', 'clientUid', 'clientName', 'clientPhone',
+          'startDate', 'endDate', 'primaryVenueName', 'totalEstimatedGuests', 'targetBudgetInr',
+          'coordinatorUid', 'coordinatorName', 'status', 'createdByUid', 'updatedByUid',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'projectCode', 'title', 'eventType', 'clientUid', 'clientName', 'clientPhone',
+          'clientEmail', 'startDate', 'endDate', 'primaryVenueId', 'primaryVenueName',
+          'cityArea', 'totalEstimatedGuests', 'targetBudgetInr', 'coordinatorUid', 'coordinatorName',
+          'status', 'linkedEnquiryId', 'activeQuoteId', 'notes',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidEventProjectBody(data, projectId) {
+      return (data.id is string && data.id == projectId && isValidId(data.id) && isStr(data.projectCode, 1, 40) && isStr(data.title, 1, 160) && isStr(data.eventType, 1, 80)) &&
+        (isStr(data.clientUid, 1, 128) && isStr(data.clientName, 1, 120) && isStr(data.clientPhone, 6, 30) && isOptStr(data, 'clientEmail', 254)) &&
+        (isStr(data.startDate, 4, 40) && isStr(data.endDate, 4, 40) && isOptStr(data, 'primaryVenueId', 128) && isStr(data.primaryVenueName, 0, 180) && isOptStr(data, 'cityArea', 120)) &&
+        (isNum(data.totalEstimatedGuests, 1, 100000) && isNum(data.targetBudgetInr, 0, 500000000) && isStr(data.coordinatorUid, 1, 128) && isStr(data.coordinatorName, 1, 120)) &&
+        (data.status in ['Enquiry', 'Planning', 'Quoted', 'Confirmed', 'In Execution', 'Completed', 'Cancelled'] &&
+          isOptStr(data, 'linkedEnquiryId', 128) && isOptStr(data, 'activeQuoteId', 128) && isOptStr(data, 'notes', 2000) && hasAuditStamps(data));
+    }
+
+    function isValidEventProject(data, projectId) {
+      return isValidEventProjectKeys(data) && isValidEventProjectBody(data, projectId);
+    }
+
+    function isValidEventFunction(data, functionId, projectId) {
+      return (data.keys().hasAll([
+            'id', 'projectId', 'functionName', 'date', 'startTime', 'endTime', 'venueHallName',
+            'guestCount', 'themeOrTradition', 'sortOrder', 'status', 'createdByUid', 'updatedByUid',
+            'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'projectId', 'functionName', 'date', 'startTime', 'endTime', 'venueId',
+            'venueHallName', 'guestCount', 'themeOrTradition', 'sortOrder', 'status', 'notes',
+            'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+          ])) &&
+        (data.id is string && data.id == functionId && isValidId(data.id) && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)) &&
+        (isStr(data.functionName, 1, 120) && isStr(data.date, 4, 40) && isStr(data.startTime, 0, 20) && isStr(data.endTime, 0, 20)) &&
+        (isOptStr(data, 'venueId', 128) && isStr(data.venueHallName, 0, 160) && isNum(data.guestCount, 1, 100000) && isStr(data.themeOrTradition, 0, 160)) &&
+        (isNum(data.sortOrder, 0, 1000) && data.status in ['Planned', 'Confirmed', 'In Progress', 'Completed', 'Cancelled'] && isOptStr(data, 'notes', 1500) && hasAuditStamps(data));
+    }
+
+    function isValidFunctionServiceSelectionKeys(data) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'functionId', 'cataloguePageId', 'catalogueCategoryId',
+          'catalogueItemId', 'titleSnapshot', 'pricingTypeSnapshot', 'unitLabelSnapshot',
+          'qty', 'unitRateInr', 'gstRatePercent', 'lineTotalInr', 'status',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'projectId', 'functionId', 'cataloguePageId', 'catalogueCategoryId',
+          'catalogueItemId', 'titleSnapshot', 'pricingTypeSnapshot', 'unitLabelSnapshot',
+          'variantLabel', 'addonsSummary', 'qty', 'unitRateInr', 'gstRatePercent',
+          'lineTotalInr', 'assignedVendorId', 'assignedVendorName', 'vendorCostInr',
+          'status', 'notes', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidFunctionServiceSelectionBody(data, selectionId, projectId) {
+      return (data.id is string && data.id == selectionId && isValidId(data.id) && data.projectId is string && data.projectId == projectId && isValidId(data.projectId) && data.functionId is string && isValidId(data.functionId)) &&
+        (isStr(data.cataloguePageId, 1, 128) && isStr(data.catalogueCategoryId, 1, 128) && isStr(data.catalogueItemId, 1, 128) && isStr(data.titleSnapshot, 1, 160)) &&
+        (isStr(data.pricingTypeSnapshot, 1, 40) && isStr(data.unitLabelSnapshot, 1, 60) && isOptStr(data, 'variantLabel', 120) && isOptStr(data, 'addonsSummary', 400)) &&
+        (isNum(data.qty, 1, 500000) && isNum(data.unitRateInr, 0, 50000000) && isNum(data.gstRatePercent, 0, 40) && isNum(data.lineTotalInr, 0, 500000000)) &&
+        (isOptStr(data, 'assignedVendorId', 128) && isOptStr(data, 'assignedVendorName', 160) && isOptNum(data, 'vendorCostInr', 500000000) &&
+          data.status in ['Shortlisted', 'Vendor Assigned', 'Confirmed', 'On-Site', 'Completed'] && isOptStr(data, 'notes', 1000) && hasAuditStamps(data));
+    }
+
+    function isValidFunctionServiceSelection(data, selectionId, projectId) {
+      return isValidFunctionServiceSelectionKeys(data) && isValidFunctionServiceSelectionBody(data, selectionId, projectId);
+    }
+
+    function isValidEventChecklistTask(data, taskId, projectId) {
+      return (data.keys().hasAll([
+            'id', 'projectId', 'title', 'dueDate', 'assigneeName', 'priority', 'completed',
+            'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'projectId', 'functionId', 'title', 'dueDate', 'assigneeName', 'priority',
+            'completed', 'notes', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso',
+            'createdAt', 'updatedAt'
+          ])) &&
+        (data.id is string && data.id == taskId && isValidId(data.id) && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)) &&
+        (isOptStr(data, 'functionId', 128) && isStr(data.title, 1, 200) && isStr(data.dueDate, 4, 40) && isStr(data.assigneeName, 1, 120)) &&
+        (data.priority in ['High', 'Medium', 'Low'] && data.completed is bool && isOptStr(data, 'notes', 1000) && hasAuditStamps(data));
+    }
+
+    function isValidEventGuest(data, guestId, projectId) {
+      return (data.keys().hasAll([
+            'id', 'projectId', 'guestName', 'side', 'rsvpStatus', 'paxCount',
+            'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'projectId', 'guestName', 'phone', 'side', 'rsvpStatus', 'paxCount',
+            'hotelRoomNo', 'pickupDetails', 'dietaryPreference',
+            'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+          ])) &&
+        (data.id is string && data.id == guestId && isValidId(data.id) && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)) &&
+        (isStr(data.guestName, 1, 120) && isOptStr(data, 'phone', 30) && data.side in ['Bride', 'Groom', 'VIP', 'Corporate', 'Host Family'] && data.rsvpStatus in ['Invited', 'Confirmed', 'Declined']) &&
+        (isNum(data.paxCount, 1, 100) && isOptStr(data, 'hotelRoomNo', 60) && isOptStr(data, 'pickupDetails', 200) && isOptStr(data, 'dietaryPreference', 120) && hasAuditStamps(data));
+    }
+
+    match /eventProjects/{projectId} {
+      allow get: if isVerifiedUser() && isValidId(projectId) && (
+        existing().clientUid == request.auth.uid || isStaff()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.clientUid == request.auth.uid || isStaff()
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(projectId) &&
+        isStaff() &&
+        isValidEventProject(incoming(), projectId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(projectId) &&
+        isStaff() &&
+        isValidEventProject(incoming(), projectId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || !(existing().status in ['Completed', 'Cancelled']));
+
+      allow delete: if isAdmin() && isValidId(projectId);
+
+      match /functions/{functionId} {
+        allow get: if isVerifiedUser() && isValidId(projectId) && isValidId(functionId) && (
+          isStaff() ||
+          get(/databases/$(database)/documents/eventProjects/$(projectId)).data.clientUid == request.auth.uid
+        );
+        allow list: if isVerifiedUser() && (
+          isStaff() ||
+          get(/databases/$(database)/documents/eventProjects/$(projectId)).data.clientUid == request.auth.uid
+        );
+
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(functionId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidEventFunction(incoming(), functionId, projectId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(functionId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidEventFunction(incoming(), functionId, projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isStaff() && isValidId(projectId) && isValidId(functionId);
+      }
+
+      match /serviceSelections/{selectionId} {
+        allow get: if isVerifiedUser() && isValidId(projectId) && isValidId(selectionId) && isStaff();
+        allow list: if isStaff();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(selectionId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidFunctionServiceSelection(incoming(), selectionId, projectId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(selectionId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidFunctionServiceSelection(incoming(), selectionId, projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isStaff() && isValidId(projectId) && isValidId(selectionId);
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isVerifiedUser() && isValidId(projectId) && isValidId(taskId) && isStaff();
+        allow list: if isStaff();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(taskId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidEventChecklistTask(incoming(), taskId, projectId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(taskId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidEventChecklistTask(incoming(), taskId, projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isStaff() && isValidId(projectId) && isValidId(taskId);
+      }
+
+      match /guests/{guestId} {
+        allow get: if isVerifiedUser() && isValidId(projectId) && isValidId(guestId) && isStaff();
+        allow list: if isStaff();
+
+        allow create: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(guestId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidEventGuest(incoming(), guestId, projectId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(projectId) &&
+          isValidId(guestId) &&
+          isStaff() &&
+          exists(/databases/$(database)/documents/eventProjects/$(projectId)) &&
+          isValidEventGuest(incoming(), guestId, projectId) &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isStaff() && isValidId(projectId) && isValidId(guestId);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 21. Vendor Profiles Directory (/vendors/{vendorId})
+    // ---------------------------------------------------------
+    function isValidVendorProfileKeys(data) {
+      return data.keys().hasAll([
+          'id', 'businessName', 'contactPerson', 'phone', 'city', 'serviceAreas',
+          'vendorCategory', 'linkedCataloguePageIds', 'linkedCatalogueItemIds',
+          'rateCardNotes', 'defaultRateInr', 'rating', 'kycVerified', 'blockedDates',
+          'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessName', 'contactPerson', 'phone', 'email', 'city', 'serviceAreas',
+          'vendorCategory', 'linkedCataloguePageIds', 'linkedCatalogueItemIds',
+          'rateCardNotes', 'defaultRateInr', 'rating', 'gstin', 'kycVerified', 'blockedDates',
+          'payoutSummaryNote', 'active', 'createdByUid', 'updatedByUid', 'createdAtIso',
+          'updatedAtIso', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidVendorProfileBody(data, vendorId) {
+      return (data.id is string && data.id == vendorId && isValidId(data.id) && isStr(data.businessName, 1, 160) && isStr(data.contactPerson, 1, 120) && isStr(data.phone, 6, 30)) &&
+        (isOptStr(data, 'email', 254) && isStr(data.city, 1, 100) && isListMax(data.serviceAreas, 30) && isStr(data.vendorCategory, 1, 100)) &&
+        (isListMax(data.linkedCataloguePageIds, 30) && isListMax(data.linkedCatalogueItemIds, 100) && isStr(data.rateCardNotes, 0, 1000)) &&
+        (isNum(data.defaultRateInr, 0, 50000000) && isNum(data.rating, 0, 5) && isOptStr(data, 'gstin', 30) && data.kycVerified is bool) &&
+        (isListMax(data.blockedDates, 365) && isOptStr(data, 'payoutSummaryNote', 500) && data.active is bool && hasAuditStamps(data));
+    }
+
+    function isValidVendorProfile(data, vendorId) {
+      return isValidVendorProfileKeys(data) && isValidVendorProfileBody(data, vendorId);
+    }
+
+    match /vendors/{vendorId} {
+      allow get: if isVerifiedUser() && isValidId(vendorId) && isStaff();
+      allow list: if isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(vendorId) &&
+        isStaff() &&
+        isValidVendorProfile(incoming(), vendorId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(vendorId) &&
+        isStaff() &&
+        isValidVendorProfile(incoming(), vendorId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(vendorId);
+    }
+
+    // ---------------------------------------------------------
+    // 22. Venue & Banquet Hall Directory (/venues/{venueId})
+    // ---------------------------------------------------------
+    function isValidVenueProfileKeys(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'venueType', 'city', 'address', 'spaces', 'parkingCapacityCars',
+          'roomsAvailableCount', 'cateringPolicy', 'decorPolicy', 'photos',
+          'contactManagerName', 'contactPhone', 'published', 'active',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'venueType', 'city', 'address', 'googleMapsUrl', 'spaces',
+          'parkingCapacityCars', 'roomsAvailableCount', 'cateringPolicy', 'decorPolicy',
+          'photos', 'floorplanUrl', 'contactManagerName', 'contactPhone', 'published',
+          'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidVenueProfileBody(data, venueId) {
+      return (data.id is string && data.id == venueId && isValidId(data.id) && isStr(data.name, 1, 160) &&
+          data.venueType in ['Banquet Hall', 'Wedding Lawn', 'Resort', 'Hotel', 'Farmhouse', 'Community Hall']) &&
+        (isStr(data.city, 1, 100) && isStr(data.address, 1, 400) && isOptStr(data, 'googleMapsUrl', 1500) && isListMax(data.spaces, 30)) &&
+        (isNum(data.parkingCapacityCars, 0, 20000) && isNum(data.roomsAvailableCount, 0, 5000) &&
+          data.cateringPolicy in ['in_house_only', 'outside_allowed', 'panel_royalty'] && isStr(data.decorPolicy, 0, 500)) &&
+        (isListMax(data.photos, 20) && isOptStr(data, 'floorplanUrl', 250000) && isStr(data.contactManagerName, 1, 120) && isStr(data.contactPhone, 6, 30)) &&
+        (data.published is bool && data.active is bool && hasAuditStamps(data));
+    }
+
+    function isValidVenueProfile(data, venueId) {
+      return isValidVenueProfileKeys(data) && isValidVenueProfileBody(data, venueId);
+    }
+
+    match /venues/{venueId} {
+      allow get: if isValidId(venueId) && ((existing().published == true && existing().active == true) || isStaff());
+      allow list: if (resource.data.published == true && resource.data.active == true) || isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(venueId) &&
+        isStaff() &&
+        isValidVenueProfile(incoming(), venueId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(venueId) &&
+        isStaff() &&
+        isValidVenueProfile(incoming(), venueId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(venueId);
+    }
+
+    // ---------------------------------------------------------
+    // 23. Own Equipment & Infra Asset Inventory (/equipmentAssets/{assetId})
+    // ---------------------------------------------------------
+    function isValidEquipmentAsset(data, assetId) {
+      return (data.keys().hasAll([
+            'id', 'name', 'category', 'totalUnitsOwned', 'unitLabel', 'dailyRentalRateInr',
+            'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso',
+            'createdAt', 'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id', 'name', 'category', 'totalUnitsOwned', 'unitLabel', 'dailyRentalRateInr',
+            'linkedCatalogueItemId', 'notes', 'active', 'createdByUid', 'updatedByUid',
+            'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+          ])) &&
+        (data.id is string && data.id == assetId && isValidId(data.id) && isStr(data.name, 1, 160) && isStr(data.category, 1, 100)) &&
+        (isNum(data.totalUnitsOwned, 0, 100000) && isStr(data.unitLabel, 1, 60) && isNum(data.dailyRentalRateInr, 0, 5000000)) &&
+        (isOptStr(data, 'linkedCatalogueItemId', 128) && isOptStr(data, 'notes', 1000) && data.active is bool && hasAuditStamps(data));
+    }
+
+    match /equipmentAssets/{assetId} {
+      allow get: if isVerifiedUser() && isValidId(assetId) && isStaff();
+      allow list: if isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(assetId) &&
+        isStaff() &&
+        isValidEquipmentAsset(incoming(), assetId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(assetId) &&
+        isStaff() &&
+        isValidEquipmentAsset(incoming(), assetId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(assetId);
+    }
+
+    // ---------------------------------------------------------
+    // 24. Versioned Event Quotations (/quotations/{quoteId})
+    // ---------------------------------------------------------
+    function isValidQuotationKeys(data) {
+      return data.keys().hasAll([
+          'id', 'quoteNumber', 'version', 'projectId', 'clientUid', 'clientName', 'clientPhone',
+          'eventTitle', 'eventDateRange', 'venueName', 'gstSupplyType', 'items',
+          'additionalCharges', 'discountType', 'discountValue', 'subtotalInr',
+          'discountAmountInr', 'additionalChargesTotalInr', 'taxableValueInr',
+          'cgstInr', 'sgstInr', 'igstInr', 'grandTotalInr', 'optionalItemsTotalInr',
+          'milestones', 'termsAndConditions', 'validUntilDate', 'status',
+          'clientApprovalStatus', 'createdByUid', 'updatedByUid',
+          'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'quoteNumber', 'version', 'projectId', 'enquiryId', 'clientUid', 'clientName',
+          'clientPhone', 'clientEmail', 'eventTitle', 'eventDateRange', 'venueName',
+          'gstSupplyType', 'items', 'additionalCharges', 'discountType', 'discountValue',
+          'discountReason', 'subtotalInr', 'discountAmountInr', 'additionalChargesTotalInr',
+          'taxableValueInr', 'cgstInr', 'sgstInr', 'igstInr', 'grandTotalInr',
+          'optionalItemsTotalInr', 'milestones', 'termsAndConditions', 'validUntilDate',
+          'status', 'clientApprovalStatus', 'clientApprovalNote', 'clientRespondedAtIso',
+          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidQuotationHeader(data, quoteId) {
+      return (data.id is string && data.id == quoteId && isValidId(data.id) && data.projectId is string && isValidId(data.projectId)) &&
+        (isStr(data.quoteNumber, 1, 40) && isNum(data.version, 1, 100) && isOptStr(data, 'enquiryId', 128)) &&
+        (isStr(data.clientUid, 1, 128) && isStr(data.clientName, 1, 120) && isStr(data.clientPhone, 6, 30) && isOptStr(data, 'clientEmail', 254)) &&
+        (isStr(data.eventTitle, 1, 160) && isStr(data.eventDateRange, 4, 80) && isStr(data.venueName, 0, 180)) &&
+        (data.gstSupplyType in ['intra_state', 'inter_state'] && data.discountType in ['flat', 'percent'] &&
+          data.status in ['Draft', 'Sent to Client', 'Revision Requested', 'Approved by Client', 'Expired', 'Cancelled'] &&
+          data.clientApprovalStatus in ['Pending', 'Approved', 'Changes Requested']);
+    }
+
+    function isValidQuotationAmounts(data) {
+      return (isListMax(data.items, 150) && isListMax(data.additionalCharges, 20) && isListMax(data.milestones, 10)) &&
+        (isNum(data.discountValue, 0, 50000000) && isOptStr(data, 'discountReason', 240) && isNum(data.subtotalInr, 0, 500000000) && isNum(data.discountAmountInr, 0, 500000000)) &&
+        (isNum(data.additionalChargesTotalInr, 0, 500000000) && isNum(data.taxableValueInr, 0, 500000000) && isNum(data.optionalItemsTotalInr, 0, 500000000)) &&
+        (isNum(data.cgstInr, 0, 200000000) && isNum(data.sgstInr, 0, 200000000) && isNum(data.igstInr, 0, 200000000) && isNum(data.grandTotalInr, 0, 600000000)) &&
+        (isStr(data.termsAndConditions, 0, 4000) && isStr(data.validUntilDate, 4, 40) && isOptStr(data, 'clientApprovalNote', 1000) && isOptStr(data, 'clientRespondedAtIso', 40)) &&
+        hasAuditStamps(data);
+    }
+
+    function isValidQuotation(data, quoteId) {
+      return (isValidQuotationKeys(data) && isValidQuotationHeader(data, quoteId)) &&
+        isValidQuotationAmounts(data);
+    }
+
+    match /quotations/{quoteId} {
+      allow get: if isVerifiedUser() && isValidId(quoteId) && (
+        existing().clientUid == request.auth.uid || isStaff()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.clientUid == request.auth.uid || isStaff()
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(quoteId) &&
+        isStaff() &&
+        isValidQuotation(incoming(), quoteId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(quoteId) &&
+        isValidQuotation(incoming(), quoteId) &&
+        incoming().id == existing().id &&
+        incoming().projectId == existing().projectId &&
+        incoming().clientUid == existing().clientUid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isStaff() ||
+          (
+            existing().clientUid == request.auth.uid &&
+            existing().status in ['Sent to Client', 'Revision Requested', 'Approved by Client'] &&
+            incoming().status in ['Approved by Client', 'Revision Requested'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['clientApprovalStatus', 'clientApprovalNote', 'clientRespondedAtIso', 'status', 'updatedByUid', 'updatedAtIso', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(quoteId);
+    }
+
+    // ---------------------------------------------------------
+    // 25. Client Receipts & Vendor Payout Ledger (/paymentLedger/{entryId})
+    // ---------------------------------------------------------
+    function isValidPaymentLedgerKeys(data) {
+      return data.keys().hasAll([
+          'id', 'receiptCode', 'direction', 'projectId', 'projectTitle', 'clientUid',
+          'partyName', 'amountInr', 'paymentMode', 'paymentDate', 'status',
+          'recordedByUid', 'recordedByName', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'receiptCode', 'direction', 'projectId', 'projectTitle', 'quoteId',
+          'vendorId', 'vendorName', 'clientUid', 'partyName', 'amountInr',
+          'paymentMode', 'referenceNo', 'paymentDate', 'milestoneLabel', 'status',
+          'notes', 'recordedByUid', 'recordedByName', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidPaymentLedgerBody(data, entryId) {
+      return (data.id is string && data.id == entryId && isValidId(data.id) && data.projectId is string && isValidId(data.projectId)) &&
+        (isStr(data.receiptCode, 1, 40) && data.direction in ['client_receipt', 'vendor_payout'] && isStr(data.projectTitle, 1, 160)) &&
+        (isOptStr(data, 'quoteId', 128) && isOptStr(data, 'vendorId', 128) && isOptStr(data, 'vendorName', 160) && isStr(data.clientUid, 1, 128) && isStr(data.partyName, 1, 160)) &&
+        (isNum(data.amountInr, 1, 500000000) && data.paymentMode in ['UPI', 'Bank Transfer', 'Cash', 'Card', 'Cheque'] && isOptStr(data, 'referenceNo', 120) && isStr(data.paymentDate, 4, 40)) &&
+        (isOptStr(data, 'milestoneLabel', 120) && data.status in ['Verified', 'Pending Clearance', 'Reversed'] && isOptStr(data, 'notes', 1000)) &&
+        (isStr(data.recordedByUid, 1, 128) && data.recordedByUid == request.auth.uid && isStr(data.recordedByName, 1, 120) &&
+          isStr(data.createdAtIso, 10, 40) && isStr(data.updatedAtIso, 10, 40) && data.createdAt is timestamp && data.updatedAt is timestamp);
+    }
+
+    function isValidPaymentLedgerEntry(data, entryId) {
+      return isValidPaymentLedgerKeys(data) && isValidPaymentLedgerBody(data, entryId);
+    }
+
+    match /paymentLedger/{entryId} {
+      allow get: if isVerifiedUser() && isValidId(entryId) && (
+        isStaff() ||
+        (existing().clientUid == request.auth.uid && existing().direction == 'client_receipt')
+      );
+      allow list: if isVerifiedUser() && (
+        isStaff() ||
+        (resource.data.clientUid == request.auth.uid && resource.data.direction == 'client_receipt')
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isStaff() &&
+        isValidPaymentLedgerEntry(incoming(), entryId) &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isStaff() &&
+        isValidPaymentLedgerEntry(incoming(), entryId) &&
+        incoming().id == existing().id &&
+        incoming().projectId == existing().projectId &&
+        incoming().direction == existing().direction &&
+        incoming().recordedByUid == existing().recordedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || existing().status != 'Reversed');
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
   }
 }
+
 
