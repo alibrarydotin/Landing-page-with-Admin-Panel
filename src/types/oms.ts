@@ -921,7 +921,26 @@ export interface StoreSettings {
   googleBucketConfig?: GoogleBucketConfig;
   storefrontServices?: StorefrontServiceConfig[];
   customPages?: CustomBuiltPage[];
+  customIconLibrary?: CustomUploadedIcon[];
   theme: LandingThemeSettings;
+}
+
+export type CustomIconGroup =
+  | 'Desserts & Café'
+  | 'Catering & Events'
+  | 'Decor & Lighting'
+  | 'Infra & Utilities'
+  | 'Gifts & VIP'
+  | 'Custom Uploaded';
+
+export interface CustomUploadedIcon {
+  id: string;
+  label: string;
+  group: CustomIconGroup;
+  kind: 'image' | 'symbol';
+  value: string;
+  defaultSizePx: number;
+  createdAtIso?: string;
 }
 
 export type CustomPageBgMode = 'solid' | 'gradient' | 'pattern-tile';
@@ -956,6 +975,7 @@ export interface CustomBuiltPage {
   subtitle: string;
   categoryLabel: string;
   icon: string;
+  iconSizePx?: number;
   published: boolean;
   showInAdminSidebar: boolean;
   showInStorefrontNav: boolean;

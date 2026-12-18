@@ -13,30 +13,48 @@ import {
   Tablet,
   Trash2,
   Type,
+  Upload,
+  X,
 } from 'lucide-react';
 import { useOms } from '../context/OmsContext';
 import { CustomPageRenderer } from '../components/CustomPageRenderer';
+import { PageIconDisplay } from '../components/PageIconDisplay';
 import {
   CustomBuiltPage,
+  CustomIconGroup,
   CustomPageBgMode,
   CustomPageButtonStyle,
   CustomPageItem,
   CustomPageTilePattern,
+  CustomUploadedIcon,
 } from '../types/oms';
 import {
-  CUSTOM_PAGE_ICON_LIBRARY,
   CUSTOM_PAGE_IMAGE_PRESETS,
   CUSTOM_PAGE_TILE_OPTIONS,
+  ICON_SIZE_PRESETS,
+  clampIconSizePx,
   createBlankCustomPage,
   getCustomPageButtonInlineStyle,
+  resolveAllIcons,
   resolveCustomPages,
 } from '../utils/customPages';
 import {
+  validateAndProcessCustomIconFile,
   validateAndProcessHeroImage,
   validateAndProcessProductImage,
 } from '../utils/imageUpload';
 
 type StudioTab = 'button' | 'theme' | 'typography' | 'catalog';
+
+const ICON_GROUP_OPTIONS: Array<{ id: 'ALL' | CustomIconGroup; label: string }> = [
+  { id: 'ALL', label: 'All' },
+  { id: 'Desserts & Café', label: 'Desserts' },
+  { id: 'Catering & Events', label: 'Catering' },
+  { id: 'Decor & Lighting', label: 'Decor' },
+  { id: 'Infra & Utilities', label: 'Infra' },
+  { id: 'Gifts & VIP', label: 'Gifts & VIP' },
+  { id: 'Custom Uploaded', label: 'My Added' },
+];
 
 export const PageBuilderStudioScreen: React.FC = () => {
   const { settings, updateSettings, openCustomPage, showToast } = useOms();
@@ -49,6 +67,16 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string>(savedPages[0]?.id || '');
   const [studioTab, setStudioTab] = useState<StudioTab>('button');
   const [iconSearch, setIconSearch] = useState('');
+  const [iconGroupFilter, setIconGroupFilter] = useState<'ALL' | CustomIconGroup>('ALL');
+  const [showAddIconPanel, setShowAddIconPanel] = useState(false);
+  const [newIconMode, setNewIconMode] = useState<'upload' | 'symbol'>('upload');
+  const [newIconLabel, setNewIconLabel] = useState('');
+  const [newIconGroup, setNewIconGroup] = useState<CustomIconGroup>('Custom Uploaded');
+  const [newIconSymbolCode, setNewIconSymbolCode] = useState('local_shipping');
+  const [newIconUploadedUrl, setNewIconUploadedUrl] = useState('');
+  const [newIconSizePx, setNewIconSizePx] = useState<number>(20);
+  const [uploadingCustomIcon, setUploadingCustomIcon] = useState(false);
+
   const [previewWidth, setPreviewWidth] = useState<'desktop' | 'tablet'>('desktop');
   const [newCategoryInput, setNewCategoryInput] = useState('');
   const [uploadingBanner, setUploadingBanner] = useState(false);
@@ -67,16 +95,25 @@ export const PageBuilderStudioScreen: React.FC = () => {
     [pages, selectedId]
   );
 
+  const allIcons = useMemo(
+    () => resolveAllIcons(settings.customIconLibrary),
+    [settings.customIconLibrary]
+  );
+
   const filteredIcons = useMemo(() => {
     const q = iconSearch.trim().toLowerCase();
-    if (!q) return CUSTOM_PAGE_ICON_LIBRARY;
-    return CUSTOM_PAGE_ICON_LIBRARY.filter(
-      (ic) =>
+    return allIcons.filter((ic) => {
+      if (iconGroupFilter !== 'ALL' && ic.group !== iconGroupFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         ic.label.toLowerCase().includes(q) ||
         ic.id.toLowerCase().includes(q) ||
         ic.group.toLowerCase().includes(q)
-    );
-  }, [iconSearch]);
+      );
+    });
+  }, [allIcons, iconGroupFilter, iconSearch]);
 
   const updateDraftPage = (patch: Partial<CustomBuiltPage>) => {
     if (!activePage) return;
@@ -221,6 +258,100 @@ export const PageBuilderStudioScreen: React.FC = () => {
     });
   };
 
+  const handleCustomIconFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingCustomIcon(true);
+    try {
+      const res = await validateAndProcessCustomIconFile(file);
+      setNewIconUploadedUrl(res.dataUrl);
+      if (!newIconLabel.trim()) {
+        const cleanBase = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        setNewIconLabel(cleanBase.slice(0, 24) || 'Custom Icon');
+      }
+      showToast('Icon ready — review size & click Save Icon to Library.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not load icon file.');
+    } finally {
+      setUploadingCustomIcon(false);
+    }
+  };
+
+  const handleAddCustomIconToLibrary = () => {
+    const value =
+      newIconMode === 'upload'
+        ? newIconUploadedUrl.trim()
+        : newIconSymbolCode.trim().toLowerCase().replace(/\s+/g, '_');
+
+    if (!value) {
+      showToast(
+        newIconMode === 'upload'
+          ? 'Please upload an icon file (PNG, WebP, JPEG, or SVG).'
+          : 'Please enter a valid Material icon name.'
+      );
+      return;
+    }
+
+    const label =
+      newIconLabel.trim() ||
+      (newIconMode === 'symbol' ? value.replace(/_/g, ' ') : 'Brand Icon');
+    const safeSize = clampIconSizePx(newIconSizePx, 20);
+
+    const entry: CustomUploadedIcon = {
+      id: `ci-${Date.now()}`,
+      label,
+      group: newIconGroup,
+      kind: newIconMode === 'upload' ? 'image' : 'symbol',
+      value,
+      defaultSizePx: safeSize,
+      createdAtIso: new Date().toISOString(),
+    };
+
+    const nextLibrary = [entry, ...(settings.customIconLibrary || [])];
+    const nextPages = activePage
+      ? pages.map((p) =>
+          p.id === activePage.id
+            ? {
+                ...p,
+                icon: entry.value,
+                iconSizePx: safeSize,
+                showIconOnButton: true,
+                updatedAtIso: new Date().toISOString(),
+              }
+            : p
+        )
+      : pages;
+
+    setPages(nextPages);
+    updateSettings({
+      ...settings,
+      customIconLibrary: nextLibrary,
+      customPages: nextPages,
+    });
+    setHasUnsavedEdits(false);
+    setShowAddIconPanel(false);
+    setNewIconLabel('');
+    setNewIconUploadedUrl('');
+    showToast(`Added "${label}" (${safeSize}px) to Icon Library & applied!`);
+  };
+
+  const handleDeleteCustomIcon = (recordId: string, valueToClear: string) => {
+    const nextLibrary = (settings.customIconLibrary || []).filter(
+      (c) => c.id !== recordId
+    );
+    const nextPages = pages.map((p) =>
+      p.icon === valueToClear ? { ...p, icon: 'auto_awesome' } : p
+    );
+    setPages(nextPages);
+    updateSettings({
+      ...settings,
+      customIconLibrary: nextLibrary,
+      customPages: nextPages,
+    });
+    showToast('Removed custom icon from library.');
+  };
+
   return (
     <div className="space-y-6">
       {/* Studio Top Bar */}
@@ -228,7 +359,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-[#8B4A1E]">
             <Sparkles className="w-4 h-4" />
-            <span>Zero-Code Page &amp; Sidebar Button Studio</span>
+            <span>Create Page &amp; Sidebar Button Studio</span>
           </div>
           <h2 className="text-xl font-bold text-[#1D1B17] mt-1 font-serif">
             Design Custom Pages, Left Sidebar Buttons, Themes, Tiles &amp; Catalogs
@@ -300,7 +431,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                   : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
               }`}
             >
-              <span className="material-symbols-outlined text-sm">{pg.icon}</span>
+              <PageIconDisplay icon={pg.icon} sizePx={15} />
               <span>{pg.buttonLabel || pg.title}</span>
               {!pg.published && (
                 <span className="text-[10px] opacity-75">(Draft)</span>
@@ -349,7 +480,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
               })}
             </div>
 
-            <div className="p-5 space-y-5 max-h-[78vh] overflow-y-auto">
+            <div className="p-5 pb-6 space-y-5">
               {/* TAB 1: BUTTON & SIDEBAR DESIGNER */}
               {studioTab === 'button' && (
                 <div className="space-y-4">
@@ -484,9 +615,10 @@ export const PageBuilderStudioScreen: React.FC = () => {
                         className="px-4 py-2 text-xs font-bold inline-flex items-center gap-2"
                       >
                         {activePage.showIconOnButton && (
-                          <span className="material-symbols-outlined text-base">
-                            {activePage.icon}
-                          </span>
+                          <PageIconDisplay
+                            icon={activePage.icon}
+                            sizePx={activePage.iconSizePx}
+                          />
                         )}
                         <span>{activePage.buttonLabel || 'Custom Button'}</span>
                       </button>
@@ -600,46 +732,351 @@ export const PageBuilderStudioScreen: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Icon Library */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-bold text-stone-700">
-                        Icon Library ({filteredIcons.length})
-                      </label>
-                      <div className="relative w-44">
-                        <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2" />
+                  {/* Advanced Business Icon Library (50 Built-in + Custom Upload + Size Definition) */}
+                  <div className="p-3.5 rounded-xl border border-stone-200 bg-white space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="text-xs font-bold text-stone-800 block">
+                          Business Icon Library ({allIcons.length})
+                        </label>
+                        <span className="text-[11px] text-stone-500">
+                          50+ curated hospitality icons · custom upload · px sizing
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddIconPanel((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                          showAddIconPanel
+                            ? 'bg-stone-200 text-stone-800'
+                            : 'bg-[#411902] text-white hover:bg-[#5B2606]'
+                        }`}
+                      >
+                        {showAddIconPanel ? (
+                          <>
+                            <X className="w-3.5 h-3.5" />
+                            Close
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3.5 h-3.5" />
+                            Add Icon
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Icon Size Definition Panel */}
+                    <div className="p-3 rounded-xl bg-[#FAF4EC] border border-stone-200 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className="w-9 h-9 rounded-lg bg-white border border-stone-200 flex items-center justify-center shrink-0">
+                            <PageIconDisplay
+                              icon={activePage.icon}
+                              sizePx={activePage.iconSizePx}
+                              className="text-[#411902]"
+                            />
+                          </div>
+                          <div>
+                            <div className="text-[11px] font-bold text-stone-800">
+                              Icon Size Definition
+                            </div>
+                            <div className="text-[10px] text-stone-500">
+                              Live size on sidebar, nav &amp; CTA button
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={12}
+                            max={36}
+                            value={clampIconSizePx(activePage.iconSizePx, 18)}
+                            onChange={(e) =>
+                              updateDraftPage({
+                                iconSizePx: clampIconSizePx(Number(e.target.value), 18),
+                              })
+                            }
+                            aria-label="Icon size in pixels"
+                            className="w-14 px-2 py-1 rounded-lg border border-stone-300 bg-white text-xs font-bold text-center tabular-nums"
+                          />
+                          <span className="text-[11px] font-bold text-stone-600">px</span>
+                        </div>
+                      </div>
+
+                      <input
+                        type="range"
+                        min={12}
+                        max={36}
+                        value={clampIconSizePx(activePage.iconSizePx, 18)}
+                        onChange={(e) =>
+                          updateDraftPage({
+                            iconSizePx: clampIconSizePx(Number(e.target.value), 18),
+                          })
+                        }
+                        aria-label="Adjust icon pixel size"
+                        className="w-full accent-[#411902]"
+                      />
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {ICON_SIZE_PRESETS.map((preset) => {
+                          const selected =
+                            clampIconSizePx(activePage.iconSizePx, 18) === preset.px;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => updateDraftPage({ iconSizePx: preset.px })}
+                              className={`px-2 py-1 rounded-md text-[10px] font-bold border tabular-nums transition-colors ${
+                                selected
+                                  ? 'bg-[#411902] text-white border-[#411902]'
+                                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                              }`}
+                            >
+                              {preset.label} · {preset.px}px
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Add New Custom Icon Composer */}
+                    {showAddIconPanel && (
+                      <div className="p-3.5 rounded-xl bg-amber-50/60 border border-[#411902]/25 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#411902]">
+                            Add New Icon to Library
+                          </span>
+                          <div className="inline-flex rounded-lg border border-stone-300 bg-white p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setNewIconMode('upload')}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                                newIconMode === 'upload'
+                                  ? 'bg-[#411902] text-white'
+                                  : 'text-stone-600'
+                              }`}
+                            >
+                              Upload PNG / SVG
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setNewIconMode('symbol')}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                                newIconMode === 'symbol'
+                                  ? 'bg-[#411902] text-white'
+                                  : 'text-stone-600'
+                              }`}
+                            >
+                              Icon Code
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-stone-700 mb-1">
+                              Icon Label *
+                            </label>
+                            <input
+                              type="text"
+                              value={newIconLabel}
+                              onChange={(e) => setNewIconLabel(e.target.value)}
+                              placeholder="e.g., Royal Mandap / Cone"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-stone-700 mb-1">
+                              Category Group
+                            </label>
+                            <select
+                              value={newIconGroup}
+                              onChange={(e) =>
+                                setNewIconGroup(e.target.value as CustomIconGroup)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs"
+                            >
+                              <option value="Custom Uploaded">Custom Uploaded</option>
+                              <option value="Desserts & Café">Desserts &amp; Café</option>
+                              <option value="Catering & Events">Catering &amp; Events</option>
+                              <option value="Decor & Lighting">Decor &amp; Lighting</option>
+                              <option value="Infra & Utilities">Infra &amp; Utilities</option>
+                              <option value="Gifts & VIP">Gifts &amp; VIP</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {newIconMode === 'upload' ? (
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#411902] text-white text-xs font-bold cursor-pointer hover:bg-[#5A2405]">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>
+                                {uploadingCustomIcon
+                                  ? 'Processing...'
+                                  : 'Choose PNG / WebP / SVG'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                className="hidden"
+                                onChange={handleCustomIconFileSelect}
+                              />
+                            </label>
+                            {newIconUploadedUrl && (
+                              <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-stone-200">
+                                <PageIconDisplay
+                                  icon={newIconUploadedUrl}
+                                  sizePx={newIconSizePx}
+                                />
+                                <span className="text-[11px] font-semibold text-emerald-700">
+                                  Ready ({newIconSizePx}px)
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-end gap-2.5">
+                            <div className="flex-1">
+                              <label className="block text-[11px] font-bold text-stone-700 mb-1">
+                                Material Symbol ID (e.g. bakery_dining, local_shipping)
+                              </label>
+                              <input
+                                type="text"
+                                value={newIconSymbolCode}
+                                onChange={(e) => setNewIconSymbolCode(e.target.value)}
+                                placeholder="local_shipping"
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-mono"
+                              />
+                            </div>
+                            <div className="w-10 h-10 rounded-lg bg-white border border-stone-200 flex items-center justify-center shrink-0">
+                              <PageIconDisplay
+                                icon={newIconSymbolCode.trim() || 'auto_awesome'}
+                                sizePx={newIconSizePx}
+                                className="text-[#411902]"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-bold text-stone-700">
+                              Default Size:
+                            </span>
+                            <input
+                              type="number"
+                              min={12}
+                              max={36}
+                              value={newIconSizePx}
+                              onChange={(e) =>
+                                setNewIconSizePx(clampIconSizePx(Number(e.target.value), 20))
+                              }
+                              className="w-14 px-2 py-1 rounded-lg border border-stone-300 bg-white text-xs font-bold text-center tabular-nums"
+                            />
+                            <span className="text-[11px] text-stone-600">px</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleAddCustomIconToLibrary}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#411902] hover:bg-[#5B2606] text-white text-xs font-bold"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            Save Icon &amp; Apply
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Search & Business Category Filter */}
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-2.5" />
                         <input
                           type="text"
                           value={iconSearch}
                           onChange={(e) => setIconSearch(e.target.value)}
-                          placeholder="Search icon..."
-                          className="w-full pl-8 pr-2 py-1 rounded-lg border border-stone-300 text-xs"
+                          placeholder="Search 50+ icons (cake, sofa, flower, AC, water, gift)..."
+                          className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-300 text-xs bg-stone-50 focus:bg-white"
                         />
                       </div>
+
+                      <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
+                        {ICON_GROUP_OPTIONS.map((grp) => {
+                          if (
+                            grp.id === 'Custom Uploaded' &&
+                            !(settings.customIconLibrary && settings.customIconLibrary.length > 0)
+                          ) {
+                            return null;
+                          }
+                          const active = iconGroupFilter === grp.id;
+                          return (
+                            <button
+                              key={grp.id}
+                              type="button"
+                              onClick={() => setIconGroupFilter(grp.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors ${
+                                active
+                                  ? 'bg-[#411902] text-white border-[#411902]'
+                                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                              }`}
+                            >
+                              {grp.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="grid grid-cols-4 gap-1.5 max-h-44 overflow-y-auto p-1 border border-stone-200 rounded-xl bg-stone-50">
-                      {filteredIcons.map((ic) => {
+
+                    {/* Icon Picker Grid */}
+                    <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 min-h-[340px] max-h-[660px] overflow-y-auto p-2.5 border border-stone-200 rounded-xl bg-stone-50">
+                      {filteredIcons.map((ic, idx) => {
                         const active = activePage.icon === ic.id;
                         return (
-                          <button
-                            key={ic.id}
-                            type="button"
-                            onClick={() => updateDraftPage({ icon: ic.id })}
-                            className={`p-2 rounded-lg flex flex-col items-center gap-1 text-[10px] font-semibold border transition-all ${
-                              active
-                                ? 'bg-[#411902] text-white border-[#411902]'
-                                : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
-                            }`}
-                          >
-                            <span className="material-symbols-outlined text-lg">
-                              {ic.id}
-                            </span>
-                            <span className="truncate w-full text-center">
-                              {ic.label}
-                            </span>
-                          </button>
+                          <div key={ic.customRecordId || `${ic.id}-${idx}`} className="relative group">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDraftPage({
+                                  icon: ic.id,
+                                  ...(ic.defaultSizePx
+                                    ? { iconSizePx: ic.defaultSizePx }
+                                    : {}),
+                                })
+                              }
+                              title={`${ic.label} · ${ic.group}`}
+                              className={`w-full p-2 rounded-lg flex flex-col items-center gap-1 text-[10px] font-semibold border transition-all ${
+                                active
+                                  ? 'bg-[#411902] text-white border-[#411902] shadow-xs'
+                                  : 'bg-white text-stone-700 border-stone-200 hover:border-stone-400'
+                              }`}
+                            >
+                              <PageIconDisplay icon={ic.id} sizePx={22} filled={active} />
+                              <span className="truncate w-full text-center">
+                                {ic.label}
+                              </span>
+                            </button>
+                            {ic.isUserCustom && ic.customRecordId && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteCustomIcon(ic.customRecordId!, ic.id);
+                                }}
+                                title="Remove custom icon"
+                                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] opacity-0 group-hover:opacity-100 flex items-center justify-center shadow-xs transition-opacity"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
+                      {filteredIcons.length === 0 && (
+                        <div className="col-span-full py-10 text-center text-xs text-stone-500">
+                          No icons match &ldquo;{iconSearch}&rdquo;. Try another keyword or click <strong>Add Icon</strong> above.
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -842,9 +1279,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
                         </div>
                         <input
                           type="range"
-                          min={3}
-                          max={24}
-                          value={activePage.tileOpacity}
+                          min={2}
+                          max={15}
+                          value={Math.min(15, activePage.tileOpacity)}
                           onChange={(e) =>
                             updateDraftPage({ tileOpacity: Number(e.target.value) })
                           }
@@ -1296,7 +1733,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
           </div>
 
           {/* Right Live Interactive Page Preview */}
-          <div className="xl:col-span-7 space-y-3">
+          <div className="xl:col-span-7 xl:sticky xl:top-4 space-y-3">
             <div className="bg-white rounded-2xl border border-stone-200 px-4 py-2.5 flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-bold text-stone-700">
                 <span>Live Interactive Canvas Preview</span>

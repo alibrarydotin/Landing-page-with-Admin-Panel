@@ -446,6 +446,40 @@ export async function validateAndProcessLogoImage(file: File): Promise<Processed
   });
 }
 
+export async function validateAndProcessCustomIconFile(file: File): Promise<ProcessedImageResult> {
+  if (!file) {
+    throw new Error('No icon file selected.');
+  }
+  const isSvg =
+    file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  if (isSvg) {
+    if (file.size > 256 * 1024) {
+      throw new Error('SVG icon is too large (max 256 KB).');
+    }
+    const rawText = await file.text();
+    const cleaned = rawText
+      .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(['"]).*?\1/gi, '');
+    const encoded = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleaned)}`;
+    return {
+      dataUrl: encoded,
+      width: 128,
+      height: 128,
+      format: 'PNG',
+      sizeKb: Math.max(1, Math.round(encoded.length / 1024)),
+      storageProvider: 'local',
+    };
+  }
+  return optimizeImageLightweight(file, {
+    maxWidth: 192,
+    maxHeight: 192,
+    maxTargetBytes: 48 * 1024,
+    quality: 0.92,
+    preserveTransparency: true,
+    uploadSubfolder: 'icons',
+  });
+}
+
 export async function processProductImageFile(
   file: File
 ): Promise<{ ok: true; dataUrl: string; sizeKb: number; savedPercent: number; storageProvider?: 'google-bucket' | 'local' } | { ok: false; error: string }> {

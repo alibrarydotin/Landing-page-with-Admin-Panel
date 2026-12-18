@@ -1,43 +1,126 @@
 import React from 'react';
 import {
   CustomBuiltPage,
+  CustomIconGroup,
   CustomPageItem,
   CustomPageTilePattern,
+  CustomUploadedIcon,
   StoreSettings,
 } from '../types/oms';
 
 export interface CustomPageIconEntry {
   id: string;
   label: string;
-  group: 'Catering & Events' | 'Decor & Lighting' | 'Desserts & Café' | 'Commerce & Control';
+  group: Exclude<CustomIconGroup, 'Custom Uploaded'> | 'Custom Uploaded';
+  kind?: 'image' | 'symbol';
+  defaultSizePx?: number;
+  isUserCustom?: boolean;
+  customRecordId?: string;
 }
 
+export const ICON_SIZE_PRESETS: Array<{ label: string; px: number }> = [
+  { label: 'XS', px: 14 },
+  { label: 'SM', px: 16 },
+  { label: 'MD', px: 18 },
+  { label: 'LG', px: 22 },
+  { label: 'XL', px: 26 },
+  { label: 'XXL', px: 32 },
+];
+
 export const CUSTOM_PAGE_ICON_LIBRARY: CustomPageIconEntry[] = [
+  // 1. Desserts & Café (10)
+  { id: 'icecream', label: 'Gelato & Scoops', group: 'Desserts & Café' },
+  { id: 'cake', label: 'Designer Cakes', group: 'Desserts & Café' },
+  { id: 'bakery_dining', label: 'Artisan Bakery', group: 'Desserts & Café' },
+  { id: 'coffee', label: 'Cold Brew', group: 'Desserts & Café' },
+  { id: 'local_cafe', label: 'Dessert Café', group: 'Desserts & Café' },
+  { id: 'cookie', label: 'Cookies & Fudge', group: 'Desserts & Café' },
+  { id: 'restaurant_menu', label: 'Banquet Menu', group: 'Desserts & Café' },
+  { id: 'local_dining', label: 'Live Counters', group: 'Desserts & Café' },
+  { id: 'brunch_dining', label: 'High Tea & Platter', group: 'Desserts & Café' },
+  { id: 'liquor', label: 'Mocktail Bar', group: 'Desserts & Café' },
+
+  // 2. Catering & Events (10)
   { id: 'celebration', label: 'Celebration', group: 'Catering & Events' },
+  { id: 'groups', label: 'Handling Crew', group: 'Catering & Events' },
+  { id: 'event', label: 'Booking Dates', group: 'Catering & Events' },
+  { id: 'event_available', label: 'Slot Available', group: 'Catering & Events' },
+  { id: 'festival', label: 'Royal Tent & Pandal', group: 'Catering & Events' },
+  { id: 'deck', label: 'Lawn & Gazebo', group: 'Catering & Events' },
+  { id: 'table_restaurant', label: 'Buffet Table', group: 'Catering & Events' },
+  { id: 'delivery_dining', label: 'Van Dispatch', group: 'Catering & Events' },
+  { id: 'soup_kitchen', label: 'Chafing & Hot Buffet', group: 'Catering & Events' },
+  { id: 'flatware', label: 'Luxury Cutlery', group: 'Catering & Events' },
+
+  // 3. Decor & Lighting (10)
   { id: 'auto_awesome', label: 'Sparkles FX', group: 'Decor & Lighting' },
   { id: 'local_florist', label: 'Floral Gate', group: 'Decor & Lighting' },
   { id: 'lightbulb', label: 'Warm Lighting', group: 'Decor & Lighting' },
+  { id: 'flare', label: 'Cold Pyro Glow', group: 'Decor & Lighting' },
   { id: 'chair', label: 'Couple Sofa', group: 'Decor & Lighting' },
-  { id: 'ac_unit', label: 'Cooler & AC', group: 'Catering & Events' },
-  { id: 'local_fire_department', label: 'Heater & Pyro', group: 'Decor & Lighting' },
-  { id: 'bolt', label: 'Silent DG Power', group: 'Catering & Events' },
-  { id: 'water_drop', label: 'Mineral Water', group: 'Catering & Events' },
-  { id: 'photo_camera', label: 'Photography', group: 'Catering & Events' },
+  { id: 'weekend', label: 'VIP Lounge Sofa', group: 'Decor & Lighting' },
   { id: 'palette', label: 'Interior Design', group: 'Decor & Lighting' },
-  { id: 'restaurant_menu', label: 'Banquet Menu', group: 'Desserts & Café' },
-  { id: 'icecream', label: 'Gelato Bar', group: 'Desserts & Café' },
-  { id: 'cake', label: 'Custom Cakes', group: 'Desserts & Café' },
-  { id: 'coffee', label: 'Cold Brew', group: 'Desserts & Café' },
-  { id: 'card_giftcard', label: 'Luxury Gifts', group: 'Commerce & Control' },
-  { id: 'workspace_premium', label: 'VIP Grade', group: 'Commerce & Control' },
-  { id: 'verified', label: 'Certified Quality', group: 'Commerce & Control' },
-  { id: 'storefront', label: 'Boutique Stall', group: 'Commerce & Control' },
-  { id: 'music_note', label: 'Sound & Stage', group: 'Decor & Lighting' },
-  { id: 'groups', label: 'Handling Crew', group: 'Catering & Events' },
-  { id: 'shield', label: 'Policy & Safety', group: 'Commerce & Control' },
-  { id: 'diamond', label: 'Royal Suite', group: 'Decor & Lighting' },
   { id: 'layers', label: 'Kaleen Carpet', group: 'Decor & Lighting' },
+  { id: 'music_note', label: 'Sound & Stage', group: 'Decor & Lighting' },
+  { id: 'diamond', label: 'Royal Suite', group: 'Decor & Lighting' },
+
+  // 4. Infra & Utilities (10)
+  { id: 'ac_unit', label: 'AC & Dry-Ice', group: 'Infra & Utilities' },
+  { id: 'air', label: 'Mist Cooler Air', group: 'Infra & Utilities' },
+  { id: 'local_fire_department', label: 'Heater & Flame', group: 'Infra & Utilities' },
+  { id: 'bolt', label: 'Silent DG Power', group: 'Infra & Utilities' },
+  { id: 'water_drop', label: 'Mineral Water', group: 'Infra & Utilities' },
+  { id: 'cleaning_services', label: 'Mobile Toilet', group: 'Infra & Utilities' },
+  { id: 'photo_camera', label: 'Photography', group: 'Infra & Utilities' },
+  { id: 'videocam', label: 'Event Cinema', group: 'Infra & Utilities' },
+  { id: 'kitchen', label: 'Cold-Chain Box', group: 'Infra & Utilities' },
+  { id: 'verified_user', label: 'Site Operator', group: 'Infra & Utilities' },
+
+  // 5. Gifts & VIP (10)
+  { id: 'card_giftcard', label: 'Gift Hampers', group: 'Gifts & VIP' },
+  { id: 'redeem', label: 'Return Gift Box', group: 'Gifts & VIP' },
+  { id: 'storefront', label: 'Boutique Stall', group: 'Gifts & VIP' },
+  { id: 'workspace_premium', label: 'VIP Grade A++', group: 'Gifts & VIP' },
+  { id: 'verified', label: 'Certified Quality', group: 'Gifts & VIP' },
+  { id: 'shield', label: 'Policy & Safety', group: 'Gifts & VIP' },
+  { id: 'payments', label: 'Advance Lock', group: 'Gifts & VIP' },
+  { id: 'loyalty', label: 'Scoop Club', group: 'Gifts & VIP' },
+  { id: 'local_offer', label: 'Festive Deal', group: 'Gifts & VIP' },
+  { id: 'star', label: 'Top Signature', group: 'Gifts & VIP' },
 ];
+
+export function isImageIconValue(icon?: string): boolean {
+  if (!icon) return false;
+  return (
+    icon.startsWith('data:image/') ||
+    icon.startsWith('http://') ||
+    icon.startsWith('https://') ||
+    icon.startsWith('/')
+  );
+}
+
+export function clampIconSizePx(size?: number, fallback = 18): number {
+  const n = Number(size);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(12, Math.min(36, Math.round(n)));
+}
+
+export function resolveAllIcons(
+  customLibrary?: CustomUploadedIcon[]
+): CustomPageIconEntry[] {
+  const userEntries: CustomPageIconEntry[] = Array.isArray(customLibrary)
+    ? customLibrary.map((c) => ({
+        id: c.value,
+        label: c.label,
+        group: c.group || 'Custom Uploaded',
+        kind: c.kind,
+        defaultSizePx: clampIconSizePx(c.defaultSizePx, 18),
+        isUserCustom: true,
+        customRecordId: c.id,
+      }))
+    : [];
+  return [...userEntries, ...CUSTOM_PAGE_ICON_LIBRARY];
+}
 
 export const CUSTOM_PAGE_IMAGE_PRESETS: { label: string; url: string }[] = [
   {
@@ -97,26 +180,28 @@ export function getCustomPageBackgroundStyle(
   }
 
   if (page.bgMode === 'pattern-tile' && page.tilePattern !== 'none') {
-    const alpha = Math.max(0.03, Math.min(0.3, (page.tileOpacity || 10) / 100));
+    const rawAlpha = Math.max(0.02, Math.min(0.18, (page.tileOpacity || 6) / 100));
     const ink = page.primaryColor || '#411902';
     const r = parseInt(ink.slice(1, 3), 16) || 65;
     const g = parseInt(ink.slice(3, 5), 16) || 25;
     const b = parseInt(ink.slice(5, 7), 16) || 2;
-    const stroke = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    const softStroke = `rgba(${r}, ${g}, ${b}, ${(rawAlpha * 0.45).toFixed(3)})`;
+    const dotStroke = `rgba(${r}, ${g}, ${b}, ${(rawAlpha * 0.72).toFixed(3)})`;
 
     if (page.tilePattern === 'subtle-grid') {
-      style.backgroundImage = `linear-gradient(${stroke} 1px, transparent 1px), linear-gradient(90deg, ${stroke} 1px, transparent 1px)`;
-      style.backgroundSize = '28px 28px';
+      style.backgroundImage = `radial-gradient(circle at 50% 0%, rgba(255,255,255,0.55) 0%, transparent 72%), linear-gradient(${softStroke} 1px, transparent 1px), linear-gradient(90deg, ${softStroke} 1px, transparent 1px)`;
+      style.backgroundSize = '100% 100%, 40px 40px, 40px 40px';
+      style.backgroundPosition = '0 0, -1px -1px, -1px -1px';
     } else if (page.tilePattern === 'diamond-tile') {
-      style.backgroundImage = `linear-gradient(45deg, ${stroke} 1px, transparent 1px), linear-gradient(-45deg, ${stroke} 1px, transparent 1px)`;
-      style.backgroundSize = '26px 26px';
+      style.backgroundImage = `linear-gradient(45deg, ${softStroke} 1px, transparent 1px), linear-gradient(-45deg, ${softStroke} 1px, transparent 1px)`;
+      style.backgroundSize = '32px 32px';
     } else if (page.tilePattern === 'marble-dots') {
-      style.backgroundImage = `radial-gradient(${stroke} 1.5px, transparent 1.5px)`;
-      style.backgroundSize = '20px 20px';
+      style.backgroundImage = `radial-gradient(${dotStroke} 1.25px, transparent 1.25px)`;
+      style.backgroundSize = '22px 22px';
     } else if (page.tilePattern === 'linen-weave') {
-      style.backgroundImage = `repeating-linear-gradient(0deg, ${stroke} 0, ${stroke} 1px, transparent 1px, transparent 8px), repeating-linear-gradient(90deg, ${stroke} 0, ${stroke} 1px, transparent 1px, transparent 8px)`;
+      style.backgroundImage = `repeating-linear-gradient(0deg, ${softStroke} 0, ${softStroke} 1px, transparent 1px, transparent 12px), repeating-linear-gradient(90deg, ${softStroke} 0, ${softStroke} 1px, transparent 1px, transparent 12px)`;
     } else if (page.tilePattern === 'floral-jaali') {
-      style.backgroundImage = `repeating-linear-gradient(135deg, ${stroke} 0px, ${stroke} 1px, transparent 1px, transparent 18px)`;
+      style.backgroundImage = `repeating-linear-gradient(135deg, ${softStroke} 0px, ${softStroke} 1px, transparent 1px, transparent 22px)`;
     }
   }
 
@@ -181,6 +266,7 @@ export const DEFAULT_CUSTOM_PAGES: CustomBuiltPage[] = [
       'Complete turnkey event infrastructure — from fresh aromatic flower entry gates and Dulha-Dulhan Maharaja sofas to silent DG power, AC cooling & luxury restrooms.',
     categoryLabel: 'Event Infrastructure Studio',
     icon: 'local_florist',
+    iconSizePx: 18,
     published: true,
     showInAdminSidebar: true,
     showInStorefrontNav: false,
@@ -272,9 +358,14 @@ export function resolveCustomPages(
       .toLowerCase()
       .replace(/[^a-z0-9-]/g, '-'),
     title: String(p.title || 'Untitled Custom Page').trim(),
-    subtitle: String(p.subtitle || '').trim(),
+    subtitle:
+      String(p.subtitle || '').trim() ===
+      'Curated showcase created with Zero-Code Page & Button Studio.'
+        ? 'Curated showcase created with Create Page & Button Studio.'
+        : String(p.subtitle || '').trim(),
     categoryLabel: String(p.categoryLabel || 'Custom Module').trim(),
     icon: String(p.icon || 'auto_awesome'),
+    iconSizePx: clampIconSizePx(p.iconSizePx, 18),
     published: p.published !== false,
     showInAdminSidebar: p.showInAdminSidebar !== false,
     showInStorefrontNav: Boolean(p.showInStorefrontNav),
@@ -327,9 +418,10 @@ export function createBlankCustomPage(index: number): CustomBuiltPage {
     id: `cp-${ts}`,
     slug: `custom-studio-${index + 1}`,
     title: `New Studio Page ${index + 1}`,
-    subtitle: 'Curated showcase created with Zero-Code Page & Button Studio.',
+    subtitle: 'Curated showcase created with Create Page & Button Studio.',
     categoryLabel: 'Bespoke Showcase',
     icon: 'auto_awesome',
+    iconSizePx: 18,
     published: true,
     showInAdminSidebar: true,
     showInStorefrontNav: true,
@@ -345,11 +437,11 @@ export function createBlankCustomPage(index: number): CustomBuiltPage {
     primaryColor: '#411902',
     textColor: '#1D1B17',
     cardBgColor: '#FFFFFF',
-    bgMode: 'pattern-tile',
-    bgColor: '#FFF9F4',
-    bgGradientEnd: '#F5E7D6',
-    tilePattern: 'subtle-grid',
-    tileOpacity: 8,
+    bgMode: 'gradient',
+    bgColor: '#FFFDF9',
+    bgGradientEnd: '#F7EDE2',
+    tilePattern: 'none',
+    tileOpacity: 5,
     showBanner: true,
     bannerImageUrl: '/src/assets/images/catering_royal_banquet_1797269102431.jpg',
     bannerHeight: 'standard',

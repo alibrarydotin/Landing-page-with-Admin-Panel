@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { TeamChatPanel } from './TeamChatPanel';
+import { PageIconDisplay } from './PageIconDisplay';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { useTeamChat } from '../context/TeamChatContext';
@@ -55,7 +56,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'api-vault': 'API Keys, Payment Gateways, HTTPS & License Vault',
   certifications: 'Food Licences, Certifications & Awards (Customer PDF Showcase)',
   services: 'Services Live Status, Breakdown Notices & Coming Soon Studio',
-  'page-builder': 'Zero-Code Page & Sidebar Button Studio',
+  'page-builder': 'Create Page & Sidebar Button Studio',
   'custom-page': 'Custom Studio Page Showcase',
   settings: 'Landing Theme, Role Controls & Config',
   'storefront-preview': 'Live Customer Storefront & Catering Portal',
@@ -355,14 +356,11 @@ export function LayoutShell({
                     >
                       <span className="flex items-center gap-gutter-md min-w-0">
                         {pg.showIconOnButton && (
-                          <span
-                            className={`material-symbols-outlined text-title-md shrink-0 ${
-                              active ? 'material-symbols-filled' : ''
-                            }`}
-                            aria-hidden="true"
-                          >
-                            {pg.icon}
-                          </span>
+                          <PageIconDisplay
+                            icon={pg.icon}
+                            sizePx={pg.iconSizePx || 18}
+                            filled={active}
+                          />
                         )}
                         <span className="truncate whitespace-nowrap">
                           {pg.buttonLabel || pg.title}

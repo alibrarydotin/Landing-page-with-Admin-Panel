@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useOms } from '../context/OmsContext';
+import { PageIconDisplay } from './PageIconDisplay';
 import { CustomBuiltPage, CustomPageItem } from '../types/oms';
 import {
   getCustomPageBackgroundStyle,
@@ -123,7 +124,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   return (
     <div
       style={bgStyle}
-      className="min-h-[540px] rounded-2xl overflow-hidden border border-black/10 transition-colors"
+      className={`${isPreviewMode ? 'flex flex-col' : 'min-h-[420px] flex flex-col'} rounded-2xl overflow-hidden border border-black/10 transition-colors`}
     >
       {/* Optional Brand Header Bar */}
       {(page.showBrandLogo || page.customHeaderNote || onEditPageClick) && (
@@ -215,7 +216,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
           />
           <div className="relative z-10 max-w-3xl text-white">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200 mb-2">
-              <span className="material-symbols-outlined text-sm">{page.icon}</span>
+              <PageIconDisplay icon={page.icon} sizePx={Math.min(20, page.iconSizePx || 16)} />
               <span>{page.categoryLabel}</span>
             </div>
             <h1
@@ -243,7 +244,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
             className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.18em] mb-2"
             style={{ color: page.primaryColor }}
           >
-            <span className="material-symbols-outlined text-sm">{page.icon}</span>
+            <PageIconDisplay icon={page.icon} sizePx={Math.min(20, page.iconSizePx || 16)} />
             <span>{page.categoryLabel}</span>
           </div>
           <h1
@@ -355,8 +356,100 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
               Add items inside Page &amp; Button Studio to display pricing and quality specs.
             </p>
           </div>
+        ) : visibleItems.length === 1 ? (
+          (() => {
+            const item = visibleItems[0];
+            return (
+              <div
+                key={item.id}
+                className="rounded-2xl overflow-hidden border grid grid-cols-1 md:grid-cols-12 shadow-sm transition-transform hover:-translate-y-0.5"
+                style={{
+                  backgroundColor: page.cardBgColor || '#FFFFFF',
+                  borderColor: `${page.primaryColor}20`,
+                }}
+              >
+                <div className="md:col-span-5 aspect-[16/10] md:aspect-auto md:min-h-[240px] w-full bg-stone-100 overflow-hidden relative">
+                  {item.imageUrl ? (
+                    <img
+                      src={item.imageUrl}
+                      alt={item.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center opacity-45">
+                      <PageIconDisplay icon={page.icon} sizePx={40} />
+                    </div>
+                  )}
+                </div>
+                <div className="md:col-span-7 flex flex-col justify-between">
+                  <div className="p-5 sm:p-6 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.1em]">
+                      <span style={{ color: page.primaryColor }}>
+                        {item.qualityGrade}
+                      </span>
+                      <span className="opacity-65">{item.category}</span>
+                    </div>
+                    <h3
+                      className={`${scaleClasses.cardTitle} font-bold leading-snug`}
+                      style={{
+                        fontFamily: `"${page.displayFont}", serif`,
+                        color: page.textColor,
+                      }}
+                    >
+                      {item.title}
+                    </h3>
+                    {item.description && (
+                      <p
+                        className="text-xs sm:text-sm opacity-80 leading-relaxed"
+                        style={{
+                          fontFamily: `"${page.bodyFont}", sans-serif`,
+                          color: page.textColor,
+                        }}
+                      >
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
+                  <div
+                    className="px-5 sm:px-6 pb-5 pt-3.5 border-t flex flex-wrap items-center justify-between gap-3"
+                    style={{ borderColor: `${page.primaryColor}14` }}
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className={`${scaleClasses.price} font-bold tabular-nums`}
+                        style={{ color: page.primaryColor }}
+                      >
+                        ₹{item.price.toLocaleString('en-IN')}
+                      </div>
+                      <div className="text-[11px] opacity-65">{item.unitLabel}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBookingItem(item)}
+                      style={btnStyle}
+                      className="px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0"
+                    >
+                      {page.showIconOnButton && (
+                        <PageIconDisplay
+                          icon={page.icon}
+                          sizePx={page.iconSizePx || 16}
+                        />
+                      )}
+                      <span>{item.ctaLabel || 'Book Setup'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div
+            className={
+              isPreviewMode
+                ? 'grid grid-cols-1 sm:grid-cols-2 gap-5'
+                : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6'
+            }
+          >
             {visibleItems.map((item) => (
               <div
                 key={item.id}
@@ -375,19 +468,17 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center opacity-40">
-                        <span className="material-symbols-outlined text-4xl">
-                          {page.icon}
-                        </span>
+                      <div className="w-full h-full flex items-center justify-center opacity-45">
+                        <PageIconDisplay icon={page.icon} sizePx={36} />
                       </div>
                     )}
                   </div>
                   <div className="p-5 space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-[0.12em]">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.1em]">
                       <span style={{ color: page.primaryColor }}>
                         {item.qualityGrade}
                       </span>
-                      <span className="opacity-60">{item.category}</span>
+                      <span className="opacity-65">{item.category}</span>
                     </div>
                     <h3
                       className={`${scaleClasses.cardTitle} font-bold leading-snug`}
@@ -413,10 +504,10 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                 </div>
 
                 <div
-                  className="px-5 pb-5 pt-3 border-t flex items-center justify-between gap-3"
+                  className="px-4 sm:px-5 pb-5 pt-3 border-t flex flex-wrap items-center justify-between gap-2.5"
                   style={{ borderColor: `${page.primaryColor}14` }}
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div
                       className={`${scaleClasses.price} font-bold tabular-nums`}
                       style={{ color: page.primaryColor }}
@@ -429,12 +520,13 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                     type="button"
                     onClick={() => setBookingItem(item)}
                     style={btnStyle}
-                    className="px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 transition-opacity hover:opacity-90 shrink-0"
+                    className="px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0"
                   >
                     {page.showIconOnButton && (
-                      <span className="material-symbols-outlined text-[15px]">
-                        {page.icon}
-                      </span>
+                      <PageIconDisplay
+                        icon={page.icon}
+                        sizePx={page.iconSizePx || 16}
+                      />
                     )}
                     <span>{item.ctaLabel || 'Book Setup'}</span>
                   </button>

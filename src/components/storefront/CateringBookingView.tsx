@@ -649,9 +649,9 @@ export function CateringBookingView({
               <button
                 type="button"
                 onClick={onOpenCakeStudio}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/60 hover:border-white/85 transition-colors text-xs font-semibold whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#1D140E]/60 hover:bg-white/15 text-white border border-white/35 backdrop-blur-sm transition-colors text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Cake className="w-4 h-4 text-[#E6B980]" />
+                <Cake className="w-4 h-4 text-[#FEB693] shrink-0" />
                 <span>Design Custom Cake</span>
               </button>
             )}
@@ -659,9 +659,9 @@ export function CateringBookingView({
               <button
                 type="button"
                 onClick={() => onOpenDecorGifts('decor')}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/60 hover:border-white/85 transition-colors text-xs font-semibold whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#1D140E]/60 hover:bg-white/15 text-white border border-white/35 backdrop-blur-sm transition-colors text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Gift className="w-4 h-4 text-[#E6B980]" />
+                <Gift className="w-4 h-4 text-[#FEB693] shrink-0" />
                 <span>Party Decor &amp; Gifts</span>
               </button>
             )}
