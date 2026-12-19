@@ -8,15 +8,19 @@ import {
   ExternalLink,
   FileText,
   Flame,
+  Heart,
+  Leaf,
   MapPin,
   Phone,
   Send,
   ShieldCheck,
   Sparkles,
+  Star,
 } from 'lucide-react';
 import {
   Outlet,
   StoreSettings,
+  StorefrontCraftPillarIcon,
   TrustCredential,
   TrustCredentialCategory,
 } from '../../types/oms';
@@ -28,6 +32,7 @@ import {
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { getOutletOperatingStatus } from '../../utils/outletHours';
 import { downloadCredentialPdf } from '../../utils/pdfReportEngine';
+import { resolveCraftPillars } from '../../utils/storefrontLists';
 import { PdfThumbnailPreview } from '../PdfThumbnailPreview';
 import { StoreLocationMap, buildDirectionsUrl, buildPlaceUrl } from '../StoreLocationMap';
 
@@ -41,23 +46,27 @@ interface AboutContactViewProps {
   onSubmitContactInquiry?: (payload: { name: string; phone: string; message: string }) => void;
 }
 
-const CRAFT_PILLARS = [
-  {
-    icon: Sparkles,
-    title: 'Pure A2 Dairy & Single-Origin Cocoa',
-    text: 'Every gelato batch is slow-churned in small tubs with 70% Belgian couverture chocolate, real saffron, and fresh dairy cream—never synthetic premixes.',
-  },
-  {
-    icon: Coffee,
-    title: 'Chikmagalur Estate Arabica',
-    text: 'Our cold brews and hazelnut frappes are extracted fresh from medium-dark Chikmagalur estate beans for rich crema without bitterness.',
-  },
-  {
-    icon: Flame,
-    title: '100% Pure Veg & Eggless Celebrations',
-    text: 'From warm Belgian waffles and durum wheat pastas to custom 2-tier celebration cakes, every kitchen counter is strictly Pure Veg & Eggless-friendly.',
-  },
-];
+function renderCraftPillarIcon(icon: StorefrontCraftPillarIcon) {
+  switch (icon) {
+    case 'coffee':
+      return <Coffee className="w-5 h-5" />;
+    case 'flame':
+      return <Flame className="w-5 h-5" />;
+    case 'award':
+      return <Award className="w-5 h-5" />;
+    case 'heart':
+      return <Heart className="w-5 h-5" />;
+    case 'leaf':
+      return <Leaf className="w-5 h-5" />;
+    case 'shield':
+      return <ShieldCheck className="w-5 h-5" />;
+    case 'star':
+      return <Star className="w-5 h-5" />;
+    case 'sparkles':
+    default:
+      return <Sparkles className="w-5 h-5" />;
+  }
+}
 
 export function AboutContactView({
   mode,
@@ -179,25 +188,22 @@ export function AboutContactView({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {CRAFT_PILLARS.map((pillar) => {
-                const Icon = pillar.icon;
-                return (
-                  <article
-                    key={pillar.title}
-                    className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 flex flex-col gap-3"
-                  >
-                    <div className="w-11 h-11 rounded-2xl bg-[#F9F3EB] text-[#411902] flex items-center justify-center">
-                      <Icon className="w-5 h-5" />
-                    </div>
-                    <h3 className="font-display text-lg font-bold text-[#1D1B17]">
-                      {pillar.title}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-[#52443D] leading-relaxed">
-                      {pillar.text}
-                    </p>
-                  </article>
-                );
-              })}
+              {resolveCraftPillars(settings).map((pillar, idx) => (
+                <article
+                  key={`${pillar.title}-${idx}`}
+                  className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 flex flex-col gap-3"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-[#F9F3EB] text-[#411902] flex items-center justify-center">
+                    {renderCraftPillarIcon(pillar.icon)}
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-[#1D1B17]">
+                    {pillar.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-[#52443D] leading-relaxed">
+                    {pillar.text}
+                  </p>
+                </article>
+              ))}
             </div>
           </div>
         </section>

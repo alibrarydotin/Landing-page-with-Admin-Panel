@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
+import { AdminCateringOptionsStudio } from '../components/catering/AdminCateringOptionsStudio';
 import { AdminFoodMenuStudio } from '../components/catering/AdminFoodMenuStudio';
 import { AdminOccasionTraditionStudio } from '../components/catering/AdminOccasionTraditionStudio';
 import { EventFunctionsManager } from '../components/events/EventFunctionsManager';
@@ -3678,6 +3679,12 @@ export function BulkEventsScreen() {
               />
             </div>
           </div>
+
+          <AdminCateringOptionsStudio
+            pricingDraft={pricingDraft}
+            setPricingDraft={setPricingDraft}
+            onNotify={showToast}
+          />
         </div>
       )}
 

@@ -74,7 +74,12 @@ import {
 import {
   CATERING_INFRA_CATEGORY_META,
   CATERING_TRADITIONS,
+  DEFAULT_ADVANCE_PAYMENT_MODES,
   DEFAULT_CATERING_INFRA_CATALOG,
+  DEFAULT_DIETARY_OPTIONS,
+  DEFAULT_GUEST_PRESETS,
+  DEFAULT_SERVICE_AREAS,
+  DEFAULT_VENUE_TYPES,
   calculateCateringEstimate,
   getGuestTierLabel,
   matchReadyPackagePreset,
@@ -171,15 +176,6 @@ function renderInfraIcon(iconKey?: string, className = 'w-4 h-4') {
   }
 }
 
-const DIETARY_OPTIONS = [
-  '100% Pure Veg',
-  'Eggless Only',
-  'Jain / No-Onion-Garlic Option',
-  'Sugar-Free & Diabetic Friendly',
-];
-
-const GUEST_PRESETS = [50, 100, 200, 350, 500, 1000];
-
 const LUXURY_MONTHS = [
   'JAN',
   'FEB',
@@ -275,6 +271,44 @@ export function CateringBookingView({
   const activeFoodMenu = useMemo(
     () => resolveBhojanFoodMenu(cateringPricing.foodMenu).filter((item) => item.active),
     [cateringPricing.foodMenu]
+  );
+
+  // Admin-managed Step 01 / 02 / 04 dropdown & quick lists
+  const serviceAreaOptions = useMemo(
+    () =>
+      Array.isArray(cateringPricing.serviceAreas) && cateringPricing.serviceAreas.length > 0
+        ? cateringPricing.serviceAreas
+        : DEFAULT_SERVICE_AREAS,
+    [cateringPricing.serviceAreas]
+  );
+  const venueTypeOptions = useMemo(
+    () =>
+      Array.isArray(cateringPricing.venueTypes) && cateringPricing.venueTypes.length > 0
+        ? cateringPricing.venueTypes
+        : DEFAULT_VENUE_TYPES,
+    [cateringPricing.venueTypes]
+  );
+  const guestPresetOptions = useMemo(
+    () =>
+      Array.isArray(cateringPricing.guestPresets) && cateringPricing.guestPresets.length > 0
+        ? cateringPricing.guestPresets
+        : DEFAULT_GUEST_PRESETS,
+    [cateringPricing.guestPresets]
+  );
+  const dietaryOptionList = useMemo(
+    () =>
+      Array.isArray(cateringPricing.dietaryOptions) && cateringPricing.dietaryOptions.length > 0
+        ? cateringPricing.dietaryOptions
+        : DEFAULT_DIETARY_OPTIONS,
+    [cateringPricing.dietaryOptions]
+  );
+  const advancePaymentModeOptions = useMemo(
+    () =>
+      Array.isArray(cateringPricing.advancePaymentModes) &&
+      cateringPricing.advancePaymentModes.length > 0
+        ? cateringPricing.advancePaymentModes
+        : DEFAULT_ADVANCE_PAYMENT_MODES,
+    [cateringPricing.advancePaymentModes]
   );
 
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
@@ -1346,7 +1380,7 @@ export function CateringBookingView({
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    {GUEST_PRESETS.map((preset) => {
+                    {guestPresetOptions.map((preset) => {
                       const active =
                         preset === 1000 ? guestCount >= 1000 : guestCount === preset;
                       return (
@@ -1415,12 +1449,14 @@ export function CateringBookingView({
                     onChange={(e) => setCityArea(e.target.value)}
                     className="w-full px-3 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                   >
-                    {LOCAL_AREAS.map((area) => (
+                    {serviceAreaOptions.map((area) => (
                       <option key={area} value={area}>
                         {area}
                       </option>
                     ))}
-                    <option value="Varanasi / Other City">Varanasi / Outstation</option>
+                    {!serviceAreaOptions.includes(cityArea) && cityArea && (
+                      <option value={cityArea}>{cityArea}</option>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -1434,10 +1470,14 @@ export function CateringBookingView({
                     }
                     className="w-full px-3 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                   >
-                    <option value="Banquet Hall">Banquet Hall</option>
-                    <option value="Lawn / Outdoor">Lawn / Outdoor</option>
-                    <option value="Home / Terrace">Home / Terrace</option>
-                    <option value="Office / Campus">Office / Campus</option>
+                    {venueTypeOptions.map((vt) => (
+                      <option key={vt} value={vt}>
+                        {vt}
+                      </option>
+                    ))}
+                    {!venueTypeOptions.includes(venueType) && venueType && (
+                      <option value={venueType}>{venueType}</option>
+                    )}
                   </select>
                 </div>
               </div>
@@ -1958,7 +1998,7 @@ export function CateringBookingView({
               <div className="flex flex-col gap-2">
                 <p className="text-xs font-bold text-[#411902]">Dietary &amp; Kitchen Compliance</p>
                 <div className="flex flex-wrap gap-2">
-                  {DIETARY_OPTIONS.map((opt) => {
+                  {dietaryOptionList.map((opt) => {
                     const active = dietaryPrefs.includes(opt);
                     return (
                       <button
@@ -2536,13 +2576,7 @@ export function CateringBookingView({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {(
-                    [
-                      'UPI Advance Lock',
-                      'Card / NetBanking',
-                      'Cash Token at Outlet',
-                    ] as const
-                  ).map((mode) => {
+                  {advancePaymentModeOptions.map((mode) => {
                     const active = advancePaymentMode === mode;
                     return (
                       <button

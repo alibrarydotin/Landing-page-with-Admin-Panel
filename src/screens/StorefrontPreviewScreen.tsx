@@ -1466,6 +1466,7 @@ export function StorefrontPreviewScreen({
           <OffersView
             campaigns={campaigns}
             bulkPackages={bulkPackages}
+            cateringPricing={cateringPricing}
             profile={profile}
             livePoints={linkedCustomer?.points ?? profile.scoopPoints}
             settings={settings}
@@ -1486,6 +1487,7 @@ export function StorefrontPreviewScreen({
           <TestimonialsView
             reviews={mergedReviews}
             profile={profile}
+            settings={settings}
             autoApprove={settings.autoApproveCustomerReviews ?? true}
             onAddReview={handleAddReview}
           />
@@ -1620,6 +1622,7 @@ export function StorefrontPreviewScreen({
         profile={profile}
         customers={customers}
         settings={settings}
+        serviceAreas={cateringPricing.serviceAreas}
         packagingFeeInr={settings.packagingFeeInr}
         outlet={storefrontOutletStatus.outlet}
         outletStatus={

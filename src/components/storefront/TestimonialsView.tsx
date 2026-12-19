@@ -13,13 +13,15 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { CustomerReview, ReviewTopic } from '../../types/oms';
+import { CustomerReview, ReviewTopic, StoreSettings } from '../../types/oms';
 import { CustomerProfile, LOCAL_AREAS } from '../../types/storefront';
 import { optimizeImageLightweight } from '../../utils/imageUpload';
+import { resolveReviewHighlights } from '../../utils/storefrontLists';
 
 interface TestimonialsViewProps {
   reviews: CustomerReview[];
   profile: CustomerProfile;
+  settings?: Partial<StoreSettings>;
   autoApprove?: boolean;
   onAddReview: (review: Omit<CustomerReview, 'id'>) => void;
 }
@@ -39,13 +41,6 @@ const RATING_LABELS: Record<1 | 2 | 3 | 4 | 5, string> = {
   2: 'Could Be Better',
   1: 'Needs Attention',
 };
-
-const QUICK_HIGHLIGHTS = [
-  { label: 'Rich Artisanal Flavour', snippet: 'Rich, creamy artisanal flavours that stood out immediately.' },
-  { label: 'Warm Hospitality', snippet: 'Warm, attentive hospitality from the Renukoot parlour team.' },
-  { label: 'Celebration Setup', snippet: 'Thoughtful celebration presentation that every guest loved.' },
-  { label: 'Fresh & Hygienic', snippet: 'Immaculate freshness, hygiene, and beautifully plated servings.' },
-] as const;
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -111,9 +106,14 @@ function GuestAvatar({
 export function TestimonialsView({
   reviews,
   profile,
+  settings,
   autoApprove = true,
   onAddReview,
 }: TestimonialsViewProps) {
+  const quickHighlights = useMemo(
+    () => resolveReviewHighlights(settings),
+    [settings?.reviewHighlights]
+  );
   const [selectedTopic, setSelectedTopic] = useState<'All' | ReviewTopic>('All');
   const [showForm, setShowForm] = useState(false);
   const [spotlightIdx, setSpotlightIdx] = useState(0);
@@ -798,7 +798,7 @@ export function TestimonialsView({
                       Quick Highlights (Click to add)
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
-                      {QUICK_HIGHLIGHTS.map((item) => {
+                      {quickHighlights.map((item) => {
                         const added = quote.includes(item.snippet);
                         return (
                           <button

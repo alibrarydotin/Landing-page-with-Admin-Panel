@@ -8,6 +8,7 @@ import {
 } from '../components/CinematicHeroCarousel';
 import { GoogleBucketSettingsCard } from '../components/GoogleBucketSettingsCard';
 import { parseGoogleMapEmbedInput } from '../components/StoreLocationMap';
+import { AdminStorefrontListsCard } from '../components/settings/AdminStorefrontListsCard';
 import { ThemeColorHistoryStudio } from '../components/ThemeColorHistoryStudio';
 import { AdminUserRole, useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -3125,6 +3126,9 @@ export function SettingsRolesScreen() {
               </div>
             </div>
           </aside>
+          <div className="lg:col-span-12">
+            <AdminStorefrontListsCard />
+          </div>
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Minus,
@@ -27,6 +27,7 @@ import {
 } from '../../utils/loyaltyRules';
 import { normalizePhoneKey, phonesMatch } from '../../utils/occasionCalendar';
 import { OutletOperatingStatus } from '../../utils/outletHours';
+import { resolvePickupSlots } from '../../utils/storefrontLists';
 import { validatePromoForCart } from '../../utils/storefrontStorage';
 import { StoreClosedNoticeCard } from './StoreClosedNoticeCard';
 
@@ -38,6 +39,7 @@ interface CartDrawerProps {
   profile: CustomerProfile;
   customers?: Customer[];
   settings?: Partial<StoreSettings>;
+  serviceAreas?: string[];
   packagingFeeInr?: number;
   outlet?: Outlet | null;
   outletStatus?: OutletOperatingStatus;
@@ -65,13 +67,6 @@ interface CartDrawerProps {
   onBrowseMenu: () => void;
 }
 
-const PICKUP_SLOTS = [
-  'Ready in 20 mins',
-  'Today · 6:00 PM',
-  'Today · 7:30 PM',
-  'Today · 9:00 PM',
-];
-
 export function CartDrawer({
   open,
   items,
@@ -80,6 +75,7 @@ export function CartDrawer({
   profile,
   customers = [],
   settings,
+  serviceAreas,
   packagingFeeInr = 30,
   outlet,
   outletStatus,
@@ -92,12 +88,19 @@ export function CartDrawer({
   onPlaceOrder,
   onBrowseMenu,
 }: CartDrawerProps) {
+  const pickupSlotOptions = useMemo(() => resolvePickupSlots(settings), [settings?.pickupSlots]);
+  const localityOptions = useMemo(
+    () =>
+      Array.isArray(serviceAreas) && serviceAreas.length > 0 ? serviceAreas : [...LOCAL_AREAS],
+    [serviceAreas]
+  );
+
   const [fulfillment, setFulfillment] = useState<'delivery' | 'pickup'>('delivery');
-  const [pickupSlot, setPickupSlot] = useState(PICKUP_SLOTS[0]);
+  const [pickupSlot, setPickupSlot] = useState(() => pickupSlotOptions[0] || 'Ready in 20 mins');
   const [promoInput, setPromoInput] = useState(promoCode);
   const [customerName, setCustomerName] = useState(profile.name || '');
   const [customerPhone, setCustomerPhone] = useState(profile.phone || '');
-  const [locality, setLocality] = useState(profile.locality || LOCAL_AREAS[0]);
+  const [locality, setLocality] = useState(profile.locality || localityOptions[0]);
   const [address, setAddress] = useState(profile.address || '');
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Card' | 'Cash'>('UPI');
   const [redeemPointsEnabled, setRedeemPointsEnabled] = useState(false);
@@ -674,7 +677,7 @@ export function CartDrawer({
                     onChange={(e) => setPickupSlot(e.target.value)}
                     className="h-10 px-3 rounded-xl border border-[#D7C2B9] text-xs text-[#1D1B17] bg-white focus:outline-none focus:border-[#411902]"
                   >
-                    {PICKUP_SLOTS.map((slot) => (
+                    {pickupSlotOptions.map((slot) => (
                       <option key={slot} value={slot}>
                         Pickup Slot: {slot}
                       </option>
@@ -687,7 +690,7 @@ export function CartDrawer({
                       onChange={(e) => setLocality(e.target.value)}
                       className="h-10 px-3 rounded-xl border border-[#D7C2B9] text-xs text-[#1D1B17] bg-white focus:outline-none focus:border-[#411902]"
                     >
-                      {LOCAL_AREAS.map((area) => (
+                      {localityOptions.map((area) => (
                         <option key={area} value={area}>
                           Area: {area}
                         </option>

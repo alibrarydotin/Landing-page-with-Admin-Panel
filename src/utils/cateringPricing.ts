@@ -509,9 +509,48 @@ export const DEFAULT_CATERING_INFRA_CATALOG: CateringInfraOption[] = [
   },
 ];
 
+export const DEFAULT_SERVICE_AREAS: string[] = [
+  'Hindalco Colony',
+  'Pipri',
+  'Anpara',
+  'Shaktinagar',
+  'Obra',
+  'Robertsganj',
+  'Singrauli',
+  'Duddhi',
+  'Varanasi / Outstation',
+];
+
+export const DEFAULT_VENUE_TYPES: string[] = [
+  'Banquet Hall',
+  'Lawn / Outdoor',
+  'Home / Terrace',
+  'Office / Campus',
+];
+
+export const DEFAULT_GUEST_PRESETS: number[] = [50, 100, 200, 350, 500, 1000];
+
+export const DEFAULT_DIETARY_OPTIONS: string[] = [
+  '100% Pure Veg',
+  'Eggless Only',
+  'Jain / No-Onion-Garlic Option',
+  'Sugar-Free & Diabetic Friendly',
+];
+
+export const DEFAULT_ADVANCE_PAYMENT_MODES: string[] = [
+  'UPI Advance Lock',
+  'Card / NetBanking',
+  'Cash Token at Outlet',
+];
+
 export const DEFAULT_CATERING_PRICING_CONFIG: CateringPricingConfig = {
   foodMenu: DEFAULT_CATERING_FOOD_MENU,
   customFoodCategories: [],
+  serviceAreas: DEFAULT_SERVICE_AREAS,
+  venueTypes: DEFAULT_VENUE_TYPES,
+  guestPresets: DEFAULT_GUEST_PRESETS,
+  dietaryOptions: DEFAULT_DIETARY_OPTIONS,
+  advancePaymentModes: DEFAULT_ADVANCE_PAYMENT_MODES,
   occasions: [
     {
       id: 'occ-wedding',
@@ -1226,7 +1265,45 @@ export function resolveCateringPricingConfig(
       DEFAULT_CATERING_PRICING_CONFIG.damageResponsibilityClause,
     requirePolicyAcceptance:
       typeof raw.requirePolicyAcceptance === 'boolean' ? raw.requirePolicyAcceptance : true,
+    serviceAreas: sanitizeStringList(raw.serviceAreas, DEFAULT_SERVICE_AREAS),
+    venueTypes: sanitizeStringList(raw.venueTypes, DEFAULT_VENUE_TYPES),
+    guestPresets: sanitizeGuestPresetList(raw.guestPresets, DEFAULT_GUEST_PRESETS),
+    dietaryOptions: sanitizeStringList(raw.dietaryOptions, DEFAULT_DIETARY_OPTIONS),
+    advancePaymentModes: sanitizeStringList(
+      raw.advancePaymentModes,
+      DEFAULT_ADVANCE_PAYMENT_MODES
+    ),
   };
+}
+
+function sanitizeStringList(raw: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(raw)) return fallback;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const cleaned = String(item || '').trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out.length > 0 ? out : fallback;
+}
+
+function sanitizeGuestPresetList(raw: unknown, fallback: number[]): number[] {
+  if (!Array.isArray(raw)) return fallback;
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of raw) {
+    const n = Math.round(Number(item));
+    if (!Number.isFinite(n) || n < 10 || n > 10000) continue;
+    if (seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+  }
+  out.sort((a, b) => a - b);
+  return out.length > 0 ? out : fallback;
 }
 
 export interface CateringEstimateInput {

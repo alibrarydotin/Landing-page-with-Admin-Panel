@@ -433,6 +433,11 @@ export interface CateringPricingConfig {
   advanceLockNote: string;
   damageResponsibilityClause: string;
   requirePolicyAcceptance: boolean;
+  serviceAreas?: string[];
+  venueTypes?: string[];
+  guestPresets?: number[];
+  dietaryOptions?: string[];
+  advancePaymentModes?: string[];
 }
 
 export interface BulkInquiry {
@@ -445,7 +450,7 @@ export interface BulkInquiry {
   eventDate: string;
   eventTime?: string;
   venue: string;
-  venueType?: 'Home / Terrace' | 'Banquet Hall' | 'Lawn / Outdoor' | 'Office / Campus';
+  venueType?: 'Home / Terrace' | 'Banquet Hall' | 'Lawn / Outdoor' | 'Office / Campus' | (string & {});
   menuMix: string[];
   selectedDishes?: string[];
   selectedFoodMenu?: string[];
@@ -493,7 +498,7 @@ export interface BulkInquiry {
     price: number;
   }[];
   infraCost?: number;
-  advancePaymentMode?: 'UPI Advance Lock' | 'Card / NetBanking' | 'Cash Token at Outlet';
+  advancePaymentMode?: 'UPI Advance Lock' | 'Card / NetBanking' | 'Cash Token at Outlet' | (string & {});
   policyAccepted?: boolean;
   policyAcceptedAtIso?: string;
   policyTitleSnapshot?: string;
@@ -991,6 +996,27 @@ export type NewOrderBellSound =
   | 'counter-ping'
   | 'kitchen-ding';
 
+export type StorefrontCraftPillarIcon =
+  | 'sparkles'
+  | 'coffee'
+  | 'flame'
+  | 'award'
+  | 'heart'
+  | 'leaf'
+  | 'shield'
+  | 'star';
+
+export interface StorefrontReviewHighlight {
+  label: string;
+  snippet: string;
+}
+
+export interface StorefrontCraftPillar {
+  icon: StorefrontCraftPillarIcon;
+  title: string;
+  text: string;
+}
+
 export interface StoreSettings {
   gstRatePercent: number;
   kdsAlertMinutes: number;
@@ -1028,6 +1054,9 @@ export interface StoreSettings {
   customIconLibrary?: CustomUploadedIcon[];
   retiredPageNotices?: RetiredPageNotice[];
   catalogueHubHero?: CatalogueHubHeroConfig;
+  pickupSlots?: string[];
+  reviewHighlights?: StorefrontReviewHighlight[];
+  craftPillars?: StorefrontCraftPillar[];
   theme: LandingThemeSettings;
 }
 

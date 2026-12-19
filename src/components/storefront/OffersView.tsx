@@ -8,7 +8,13 @@ import {
   Sparkles,
   Tag,
 } from 'lucide-react';
-import { BulkInquiry, BulkPackage, Campaign, StoreSettings } from '../../types/oms';
+import {
+  BulkInquiry,
+  BulkPackage,
+  Campaign,
+  CateringPricingConfig,
+  StoreSettings,
+} from '../../types/oms';
 import { BulkPrefillState, CustomerProfile } from '../../types/storefront';
 import {
   calculateLoyaltyDiscountRupees,
@@ -19,6 +25,7 @@ import {
 interface OffersViewProps {
   campaigns: Campaign[];
   bulkPackages: BulkPackage[];
+  cateringPricing?: CateringPricingConfig;
   profile: CustomerProfile;
   livePoints?: number;
   settings?: Partial<StoreSettings>;
@@ -89,6 +96,7 @@ function mapGuestTierToOption(raw?: string): string {
 export function OffersView({
   campaigns,
   bulkPackages,
+  cateringPricing,
   profile,
   livePoints,
   settings,
@@ -109,8 +117,15 @@ export function OffersView({
     () => bulkPackages.filter((p) => p.active),
     [bulkPackages]
   );
+  const eventTypeOptions = useMemo(() => {
+    const activeLabels = cateringPricing?.occasions
+      ?.filter((o) => o.active)
+      .map((o) => o.label)
+      .filter(Boolean);
+    return activeLabels && activeLabels.length > 0 ? activeLabels : EVENT_TYPES;
+  }, [cateringPricing?.occasions]);
 
-  const [eventType, setEventType] = useState(EVENT_TYPES[0]);
+  const [eventType, setEventType] = useState(eventTypeOptions[0]);
   const [guestTier, setGuestTier] = useState(BULK_GUEST_TIERS[1].label);
   const [menuMix, setMenuMix] = useState<string[]>([
     'Ice Cream Tubs',
@@ -525,7 +540,7 @@ export function OffersView({
                     onChange={(e) => setEventType(e.target.value)}
                     className="h-11 px-3.5 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-sm text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   >
-                    {EVENT_TYPES.map((t) => (
+                    {eventTypeOptions.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
