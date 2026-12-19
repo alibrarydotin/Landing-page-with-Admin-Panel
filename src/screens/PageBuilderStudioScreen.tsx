@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   CheckCircle2,
   Copy,
@@ -26,7 +27,10 @@ import { useOms } from '../context/OmsContext';
 import { CustomPageRenderer } from '../components/CustomPageRenderer';
 import { PageIconDisplay } from '../components/PageIconDisplay';
 import { CatalogueItemEditor } from '../components/pageBuilder/CatalogueItemEditor';
+import { CatalogueHeroStudioModal } from '../components/pageBuilder/CatalogueHeroStudioModal';
+import { CreatePageFormValues, CreatePageModal } from '../components/pageBuilder/CreatePageModal';
 import { HierarchyTreePane } from '../components/pageBuilder/HierarchyTreePane';
+import { RecycleBinView } from '../components/pageBuilder/RecycleBinView';
 import {
   deleteCatalogueCategory,
   deleteCatalogueItem,
@@ -35,6 +39,9 @@ import {
   duplicateCatalogueItem,
   formatCataloguePriceDisplay,
   formatMasterPricingUnit,
+  restoreCatalogueCategoryBundle,
+  restoreCataloguePageBundle,
+  restoreCatalogueSubcategoryBundle,
   sanitizeFirestoreId,
   saveCatalogueCategory,
   saveCatalogueItem,
@@ -47,7 +54,16 @@ import {
   uploadCatalogueMediaFile,
 } from '../services/masterCatalogueService';
 import {
+  buildRetiredPageNoticesFromBin,
+  emptyAllRecycleBinEntries,
+  moveToRecycleBin,
+  readRecycleBin,
+  removeRecycleBinEntry,
+  subscribeRecycleBin,
+} from '../services/recycleBinService';
+import {
   BodyFontOption,
+  BulkPackage,
   CatalogueCategoryDoc,
   CatalogueItemDoc,
   CatalogueSubcategoryDoc,
@@ -57,16 +73,20 @@ import {
   CustomPageTilePattern,
   CustomUploadedIcon,
   DisplayFontOption,
+  EventDecorItem,
+  GiftCatalogItem,
   MasterCataloguePageDoc,
   MasterInteractionMode,
   MasterPageType,
   MasterPublishStatus,
+  RecycleBinEntryDoc,
 } from '../types/oms';
 import {
   CUSTOM_PAGE_IMAGE_PRESETS,
   CUSTOM_PAGE_TILE_OPTIONS,
   ICON_SIZE_PRESETS,
   clampIconSizePx,
+  dedupeCustomPages,
   getCustomPageButtonInlineStyle,
   resolveAllIcons,
   resolveCustomPages,
@@ -112,6 +132,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
     menuItems,
     decorItems,
     giftItems,
+    addBulkPackage,
+    addDecorItem,
+    addGiftItem,
     openCustomPage,
     showToast,
   } = useOms();
@@ -134,6 +157,12 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const [isSeeding, setIsSeeding] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [confirmDeletePage, setConfirmDeletePage] = useState(false);
+  const [showCreatePageModal, setShowCreatePageModal] = useState(false);
+  const [showHeroStudioModal, setShowHeroStudioModal] = useState(false);
+  const [isPageDirty, setIsPageDirty] = useState(false);
+  const [showRecycleBin, setShowRecycleBin] = useState(false);
+  const [recycleBinEntries, setRecycleBinEntries] = useState<RecycleBinEntryDoc[]>([]);
+  const [restoringBinId, setRestoringBinId] = useState<string | null>(null);
 
   // Icon Library controls
   const [iconSearch, setIconSearch] = useState('');
@@ -158,6 +187,10 @@ export const PageBuilderStudioScreen: React.FC = () => {
       );
     });
     return unsub;
+  }, []);
+
+  useEffect(() => {
+    return subscribeRecycleBin(setRecycleBinEntries);
   }, []);
 
   const activePage = useMemo(
@@ -215,19 +248,173 @@ export const PageBuilderStudioScreen: React.FC = () => {
     });
   }, [allIcons, iconGroupFilter, iconSearch]);
 
-  const syncSidebarBridge = (nextPages: MasterCataloguePageDoc[]) => {
-    const sidebarPages = nextPages
-      .filter((p) => p.status === 'published' && (p.showInAdminSidebar || p.showInStorefrontNav))
-      .slice(0, 14)
-      .map((p) => toCustomBuiltPageAdapter(p, categories, items));
+  const syncSidebarBridge = (
+    nextPages: MasterCataloguePageDoc[],
+    overrideBinEntries?: RecycleBinEntryDoc[]
+  ) => {
+    const sidebarPages = dedupeCustomPages(
+      nextPages
+        .filter((p) => p.status === 'published' && (p.showInAdminSidebar || p.showInStorefrontNav))
+        .map((p) => toCustomBuiltPageAdapter(p, categories, items))
+    ).slice(0, 18);
 
-    if (sidebarPages.length > 0) {
-      updateSettings({
-        ...settings,
-        customPages: sidebarPages,
-      });
+    const retiredPageNotices = buildRetiredPageNoticesFromBin(
+      overrideBinEntries ?? readRecycleBin()
+    );
+
+    updateSettings({
+      ...settings,
+      ...(sidebarPages.length > 0 ? { customPages: sidebarPages } : {}),
+      retiredPageNotices,
+    });
+  };
+
+  const syncRetiredNoticesToSettings = (nextBinEntries: RecycleBinEntryDoc[]) => {
+    updateSettings({
+      ...settings,
+      retiredPageNotices: buildRetiredPageNoticesFromBin(nextBinEntries),
+    });
+  };
+
+  const handleRestoreBinEntry = async (entry: RecycleBinEntryDoc) => {
+    setRestoringBinId(entry.id);
+    try {
+      if (entry.entityType === 'page') {
+        const page = entry.payload?.page as MasterCataloguePageDoc | undefined;
+        if (page) {
+          const cats = (entry.payload?.categories as CatalogueCategoryDoc[]) || [];
+          const subs = (entry.payload?.subcategories as CatalogueSubcategoryDoc[]) || [];
+          const pageItems = (entry.payload?.items as CatalogueItemDoc[]) || [];
+          await restoreCataloguePageBundle({
+            page,
+            categories: cats,
+            subcategories: subs,
+            items: pageItems,
+          });
+          setSelectedPageId(page.id);
+          setShowRecycleBin(false);
+        }
+      } else if (entry.entityType === 'category') {
+        const category = entry.payload?.category as CatalogueCategoryDoc | undefined;
+        if (category) {
+          await restoreCatalogueCategoryBundle({
+            category,
+            subcategories: (entry.payload?.subcategories as CatalogueSubcategoryDoc[]) || [],
+            items: (entry.payload?.items as CatalogueItemDoc[]) || [],
+          });
+        }
+      } else if (entry.entityType === 'subcategory') {
+        const subcategory = entry.payload?.subcategory as CatalogueSubcategoryDoc | undefined;
+        if (subcategory) {
+          await restoreCatalogueSubcategoryBundle({
+            subcategory,
+            items: (entry.payload?.items as CatalogueItemDoc[]) || [],
+          });
+        }
+      } else if (entry.entityType === 'item') {
+        const item = entry.payload?.item as CatalogueItemDoc | undefined;
+        if (item) {
+          await saveCatalogueItem(item);
+        }
+      } else if (entry.entityType === 'image') {
+        const imageUrl = String(entry.payload?.imageUrl || '');
+        if (imageUrl) {
+          if (entry.imageParentKind === 'page_banner' && entry.parentPageId) {
+            const targetPage = pages.find((p) => p.id === entry.parentPageId);
+            if (targetPage) {
+              await saveCataloguePage({
+                ...targetPage,
+                bannerImageUrl: imageUrl,
+                showBanner: true,
+              });
+            }
+          } else if (
+            (entry.imageParentKind === 'item_gallery' || entry.imageParentKind === 'item_main') &&
+            entry.payload?.itemId
+          ) {
+            const targetItem = items.find((it) => it.id === String(entry.payload.itemId));
+            if (targetItem) {
+              const nextGallery = Array.from(
+                new Set([imageUrl, ...(targetItem.galleryImages || [])])
+              ).slice(0, 12);
+              await saveCatalogueItem({
+                ...targetItem,
+                galleryImages: nextGallery,
+                mainImageUrl:
+                  entry.imageParentKind === 'item_main' || !targetItem.mainImageUrl
+                    ? imageUrl
+                    : targetItem.mainImageUrl,
+              });
+            }
+          }
+        }
+      } else if (entry.entityType === 'package') {
+        const pkg = entry.payload?.package as BulkPackage | undefined;
+        if (pkg) {
+          const { id: _ignored, ...rest } = pkg;
+          addBulkPackage(rest);
+        }
+      } else if (entry.entityType === 'decor') {
+        const decor = entry.payload?.decor as EventDecorItem | undefined;
+        if (decor) {
+          const { id: _ignored, ...rest } = decor;
+          addDecorItem(rest);
+        }
+      } else if (entry.entityType === 'gift') {
+        const gift = entry.payload?.gift as GiftCatalogItem | undefined;
+        if (gift) {
+          const { id: _ignored, ...rest } = gift;
+          addGiftItem(rest);
+        }
+      }
+
+      await removeRecycleBinEntry(entry.id);
+      syncRetiredNoticesToSettings(readRecycleBin());
+      showToast(`Restored "${entry.title}" successfully.`);
+    } finally {
+      setRestoringBinId(null);
     }
   };
+
+  const handlePermanentDeleteBinEntry = async (entry: RecycleBinEntryDoc) => {
+    await removeRecycleBinEntry(entry.id);
+    syncRetiredNoticesToSettings(readRecycleBin());
+    showToast(`Permanently deleted "${entry.title}".`);
+  };
+
+  const handleEmptyRecycleBin = async () => {
+    await emptyAllRecycleBinEntries();
+    syncRetiredNoticesToSettings([]);
+    showToast('Recycle Bin emptied permanently.');
+  };
+
+  const activePageDuplicates = useMemo(() => {
+    if (!activePage) return [] as string[];
+    const norm = (v?: string) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const others = pages.filter((p) => p.id !== activePage.id);
+    const warnings: string[] = [];
+    const titleHit = others.find((p) => norm(p.title) && norm(p.title) === norm(activePage.title));
+    if (titleHit) {
+      warnings.push(`Page name matches "${titleHit.title}" (Code ${titleHit.pageCode})`);
+    }
+    const labelHit = others.find(
+      (p) =>
+        norm(p.buttonLabel || p.title) &&
+        norm(p.buttonLabel || p.title) === norm(activePage.buttonLabel || activePage.title)
+    );
+    if (labelHit && labelHit.id !== titleHit?.id) {
+      warnings.push(`Sidebar button label matches "${labelHit.title}"`);
+    }
+    const codeHit = others.find(
+      (p) =>
+        activePage.pageCode.trim() &&
+        p.pageCode.trim().toUpperCase() === activePage.pageCode.trim().toUpperCase()
+    );
+    if (codeHit) {
+      warnings.push(`Short code "${activePage.pageCode}" is already used by "${codeHit.title}"`);
+    }
+    return warnings;
+  }, [activePage, pages]);
 
   const handleUpdatePageField = (patch: Partial<MasterCataloguePageDoc>) => {
     if (!activePage) return;
@@ -237,10 +424,16 @@ export const PageBuilderStudioScreen: React.FC = () => {
       updatedAtIso: new Date().toISOString(),
     };
     setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    setIsPageDirty(true);
   };
 
   const handleSaveActivePage = async (overrideStatus?: MasterPublishStatus) => {
     if (!activePage) return;
+    if (activePageDuplicates.length > 0 && overrideStatus !== 'archived') {
+      showToast(`Fix duplicate first: ${activePageDuplicates[0]}`);
+      setInspectorTab('general');
+      return;
+    }
     const toSave: MasterCataloguePageDoc = {
       ...activePage,
       status: overrideStatus || activePage.status,
@@ -249,37 +442,38 @@ export const PageBuilderStudioScreen: React.FC = () => {
     const res = await saveCataloguePage(toSave);
     const nextPages = pages.map((p) => (p.id === toSave.id ? toSave : p));
     syncSidebarBridge(nextPages);
+    setIsPageDirty(false);
     showToast(
       res.syncedToCloud
         ? `Saved "${toSave.title}" to Master Catalogue & Sidebar.`
-        : `Saved "${toSave.title}" locally (deploy Firestore rules to sync live).`
+        : `Saved "${toSave.title}" locally (publish updated Firestore rules to sync live).`
     );
   };
 
-  const handleCreatePage = async () => {
+  const handleCreatePageFromModal = async (values: CreatePageFormValues) => {
     const uid = userProfile?.uid || 'local_admin';
     const nowIso = new Date().toISOString();
-    const num = pages.length + 1;
-    const id = sanitizeFirestoreId(`custom_${Date.now()}`, 'mpg');
+    const id = sanitizeFirestoreId(values.slug || `custom_${Date.now()}`, 'mpg');
+    const maxSort = pages.reduce((acc, p) => Math.max(acc, p.sortOrder || 0), 0);
     const freshPage: MasterCataloguePageDoc = {
       id,
-      slug: `service-catalogue-${num}`,
-      pageCode: `P${num}`,
-      title: `New Service Catalogue ${num}`,
-      subtitle: 'Curated luxury event offerings & custom packages.',
-      categoryLabel: 'Custom Business Catalogue',
-      pageType: 'hybrid_showcase',
-      defaultInteractionMode: 'event_enquiry',
-      status: 'draft',
-      sortOrder: num * 10,
-      showInAdminSidebar: true,
-      showInStorefrontNav: false,
+      slug: values.slug,
+      pageCode: values.pageCode,
+      title: values.title,
+      subtitle: values.subtitle,
+      categoryLabel: values.categoryLabel,
+      pageType: values.pageType,
+      defaultInteractionMode: values.defaultInteractionMode,
+      status: values.publishImmediately ? 'published' : 'draft',
+      sortOrder: maxSort + 10,
+      showInAdminSidebar: values.showInAdminSidebar,
+      showInStorefrontNav: values.showInStorefrontNav,
       showInCatalogueHub: true,
       showBrandLogo: true,
-      customHeaderNote: `P${num} • MASTER CATALOGUE`,
+      customHeaderNote: `${values.pageCode} • ${values.categoryLabel.toUpperCase()}`,
       icon: 'celebration',
       iconSizePx: 18,
-      buttonLabel: `Catalogue ${num}`,
+      buttonLabel: values.buttonLabel,
       buttonStyle: 'outline',
       buttonShape: 'pill',
       buttonBorderPx: 1.5,
@@ -308,12 +502,18 @@ export const PageBuilderStudioScreen: React.FC = () => {
     };
 
     await saveCataloguePage(freshPage);
-    const defaultCatId = sanitizeFirestoreId(`${id}_signature`, 'mcat');
+    const starterCatSlug =
+      values.starterCategoryName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 50) || 'signature-offerings';
+    const defaultCatId = sanitizeFirestoreId(`${id}_${starterCatSlug}`, 'mcat');
     await saveCatalogueCategory({
       id: defaultCatId,
       pageId: id,
-      name: 'Signature Offerings',
-      slug: 'signature-offerings',
+      name: values.starterCategoryName,
+      slug: starterCatSlug,
       sortOrder: 10,
       active: true,
       createdByUid: uid,
@@ -336,10 +536,16 @@ export const PageBuilderStudioScreen: React.FC = () => {
       updatedAtIso: nowIso,
     });
 
+    const nextPages = [...pages, freshPage];
+    if (values.publishImmediately) {
+      syncSidebarBridge(nextPages);
+    }
+    setStatusFilter('ALL');
     setSelectedPageId(id);
-    setSelectedCategoryId('ALL');
+    setSelectedCategoryId(defaultCatId);
     setSelectedSubcategoryId('ALL');
-    showToast(`Created new Master Page "${freshPage.title}".`);
+    setIsPageDirty(false);
+    showToast(`Created "${freshPage.title}" (${values.publishImmediately ? 'Published' : 'Draft'}).`);
   };
 
   const handleCreateCategory = async (pageId: string, name: string) => {
@@ -492,7 +698,15 @@ export const PageBuilderStudioScreen: React.FC = () => {
     setIsSeeding(true);
     try {
       const res = await seed21DomainCatalogues(false);
-      showToast(`Initialized ${res.pagesCount} Master Domains & ${res.itemsCount} starter services.`);
+      if (res.restoredCategories > 0 || res.restoredItems > 0) {
+        showToast(
+          `Restored ${res.restoredCategories} categories & ${res.restoredItems} services across ${res.pagesCount} pages.`
+        );
+      } else {
+        showToast(
+          `All ${res.pagesCount} Master Pages (${res.categoriesCount} categories, ${res.itemsCount} services) are ready.`
+        );
+      }
     } finally {
       setIsSeeding(false);
     }
@@ -588,9 +802,15 @@ export const PageBuilderStudioScreen: React.FC = () => {
             Create Page &amp; Sidebar Button Studio
           </h1>
           <p className="text-xs text-light-on-surface-variant">
-            Manage all 21 business domains (A–U), categories, subcategories, rich service pricing,
-            and storefront design from one unified builder.
+            Simple flow: <strong>1.</strong> Pick or create a page &rarr;{' '}
+            <strong>2.</strong> Add categories &amp; services &rarr;{' '}
+            <strong>3.</strong> Click Save &amp; Publish.
           </p>
+          {isPageDirty && activePage && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+              Unsaved changes on "{activePage.title}" — click Save &amp; Publish
+            </span>
+          )}
         </div>
 
         {activePage && (
@@ -621,6 +841,16 @@ export const PageBuilderStudioScreen: React.FC = () => {
                 Live Customer Preview
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowHeroStudioModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#D7A16B] bg-[#FFF8F0] text-xs font-semibold text-[#411902] hover:bg-[#F3E5D5] cursor-pointer"
+              title="Customize the Catalogue Hero Banner, Color Theme & Luxury Effects"
+            >
+              <Palette className="w-3.5 h-3.5 text-[#A5374F]" />
+              Hero &amp; Theme
+            </button>
 
             <button
               type="button"
@@ -665,10 +895,21 @@ export const PageBuilderStudioScreen: React.FC = () => {
             onSelectPage={(id) => {
               setSelectedPageId(id);
               setConfirmDeletePage(false);
+              setIsPageDirty(false);
+              setShowRecycleBin(false);
             }}
-            onSelectCategory={setSelectedCategoryId}
-            onSelectSubcategory={setSelectedSubcategoryId}
-            onCreatePage={() => void handleCreatePage()}
+            onSelectCategory={(catId) => {
+              setSelectedCategoryId(catId);
+              setShowRecycleBin(false);
+            }}
+            onSelectSubcategory={(subId) => {
+              setSelectedSubcategoryId(subId);
+              setShowRecycleBin(false);
+            }}
+            onCreatePage={() => {
+              setShowRecycleBin(false);
+              setShowCreatePageModal(true);
+            }}
             onCreateCategory={(pgId, name) => void handleCreateCategory(pgId, name)}
             onCreateSubcategory={(pgId, catId, name) =>
               void handleCreateSubcategory(pgId, catId, name)
@@ -677,23 +918,78 @@ export const PageBuilderStudioScreen: React.FC = () => {
               void handleCreateNewItem(pgId, catId, subId)
             }
             onDeleteCategory={(catId) => {
+              const cat = categories.find((c) => c.id === catId);
+              if (cat) {
+                const parentPg = pages.find((p) => p.id === cat.pageId);
+                void moveToRecycleBin({
+                  entityType: 'category',
+                  entityId: cat.id,
+                  title: cat.name,
+                  subtitle: cat.description || 'Catalogue category',
+                  categoryLabel: parentPg?.categoryLabel,
+                  parentPageId: cat.pageId,
+                  parentPageTitle: parentPg?.title,
+                  deletedByName: userProfile?.displayName || 'Admin',
+                  payload: {
+                    category: cat,
+                    subcategories: subcategories.filter((s) => s.categoryId === catId),
+                    items: items.filter((i) => i.categoryId === catId),
+                  },
+                });
+              }
               void deleteCatalogueCategory(catId);
               if (selectedCategoryId === catId) setSelectedCategoryId('ALL');
-              showToast('Category deleted.');
+              showToast('Category moved to Recycle Bin.');
             }}
             onDeleteSubcategory={(subId) => {
+              const sub = subcategories.find((s) => s.id === subId);
+              if (sub) {
+                const parentPg = pages.find((p) => p.id === sub.pageId);
+                void moveToRecycleBin({
+                  entityType: 'subcategory',
+                  entityId: sub.id,
+                  title: sub.name,
+                  subtitle: 'Catalogue subcategory',
+                  categoryLabel: parentPg?.categoryLabel,
+                  parentPageId: sub.pageId,
+                  parentPageTitle: parentPg?.title,
+                  parentCategoryId: sub.categoryId,
+                  deletedByName: userProfile?.displayName || 'Admin',
+                  payload: {
+                    subcategory: sub,
+                    items: items.filter((i) => i.subcategoryId === subId),
+                  },
+                });
+              }
               void deleteCatalogueSubcategory(subId);
               if (selectedSubcategoryId === subId) setSelectedSubcategoryId('ALL');
-              showToast('Subcategory deleted.');
+              showToast('Subcategory moved to Recycle Bin.');
             }}
             onSeed21Domains={handleSeed21Domains}
             onSyncLegacy={handleSyncLegacy}
             isSeeding={isSeeding}
+            recycleBinCount={recycleBinEntries.length}
+            showRecycleBin={showRecycleBin}
+            onToggleRecycleBin={() => setShowRecycleBin((v) => !v)}
           />
         </div>
 
+        {/* WHEN RECYCLE BIN IS OPEN: Full-Width Executive Recovery Archive */}
+        {showRecycleBin ? (
+          <div className="lg:col-span-9">
+            <RecycleBinView
+              entries={recycleBinEntries}
+              restoringId={restoringBinId}
+              onRestore={handleRestoreBinEntry}
+              onPermanentDelete={handlePermanentDeleteBinEntry}
+              onEmptyBin={handleEmptyRecycleBin}
+              onClose={() => setShowRecycleBin(false)}
+            />
+          </div>
+        ) : (
+        <>
         {/* CENTER PANE: Item Grid OR Live Customer Preview */}
-        <div className="lg:col-span-5 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden min-h-[620px] flex flex-col">
+        <div className="lg:col-span-5 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden lg:min-h-[620px] flex flex-col">
           {!activePage ? (
             <div className="p-10 text-center text-sm text-light-on-surface-variant">
               Select or create a Master Catalogue page on the left to start.
@@ -779,9 +1075,11 @@ export const PageBuilderStudioScreen: React.FC = () => {
                 ) : (
                   filteredItems.map((it) => {
                     const catName =
-                      categories.find((c) => c.id === it.categoryId)?.name || 'Category';
+                      categories.find((c) => c.id === it.categoryId)?.name ||
+                      pageCategories[0]?.name ||
+                      'Uncategorized';
                     const subName =
-                      subcategories.find((s) => s.id === it.subcategoryId)?.name || 'Subcategory';
+                      subcategories.find((s) => s.id === it.subcategoryId)?.name || 'General';
                     return (
                       <div
                         key={it.id}
@@ -943,7 +1241,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
         </div>
 
         {/* RIGHT PANE: Contextual Inspector (Page Settings, Button & 50+ Icons, Theme & Banner, Typography) */}
-        <div className="lg:col-span-4 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden flex flex-col min-h-[620px]">
+        <div className="lg:col-span-4 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden flex flex-col lg:min-h-[620px]">
           {activePage ? (
             <>
               {/* Inspector Tabs */}
@@ -977,9 +1275,22 @@ export const PageBuilderStudioScreen: React.FC = () => {
               <div className="p-4 overflow-y-auto space-y-4 max-h-[720px] flex-1">
                 {inspectorTab === 'general' && (
                   <div className="space-y-3">
+                    {activePageDuplicates.length > 0 && (
+                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          Duplicate found — please rename before saving
+                        </div>
+                        {activePageDuplicates.map((msg) => (
+                          <p key={msg} className="pl-5">
+                            • {msg}
+                          </p>
+                        ))}
+                      </div>
+                    )}
                     <div>
                       <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
-                        Page Title
+                        Page Name
                       </label>
                       <input
                         type="text"
@@ -987,6 +1298,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
                         onChange={(e) => handleUpdatePageField({ title: e.target.value })}
                         className="w-full px-3 py-2 rounded-lg border border-light-outline-variant text-sm"
                       />
+                      <span className="mt-0.5 block text-[10px] text-light-on-surface-variant">
+                        URL slug: <span className="font-mono">/{activePage.slug}</span>
+                      </span>
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
@@ -1002,18 +1316,22 @@ export const PageBuilderStudioScreen: React.FC = () => {
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
-                          Page Code
+                          Short Code (e.g. A, B)
                         </label>
                         <input
                           type="text"
                           value={activePage.pageCode}
-                          onChange={(e) => handleUpdatePageField({ pageCode: e.target.value })}
+                          onChange={(e) =>
+                            handleUpdatePageField({
+                              pageCode: e.target.value.toUpperCase().slice(0, 6),
+                            })
+                          }
                           className="w-full px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-mono"
                         />
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
-                          Sort Order
+                          Menu Position
                         </label>
                         <input
                           type="number"
@@ -1029,7 +1347,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
-                          Page Behaviour Type
+                          What This Page Does
                         </label>
                         <select
                           value={activePage.pageType}
@@ -1048,7 +1366,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-light-on-surface-variant mb-1">
-                          Default Customer CTA
+                          Customer Button Action
                         </label>
                         <select
                           value={activePage.defaultInteractionMode}
@@ -1066,37 +1384,61 @@ export const PageBuilderStudioScreen: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="space-y-2 pt-2 border-t border-light-outline-variant/60">
+                    <div className="space-y-2.5 pt-2 border-t border-light-outline-variant/60">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-light-on-surface-variant block">
-                        Navigation &amp; Publishing Toggles
+                        Where Should This Page Show?
                       </span>
-                      <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
-                        <span>Show in Admin Sidebar</span>
+                      <label className="flex items-start justify-between gap-3 text-xs cursor-pointer p-2 rounded-lg bg-[#FFF8F0]/60 border border-light-outline-variant/60">
+                        <div>
+                          <span className="font-semibold text-[#411902] block">
+                            Show in Admin Sidebar
+                          </span>
+                          <span className="text-[10.5px] text-light-on-surface-variant block">
+                            Adds a quick shortcut in your left admin menu.
+                          </span>
+                        </div>
                         <input
                           type="checkbox"
+                          className="mt-0.5 shrink-0"
                           checked={activePage.showInAdminSidebar}
                           onChange={(e) =>
                             handleUpdatePageField({ showInAdminSidebar: e.target.checked })
                           }
                         />
                       </label>
-                      <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
-                        <span>Show in Storefront Header Nav</span>
+                      <label className="flex items-start justify-between gap-3 text-xs cursor-pointer p-2 rounded-lg bg-[#FFF8F0]/60 border border-light-outline-variant/60">
+                        <div>
+                          <span className="font-semibold text-[#411902] block">
+                            Show in Website Catalogue
+                          </span>
+                          <span className="text-[10.5px] text-light-on-surface-variant block">
+                            Shows this page as a tile inside the &ldquo;Catalogue&rdquo; button after Contact.
+                          </span>
+                        </div>
                         <input
                           type="checkbox"
-                          checked={activePage.showInStorefrontNav}
-                          onChange={(e) =>
-                            handleUpdatePageField({ showInStorefrontNav: e.target.checked })
-                          }
-                        />
-                      </label>
-                      <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
-                        <span>Show in All-Services Hub</span>
-                        <input
-                          type="checkbox"
+                          className="mt-0.5 shrink-0"
                           checked={activePage.showInCatalogueHub}
                           onChange={(e) =>
                             handleUpdatePageField({ showInCatalogueHub: e.target.checked })
+                          }
+                        />
+                      </label>
+                      <label className="flex items-start justify-between gap-3 text-xs cursor-pointer p-2 rounded-lg bg-[#FFF8F0]/60 border border-light-outline-variant/60">
+                        <div>
+                          <span className="font-semibold text-[#411902] block">
+                            Feature at Top of Catalogue
+                          </span>
+                          <span className="text-[10.5px] text-light-on-surface-variant block">
+                            Highlights this page in the top Featured Spotlight inside Catalogue.
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 shrink-0"
+                          checked={activePage.showInStorefrontNav}
+                          onChange={(e) =>
+                            handleUpdatePageField({ showInStorefrontNav: e.target.checked })
                           }
                         />
                       </label>
@@ -1129,9 +1471,35 @@ export const PageBuilderStudioScreen: React.FC = () => {
                           <button
                             type="button"
                             onClick={async () => {
-                              await deleteCataloguePage(activePage.id);
+                              const target = activePage;
+                              const wasLive = target.status === 'published';
+                              await moveToRecycleBin({
+                                entityType: 'page',
+                                entityId: target.id,
+                                title: target.title,
+                                subtitle: wasLive
+                                  ? 'Previously live page · 48h locked storefront notice active'
+                                  : `Draft/Archived page · Code ${target.pageCode}`,
+                                categoryLabel: target.categoryLabel,
+                                thumbnailUrl: target.bannerImageUrl,
+                                icon: target.icon,
+                                wasPublished: wasLive,
+                                deletedByName: userProfile?.displayName || 'Admin',
+                                payload: {
+                                  page: target,
+                                  categories: categories.filter((c) => c.pageId === target.id),
+                                  subcategories: subcategories.filter((s) => s.pageId === target.id),
+                                  items: items.filter((i) => i.pageId === target.id),
+                                },
+                              });
+                              await deleteCataloguePage(target.id);
+                              syncRetiredNoticesToSettings(readRecycleBin());
                               setConfirmDeletePage(false);
-                              showToast(`Deleted "${activePage.title}"`);
+                              showToast(
+                                wasLive
+                                  ? `"${target.title}" moved to Recycle Bin (48h storefront removal timer started).`
+                                  : `"${target.title}" moved to Recycle Bin.`
+                              );
                             }}
                             className="px-2.5 py-1 rounded bg-rose-600 text-white text-xs font-semibold cursor-pointer"
                           >
@@ -1470,6 +1838,36 @@ export const PageBuilderStudioScreen: React.FC = () => {
                         />
                       </label>
 
+                      {activePage.bannerImageUrl && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await moveToRecycleBin({
+                              entityType: 'image',
+                              entityId: `banner_${activePage.id}_${Date.now().toString(36)}`,
+                              title: `${activePage.title} — Hero Banner`,
+                              subtitle: 'Removed page hero banner image',
+                              categoryLabel: activePage.categoryLabel,
+                              thumbnailUrl: activePage.bannerImageUrl,
+                              parentPageId: activePage.id,
+                              parentPageTitle: activePage.title,
+                              imageParentKind: 'page_banner',
+                              deletedByName: userProfile?.displayName || 'Admin',
+                              payload: {
+                                imageUrl: activePage.bannerImageUrl,
+                                pageId: activePage.id,
+                              },
+                            });
+                            handleUpdatePageField({ bannerImageUrl: '', showBanner: false });
+                            showToast('Banner image moved to Recycle Bin.');
+                          }}
+                          className="w-full py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Remove Banner (to Recycle Bin)
+                        </button>
+                      )}
+
                       <div className="grid grid-cols-3 gap-1.5">
                         {CUSTOM_PAGE_IMAGE_PRESETS.slice(0, 6).map((preset) => (
                           <button
@@ -1574,6 +1972,8 @@ export const PageBuilderStudioScreen: React.FC = () => {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
 
       {/* Item Editor Drawer */}
@@ -1593,13 +1993,68 @@ export const PageBuilderStudioScreen: React.FC = () => {
             showToast(`Duplicated "${src.title}".`);
           }}
           onDelete={async (id) => {
+            const target = items.find((i) => i.id === id) || editingItem;
+            if (target) {
+              const parentPg = pages.find((p) => p.id === target.pageId);
+              await moveToRecycleBin({
+                entityType: 'item',
+                entityId: target.id,
+                title: target.title,
+                subtitle: `SKU ${target.skuCode} · ₹${target.basePrice.toLocaleString('en-IN')}`,
+                categoryLabel: parentPg?.categoryLabel,
+                thumbnailUrl: target.mainImageUrl,
+                parentPageId: target.pageId,
+                parentPageTitle: parentPg?.title,
+                parentCategoryId: target.categoryId,
+                parentSubcategoryId: target.subcategoryId,
+                deletedByName: userProfile?.displayName || 'Admin',
+                payload: { item: target },
+              });
+            }
             await deleteCatalogueItem(id);
             setEditingItem(null);
-            showToast('Item deleted.');
+            showToast('Item moved to Recycle Bin.');
+          }}
+          onImageDeleted={({ imageUrl, wasCover, item }) => {
+            const parentPg = pages.find((p) => p.id === item.pageId);
+            void moveToRecycleBin({
+              entityType: 'image',
+              entityId: `img_${item.id}_${Date.now().toString(36)}`,
+              title: `${item.title} — ${wasCover ? 'Cover Photo' : 'Gallery Photo'}`,
+              subtitle: wasCover ? 'Main display image' : 'Item gallery photo',
+              categoryLabel: parentPg?.categoryLabel,
+              thumbnailUrl: imageUrl,
+              parentPageId: item.pageId,
+              parentPageTitle: parentPg?.title || item.title,
+              imageParentKind: wasCover ? 'item_main' : 'item_gallery',
+              deletedByName: userProfile?.displayName || 'Admin',
+              payload: { imageUrl, itemId: item.id },
+            });
+            showToast('Image moved to Recycle Bin.');
           }}
           onClose={() => setEditingItem(null)}
         />
       )}
+
+      <CreatePageModal
+        open={showCreatePageModal}
+        existingPages={pages}
+        onClose={() => setShowCreatePageModal(false)}
+        onSubmit={handleCreatePageFromModal}
+      />
+
+      <CatalogueHeroStudioModal
+        open={showHeroStudioModal}
+        initialConfig={settings.catalogueHubHero}
+        onClose={() => setShowHeroStudioModal(false)}
+        onSave={(nextConfig) => {
+          updateSettings({
+            ...settings,
+            catalogueHubHero: nextConfig,
+          });
+          showToast('Catalogue Hero Banner & Color Theme updated live!');
+        }}
+      />
     </div>
   );
 };

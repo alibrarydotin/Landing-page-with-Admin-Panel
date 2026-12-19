@@ -50,20 +50,179 @@ export interface MasterCatalogueSnapshot {
 
 const listeners = new Set<(snap: MasterCatalogueSnapshot) => void>();
 
+function normalizeKey(value?: string): string {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function dedupeAndHealLocalSnapshot(raw: Partial<MasterCatalogueSnapshot>): MasterCatalogueSnapshot {
+  const seeded = buildInitialSeedEntities('seed_system', new Date().toISOString());
+  const rawPages = Array.isArray(raw.pages) && raw.pages.length > 0 ? raw.pages : seeded.pages;
+  const rawCats = Array.isArray(raw.categories) ? raw.categories : [];
+  const rawSubs = Array.isArray(raw.subcategories) ? raw.subcategories : [];
+  const rawItems = Array.isArray(raw.items) ? raw.items : [];
+
+  // Deduplicate accidental double-prefixed mpg_mpg_* clones or duplicate slug/title legacy copies
+  const prioritized = [...rawPages].sort((a, b) => {
+    const aDouble = a.id.startsWith('mpg_mpg_') ? 1 : 0;
+    const bDouble = b.id.startsWith('mpg_mpg_') ? 1 : 0;
+    if (aDouble !== bDouble) return aDouble - bDouble;
+    const aSeeded = seeded.pages.some((sp) => sp.id === a.id) ? 0 : 1;
+    const bSeeded = seeded.pages.some((sp) => sp.id === b.id) ? 0 : 1;
+    if (aSeeded !== bSeeded) return aSeeded - bSeeded;
+    return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+  });
+
+  const seenIds = new Set<string>();
+  const seenSlugs = new Set<string>();
+  const seenTitles = new Set<string>();
+  const duplicateRedirect = new Map<string, string>();
+  const keptPages: MasterCataloguePageDoc[] = [];
+
+  for (const p of prioritized) {
+    const idKey = normalizeKey(p.id);
+    const slugKey = normalizeKey(p.slug);
+    const titleKey = normalizeKey(p.title);
+    const existingBySlug = slugKey ? keptPages.find((kp) => normalizeKey(kp.slug) === slugKey) : undefined;
+    const existingByTitle = titleKey ? keptPages.find((kp) => normalizeKey(kp.title) === titleKey) : undefined;
+    if (seenIds.has(idKey)) continue;
+    if (p.id.startsWith('mpg_mpg_') && (existingBySlug || existingByTitle)) {
+      duplicateRedirect.set(p.id, (existingBySlug || existingByTitle)!.id);
+      continue;
+    }
+    if (slugKey && seenSlugs.has(slugKey) && existingBySlug) {
+      duplicateRedirect.set(p.id, existingBySlug.id);
+      continue;
+    }
+    if (titleKey && seenTitles.has(titleKey) && existingByTitle) {
+      duplicateRedirect.set(p.id, existingByTitle.id);
+      continue;
+    }
+    seenIds.add(idKey);
+    if (slugKey) seenSlugs.add(slugKey);
+    if (titleKey) seenTitles.add(titleKey);
+    keptPages.push(p);
+  }
+
+  const remapPageId = (pid: string) => duplicateRedirect.get(pid) || pid;
+  const activePageIds = new Set(keptPages.map((p) => p.id));
+
+  // Merge missing categories/subcategories/items for seeded pages that ended up with 0 categories
+  // (e.g. from the previous empty-snapshot wipe bug) while keeping any pages the user deleted out.
+  const healedCatsMap = new Map<string, CatalogueCategoryDoc>();
+  rawCats.forEach((c) => {
+    const pageId = remapPageId(c.pageId);
+    if (activePageIds.has(pageId)) {
+      healedCatsMap.set(c.id, { ...c, pageId });
+    }
+  });
+
+  const healedSubsMap = new Map<string, CatalogueSubcategoryDoc>();
+  rawSubs.forEach((s) => {
+    const pageId = remapPageId(s.pageId);
+    if (activePageIds.has(pageId)) {
+      healedSubsMap.set(s.id, { ...s, pageId });
+    }
+  });
+
+  const healedItemsMap = new Map<string, CatalogueItemDoc>();
+  rawItems.forEach((it) => {
+    const pageId = remapPageId(it.pageId);
+    if (activePageIds.has(pageId)) {
+      healedItemsMap.set(it.id, { ...it, pageId });
+    }
+  });
+
+  const pagesMissingCats = new Set(
+    keptPages
+      .filter((p) => !Array.from(healedCatsMap.values()).some((c) => c.pageId === p.id))
+      .map((p) => p.id)
+  );
+  const referencedCatIds = new Set(Array.from(healedItemsMap.values()).map((it) => it.categoryId));
+  const referencedSubIds = new Set(Array.from(healedItemsMap.values()).map((it) => it.subcategoryId));
+
+  // Backfill starter categories if a seeded page has 0 categories OR if an item points to a missing seed category
+  for (const sc of seeded.categories) {
+    if (
+      activePageIds.has(sc.pageId) &&
+      (pagesMissingCats.has(sc.pageId) || referencedCatIds.has(sc.id)) &&
+      !healedCatsMap.has(sc.id)
+    ) {
+      healedCatsMap.set(sc.id, sc);
+    }
+  }
+  for (const ss of seeded.subcategories) {
+    if (
+      activePageIds.has(ss.pageId) &&
+      healedCatsMap.has(ss.categoryId) &&
+      (pagesMissingCats.has(ss.pageId) || referencedSubIds.has(ss.id)) &&
+      !healedSubsMap.has(ss.id)
+    ) {
+      healedSubsMap.set(ss.id, ss);
+    }
+  }
+  // If overall items list is empty (wiped by empty Firestore snapshot), restore starter items for kept seeded pages
+  if (healedItemsMap.size === 0) {
+    for (const si of seeded.items) {
+      if (activePageIds.has(si.pageId)) {
+        healedItemsMap.set(si.id, si);
+        if (!healedCatsMap.has(si.categoryId)) {
+          const sc = seeded.categories.find((c) => c.id === si.categoryId);
+          if (sc) healedCatsMap.set(sc.id, sc);
+        }
+        if (!healedSubsMap.has(si.subcategoryId)) {
+          const ss = seeded.subcategories.find((s) => s.id === si.subcategoryId);
+          if (ss) healedSubsMap.set(ss.id, ss);
+        }
+      }
+    }
+  } else {
+    // Also backfill starter items for seeded pages that ended up with 0 categories AND 0 items
+    for (const si of seeded.items) {
+      const pageHadItems = Array.from(healedItemsMap.values()).some((it) => it.pageId === si.pageId);
+      if (activePageIds.has(si.pageId) && pagesMissingCats.has(si.pageId) && !pageHadItems) {
+        healedItemsMap.set(si.id, si);
+      }
+    }
+  }
+
+  return {
+    pages: keptPages.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    categories: Array.from(healedCatsMap.values()).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    subcategories: Array.from(healedSubsMap.values()).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    items: Array.from(healedItemsMap.values()).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    source: 'local',
+  };
+}
+
 function readLocalCache(): MasterCatalogueSnapshot {
   try {
     const raw = window.localStorage.getItem(LS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as MasterCatalogueSnapshot;
       if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
-        return { ...parsed, source: 'local' };
+        const healed = dedupeAndHealLocalSnapshot(parsed);
+        // Persist healed snapshot when duplicates were removed or missing categories were restored
+        if (
+          healed.pages.length !== parsed.pages.length ||
+          healed.categories.length !== (parsed.categories?.length ?? 0) ||
+          healed.subcategories.length !== (parsed.subcategories?.length ?? 0) ||
+          healed.items.length !== (parsed.items?.length ?? 0)
+        ) {
+          writeLocalCache(healed);
+        }
+        return healed;
       }
     }
   } catch {
     // ignore storage errors
   }
   const seeded = buildInitialSeedEntities('seed_system', new Date().toISOString());
-  return { ...seeded, source: 'local' };
+  const snapshot: MasterCatalogueSnapshot = { ...seeded, source: 'local' };
+  writeLocalCache(snapshot);
+  return snapshot;
 }
 
 function writeLocalCache(snap: MasterCatalogueSnapshot): void {
@@ -98,12 +257,17 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
 }
 
 export function sanitizeFirestoreId(raw: string, prefix = 'id'): string {
-  const cleaned = raw
+  let cleaned = raw
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 110);
+  // Prevent accidental double prefixing (e.g. mpg_mpg_a_wedding_planning)
+  const prefixToken = `${prefix.toLowerCase()}_`;
+  while (cleaned.startsWith(prefixToken)) {
+    cleaned = cleaned.slice(prefixToken.length);
+  }
   return cleaned ? `${prefix}_${cleaned}`.slice(0, 120) : `${prefix}_${Date.now()}`;
 }
 
@@ -220,12 +384,14 @@ export function subscribeMasterCatalogue(
     : query(collection(db, 'catalogueItems'), limit(1200));
 
   let state: MasterCatalogueSnapshot = { ...initialLocal };
-  let firestoreHasAny = false;
+  let firestoreHasPages = false;
 
   const pushIfFirestoreReady = () => {
-    if (firestoreHasAny) {
+    if (firestoreHasPages) {
+      const healed = dedupeAndHealLocalSnapshot(state);
+      state = { ...healed, source: 'firestore' };
       writeLocalCache(state);
-      onData({ ...state, source: 'firestore' });
+      onData(state);
     }
   };
 
@@ -241,7 +407,7 @@ export function subscribeMasterCatalogue(
     pagesQuery,
     (snap) => {
       if (!snap.empty) {
-        firestoreHasAny = true;
+        firestoreHasPages = true;
         state = {
           ...state,
           pages: snap.docs
@@ -254,10 +420,12 @@ export function subscribeMasterCatalogue(
     handleSnapshotErr('cataloguePages')
   );
 
+  // Only replace categories/subcategories/items when Firestore returns non-empty docs,
+  // so partial/unseeded cloud collections never wipe populated starter hierarchies to 0.
   const unsubCats = onSnapshot(
     catsQuery,
     (snap) => {
-      if (!snap.empty || firestoreHasAny) {
+      if (!snap.empty) {
         state = {
           ...state,
           categories: snap.docs
@@ -273,7 +441,7 @@ export function subscribeMasterCatalogue(
   const unsubSubs = onSnapshot(
     subsQuery,
     (snap) => {
-      if (!snap.empty || firestoreHasAny) {
+      if (!snap.empty) {
         state = {
           ...state,
           subcategories: snap.docs
@@ -289,7 +457,7 @@ export function subscribeMasterCatalogue(
   const unsubItems = onSnapshot(
     itemsQuery,
     (snap) => {
-      if (!snap.empty || firestoreHasAny) {
+      if (!snap.empty) {
         state = {
           ...state,
           items: snap.docs
@@ -544,6 +712,60 @@ export async function deleteCatalogueItem(itemId: string): Promise<void> {
   }
 }
 
+export async function restoreCataloguePageBundle(bundle: {
+  page: MasterCataloguePageDoc;
+  categories?: CatalogueCategoryDoc[];
+  subcategories?: CatalogueSubcategoryDoc[];
+  items?: CatalogueItemDoc[];
+}): Promise<void> {
+  const local = readLocalCache();
+  const nextPages = local.pages.some((p) => p.id === bundle.page.id)
+    ? local.pages.map((p) => (p.id === bundle.page.id ? bundle.page : p))
+    : [...local.pages, bundle.page];
+  const mergeById = <T extends { id: string }>(existing: T[], incoming: T[] = []): T[] => {
+    const map = new Map<string, T>();
+    existing.forEach((e) => map.set(e.id, e));
+    incoming.forEach((i) => map.set(i.id, i));
+    return Array.from(map.values());
+  };
+  emitLocal({
+    ...local,
+    pages: nextPages.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    categories: mergeById(local.categories, bundle.categories).sort(
+      (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+    ),
+    subcategories: mergeById(local.subcategories, bundle.subcategories).sort(
+      (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+    ),
+    items: mergeById(local.items, bundle.items).sort(
+      (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+    ),
+  });
+
+  await saveCataloguePage(bundle.page);
+  for (const c of bundle.categories || []) await saveCatalogueCategory(c);
+  for (const s of bundle.subcategories || []) await saveCatalogueSubcategory(s);
+  for (const it of bundle.items || []) await saveCatalogueItem(it);
+}
+
+export async function restoreCatalogueCategoryBundle(bundle: {
+  category: CatalogueCategoryDoc;
+  subcategories?: CatalogueSubcategoryDoc[];
+  items?: CatalogueItemDoc[];
+}): Promise<void> {
+  await saveCatalogueCategory(bundle.category);
+  for (const s of bundle.subcategories || []) await saveCatalogueSubcategory(s);
+  for (const it of bundle.items || []) await saveCatalogueItem(it);
+}
+
+export async function restoreCatalogueSubcategoryBundle(bundle: {
+  subcategory: CatalogueSubcategoryDoc;
+  items?: CatalogueItemDoc[];
+}): Promise<void> {
+  await saveCatalogueSubcategory(bundle.subcategory);
+  for (const it of bundle.items || []) await saveCatalogueItem(it);
+}
+
 export async function duplicateCatalogueItem(
   source: CatalogueItemDoc
 ): Promise<CatalogueItemDoc> {
@@ -567,7 +789,10 @@ export async function duplicateCatalogueItem(
 
 export async function seed21DomainCatalogues(forceOverwrite = false): Promise<{
   pagesCount: number;
+  categoriesCount: number;
   itemsCount: number;
+  restoredCategories: number;
+  restoredItems: number;
   syncedToCloud: boolean;
 }> {
   const uid = getUid();
@@ -575,43 +800,57 @@ export async function seed21DomainCatalogues(forceOverwrite = false): Promise<{
   const seed = buildInitialSeedEntities(uid, nowIso);
   const local = readLocalCache();
 
-  const mergedPages = forceOverwrite
+  const mergedPagesRaw = forceOverwrite
     ? seed.pages
     : [
         ...local.pages,
         ...seed.pages.filter((sp) => !local.pages.some((lp) => lp.id === sp.id)),
       ];
-  const mergedCats = forceOverwrite
+  const mergedCatsRaw = forceOverwrite
     ? seed.categories
     : [
         ...local.categories,
         ...seed.categories.filter((sc) => !local.categories.some((lc) => lc.id === sc.id)),
       ];
-  const mergedSubs = forceOverwrite
+  const mergedSubsRaw = forceOverwrite
     ? seed.subcategories
     : [
         ...local.subcategories,
         ...seed.subcategories.filter((ss) => !local.subcategories.some((ls) => ls.id === ss.id)),
       ];
-  const mergedItems = forceOverwrite
+  const mergedItemsRaw = forceOverwrite
     ? seed.items
     : [
         ...local.items,
         ...seed.items.filter((si) => !local.items.some((li) => li.id === si.id)),
       ];
 
-  emitLocal({
-    source: 'local',
-    pages: mergedPages,
-    categories: mergedCats,
-    subcategories: mergedSubs,
-    items: mergedItems,
+  const healed = dedupeAndHealLocalSnapshot({
+    pages: mergedPagesRaw,
+    categories: mergedCatsRaw,
+    subcategories: mergedSubsRaw,
+    items: mergedItemsRaw,
   });
 
+  const restoredCategories = Math.max(0, healed.categories.length - local.categories.length);
+  const restoredItems = Math.max(0, healed.items.length - local.items.length);
+
+  emitLocal(healed);
+
   try {
-    const existingSnap = await getDocs(query(collection(db, 'cataloguePages'), limit(1)));
-    if (!forceOverwrite && !existingSnap.empty) {
-      return { pagesCount: mergedPages.length, itemsCount: mergedItems.length, syncedToCloud: true };
+    const [existingPagesSnap, existingCatsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'cataloguePages'), limit(1))),
+      getDocs(query(collection(db, 'catalogueCategories'), limit(1))),
+    ]);
+    if (!forceOverwrite && !existingPagesSnap.empty && !existingCatsSnap.empty) {
+      return {
+        pagesCount: healed.pages.length,
+        categoriesCount: healed.categories.length,
+        itemsCount: healed.items.length,
+        restoredCategories,
+        restoredItems,
+        syncedToCloud: true,
+      };
     }
 
     const ops: Array<() => Promise<void>> = [];
@@ -643,10 +882,24 @@ export async function seed21DomainCatalogues(forceOverwrite = false): Promise<{
     for (const op of ops) {
       await op();
     }
-    return { pagesCount: mergedPages.length, itemsCount: mergedItems.length, syncedToCloud: true };
+    return {
+      pagesCount: healed.pages.length,
+      categoriesCount: healed.categories.length,
+      itemsCount: healed.items.length,
+      restoredCategories,
+      restoredItems,
+      syncedToCloud: true,
+    };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, 'cataloguePages/seed');
-    return { pagesCount: mergedPages.length, itemsCount: mergedItems.length, syncedToCloud: false };
+    return {
+      pagesCount: healed.pages.length,
+      categoriesCount: healed.categories.length,
+      itemsCount: healed.items.length,
+      restoredCategories,
+      restoredItems,
+      syncedToCloud: false,
+    };
   }
 }
 
@@ -704,7 +957,19 @@ export async function syncLegacyCataloguesToMaster(input: {
 
   input.customPages.forEach((cp, idx) => {
     const pageId = sanitizeFirestoreId(cp.id || cp.slug, 'mpg');
-    if (!nextPages.some((p) => p.id === pageId || p.legacyCustomPageId === cp.id)) {
+    const cpSlugKey = normalizeKey(cp.slug);
+    const cpTitleKey = normalizeKey(cp.title);
+    const cpLabelKey = normalizeKey(cp.buttonLabel);
+    const existingMatch = nextPages.find(
+      (p) =>
+        p.id === cp.id ||
+        p.id === pageId ||
+        p.legacyCustomPageId === cp.id ||
+        (cpSlugKey && normalizeKey(p.slug) === cpSlugKey) ||
+        (cpTitleKey && normalizeKey(p.title) === cpTitleKey) ||
+        (cpLabelKey && normalizeKey(p.buttonLabel) === cpLabelKey)
+    );
+    if (!existingMatch) {
       nextPages.push({
         id: pageId,
         slug: cp.slug || pageId,
@@ -755,8 +1020,7 @@ export async function syncLegacyCataloguesToMaster(input: {
     }
 
     (cp.items || []).forEach((it, itemIdx) => {
-      const targetPageId =
-        nextPages.find((p) => p.id === pageId || p.legacyCustomPageId === cp.id)?.id || pageId;
+      const targetPageId = existingMatch?.id || pageId;
       const { catId, subId } = ensureCatAndSub(targetPageId, it.category || 'Signature', 'General');
       const itemId = sanitizeFirestoreId(`${targetPageId}_${it.id}`, 'mitem');
       if (!nextItems.some((m) => m.id === itemId)) {
@@ -942,13 +1206,13 @@ export async function syncLegacyCataloguesToMaster(input: {
     });
   }
 
-  emitLocal({
-    source: 'local',
+  const healed = dedupeAndHealLocalSnapshot({
     pages: nextPages,
     categories: nextCats,
     subcategories: nextSubs,
     items: nextItems,
   });
+  emitLocal(healed);
 
   return { importedItems, importedPages };
 }

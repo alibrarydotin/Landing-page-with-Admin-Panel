@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarPlus, ChevronLeft, ChevronRight, Menu, ShoppingBag, User, X } from 'lucide-react';
-import { PageIconDisplay } from '../PageIconDisplay';
+import { CalendarPlus, ChevronLeft, ChevronRight, Clock, LayoutGrid, Menu, ShoppingBag, User, X } from 'lucide-react';
+import { formatRemainingCountdown } from '../../services/recycleBinService';
 import {
   MasterCataloguePageDoc,
+  RetiredPageNotice,
   StorefrontCustomerAccount,
   StorefrontServiceConfig,
   StoreSettings,
@@ -23,6 +24,8 @@ interface StorefrontHeaderProps {
   eventBasketCount?: number;
   onOpenEventBasket?: () => void;
   customMasterPages?: MasterCataloguePageDoc[];
+  retiredPageNotices?: RetiredPageNotice[];
+  nowMs?: number;
   onOpenAccount: () => void;
   customerName?: string;
   customerAvatar?: string;
@@ -35,7 +38,6 @@ interface StorefrontHeaderProps {
 
 const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
   { route: 'home', label: 'Home' },
-  { route: 'catalogue-hub', label: 'All Services' },
   { route: 'menu', label: 'Menu' },
   { route: 'cake-studio', label: 'Cakes' },
   { route: 'gifts-decor', label: 'Gifts & Decor' },
@@ -46,6 +48,7 @@ const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
   { route: 'offers', label: 'Offers' },
   { route: 'reviews', label: 'Reviews' },
   { route: 'contact', label: 'Contact' },
+  { route: 'catalogue-hub', label: 'Catalogue' },
 ];
 
 export function StorefrontHeader({
@@ -58,6 +61,8 @@ export function StorefrontHeader({
   eventBasketCount = 0,
   onOpenEventBasket,
   customMasterPages = [],
+  retiredPageNotices = [],
+  nowMs = Date.now(),
   onOpenAccount,
   customerName,
   customerAvatar,
@@ -72,53 +77,41 @@ export function StorefrontHeader({
   const [canScrollRight, setCanScrollRight] = useState(false);
   const navScrollRef = useRef<HTMLElement | null>(null);
 
-  const legacyCustomNavPages = resolveCustomPages(settings).filter(
-    (p) => p.published && p.showInStorefrontNav
-  );
-  const customNavPages = (() => {
-    const map = new Map<
-      string,
-      { id: string; slug: string; buttonLabel: string; showIconOnButton: boolean; icon: string; iconSizePx?: number }
-    >();
-    customMasterPages
-      .filter((p) => p.status === 'published' && p.showInStorefrontNav)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .forEach((p) =>
-        map.set(p.slug, {
-          id: p.id,
-          slug: p.slug,
-          buttonLabel: p.buttonLabel || p.title,
-          showIconOnButton: p.showIconOnButton,
-          icon: p.icon,
-          iconSizePx: p.iconSizePx,
-        })
-      );
-    legacyCustomNavPages.forEach((p) => {
-      if (!map.has(p.slug)) {
-        map.set(p.slug, {
-          id: p.id,
-          slug: p.slug,
-          buttonLabel: p.buttonLabel,
-          showIconOnButton: p.showIconOnButton,
-          icon: p.icon,
-          iconSizePx: p.iconSizePx,
-        });
-      }
-    });
-    return Array.from(map.values());
-  })();
+  const activeNoticeCount = retiredPageNotices.filter(
+    (n) => new Date(n.expiresAtIso).getTime() > nowMs
+  ).length;
+  // Keep references used by ResizeObserver effect stable
+  void activeCustomPageSlug;
+  void customMasterPages;
+  void onNavigateCustomPage;
+  void formatRemainingCountdown;
+  void resolveCustomPages;
   const resolvedHeaderLogo = resolveSlotLogoInfo(settings.theme, 'landingHeader');
   const logoSrc = resolvedHeaderLogo.src;
   const headerLogoClass =
     resolvedHeaderLogo.shape === 'circle'
-      ? 'h-9 w-9 rounded-full object-cover border border-[#D7C2B9]/60 bg-white shrink-0'
+      ? 'h-8 w-8 sm:h-9 sm:w-9 rounded-full object-cover border border-[#D7C2B9]/60 bg-white shrink-0'
       : resolvedHeaderLogo.shape === 'square'
-        ? 'h-9 w-9 rounded-md object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0'
-        : 'h-9 w-12 rounded-lg object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0';
+        ? 'h-8 w-8 sm:h-9 sm:w-9 rounded-md object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0'
+        : 'h-8 w-10 sm:h-9 sm:w-12 rounded-lg object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0';
   const displayName =
     storefrontAccount?.name?.trim().split(' ')[0] ||
     customerName?.trim().split(' ')[0] ||
     '';
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [mobileMenuOpen]);
 
   const syncNavScrollState = useCallback(() => {
     const el = navScrollRef.current;
@@ -147,7 +140,7 @@ export function StorefrontHeader({
       ro?.disconnect();
       window.removeEventListener('resize', syncNavScrollState);
     };
-  }, [syncNavScrollState, customNavPages.length, isAdminPreview]);
+  }, [syncNavScrollState, isAdminPreview]);
 
   useEffect(() => {
     const el = navScrollRef.current;
@@ -180,13 +173,14 @@ export function StorefrontHeader({
   const headerStyles = getHeaderStyles(settings.theme);
 
   return (
+    <>
     <header className={headerStyles.wrapperClass} style={headerStyles.inlineStyle}>
-      <div className="w-full max-w-7xl mx-auto px-3 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-2.5 lg:gap-3 overflow-hidden">
-        {/* Left: Brand Logo + Display Name */}
+      <div className="w-full max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 lg:gap-3">
+        {/* Left: Brand Logo + Display Name (fluid truncation prevents clipping on small phones) */}
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="flex items-center gap-2 shrink-0 cursor-pointer text-left"
+          className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink cursor-pointer text-left"
         >
           <img
             src={logoSrc}
@@ -195,7 +189,7 @@ export function StorefrontHeader({
             className={headerLogoClass}
           />
           <span
-            className="font-display text-base sm:text-lg xl:text-xl font-bold tracking-tight whitespace-nowrap shrink-0"
+            className="font-display text-sm sm:text-base lg:text-lg xl:text-xl font-bold tracking-tight truncate max-w-[120px] sm:max-w-[200px] lg:max-w-none"
             style={{
               color: settings.theme.primaryColor,
               fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
@@ -225,9 +219,11 @@ export function StorefrontHeader({
             className="flex-1 min-w-0 flex items-center gap-3 xl:gap-4 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-1.5 px-1"
           >
             {NAV_LINKS.map((item) => {
+              const isCatalogue = item.route === 'catalogue-hub';
               const active =
                 activeRoute === item.route ||
-                (item.route === 'contact' && activeRoute === 'about');
+                (item.route === 'contact' && activeRoute === 'about') ||
+                (isCatalogue && activeRoute === 'custom-page');
               const svc = getServiceControlByRoute(services, item.route);
               return (
                 <button
@@ -236,20 +232,37 @@ export function StorefrontHeader({
                   data-active-nav={active ? 'true' : undefined}
                   onClick={() => handleNav(item.route)}
                   title={
-                    svc?.status === 'inactive'
-                      ? `${svc.name} temporarily paused`
-                      : svc?.status === 'coming-soon'
-                        ? `${svc.name} coming soon`
-                        : undefined
+                    isCatalogue
+                      ? 'Browse all event, wedding, decor & catering collections'
+                      : svc?.status === 'inactive'
+                        ? `${svc.name} temporarily paused`
+                        : svc?.status === 'coming-soon'
+                          ? `${svc.name} coming soon`
+                          : undefined
                   }
-                  className={`oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
-                    active
-                      ? 'font-semibold'
-                      : 'text-[#52443D] hover:text-[#1D1B17]'
-                  }`}
-                  style={active ? { color: settings.theme.primaryColor } : undefined}
+                  className={
+                    isCatalogue
+                      ? `oms-nav-link relative ml-1 px-3 py-1.5 rounded-full text-[12.5px] xl:text-[13px] font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 border ${
+                          active
+                            ? 'bg-[#411902] text-[#FFF8F0] border-[#411902] shadow-xs'
+                            : 'bg-[#FFF8F0] text-[#411902] border-[#D7A16B]/80 hover:bg-[#411902] hover:text-[#FFF8F0] hover:border-[#411902]'
+                        }`
+                      : `oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                          active
+                            ? 'font-semibold'
+                            : 'text-[#52443D] hover:text-[#1D1B17]'
+                        }`
+                  }
+                  style={!isCatalogue && active ? { color: settings.theme.primaryColor } : undefined}
                 >
+                  {isCatalogue && <LayoutGrid className="w-3.5 h-3.5 shrink-0" />}
                   <span>{item.label}</span>
+                  {isCatalogue && activeNoticeCount > 0 && (
+                    <span
+                      title={`${activeNoticeCount} page removal notice active`}
+                      className="w-1.5 h-1.5 rounded-full bg-[#A5374F] shrink-0"
+                    />
+                  )}
                   {svc?.status === 'inactive' && (
                     <span
                       aria-label="Service paused"
@@ -262,7 +275,7 @@ export function StorefrontHeader({
                       className="w-1.5 h-1.5 rounded-full bg-[#D97706] shrink-0"
                     />
                   )}
-                  {active && (
+                  {!isCatalogue && active && (
                     <span
                       aria-hidden="true"
                       className="absolute left-0 right-0 -bottom-0.5 h-0.5 rounded-full"
@@ -272,42 +285,6 @@ export function StorefrontHeader({
                 </button>
               );
             })}
-            {onNavigateCustomPage &&
-              customNavPages.map((pg) => {
-                const active =
-                  activeRoute === 'custom-page' && activeCustomPageSlug === pg.slug;
-                return (
-                  <button
-                    key={pg.id}
-                    type="button"
-                    data-active-nav={active ? 'true' : undefined}
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      onNavigateCustomPage(pg.slug);
-                    }}
-                    className={`oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
-                      active ? 'font-semibold' : 'text-[#52443D] hover:text-[#1D1B17]'
-                    }`}
-                    style={active ? { color: settings.theme.primaryColor } : undefined}
-                  >
-                    {pg.showIconOnButton && (
-                      <PageIconDisplay
-                        icon={pg.icon}
-                        sizePx={Math.min(20, pg.iconSizePx || 16)}
-                        filled={active}
-                      />
-                    )}
-                    <span>{pg.buttonLabel}</span>
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute left-0 right-0 -bottom-0.5 h-0.5 rounded-full"
-                        style={{ backgroundColor: settings.theme.primaryColor }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
           </nav>
 
           {canScrollRight && (
@@ -322,13 +299,13 @@ export function StorefrontHeader({
           )}
         </div>
 
-        {/* Right: Theme Settings + Account + Cart + Mobile Hamburger */}
+        {/* Right: Theme Settings + Account + Event Plan + Cart + Mobile Hamburger */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {isAdminPreview && onBackToThemeSettings && (
             <button
               type="button"
               onClick={onBackToThemeSettings}
-              className="hidden lg:inline-flex items-center px-2.5 xl:px-3 py-1.5 rounded-full border border-[#D7C2B9] bg-white/90 hover:bg-[#F9F3EB] text-[11px] xl:text-xs font-semibold text-[#52443D] hover:text-[#411902] whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden xl:inline-flex items-center px-3 py-1.5 rounded-full border border-[#D7C2B9] bg-white/90 hover:bg-[#F9F3EB] text-xs font-semibold text-[#52443D] hover:text-[#411902] whitespace-nowrap shrink-0 cursor-pointer"
             >
               Theme Settings
             </button>
@@ -337,25 +314,40 @@ export function StorefrontHeader({
           <button
             type="button"
             onClick={onOpenAccount}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
+            aria-label={displayName ? `Account: ${displayName}` : 'Open Account'}
+            title={
+              activeNoticeCount > 0
+                ? `${activeNoticeCount} page removal notice${activeNoticeCount > 1 ? 's' : ''} active`
+                : 'Open Account & Scoop Club'
+            }
+            className="relative inline-flex items-center justify-center gap-1.5 h-8 sm:h-auto min-w-[32px] px-1.5 sm:px-3 sm:py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
           >
             {customerAvatar || storefrontAccount?.avatarUrl ? (
               <img
                 src={customerAvatar || storefrontAccount?.avatarUrl}
                 alt={displayName || 'Guest'}
-                className="w-4.5 h-4.5 rounded-full object-cover shrink-0"
+                className="w-5 h-5 sm:w-4.5 sm:h-4.5 rounded-full object-cover shrink-0"
               />
             ) : (
               <User className="w-3.5 h-3.5 text-[#52443D] shrink-0" />
             )}
-            <span className="truncate">{displayName ? displayName : 'Account'}</span>
+            <span className="hidden sm:inline truncate">{displayName ? displayName : 'Account'}</span>
+            {activeNoticeCount > 0 && (
+              <span
+                aria-label={`${activeNoticeCount} page removal notice`}
+                className="absolute -top-1 -right-1 sm:static w-4 h-4 rounded-full bg-[#A5374F] text-white flex items-center justify-center shrink-0 ring-2 ring-white sm:-mr-1"
+              >
+                <Clock className="w-2.5 h-2.5" />
+              </span>
+            )}
           </button>
 
           {onOpenEventBasket && (
             <button
               type="button"
               onClick={onOpenEventBasket}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              aria-label={`Event Plan (${eventBasketCount})`}
+              className={`inline-flex items-center justify-center gap-1 h-8 sm:h-auto px-2 sm:px-3 sm:py-1.5 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 eventBasketCount > 0
                   ? 'border-[#A5374F] bg-[#FFF2F5] text-[#A5374F] hover:bg-[#FFE5EC]'
                   : 'border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-[#411902]'
@@ -363,19 +355,21 @@ export function StorefrontHeader({
               title="Open Multi-Service Event Plan Basket"
             >
               <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Event Plan</span>
-              <span className="font-mono tabular-nums">({eventBasketCount})</span>
+              <span className="hidden md:inline">Event Plan</span>
+              <span className="font-mono text-[11px] sm:text-xs tabular-nums">({eventBasketCount})</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onOpenCart}
-            className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold transition-all hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            aria-label={`Cart (${cartCount})`}
+            className="inline-flex items-center justify-center gap-1 sm:gap-1.5 h-8 sm:h-auto px-2.5 sm:px-3.5 sm:py-1.5 text-xs font-semibold transition-all hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
             style={getButtonInlineStyle(settings.theme, 'primary')}
           >
             <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-            <span className="font-mono tabular-nums">Cart ({cartCount})</span>
+            <span className="hidden sm:inline">Cart</span>
+            <span className="font-mono text-[11px] sm:text-xs tabular-nums">({cartCount})</span>
           </button>
 
           <button
@@ -383,63 +377,149 @@ export function StorefrontHeader({
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
-            className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-full border border-[#D7C2B9] text-[#411902] hover:bg-[#F9F3EB] shrink-0 cursor-pointer"
+            className="lg:hidden inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full border border-[#D7C2B9] bg-white text-[#411902] hover:bg-[#F9F3EB] shrink-0 cursor-pointer"
           >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileMenuOpen ? <X className="w-4 h-4 sm:w-5 sm:h-5" /> : <Menu className="w-4 h-4 sm:w-5 sm:h-5" />}
           </button>
         </div>
       </div>
+    </header>
 
-      {/* Mobile Dropdown Navigation */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-[#D7C2B9]/60 bg-white px-4 py-3 flex flex-col gap-1 shadow-md max-h-[75vh] overflow-y-auto">
-          {NAV_LINKS.map((item) => {
-            const active = activeRoute === item.route;
-            return (
-              <button
-                key={item.route}
-                type="button"
-                onClick={() => handleNav(item.route)}
-                className={`w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#411902] text-white'
-                    : 'text-[#1D1B17] hover:bg-[#F9F3EB]'
-                }`}
+    {/* Full-Height Mobile / Tablet Slide-Over Drawer (prevents double scrollbars & z-index overlap) */}
+    {mobileMenuOpen && (
+      <div
+        className="lg:hidden fixed inset-0 z-[100] flex justify-end"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Mobile navigation menu"
+      >
+        {/* Backdrop */}
+        <div
+          className="absolute inset-0 bg-black/45 backdrop-blur-xs"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+
+        {/* Slide-Over Panel */}
+        <div className="relative z-10 w-[min(88vw,340px)] h-full bg-[#FFFDF9] border-l border-[#D7C2B9] shadow-2xl flex flex-col">
+          {/* Drawer Header */}
+          <div className="px-4 h-16 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <img
+                src={logoSrc}
+                alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
+                referrerPolicy="no-referrer"
+                className="h-8 w-8 rounded-full object-cover border border-[#D7C2B9]/70 bg-white shrink-0"
+              />
+              <span
+                className="font-bold text-base truncate"
+                style={{
+                  color: settings.theme.primaryColor,
+                  fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
+                }}
               >
-                {item.label}
+                {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close navigation menu"
+              className="w-9 h-9 rounded-full border border-[#D7C2B9] bg-white text-[#411902] flex items-center justify-center shrink-0 hover:bg-[#F3E5D5] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Quick Actions Summary inside Drawer */}
+          <div className="px-4 py-3 border-b border-[#EFE3D9] grid grid-cols-3 gap-2 shrink-0 bg-white">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenAccount();
+              }}
+              className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl border border-[#E7D8CD] bg-[#FFFDF9] text-[#411902] text-[11px] font-semibold cursor-pointer"
+            >
+              <User className="w-4 h-4 text-[#A5374F]" />
+              <span className="truncate max-w-full">{displayName || 'Account'}</span>
+            </button>
+            {onOpenEventBasket && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenEventBasket();
+                }}
+                className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl border border-[#E7D8CD] bg-[#FFFDF9] text-[#411902] text-[11px] font-semibold cursor-pointer"
+              >
+                <CalendarPlus className="w-4 h-4 text-[#A5374F]" />
+                <span>Plan ({eventBasketCount})</span>
               </button>
-            );
-          })}
-          {onNavigateCustomPage &&
-            customNavPages.map((pg) => {
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenCart();
+              }}
+              className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl border border-[#411902] bg-[#411902] text-[#FFF8F0] text-[11px] font-semibold cursor-pointer"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>Cart ({cartCount})</span>
+            </button>
+          </div>
+
+          {/* Scrollable Links List (single clean scrollbar) */}
+          <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+            {NAV_LINKS.filter((l) => l.route !== 'catalogue-hub').map((item) => {
               const active =
-                activeRoute === 'custom-page' && activeCustomPageSlug === pg.slug;
+                activeRoute === item.route ||
+                (item.route === 'contact' && activeRoute === 'about');
               return (
                 <button
-                  key={pg.id}
+                  key={item.route}
                   type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onNavigateCustomPage(pg.slug);
-                  }}
-                  className={`w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+                  onClick={() => handleNav(item.route)}
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
                     active
-                      ? 'bg-[#411902] text-white'
-                      : 'text-[#1D1B17] hover:bg-[#F9F3EB]'
+                      ? 'bg-[#411902] text-[#FFF8F0]'
+                      : 'text-[#2D1F18] hover:bg-[#F9F3EB]'
                   }`}
                 >
-                  {pg.showIconOnButton && (
-                    <PageIconDisplay
-                      icon={pg.icon}
-                      sizePx={pg.iconSizePx || 18}
-                      filled={active}
-                    />
-                  )}
-                  <span>{pg.buttonLabel}</span>
+                  <span>{item.label}</span>
+                  {active && <span className="w-1.5 h-1.5 rounded-full bg-[#F5D8A8]" />}
                 </button>
               );
             })}
-          <div className="pt-2 mt-1 border-t border-[#D7C2B9]/40 flex flex-wrap gap-2">
+
+            {/* Highlighted Catalogue CTA */}
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => handleNav('catalogue-hub')}
+                className={`w-full px-4 py-3 rounded-xl text-sm font-bold transition-all cursor-pointer flex items-center justify-between gap-2 border ${
+                  activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
+                    ? 'bg-[#411902] text-[#FFF8F0] border-[#411902]'
+                    : 'bg-[#FFF8F0] text-[#411902] border-[#D7A16B] hover:bg-[#F3E5D5]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <LayoutGrid className="w-4 h-4 shrink-0" />
+                  Browse Full Catalogue
+                </span>
+                {activeNoticeCount > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#A5374F]">
+                    <Clock className="w-3.5 h-3.5" />
+                    {activeNoticeCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </nav>
+
+          {/* Drawer Footer Quick Links */}
+          <div className="px-4 py-3 border-t border-[#E7D8CD] bg-[#FFF8F0] flex flex-wrap gap-2 shrink-0">
             {isAdminPreview && onBackToThemeSettings && (
               <button
                 type="button"
@@ -455,27 +535,28 @@ export function StorefrontHeader({
             <button
               type="button"
               onClick={() => handleNav('about')}
-              className="px-3 py-1.5 rounded-full bg-[#F3EDE5] text-xs font-semibold text-[#411902] cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-white border border-[#D7C2B9] text-xs font-semibold text-[#411902] cursor-pointer"
             >
               Our Story
             </button>
             <button
               type="button"
               onClick={() => handleNav('tracking')}
-              className="px-3 py-1.5 rounded-full bg-[#F3EDE5] text-xs font-semibold text-[#411902] cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-white border border-[#D7C2B9] text-xs font-semibold text-[#411902] cursor-pointer"
             >
               Track Order
             </button>
             <button
               type="button"
               onClick={() => handleNav('certifications')}
-              className="px-3 py-1.5 rounded-full bg-[#F3EDE5] text-xs font-semibold text-[#411902] cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-white border border-[#D7C2B9] text-xs font-semibold text-[#411902] cursor-pointer"
             >
               FSSAI &amp; Awards
             </button>
           </div>
         </div>
-      )}
-    </header>
+      </div>
+    )}
+    </>
   );
 }

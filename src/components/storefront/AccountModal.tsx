@@ -4,10 +4,12 @@ import {
   Cake,
   Camera,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   Heart,
   Home,
+  Lock,
   LogOut,
   Mail,
   MailCheck,
@@ -36,8 +38,10 @@ import {
   MenuItem,
   PaymentLedgerEntryDoc,
   QuotationDoc,
+  RetiredPageNotice,
   StoreSettings,
 } from '../../types/oms';
+import { formatRemainingCountdown } from '../../services/recycleBinService';
 import {
   CustomerProfile,
   LOCAL_AREAS,
@@ -75,6 +79,10 @@ interface AccountModalProps {
   onTrackOrder: (orderId: string) => void;
   onNavigate: (route: StorefrontRoute) => void;
   onEnterAdmin?: () => void;
+  retiredPageNotices?: RetiredPageNotice[];
+  visitedPageSlugs?: string[];
+  nowMs?: number;
+  onOpenRetiredPage?: (slug: string) => void;
 }
 
 const INPUT_BASE_CLS =
@@ -97,6 +105,10 @@ export function AccountModal({
   onTrackOrder,
   onNavigate,
   onEnterAdmin,
+  retiredPageNotices = [],
+  visitedPageSlugs = [],
+  nowMs = Date.now(),
+  onOpenRetiredPage,
 }: AccountModalProps) {
   const {
     authProfileLoading,
@@ -559,6 +571,64 @@ export function AccountModal({
 
         {/* BODY */}
         <div className="flex-1 overflow-y-auto px-6 sm:px-7 py-6 bg-[#FAF6F0]/55 flex flex-col gap-5">
+          {retiredPageNotices.length > 0 && (
+            <div className="rounded-2xl bg-[#FFFDF9] border border-[#A5374F]/30 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#411902] flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#A5374F]" />
+                  <span>Page Removal Notice (48-Hour Window)</span>
+                </p>
+                <span className="text-[11px] font-medium text-[#7A685F]">
+                  Auto-clears when timer ends
+                </span>
+              </div>
+              <div className="divide-y divide-[#F2E7DF]">
+                {retiredPageNotices.map((notice) => {
+                  const cd = formatRemainingCountdown(notice.expiresAtIso, nowMs);
+                  if (cd.expired) return null;
+                  const visited = visitedPageSlugs.includes(notice.slug);
+                  return (
+                    <div
+                      key={`acct-retired-${notice.pageId}`}
+                      className="pt-2.5 first:pt-1 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-[#411902] flex items-center gap-1.5 truncate">
+                          <Lock className="w-3 h-3 text-[#A5374F] shrink-0" />
+                          <span className="truncate">{notice.title}</span>
+                          {visited && (
+                            <span className="text-[10px] font-medium text-[#A5374F] shrink-0">
+                              · Visited
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-[#6E5B4F] mt-0.5">
+                          This page has been retired and will be removed permanently in{' '}
+                          <span className="font-mono font-semibold text-[#A5374F] tabular-nums">
+                            {cd.label}
+                          </span>
+                          .
+                        </p>
+                      </div>
+                      {onOpenRetiredPage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenRetiredPage(notice.slug);
+                          }}
+                          className="text-[11px] font-semibold text-[#411902] hover:text-[#A5374F] underline underline-offset-2 cursor-pointer shrink-0"
+                        >
+                          View Notice
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'profile' && (
             <form onSubmit={handleSaveLocalProfile} className="flex flex-col gap-5">
               {profileSaved && (

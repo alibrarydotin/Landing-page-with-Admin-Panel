@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../firebase';
+import { moveToRecycleBin } from '../services/recycleBinService';
 import {
   ALL_WORKSPACE_MODULE_KEYS,
   fingerprintPayload,
@@ -3410,11 +3411,23 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteBulkPackage = (id: string) => {
+    const existing = data.bulkPackages.find((b) => b.id === id);
+    if (existing) {
+      void moveToRecycleBin({
+        entityType: 'package',
+        entityId: existing.id,
+        title: existing.title,
+        subtitle: `${existing.audience} · From ₹${existing.startingPrice.toLocaleString('en-IN')}`,
+        categoryLabel: 'Bulk Event Package',
+        deletedByName: userProfile?.displayName || 'Admin',
+        payload: { package: existing },
+      });
+    }
     setData((prev) => ({
       ...prev,
       bulkPackages: prev.bulkPackages.filter((b) => b.id !== id),
     }));
-    showToast('Removed bulk package');
+    showToast('Moved package to Recycle Bin');
   };
 
   const updateBulkInquiryStatus = (id: string, status: BulkInquiry['status'], quote?: number) => {
@@ -3651,11 +3664,24 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteDecorItem = (id: string) => {
+    const existing = data.decorItems.find((d) => d.id === id);
+    if (existing) {
+      void moveToRecycleBin({
+        entityType: 'decor',
+        entityId: existing.id,
+        title: existing.name,
+        subtitle: `₹${existing.price} / ${existing.unit}`,
+        categoryLabel: existing.category,
+        thumbnailUrl: existing.image,
+        deletedByName: userProfile?.displayName || 'Admin',
+        payload: { decor: existing },
+      });
+    }
     setData((prev) => ({
       ...prev,
       decorItems: prev.decorItems.filter((d) => d.id !== id),
     }));
-    showToast('Removed decoration item');
+    showToast('Moved decoration item to Recycle Bin');
   };
 
   const toggleDecorItemAvailable = (id: string) => {
@@ -3693,11 +3719,24 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteGiftItem = (id: string) => {
+    const existing = data.giftItems.find((g) => g.id === id);
+    if (existing) {
+      void moveToRecycleBin({
+        entityType: 'gift',
+        entityId: existing.id,
+        title: existing.name,
+        subtitle: `₹${existing.price} / ${existing.unit}`,
+        categoryLabel: existing.category,
+        thumbnailUrl: existing.image,
+        deletedByName: userProfile?.displayName || 'Admin',
+        payload: { gift: existing },
+      });
+    }
     setData((prev) => ({
       ...prev,
       giftItems: prev.giftItems.filter((g) => g.id !== id),
     }));
-    showToast('Removed gift item from catalog');
+    showToast('Moved gift item to Recycle Bin');
   };
 
   const toggleGiftItemAvailable = (id: string) => {

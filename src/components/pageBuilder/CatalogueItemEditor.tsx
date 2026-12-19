@@ -36,6 +36,7 @@ interface CatalogueItemEditorProps {
   ) => Promise<void>;
   onDuplicate: (item: CatalogueItemDoc) => Promise<void>;
   onDelete: (itemId: string) => Promise<void>;
+  onImageDeleted?: (info: { imageUrl: string; wasCover: boolean; item: CatalogueItemDoc }) => void;
   onClose: () => void;
 }
 
@@ -58,6 +59,7 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
   onSave,
   onDuplicate,
   onDelete,
+  onImageDeleted,
   onClose,
 }) => {
   const [draft, setDraft] = useState<CatalogueItemDoc>(item);
@@ -471,6 +473,11 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          onImageDeleted?.({
+                            imageUrl: imgUrl,
+                            wasCover: draft.mainImageUrl === imgUrl,
+                            item: draft,
+                          });
                           const next = draft.galleryImages.filter((_, i) => i !== idx);
                           setDraft({
                             ...draft,
@@ -480,6 +487,7 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
                           });
                         }}
                         className="text-rose-300 hover:text-rose-100 cursor-pointer"
+                        title="Remove image (moves to Recycle Bin)"
                       >
                         <X className="w-3 h-3" />
                       </button>

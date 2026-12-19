@@ -1669,6 +1669,68 @@ service cloud.firestore {
 
       allow delete: if isAdmin() && isValidId(entryId);
     }
+
+    // ---------------------------------------------------------
+    // 26. Soft-Delete Archive & 48h Sunset Notices (/recycleBin/{entryId})
+    // ---------------------------------------------------------
+    function isValidRecycleBinKeys(data) {
+      return data.keys().hasAll([
+          'id', 'entityType', 'entityId', 'title', 'deletedAtIso',
+          'deletedByUid', 'payload', 'deletedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'entityType', 'entityId', 'title', 'subtitle', 'categoryLabel',
+          'thumbnailUrl', 'icon', 'wasPublished', 'deletedAtIso', 'deletedByName',
+          'deletedByUid', 'expiresAtIso', 'parentPageId', 'parentPageTitle',
+          'parentCategoryId', 'parentSubcategoryId', 'imageParentKind',
+          'payload', 'deletedAt'
+        ]);
+    }
+
+    function isValidRecycleBinCore(data, entryId) {
+      return (data.id is string && data.id == entryId && isValidId(data.id)) &&
+        (data.entityType in ['page', 'category', 'subcategory', 'item', 'image', 'package', 'decor', 'gift']) &&
+        (isStr(data.entityId, 1, 200) && isStr(data.title, 1, 200)) &&
+        (isOptStr(data, 'subtitle', 400) && isOptStr(data, 'categoryLabel', 120)) &&
+        (isOptStr(data, 'thumbnailUrl', 250000) && isOptStr(data, 'icon', 160000)) &&
+        (!('wasPublished' in data) || data.wasPublished is bool);
+    }
+
+    function isValidRecycleBinMeta(data) {
+      return (isStr(data.deletedAtIso, 10, 40) && isOptStr(data, 'deletedByName', 120)) &&
+        (isStr(data.deletedByUid, 1, 128) && data.deletedByUid == request.auth.uid) &&
+        (isOptStr(data, 'expiresAtIso', 40) && isOptStr(data, 'parentPageId', 160) && isOptStr(data, 'parentPageTitle', 160)) &&
+        (isOptStr(data, 'parentCategoryId', 160) && isOptStr(data, 'parentSubcategoryId', 160)) &&
+        (!('imageParentKind' in data) || data.imageParentKind in ['page_banner', 'item_gallery', 'item_main', 'custom_icon']) &&
+        (data.payload is map && data.deletedAt is timestamp);
+    }
+
+    function isValidRecycleBinEntry(data, entryId) {
+      return (isValidRecycleBinKeys(data) && isValidRecycleBinCore(data, entryId)) &&
+        isValidRecycleBinMeta(data);
+    }
+
+    match /recycleBin/{entryId} {
+      allow get: if isVerifiedUser() && isValidId(entryId) && isStaff();
+      allow list: if isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isStaff() &&
+        isValidRecycleBinEntry(incoming(), entryId) &&
+        incoming().deletedByUid == request.auth.uid &&
+        incoming().deletedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(entryId) &&
+        isStaff() &&
+        isValidRecycleBinEntry(incoming(), entryId) &&
+        incoming().id == existing().id &&
+        incoming().deletedByUid == request.auth.uid &&
+        incoming().deletedAt == request.time;
+
+      allow delete: if isVerifiedUser() && isValidId(entryId) && isStaff();
+    }
   }
 }
 

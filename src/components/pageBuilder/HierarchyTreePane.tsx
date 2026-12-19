@@ -44,6 +44,9 @@ interface HierarchyTreePaneProps {
   onSeed21Domains: () => Promise<void>;
   onSyncLegacy: () => Promise<void>;
   isSeeding: boolean;
+  recycleBinCount?: number;
+  showRecycleBin?: boolean;
+  onToggleRecycleBin?: () => void;
 }
 
 export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
@@ -70,6 +73,9 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
   onSeed21Domains,
   onSyncLegacy,
   isSeeding,
+  recycleBinCount = 0,
+  showRecycleBin = false,
+  onToggleRecycleBin,
 }) => {
   const [expandedPages, setExpandedPages] = useState<Record<string, boolean>>({});
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
@@ -111,10 +117,10 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
   };
 
   return (
-    <aside className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl flex flex-col overflow-hidden h-full min-h-[620px]">
+    <aside className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl flex flex-col overflow-hidden h-full lg:min-h-[620px]">
       {/* Header */}
       <div className="p-3.5 border-b border-light-outline-variant bg-[#FFF8F0]">
-        <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center justify-between gap-2 mb-2">
           <div>
             <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#A5374F] block">
               Master Catalogue Tree
@@ -133,6 +139,28 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
           </button>
         </div>
 
+        {/* Live Totals Strip */}
+        <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+          <div className="rounded-lg bg-white border border-light-outline-variant/80 px-2 py-1 text-center">
+            <span className="block font-mono text-xs font-bold text-[#411902] tabular-nums">
+              {pages.length}
+            </span>
+            <span className="block text-[10px] text-light-on-surface-variant">Pages</span>
+          </div>
+          <div className="rounded-lg bg-white border border-light-outline-variant/80 px-2 py-1 text-center">
+            <span className="block font-mono text-xs font-bold text-[#411902] tabular-nums">
+              {categories.length}
+            </span>
+            <span className="block text-[10px] text-light-on-surface-variant">Categories</span>
+          </div>
+          <div className="rounded-lg bg-white border border-light-outline-variant/80 px-2 py-1 text-center">
+            <span className="block font-mono text-xs font-bold text-[#411902] tabular-nums">
+              {items.length}
+            </span>
+            <span className="block text-[10px] text-light-on-surface-variant">Services</span>
+          </div>
+        </div>
+
         {/* Search */}
         <div className="relative mb-2">
           <Search className="w-3.5 h-3.5 text-light-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -145,15 +173,18 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
           />
         </div>
 
-        {/* Status Filter */}
-        <div className="flex flex-wrap gap-1 mb-2.5">
+        {/* Status Filter + Recycle Bin */}
+        <div className="flex flex-wrap items-center gap-1 mb-2.5">
           {(['ALL', 'published', 'draft', 'archived'] as const).map((st) => (
             <button
               key={st}
               type="button"
-              onClick={() => onStatusFilterChange(st)}
+              onClick={() => {
+                if (showRecycleBin && onToggleRecycleBin) onToggleRecycleBin();
+                onStatusFilterChange(st);
+              }}
               className={`px-2 py-0.5 rounded-md text-[11px] font-semibold capitalize transition cursor-pointer ${
-                statusFilter === st
+                !showRecycleBin && statusFilter === st
                   ? 'bg-[#411902] text-white'
                   : 'bg-white border border-light-outline-variant text-light-on-surface-variant hover:bg-[#F3E5D5]/50'
               }`}
@@ -161,6 +192,32 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
               {st === 'ALL' ? 'All' : st}
             </button>
           ))}
+          {onToggleRecycleBin && (
+            <button
+              type="button"
+              onClick={onToggleRecycleBin}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                showRecycleBin
+                  ? 'bg-[#A5374F] text-white border border-[#A5374F]'
+                  : 'bg-white border border-rose-200 text-rose-700 hover:bg-rose-50'
+              }`}
+              title="Open Recycle Bin to restore or permanently delete items"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Recycle Bin</span>
+              {recycleBinCount > 0 && (
+                <span
+                  className={`font-mono text-[10px] tabular-nums px-1 rounded ${
+                    showRecycleBin
+                      ? 'bg-white/25 text-white'
+                      : 'bg-rose-100 text-rose-800'
+                  }`}
+                >
+                  {recycleBinCount}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Seed & Legacy Sync Controls */}
@@ -172,15 +229,17 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
                 disabled={isSeeding}
                 onClick={() => setConfirmSeed(true)}
                 className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-[#D7A16B] bg-white text-[#411902] text-[11px] font-semibold hover:bg-[#FFF3E3] transition cursor-pointer disabled:opacity-50"
+                title="Restore any missing starter A–U pages, categories, or sample services"
               >
                 <Sparkles className="w-3 h-3 text-[#A5374F]" />
-                21 Domains (A–U)
+                Restore A–U Data
               </button>
               <button
                 type="button"
                 disabled={isSeeding}
                 onClick={() => void onSyncLegacy()}
                 className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-light-outline-variant bg-white text-[#411902] text-[11px] font-semibold hover:bg-[#FFF3E3] transition cursor-pointer disabled:opacity-50"
+                title="Import old products, decor & gifts into Master Catalogue without creating duplicates"
               >
                 <RefreshCw className="w-3 h-3" />
                 Sync Legacy Items
@@ -219,10 +278,28 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
       {/* Tree Body */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-[760px]">
         {filteredPages.length === 0 && (
-          <div className="p-6 text-center text-xs text-light-on-surface-variant">
-            <Database className="w-6 h-6 mx-auto mb-2 opacity-40" />
-            No matching pages found. Click <strong>21 Domains (A–U)</strong> or{' '}
-            <strong>New Page</strong> above.
+          <div className="p-6 text-center text-xs text-light-on-surface-variant space-y-2">
+            <Database className="w-6 h-6 mx-auto opacity-40" />
+            {pages.length > 0 && statusFilter !== 'ALL' ? (
+              <>
+                <p>
+                  No <strong className="capitalize">{statusFilter}</strong> pages right now. You
+                  have <strong>{pages.length}</strong> total pages.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onStatusFilterChange('ALL')}
+                  className="px-3 py-1.5 rounded-lg bg-[#411902] text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Show All {pages.length} Pages
+                </button>
+              </>
+            ) : (
+              <p>
+                No matching pages found. Click <strong>Restore A–U Data</strong> or{' '}
+                <strong>New Page</strong> above.
+              </p>
+            )}
           </div>
         )}
 

@@ -924,7 +924,86 @@ export interface StoreSettings {
   storefrontServices?: StorefrontServiceConfig[];
   customPages?: CustomBuiltPage[];
   customIconLibrary?: CustomUploadedIcon[];
+  retiredPageNotices?: RetiredPageNotice[];
+  catalogueHubHero?: CatalogueHubHeroConfig;
   theme: LandingThemeSettings;
+}
+
+export type CatalogueHeroEffect =
+  | 'gold_shimmer'
+  | 'silk_glow'
+  | 'editorial_vignette'
+  | 'minimal_velvet';
+
+export type CatalogueHeroHeight = 'compact' | 'standard' | 'grand';
+
+export interface CatalogueHubHeroConfig {
+  eyebrow: string;
+  headline: string;
+  subtitle: string;
+  searchPlaceholder: string;
+  themePresetId: string;
+  gradientStart: string;
+  gradientMid: string;
+  gradientEnd: string;
+  accentColor: string;
+  textColor: string;
+  showBannerImage: boolean;
+  bannerImageUrl: string;
+  overlayOpacity: number;
+  bannerHeight: CatalogueHeroHeight;
+  effectStyle: CatalogueHeroEffect;
+}
+
+export type RecycleBinEntityType =
+  | 'page'
+  | 'category'
+  | 'subcategory'
+  | 'item'
+  | 'image'
+  | 'package'
+  | 'decor'
+  | 'gift';
+
+export interface RetiredPageNotice {
+  pageId: string;
+  slug: string;
+  title: string;
+  buttonLabel: string;
+  categoryLabel: string;
+  pageCode?: string;
+  icon: string;
+  iconSizePx?: number;
+  bannerImageUrl?: string;
+  deletedAtIso: string;
+  expiresAtIso: string;
+  showInStorefrontNav: boolean;
+  showInCatalogueHub: boolean;
+}
+
+export interface RecycleBinEntryDoc {
+  id: string;
+  entityType: RecycleBinEntityType;
+  entityId: string;
+  title: string;
+  subtitle?: string;
+  categoryLabel?: string;
+  thumbnailUrl?: string;
+  icon?: string;
+  wasPublished?: boolean;
+  deletedAtIso: string;
+  deletedByName?: string;
+  deletedByUid?: string;
+  /** Only set for previously published pages: 48-hour sunset grace window */
+  expiresAtIso?: string;
+  /** Origin reference for restoring nested items or images */
+  parentPageId?: string;
+  parentPageTitle?: string;
+  parentCategoryId?: string;
+  parentSubcategoryId?: string;
+  imageParentKind?: 'page_banner' | 'item_gallery' | 'item_main' | 'custom_icon';
+  /** Full serializable snapshot for exact one-click restore */
+  payload: Record<string, unknown>;
 }
 
 export type CustomIconGroup =

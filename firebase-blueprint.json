@@ -728,6 +728,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "receiptCode", "direction", "projectId", "clientUid", "amountInr", "status", "createdAt", "updatedAt"]
+    },
+    "RecycleBinEntry": {
+      "title": "RecycleBinEntry",
+      "description": "Soft-deleted page, category, subcategory, item, image, package, decor, or gift snapshot with optional 48-hour sunset timer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "entityType": { "type": "string", "enum": ["page", "category", "subcategory", "item", "image", "package", "decor", "gift"] },
+        "entityId": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 200 },
+        "deletedAtIso": { "type": "string", "maxLength": 40 },
+        "deletedByUid": { "type": "string", "maxLength": 128 },
+        "expiresAtIso": { "type": "string", "maxLength": 40 },
+        "payload": { "type": "object" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entityType", "entityId", "title", "deletedAtIso", "deletedByUid", "payload", "deletedAt"]
     }
   },
   "firestore": {
@@ -830,6 +847,10 @@
     "/paymentLedger/{entryId}": {
       "schema": { "$ref": "#/entities/PaymentLedgerEntry" },
       "description": "Manual UTR/cash/bank client receipts and vendor payout ledger entries."
+    },
+    "/recycleBin/{entryId}": {
+      "schema": { "$ref": "#/entities/RecycleBinEntry" },
+      "description": "Staff-managed soft-delete archive for pages, categories, subcategories, items, images, packages, decor, and gifts with optional 48-hour sunset expiry."
     }
   }
 }

@@ -340,6 +340,42 @@ export const DEFAULT_CUSTOM_PAGES: CustomBuiltPage[] = [
   },
 ];
 
+export function dedupeCustomPages(pages: CustomBuiltPage[]): CustomBuiltPage[] {
+  const seenIds = new Set<string>();
+  const seenSlugs = new Set<string>();
+  const seenLabels = new Set<string>();
+
+  // Prefer canonical master-catalogue IDs (avoiding accidental mpg_mpg_* double prefixes) and newer entries
+  const prioritized = [...pages].sort((a, b) => {
+    const aDouble = a.id.startsWith('mpg_mpg_') ? 1 : 0;
+    const bDouble = b.id.startsWith('mpg_mpg_') ? 1 : 0;
+    if (aDouble !== bDouble) return aDouble - bDouble;
+    const aMaster = a.id.startsWith('mpg_') ? 0 : 1;
+    const bMaster = b.id.startsWith('mpg_') ? 0 : 1;
+    if (aMaster !== bMaster) return aMaster - bMaster;
+    return String(b.updatedAtIso || '').localeCompare(String(a.updatedAtIso || ''));
+  });
+
+  const keptIds = new Set<string>();
+  for (const p of prioritized) {
+    const idKey = String(p.id || '').trim().toLowerCase();
+    const slugKey = String(p.slug || '').trim().toLowerCase();
+    const labelKey = String(p.buttonLabel || p.title || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, ' ');
+    if (!idKey || seenIds.has(idKey)) continue;
+    if (slugKey && seenSlugs.has(slugKey)) continue;
+    if (labelKey && seenLabels.has(labelKey)) continue;
+    seenIds.add(idKey);
+    if (slugKey) seenSlugs.add(slugKey);
+    if (labelKey) seenLabels.add(labelKey);
+    keptIds.add(p.id);
+  }
+
+  return pages.filter((p) => keptIds.has(p.id));
+}
+
 export function resolveCustomPages(
   settings?: Pick<StoreSettings, 'customPages'> | null
 ): CustomBuiltPage[] {
@@ -351,7 +387,7 @@ export function resolveCustomPages(
       items: p.items.map((it) => ({ ...it })),
     }));
   }
-  return saved.map((p, idx) => ({
+  const normalized = saved.map((p, idx) => ({
     ...p,
     id: String(p.id || `cp-${idx}`),
     slug: String(p.slug || `custom-page-${idx}`)
@@ -410,6 +446,8 @@ export function resolveCustomPages(
       : [],
     updatedAtIso: String(p.updatedAtIso || new Date().toISOString()),
   }));
+
+  return dedupeCustomPages(normalized);
 }
 
 export function createBlankCustomPage(index: number): CustomBuiltPage {

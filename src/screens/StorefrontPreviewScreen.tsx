@@ -27,11 +27,19 @@ import { CustomPageRenderer } from '../components/CustomPageRenderer';
 import { CatalogueHubView } from '../components/storefront/CatalogueHubView';
 import { CatalogueItemDetailModal } from '../components/storefront/CatalogueItemDetailModal';
 import { EventEnquiryBasketDrawer } from '../components/storefront/EventEnquiryBasketDrawer';
+import { RetiredPageSunsetView } from '../components/storefront/RetiredPageSunsetView';
 import {
   MasterCatalogueSnapshot,
   subscribeMasterCatalogue,
   toCustomBuiltPageAdapter,
 } from '../services/masterCatalogueService';
+import {
+  getVisitedCustomPages,
+  mergeActiveRetiredPageNotices,
+  recordVisitedCustomPage,
+  subscribeRecycleBin,
+  useNowTick,
+} from '../services/recycleBinService';
 import { resolveCustomPages } from '../utils/customPages';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -44,6 +52,7 @@ import {
   LockedCakeDesign,
   MasterCataloguePageDoc,
   MenuItem,
+  RecycleBinEntryDoc,
   StorefrontSection,
   TrustCredential,
 } from '../types/oms';
@@ -453,10 +462,48 @@ export function StorefrontPreviewScreen({
     [isPublic]
   );
 
+  const [binEntries, setBinEntries] = useState<RecycleBinEntryDoc[]>([]);
+  const [visitedPageSlugs, setVisitedPageSlugs] = useState<string[]>(() =>
+    getVisitedCustomPages()
+  );
+
+  useEffect(() => {
+    return subscribeRecycleBin(setBinEntries);
+  }, []);
+
+  const hasPotentialRetiredNotices = useMemo(() => {
+    const settingsHas = (settings.retiredPageNotices || []).some(
+      (n) => new Date(n.expiresAtIso).getTime() > Date.now()
+    );
+    const binHas = binEntries.some(
+      (e) =>
+        e.entityType === 'page' &&
+        e.wasPublished &&
+        e.expiresAtIso &&
+        new Date(e.expiresAtIso).getTime() > Date.now()
+    );
+    return settingsHas || binHas;
+  }, [settings.retiredPageNotices, binEntries]);
+
+  const retiredNowMs = useNowTick(hasPotentialRetiredNotices, 1000);
+
+  const activeRetiredNotices = useMemo(() => {
+    const liveSlugs = new Set(
+      masterCatalogue.pages.filter((p) => p.status === 'published').map((p) => p.slug)
+    );
+    return mergeActiveRetiredPageNotices(
+      settings.retiredPageNotices,
+      binEntries,
+      retiredNowMs
+    ).filter((n) => !liveSlugs.has(n.slug));
+  }, [settings.retiredPageNotices, binEntries, retiredNowMs, masterCatalogue.pages]);
+
   const navigateCustomPage = useCallback(
     (slug: string) => {
       setActiveCustomPageSlug(slug);
       setActiveRoute('custom-page');
+      recordVisitedCustomPage(slug);
+      setVisitedPageSlugs((prev) => (prev.includes(slug) ? prev : [slug, ...prev]));
       if (isPublic) {
         const nextHash = `#custom-page/${slug}`;
         if (window.location.hash !== nextHash) {
@@ -467,6 +514,11 @@ export function StorefrontPreviewScreen({
     },
     [isPublic]
   );
+
+  const activeRetiredNotice = useMemo(() => {
+    if (!activeCustomPageSlug) return null;
+    return activeRetiredNotices.find((n) => n.slug === activeCustomPageSlug) ?? null;
+  }, [activeCustomPageSlug, activeRetiredNotices]);
 
   const customPages = useMemo(() => resolveCustomPages(settings), [settings]);
   const activeMasterPage = useMemo(() => {
@@ -1161,6 +1213,8 @@ export function StorefrontPreviewScreen({
         eventBasketCount={eventBasket.length}
         onOpenEventBasket={() => setEventBasketOpen(true)}
         customMasterPages={masterCatalogue.pages}
+        retiredPageNotices={activeRetiredNotices}
+        nowMs={retiredNowMs}
         onOpenAccount={() => setAccountOpen(true)}
         customerName={profile.name}
         customerAvatar={profile.avatarUrl}
@@ -1470,6 +1524,10 @@ export function StorefrontPreviewScreen({
             pages={masterCatalogue.pages}
             categories={masterCatalogue.categories}
             items={masterCatalogue.items}
+            heroConfig={settings.catalogueHubHero}
+            retiredPageNotices={activeRetiredNotices}
+            nowMs={retiredNowMs}
+            onBackToHome={() => navigateRoute('home')}
             onOpenMasterPage={navigateCustomPage}
             onSelectItem={(item, pg) => {
               const catName =
@@ -1488,11 +1546,21 @@ export function StorefrontPreviewScreen({
           />
         )}
 
-        {activeRoute === 'custom-page' && activeCustomPage && (
+        {activeRoute === 'custom-page' && activeRetiredNotice && !activeMasterPage ? (
+          <RetiredPageSunsetView
+            notice={activeRetiredNotice}
+            nowMs={retiredNowMs}
+            wasPreviouslyVisited={visitedPageSlugs.includes(activeRetiredNotice.slug)}
+            onExploreServices={() => navigateRoute('catalogue-hub')}
+            onReturnHome={() => navigateRoute('home')}
+            onContactSupport={() => navigateRoute('contact')}
+          />
+        ) : activeRoute === 'custom-page' && activeCustomPage ? (
           <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8">
             <CustomPageRenderer
               page={activeCustomPage}
               isAdminPreview={!isPublic}
+              onBackToCatalogue={() => navigateRoute('catalogue-hub')}
               masterPage={activeMasterPage ?? undefined}
               masterCategories={
                 activeMasterPage
@@ -1520,7 +1588,7 @@ export function StorefrontPreviewScreen({
               onAddToEnquiryBasket={handleAddToEventBasket}
             />
           </section>
-        )}
+        ) : null}
       </main>
 
       <StorefrontFooter
@@ -1607,6 +1675,10 @@ export function StorefrontPreviewScreen({
         }}
         onNavigate={navigateRoute}
         onEnterAdmin={onEnterAdmin}
+        retiredPageNotices={activeRetiredNotices}
+        visitedPageSlugs={visitedPageSlugs}
+        nowMs={retiredNowMs}
+        onOpenRetiredPage={navigateCustomPage}
       />
 
       {viewingCredential && (
