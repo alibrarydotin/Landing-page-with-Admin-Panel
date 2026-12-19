@@ -1660,6 +1660,8 @@ export function StorefrontPreviewScreen({
         favorites={favorites}
         menuItems={menuItems}
         orders={mergedOrders}
+        bulkInquiries={bulkInquiries}
+        cateringPricing={cateringPricing}
         onClose={() => setAccountOpen(false)}
         onSaveProfile={handleSaveProfile}
         onAccountCreated={handleAccountCreated}

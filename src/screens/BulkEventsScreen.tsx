@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
+import { AdminFoodMenuStudio } from '../components/catering/AdminFoodMenuStudio';
+import { AdminOccasionTraditionStudio } from '../components/catering/AdminOccasionTraditionStudio';
 import { EventFunctionsManager } from '../components/events/EventFunctionsManager';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useAuth } from '../context/AuthContext';
@@ -57,6 +59,10 @@ import {
   validateAndProcessEventVideo,
   validateAndProcessProductImage,
 } from '../utils/imageUpload';
+import {
+  downloadCateringEstimatePdf,
+  downloadCateringMaterialPrepPdf,
+} from '../utils/cateringPdfEngine';
 import { downloadBulkEventsA4ReportPdf } from '../utils/pdfReportEngine';
 import { resolveStorefrontServices } from '../utils/serviceControls';
 
@@ -1905,6 +1911,12 @@ export function BulkEventsScreen() {
                     <p className="font-label text-label-sm text-light-on-surface">
                       Counters: {(inq.liveCounters && inq.liveCounters.length > 0 ? inq.liveCounters : inq.menuMix).join(', ')}
                     </p>
+                    {inq.selectedFoodMenu && inq.selectedFoodMenu.length > 0 && (
+                      <p className="font-body text-body-sm text-light-on-surface">
+                        Bhojan Food Menu ({inq.selectedFoodMenu.length}):{' '}
+                        {inq.selectedFoodMenu.join(', ')}
+                      </p>
+                    )}
                     {inq.selectedDishes && inq.selectedDishes.length > 0 && (
                       <p className="font-body text-body-sm text-light-on-surface">
                         Kitchen Dishes: {inq.selectedDishes.join(', ')}
@@ -1939,12 +1951,19 @@ export function BulkEventsScreen() {
                     {(inq.plateSubtotal !== undefined ||
                       inq.countersCost !== undefined ||
                       inq.infraCost !== undefined ||
+                      inq.foodMenuExtraCost !== undefined ||
+                      inq.specialistsFeeCost !== undefined ||
                       inq.discountSavings !== undefined) && (
                       <div className="pt-1.5 mt-1 border-t border-light-outline-variant/40 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-light-on-surface-variant tabular-nums">
                         {inq.plateSubtotal !== undefined && (
                           <span>
                             Menu: ₹{inq.plateSubtotal.toLocaleString('en-IN')}
                             {inq.perGuestBaseRate ? ` (₹${inq.perGuestBaseRate}/g)` : ''}
+                          </span>
+                        )}
+                        {inq.foodMenuExtraCost !== undefined && inq.foodMenuExtraCost > 0 && (
+                          <span>
+                            Bhojan Upgrade: ₹{inq.foodMenuExtraCost.toLocaleString('en-IN')}
                           </span>
                         )}
                         {inq.countersCost !== undefined && inq.countersCost > 0 && (
@@ -1961,6 +1980,11 @@ export function BulkEventsScreen() {
                         )}
                         {inq.dryIceCost !== undefined && inq.dryIceCost > 0 && (
                           <span>Dry-Ice: ₹{inq.dryIceCost.toLocaleString('en-IN')}</span>
+                        )}
+                        {inq.specialistsFeeCost !== undefined && inq.specialistsFeeCost > 0 && (
+                          <span>
+                            Specialists: ₹{inq.specialistsFeeCost.toLocaleString('en-IN')}
+                          </span>
                         )}
                         {inq.discountSavings !== undefined && inq.discountSavings > 0 && (
                           <span className="text-success font-semibold">
@@ -2060,7 +2084,44 @@ export function BulkEventsScreen() {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void downloadCateringEstimatePdf(
+                          inq,
+                          settings,
+                          cateringPricing.foodMenu,
+                          { isDraftPreview: false }
+                        ).then((file) => {
+                          showToast(`Booking PDF saved: ${file}`);
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-full border border-light-outline-variant bg-light-surface-bright hover:bg-light-surface-container-low text-light-on-surface font-label text-label-sm cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                        description
+                      </span>
+                      <span>Estimate PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void downloadCateringMaterialPrepPdf(
+                          inq,
+                          settings,
+                          cateringPricing.foodMenu
+                        ).then((file) => {
+                          showToast(`Material Prep PDF saved: ${file}`);
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-full border border-light-primary/40 bg-light-primary/10 hover:bg-light-primary/20 text-light-primary font-label text-label-sm cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                        inventory_2
+                      </span>
+                      <span>Material Prep PDF</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => deleteBulkInquiry(inq.id)}
@@ -2858,130 +2919,19 @@ export function BulkEventsScreen() {
             </div>
           </div>
 
-          {/* Section 1: Occasions Base Per-Guest Rates */}
-          <div className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-title text-title-md text-light-on-surface">
-                  Occasion Types &amp; Base Per-Guest Rates (₹ / Guest)
-                </h3>
-                <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Controls the Step 01 occasion cards and Menu Per-Plate base multiplier on the Customer Storefront.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setPricingDraft((prev) => ({
-                    ...prev,
-                    occasions: [
-                      ...prev.occasions,
-                      {
-                        id: `occ-${Date.now()}`,
-                        label: 'New Custom Celebration',
-                        basePerPlate: 200,
-                        desc: 'Curated live dessert & food service',
-                        active: true,
-                      },
-                    ],
-                  }))
-                }
-                className="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
-              >
-                + Add Occasion
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {pricingDraft.occasions.map((occ, idx) => (
-                <div
-                  key={occ.id}
-                  className="p-3 rounded-md bg-light-surface-container-low border border-light-outline-variant/50 flex flex-col gap-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={occ.label}
-                      onChange={(e) =>
-                        setPricingDraft((prev) => ({
-                          ...prev,
-                          occasions: prev.occasions.map((x, i) =>
-                            i === idx ? { ...x, label: e.target.value } : x
-                          ),
-                        }))
-                      }
-                      className="flex-1 px-2.5 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-label text-sm"
-                    />
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="font-mono text-xs text-light-on-surface-variant">₹/g</span>
-                      <input
-                        type="number"
-                        min={25}
-                        max={10000}
-                        value={occ.basePerPlate}
-                        onChange={(e) =>
-                          setPricingDraft((prev) => ({
-                            ...prev,
-                            occasions: prev.occasions.map((x, i) =>
-                              i === idx
-                                ? { ...x, basePerPlate: Math.max(25, Number(e.target.value) || 25) }
-                                : x
-                            ),
-                          }))
-                        }
-                        className="w-20 px-2 py-1.5 rounded border border-light-outline-variant bg-light-surface-bright font-mono text-sm text-right tabular-nums"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <input
-                      type="text"
-                      value={occ.desc}
-                      onChange={(e) =>
-                        setPricingDraft((prev) => ({
-                          ...prev,
-                          occasions: prev.occasions.map((x, i) =>
-                            i === idx ? { ...x, desc: e.target.value } : x
-                          ),
-                        }))
-                      }
-                      placeholder="Short subtitle..."
-                      className="flex-1 px-2.5 py-1 rounded border border-light-outline-variant/70 bg-light-surface-bright font-body text-xs"
-                    />
-                    <label className="inline-flex items-center gap-1 font-label text-xs cursor-pointer shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={occ.active}
-                        onChange={(e) =>
-                          setPricingDraft((prev) => ({
-                            ...prev,
-                            occasions: prev.occasions.map((x, i) =>
-                              i === idx ? { ...x, active: e.target.checked } : x
-                            ),
-                          }))
-                        }
-                        className="accent-light-primary"
-                      />
-                      <span>Active</span>
-                    </label>
-                    {pricingDraft.occasions.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPricingDraft((prev) => ({
-                            ...prev,
-                            occasions: prev.occasions.filter((_, i) => i !== idx),
-                          }))
-                        }
-                        className="font-label text-xs text-light-error hover:underline cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          {/* Section 1: Occasions, Package Inclusions & Ceremony Tradition Studio */}
+          <AdminOccasionTraditionStudio
+            pricingDraft={pricingDraft}
+            setPricingDraft={setPricingDraft}
+            onNotify={showToast}
+          />
+
+          {/* Section 1B: Full Bhojan / Banquet Food Menu Manager */}
+          <AdminFoodMenuStudio
+            pricingDraft={pricingDraft}
+            setPricingDraft={setPricingDraft}
+            onNotify={showToast}
+          />
 
           {/* Section 2: Live Counters & Decor Add-Ons */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">

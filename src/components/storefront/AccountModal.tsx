@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Cake,
   Camera,
   CheckCircle2,
   Clock,
+  Download,
   Eye,
   EyeOff,
   Heart,
@@ -23,6 +24,7 @@ import {
   Store,
   User,
   UserCheck,
+  Utensils,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -33,6 +35,8 @@ import {
   subscribeQuotations,
 } from '../../services/quotationPaymentService';
 import {
+  BulkInquiry,
+  CateringPricingConfig,
   Customer,
   CustomerEnquiryDoc,
   MenuItem,
@@ -55,6 +59,7 @@ import {
   resolveScoopTier,
   TIER_THRESHOLDS,
 } from '../../utils/loyaltyRules';
+import { downloadCateringEstimatePdf } from '../../utils/cateringPdfEngine';
 import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
 interface AccountModalProps {
@@ -66,6 +71,8 @@ interface AccountModalProps {
   favorites: string[];
   menuItems: MenuItem[];
   orders: OrderRecord[];
+  bulkInquiries?: BulkInquiry[];
+  cateringPricing?: CateringPricingConfig;
   onClose: () => void;
   onSaveProfile: (next: CustomerProfile) => void;
   onAccountCreated?: (input: {
@@ -97,6 +104,8 @@ export function AccountModal({
   favorites,
   menuItems,
   orders,
+  bulkInquiries = [],
+  cateringPricing,
   onClose,
   onSaveProfile,
   onAccountCreated,
@@ -141,6 +150,40 @@ export function AccountModal({
   const [quoteResponseNote, setQuoteResponseNote] = useState<Record<string, string>>({});
   const [authSubTab, setAuthSubTab] = useState<'signin' | 'signup' | 'reset'>('signin');
   const pendingAdminRedirectRef = useRef(false);
+
+  const myCateringBookings = useMemo(() => {
+    let savedRefs: string[] = [];
+    try {
+      const raw = localStorage.getItem('oms_customer_catering_refs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) savedRefs = parsed;
+      }
+    } catch {
+      savedRefs = [];
+    }
+    const emailCandidates = new Set(
+      [profile.email, firebaseUser?.email]
+        .filter(Boolean)
+        .map((s) => String(s).trim().toLowerCase())
+    );
+    const phoneDigits = (profile.phone || '').replace(/[^\d]/g, '').slice(-10);
+
+    return bulkInquiries.filter((inq) => {
+      if (savedRefs.includes(inq.id)) return true;
+      if (
+        inq.customerEmail &&
+        emailCandidates.has(inq.customerEmail.trim().toLowerCase())
+      ) {
+        return true;
+      }
+      if (phoneDigits.length === 10) {
+        const inqPhone = (inq.contactPhone || '').replace(/[^\d]/g, '').slice(-10);
+        if (inqPhone === phoneDigits) return true;
+      }
+      return false;
+    });
+  }, [bulkInquiries, profile.email, profile.phone, firebaseUser?.email, open]);
 
   // Local Customer Profile form
   const [name, setName] = useState(profile.name);
@@ -526,7 +569,10 @@ export function AccountModal({
               {
                 id: 'enquiries',
                 label: 'Event Quotes & Receipts',
-                count: customerEnquiries.length + customerQuotes.length,
+                count:
+                  myCateringBookings.length +
+                  customerEnquiries.length +
+                  customerQuotes.length,
               },
               { id: 'favorites', label: 'Saved Favorites', count: favoriteItems.length },
               {
@@ -882,11 +928,100 @@ export function AccountModal({
 
           {activeTab === 'enquiries' && (
             <div className="flex flex-col gap-5">
+              {/* Saved Catering Estimates & Locked Bookings (Visible to Guests & Signed-In Users) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#411902] flex items-center gap-1.5">
+                    <Utensils className="w-3.5 h-3.5 text-[#A5374F]" />
+                    <span>My Catering Bookings &amp; Official Estimates ({myCateringBookings.length})</span>
+                  </h3>
+                </div>
+                {myCateringBookings.length === 0 ? (
+                  <p className="text-xs text-[#6E5B4F] bg-white rounded-xl border border-[#E7D8CD] p-3.5">
+                    When you lock a catering booking, your complete selected menu, add-ons, advance details, and downloadable official PDF stay saved here permanently.
+                  </p>
+                ) : (
+                  myCateringBookings.map((bk) => (
+                    <div
+                      key={bk.id}
+                      className="rounded-2xl bg-white border border-[#D7C2B9] p-4 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="font-mono text-[11px] font-bold text-[#A5374F]">
+                            Ref #{bk.id} · {bk.eventDate}
+                          </span>
+                          <h4 className="font-bold text-sm text-[#411902] truncate">
+                            {bk.eventType} ({bk.guestCountNumber ?? bk.guestTier} Guests)
+                          </h4>
+                          <p className="text-[11px] text-[#6E5B4F] truncate">
+                            {bk.venue}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="font-mono text-sm font-bold text-[#411902] tabular-nums block">
+                            ₹{bk.estimatedQuote.toLocaleString('en-IN')}
+                          </span>
+                          <span className="text-[10px] font-semibold text-emerald-700">
+                            {bk.status}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-[#52443D] space-y-1 pt-2 border-t border-[#E7D8CD]">
+                        {bk.selectedFoodMenu && bk.selectedFoodMenu.length > 0 && (
+                          <p>
+                            <strong className="text-[#411902]">Bhojan Menu ({bk.selectedFoodMenu.length}):</strong>{' '}
+                            {bk.selectedFoodMenu.join(', ')}
+                          </p>
+                        )}
+                        {bk.liveCounters && bk.liveCounters.length > 0 && (
+                          <p>
+                            <strong className="text-[#411902]">Live Counters:</strong>{' '}
+                            {bk.liveCounters.join(', ')}
+                          </p>
+                        )}
+                        {bk.selectedInfraItems && bk.selectedInfraItems.length > 0 && (
+                          <p>
+                            <strong className="text-[#411902]">Gate-to-Stage Setup:</strong>{' '}
+                            {bk.selectedInfraItems.length} item(s)
+                          </p>
+                        )}
+                        {bk.advanceAmount ? (
+                          <p className="font-mono text-[#1E6B43] font-semibold tabular-nums">
+                            Token Advance ({bk.advancePercent ?? 25}%): ₹
+                            {bk.advanceAmount.toLocaleString('en-IN')} · {bk.advancePaymentMode || 'Advance Lock'}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      <div className="pt-1 flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void downloadCateringEstimatePdf(
+                              bk,
+                              settings as StoreSettings | undefined,
+                              cateringPricing?.foodMenu,
+                              { isDraftPreview: false }
+                            );
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-[#F5D8A8] text-xs font-semibold cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download Official PDF</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
               {!firebaseUser ? (
                 <div className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-6 text-center space-y-3">
                   <Sparkles className="w-8 h-8 text-[#A5374F] mx-auto" />
                   <p className="text-sm font-semibold text-[#411902]">
-                    Sign in to view your submitted Event Enquiries, Quotations &amp; Payment Receipts
+                    Sign in to view your Event Enquiries, Quotations &amp; Payment Receipts synced to your cloud account
                   </p>
                   <button
                     type="button"

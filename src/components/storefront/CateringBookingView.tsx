@@ -14,7 +14,9 @@ import {
   Clock,
   Cloud,
   Crown,
+  Download,
   Droplets,
+  Eye,
   Flame,
   Flower2,
   Gift,
@@ -26,6 +28,7 @@ import {
   Palette,
   PauseCircle,
   Phone,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Snowflake,
@@ -41,12 +44,15 @@ import {
 import {
   BulkInquiry,
   BulkPackage,
+  CateringFoodMenuCategory,
   CateringInfraCategory,
+  CateringOccasionRate,
   CateringPartnerBrand,
   CateringPricingConfig,
   CateringTeam,
   CateringTeamIcon,
   CateringTradition,
+  CateringTraditionConfig,
   EventOrganiserProfile,
   FoodExhibitionConfig,
   MasterChefProfile,
@@ -66,14 +72,25 @@ import {
   pickBestTeamForBooking,
 } from '../../utils/cateringCapacity';
 import {
+  CATERING_FOOD_MENU_CATEGORY_META,
   CATERING_INFRA_CATEGORY_META,
   CATERING_TRADITIONS,
+  DEFAULT_CATERING_FOOD_MENU,
   DEFAULT_CATERING_INFRA_CATALOG,
   calculateCateringEstimate,
   getGuestTierLabel,
   matchReadyPackagePreset,
 } from '../../utils/cateringPricing';
+import {
+  downloadCateringEstimatePdf,
+  preloadCateringPdfLogo,
+} from '../../utils/cateringPdfEngine';
 import { OptimizedImage } from '../OptimizedImage';
+import { OccasionDetailModal, TraditionDetailModal } from './OccasionDetailModal';
+import {
+  SpecialistModalSubject,
+  SpecialistProfileModal,
+} from './SpecialistProfileModal';
 
 interface CateringBookingViewProps {
   config: FoodExhibitionConfig;
@@ -223,6 +240,14 @@ export function CateringBookingView({
     () => cateringPricing.occasions.filter((o) => o.active),
     [cateringPricing]
   );
+  const activeTraditions = useMemo(
+    () =>
+      (Array.isArray(cateringPricing.traditions) && cateringPricing.traditions.length > 0
+        ? cateringPricing.traditions
+        : CATERING_TRADITIONS
+      ).filter((t) => t.active !== false),
+    [cateringPricing]
+  );
   const activeCounters = useMemo(
     () => cateringPricing.liveCounters.filter((c) => c.active),
     [cateringPricing]
@@ -243,6 +268,14 @@ export function CateringBookingView({
       ).filter((item) => item.active),
     [cateringPricing]
   );
+  const activeFoodMenu = useMemo(
+    () =>
+      (Array.isArray(cateringPricing.foodMenu) && cateringPricing.foodMenu.length > 0
+        ? cateringPricing.foodMenu
+        : DEFAULT_CATERING_FOOD_MENU
+      ).filter((item) => item.active),
+    [cateringPricing]
+  );
 
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
@@ -252,6 +285,8 @@ export function CateringBookingView({
   );
   const [religionTradition, setReligionTradition] =
     useState<CateringTradition>('Hindu Tradition');
+  const [inspectedOccasion, setInspectedOccasion] = useState<CateringOccasionRate | null>(null);
+  const [inspectedTradition, setInspectedTradition] = useState<CateringTraditionConfig | null>(null);
   const [customTraditionNote, setCustomTraditionNote] = useState('');
   const [guestCount, setGuestCount] = useState<number>(350);
   const [guestInputText, setGuestInputText] = useState<string>('350');
@@ -274,6 +309,16 @@ export function CateringBookingView({
     'Fresh Belgian Waffle Station',
   ]);
   const [selectedDishes, setSelectedDishes] = useState<string[]>([]);
+  const [selectedFoodMenu, setSelectedFoodMenu] = useState<string[]>([
+    'Fresh Nimbu Masala Shikanji',
+    'Paneer Butter Masala',
+    'Dal Makhani (Slow Cooked)',
+    'Butter Naan',
+    'Jeera Pulao',
+    'Hot Gulab Jamun',
+  ]);
+  const [foodMenuCat, setFoodMenuCat] = useState<'all' | CateringFoodMenuCategory>('all');
+  const [foodMenuSearch, setFoodMenuSearch] = useState('');
   const [dietaryPrefs, setDietaryPrefs] = useState<string[]>(['100% Pure Veg', 'Eggless Only']);
 
   // Step 3: Styling, Gate-to-Stage Infra & Specialists
@@ -291,6 +336,9 @@ export function CateringBookingView({
   const [selectedEventOrganiser, setSelectedEventOrganiser] = useState<string>(
     prefill?.eventOrganiser || ''
   );
+  const [inspectedSpecialist, setInspectedSpecialist] = useState<SpecialistModalSubject | null>(
+    null
+  );
   const [staffRequired, setStaffRequired] = useState(true);
   const [dryIceBackup, setDryIceBackup] = useState(true);
 
@@ -307,6 +355,7 @@ export function CateringBookingView({
   const [policyAccepted, setPolicyAccepted] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const [lastSubmittedInquiry, setLastSubmittedInquiry] = useState<BulkInquiry | null>(null);
   const [submittedRef, setSubmittedRef] = useState<{
     id: string;
     total: number;
@@ -317,10 +366,15 @@ export function CateringBookingView({
     guestCount: number;
     tradition?: string;
     infraCount?: number;
+    foodMenuCount?: number;
     advanceMode?: string;
     teamName?: string;
     teamStrength?: number;
   } | null>(null);
+
+  useEffect(() => {
+    preloadCateringPdfLogo(settings.theme?.brandLogoUrl);
+  }, [settings.theme?.brandLogoUrl]);
 
   // Keep selections valid when Admin toggles occasions/counters/decor
   useEffect(() => {
@@ -360,6 +414,42 @@ export function CateringBookingView({
     [activeInfraCatalog, activeSelectedInfraIds]
   );
 
+  const activeSelectedFoodMenu = useMemo(
+    () => selectedFoodMenu.filter((name) => activeFoodMenu.some((f) => f.name === name)),
+    [selectedFoodMenu, activeFoodMenu]
+  );
+
+  const visibleFoodMenuItems = useMemo(() => {
+    const q = foodMenuSearch.trim().toLowerCase();
+    return activeFoodMenu.filter((item) => {
+      const catMatch = foodMenuCat === 'all' || item.category === foodMenuCat;
+      if (!catMatch) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        (item.desc || '').toLowerCase().includes(q)
+      );
+    });
+  }, [activeFoodMenu, foodMenuCat, foodMenuSearch]);
+
+  const selectedPartnerObj = useMemo(
+    () => activePartners.find((p) => p.brandName === selectedPartnerBrand) || null,
+    [activePartners, selectedPartnerBrand]
+  );
+  const selectedChefObj = useMemo(
+    () => activeChefs.find((c) => c.name === selectedMasterChef) || null,
+    [activeChefs, selectedMasterChef]
+  );
+  const selectedOrganiserObj = useMemo(
+    () => activeOrganisers.find((o) => o.name === selectedEventOrganiser) || null,
+    [activeOrganisers, selectedEventOrganiser]
+  );
+
+  const partnerBrandFee = Math.max(0, Math.round(selectedPartnerObj?.bookingFee || 0));
+  const masterChefFee = Math.max(0, Math.round(selectedChefObj?.bookingFee || 0));
+  const eventOrganiserFee = Math.max(0, Math.round(selectedOrganiserObj?.bookingFee || 0));
+  const specialistsFeeCost = partnerBrandFee + masterChefFee + eventOrganiserFee;
+
   const toggleInList = (
     value: string,
     setter: React.Dispatch<React.SetStateAction<string[]>>
@@ -381,6 +471,8 @@ export function CateringBookingView({
           selectedDecor: activeSelectedDecor,
           selectedInfraIds: activeSelectedInfraIds,
           selectedDishesCount: selectedDishes.length,
+          selectedFoodMenuNames: activeSelectedFoodMenu,
+          specialistsFeeCost,
           staffRequired,
           dryIceBackup,
         },
@@ -394,6 +486,8 @@ export function CateringBookingView({
       activeSelectedDecor,
       activeSelectedInfraIds,
       selectedDishes.length,
+      activeSelectedFoodMenu,
+      specialistsFeeCost,
       staffRequired,
       dryIceBackup,
       cateringPricing,
@@ -513,7 +607,7 @@ export function CateringBookingView({
     }
 
     const teamToAssign = assignedTeamPreview;
-    const refId = onSubmitCateringBooking({
+    const bookingPayload: Omit<BulkInquiry, 'id' | 'createdAt' | 'status'> = {
       contactName: contactName.trim(),
       contactPhone: contactPhone.trim(),
       customerEmail: customerEmail.trim() || undefined,
@@ -527,16 +621,20 @@ export function CateringBookingView({
       guestCountNumber: pricing.safeGuestCount,
       eventDate,
       eventTime,
-      venue: `${venue.trim()}, ${cityArea}`,
+      venue: `${venue.trim() || 'Venue To Be Confirmed'}, ${cityArea}`,
       cityArea,
       venueType,
       servingStyle,
       menuMix:
-        selectedDishes.length > 0
-          ? selectedDishes
-          : activeSelectedCounters.length > 0
-            ? activeSelectedCounters
-            : ['Artisanal Gelato Counter'],
+        activeSelectedFoodMenu.length > 0
+          ? activeSelectedFoodMenu
+          : selectedDishes.length > 0
+            ? selectedDishes
+            : activeSelectedCounters.length > 0
+              ? activeSelectedCounters
+              : ['Artisanal Gelato Counter'],
+      selectedFoodMenu: activeSelectedFoodMenu,
+      foodMenuExtraCost: pricing.foodMenuExtraCost,
       selectedDishes,
       liveCounters: activeSelectedCounters,
       decorAddons: activeSelectedDecor,
@@ -553,8 +651,12 @@ export function CateringBookingView({
       staffRequired,
       dryIceBackup,
       selectedPartnerBrand: selectedPartnerBrand || undefined,
+      partnerBrandFee: partnerBrandFee || undefined,
       selectedMasterChef: selectedMasterChef || undefined,
+      masterChefFee: masterChefFee || undefined,
       selectedEventOrganiser: selectedEventOrganiser || undefined,
+      eventOrganiserFee: eventOrganiserFee || undefined,
+      specialistsFeeCost: specialistsFeeCost || undefined,
       assignedTeamId: teamToAssign?.id,
       assignedTeamName: teamToAssign?.name,
       assignedTeamStrength: teamToAssign?.strengthCount,
@@ -577,7 +679,32 @@ export function CateringBookingView({
       policyTitleSnapshot: cateringPricing.bookingPolicyTitle,
       estimatedQuote: pricing.estimatedQuote,
       notes: notes.trim() || `Point-to-point catering booking for ${eventType} (${religionTradition}).`,
-    });
+    };
+
+    const refId = onSubmitCateringBooking(bookingPayload);
+
+    // Save ref locally so customer always sees their dispute-proof estimate in My Account
+    try {
+      const storageKey = 'oms_customer_catering_refs_v1';
+      const raw = localStorage.getItem(storageKey);
+      const parsed: string[] = raw ? JSON.parse(raw) : [];
+      const nextRefs = [refId, ...parsed.filter((r) => r !== refId)].slice(0, 50);
+      localStorage.setItem(storageKey, JSON.stringify(nextRefs));
+    } catch {
+      // Ignore storage quota issues safely
+    }
+
+    const fullSnapshot: BulkInquiry = {
+      ...bookingPayload,
+      id: refId,
+      createdAt: new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      status: 'New Inquiry',
+    };
+    setLastSubmittedInquiry(fullSnapshot);
 
     setSubmittedRef({
       id: refId,
@@ -589,11 +716,97 @@ export function CateringBookingView({
       guestCount: pricing.safeGuestCount,
       tradition: religionTradition,
       infraCount: selectedInfraItems.length,
+      foodMenuCount: activeSelectedFoodMenu.length,
       advanceMode: advancePaymentMode,
       teamName: teamToAssign?.name,
       teamStrength: teamToAssign?.strengthCount,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDownloadLiveEstimatePdf = () => {
+    const draftSnapshot: BulkInquiry = {
+      id: 'EST-DRAFT',
+      createdAt: new Date().toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      status: 'New Inquiry',
+      contactName: contactName.trim() || profile.name || 'Valued Guest',
+      contactPhone: contactPhone.trim() || profile.phone || '-',
+      customerEmail: customerEmail.trim() || profile.email || undefined,
+      eventType,
+      religionTradition,
+      customTraditionNote:
+        religionTradition === 'Other Custom Tradition'
+          ? customTraditionNote.trim() || undefined
+          : undefined,
+      guestTier: getGuestTierLabel(pricing.safeGuestCount, cateringPricing),
+      guestCountNumber: pricing.safeGuestCount,
+      eventDate,
+      eventTime,
+      venue: `${venue.trim() || 'Venue To Be Confirmed'}, ${cityArea}`,
+      cityArea,
+      venueType,
+      servingStyle,
+      menuMix:
+        activeSelectedFoodMenu.length > 0
+          ? activeSelectedFoodMenu
+          : activeSelectedCounters.length > 0
+            ? activeSelectedCounters
+            : ['Artisanal Gelato Counter'],
+      selectedFoodMenu: activeSelectedFoodMenu,
+      foodMenuExtraCost: pricing.foodMenuExtraCost,
+      selectedDishes,
+      liveCounters: activeSelectedCounters,
+      decorAddons: activeSelectedDecor,
+      selectedInfraIds: activeSelectedInfraIds,
+      selectedInfraItems: selectedInfraItems.map((item) => ({
+        id: item.id,
+        category: item.category,
+        name: item.name,
+        designStyle: item.designStyle,
+        price: item.price,
+      })),
+      infraCost: pricing.infraCost,
+      dietaryPrefs,
+      staffRequired,
+      dryIceBackup,
+      selectedPartnerBrand: selectedPartnerBrand || undefined,
+      partnerBrandFee: partnerBrandFee || undefined,
+      selectedMasterChef: selectedMasterChef || undefined,
+      masterChefFee: masterChefFee || undefined,
+      selectedEventOrganiser: selectedEventOrganiser || undefined,
+      eventOrganiserFee: eventOrganiserFee || undefined,
+      specialistsFeeCost: specialistsFeeCost || undefined,
+      assignedTeamId: assignedTeamPreview?.id,
+      assignedTeamName: assignedTeamPreview?.name,
+      assignedTeamStrength: assignedTeamPreview?.strengthCount,
+      appliedPackageId: appliedPackage?.id,
+      appliedPackageTitle: appliedPackage?.title,
+      perGuestBaseRate: pricing.effectiveMenuPerGuest,
+      effectivePerGuest: pricing.effectivePerGuest,
+      plateSubtotal: pricing.plateSubtotal,
+      countersCost: pricing.countersCost,
+      decorCost: pricing.decorCost,
+      staffCost: pricing.staffCost,
+      dryIceCost: pricing.dryIceCost,
+      discountPct: pricing.discountPct,
+      discountSavings: pricing.discountSavings,
+      advancePercent: pricing.advancePercent,
+      advanceAmount: pricing.advanceAmount,
+      advancePaymentMode,
+      policyAccepted,
+      policyTitleSnapshot: cateringPricing.bookingPolicyTitle,
+      estimatedQuote: pricing.estimatedQuote,
+      notes: notes.trim() || `Pre-lock catering estimate for ${eventType} (${religionTradition}).`,
+    };
+    void downloadCateringEstimatePdf(draftSnapshot, settings, activeFoodMenu, {
+      isDraftPreview: true,
+    }).then((fileName) => {
+      onNotify?.(`Estimate PDF downloaded: ${fileName}`);
+    });
   };
 
   const availableMenuChoices = useMemo(
@@ -715,10 +928,29 @@ export function CateringBookingView({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {lastSubmittedInquiry && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void downloadCateringEstimatePdf(
+                      lastSubmittedInquiry,
+                      settings,
+                      activeFoodMenu,
+                      { isDraftPreview: false }
+                    ).then((file) => {
+                      onNotify?.(`Official booking PDF saved: ${file}`);
+                    });
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#411902] text-[#F5D8A8] text-xs font-bold hover:bg-[#5C2E14] transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Official Booking PDF</span>
+                </button>
+              )}
               {whatsappDigits && (
                 <a
                   href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
-                    `Hello One More Scoop Catering Desk! Booking Ref: ${submittedRef.id}\nOccasion: ${submittedRef.eventType}${submittedRef.tradition ? ` (${submittedRef.tradition})` : ''}\nDate: ${submittedRef.eventDate}\nGuests: ${submittedRef.guestCount}\nPer Guest Avg: ₹${submittedRef.perGuest}\nEstimated Total: ₹${submittedRef.total.toLocaleString('en-IN')}\nToken Advance (${cateringPricing.advancePercent}%): ₹${submittedRef.advance.toLocaleString('en-IN')} [${submittedRef.advanceMode || 'UPI'}]${submittedRef.infraCount ? `\nGate-to-Stage Infra Selected: ${submittedRef.infraCount} items` : ''}${submittedRef.teamName ? `\nAssigned Team: ${submittedRef.teamName} (${submittedRef.teamStrength ?? ''} Crew)` : ''}`
+                    `Hello One More Scoop Catering Desk! Booking Ref: ${submittedRef.id}\nOccasion: ${submittedRef.eventType}${submittedRef.tradition ? ` (${submittedRef.tradition})` : ''}\nDate: ${submittedRef.eventDate}\nGuests: ${submittedRef.guestCount}\nPer Guest Avg: ₹${submittedRef.perGuest}\nEstimated Total: ₹${submittedRef.total.toLocaleString('en-IN')}\nToken Advance (${cateringPricing.advancePercent}%): ₹${submittedRef.advance.toLocaleString('en-IN')} [${submittedRef.advanceMode || 'UPI'}]${submittedRef.foodMenuCount ? `\nBhojan Food Menu Items: ${submittedRef.foodMenuCount}` : ''}${submittedRef.infraCount ? `\nGate-to-Stage Infra Selected: ${submittedRef.infraCount} items` : ''}${submittedRef.teamName ? `\nAssigned Team: ${submittedRef.teamName} (${submittedRef.teamStrength ?? ''} Crew)` : ''}`
                   )}`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -773,62 +1005,259 @@ export function CateringBookingView({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {activeOccasions.map((occ) => {
-                  const active = eventType === occ.label;
-                  return (
-                    <button
-                      key={occ.id}
-                      type="button"
-                      onClick={() => setEventType(occ.label)}
-                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#411902] text-white border-[#411902] shadow-sm'
-                          : 'bg-[#FFFDF9] border-[#D7C2B9]/80 text-[#1D1B17] hover:border-[#411902] hover:bg-[#FAF4EC]'
-                      }`}
-                    >
-                      <p className="text-xs font-bold leading-snug">{occ.label}</p>
-                      <p
-                        className={`text-[11px] font-mono mt-1 tabular-nums ${
-                          active ? 'text-[#E6B980]' : 'text-[#85746C]'
+              {/* Luxury Occasion Showcase Cards */}
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch">
+                  {activeOccasions.map((occ) => {
+                    const active = eventType === occ.label;
+                    const inclusionsCount = occ.inclusions?.length ?? 0;
+                    return (
+                      <article
+                        key={occ.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setEventType(occ.label)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setEventType(occ.label);
+                          }
+                        }}
+                        className={`group flex flex-col rounded-xl overflow-hidden text-left transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#411902] ${
+                          active
+                            ? 'bg-[#2C1407] text-white border border-[#411902] shadow-lg ring-1 ring-[#D4A373]/70'
+                            : 'bg-[#FFFDF9] text-[#1D1B17] border border-[#E3D4C8] hover:border-[#8B4513]/60 hover:-translate-y-0.5 hover:shadow-md'
                         }`}
                       >
-                        ₹{occ.basePerPlate}/guest
-                      </p>
-                    </button>
+                        {/* Card Photography */}
+                        <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#311A0E]">
+                          {occ.imageUrl ? (
+                            <OptimizedImage
+                              src={occ.imageUrl}
+                              alt={occ.label}
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-[#411902] via-[#6B3312] to-[#231005]" />
+                          )}
+                          <div
+                            className={`absolute inset-0 bg-gradient-to-t ${
+                              active
+                                ? 'from-[#2C1407]/80 via-[#2C1407]/20 to-transparent'
+                                : 'from-black/45 via-transparent to-transparent'
+                            }`}
+                          />
+                          {active && (
+                            <div className="absolute top-2.5 right-2.5 h-6 w-6 rounded-full bg-[#F1CBA0] text-[#2C1407] flex items-center justify-center shadow-sm">
+                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            </div>
+                          )}
+                          <div className="absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
+                            <p className="font-mono text-[10px] tracking-[0.12em] uppercase text-[#FCE7CE] truncate">
+                              {occ.badge || 'Curated Tier'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Card Copy */}
+                        <div className="p-3.5 flex flex-col flex-1 gap-2">
+                          <div className="space-y-1 flex-1">
+                            <h3
+                              className={`font-display text-[15px] font-bold leading-snug ${
+                                active ? 'text-white' : 'text-[#1D1B17]'
+                              }`}
+                            >
+                              {occ.label}
+                            </h3>
+                            <p
+                              className={`text-[11px] leading-snug line-clamp-2 ${
+                                active ? 'text-white/75' : 'text-[#6E5D55]'
+                              }`}
+                            >
+                              {occ.desc}
+                            </p>
+                            {(occ.idealGuests || occ.serviceDuration) && (
+                              <p
+                                className={`text-[10px] pt-0.5 truncate ${
+                                  active ? 'text-[#E6B980]/90' : 'text-[#85746C]'
+                                }`}
+                              >
+                                {occ.idealGuests || `Min ${occ.minGuests || 25} guests`}
+                                {occ.serviceDuration ? ` · ${occ.serviceDuration}` : ''}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Rate + Inspect Details Footer */}
+                          <div
+                            className={`pt-2.5 border-t flex items-center justify-between gap-2 ${
+                              active ? 'border-white/15' : 'border-[#EDE2D8]'
+                            }`}
+                          >
+                            <p className="tabular-nums leading-none">
+                              <span
+                                className={`font-display text-lg font-bold ${
+                                  active ? 'text-[#F5D0A1]' : 'text-[#411902]'
+                                }`}
+                              >
+                                ₹{occ.basePerPlate}
+                              </span>
+                              <span
+                                className={`text-[10px] ml-0.5 ${
+                                  active ? 'text-white/70' : 'text-[#85746C]'
+                                }`}
+                              >
+                                /guest
+                              </span>
+                            </p>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectedOccasion(occ);
+                              }}
+                              className={`text-[11px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 hover:underline cursor-pointer ${
+                                active ? 'text-[#FCE7CE]' : 'text-[#8B4513]'
+                              }`}
+                              aria-label={`View what is included in ${occ.label}`}
+                            >
+                              <span>{inclusionsCount > 0 ? 'Included' : 'Details'}</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Package Quick Transparency Bar */}
+                {(() => {
+                  const selectedOcc =
+                    activeOccasions.find((o) => o.label === eventType) || activeOccasions[0];
+                  if (!selectedOcc) return null;
+                  return (
+                    <div className="rounded-xl bg-[#FAF4EC] border border-[#E3D4C8] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-[#411902] leading-snug">
+                          Selected: <span className="font-display text-sm">{selectedOcc.label}</span>
+                          <span className="mx-1.5 text-[#C5B0A2]">·</span>
+                          <span className="font-mono tabular-nums text-[#8B4513]">
+                            ₹{selectedOcc.basePerPlate}/guest
+                          </span>
+                          {selectedOcc.inclusions && selectedOcc.inclusions.length > 0 && (
+                            <>
+                              <span className="mx-1.5 text-[#C5B0A2]">·</span>
+                              <span className="text-[#1E6B43]">
+                                {selectedOcc.inclusions.length} core inclusions
+                              </span>
+                            </>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-[#6E5D55] mt-0.5 line-clamp-1">
+                          {selectedOcc.dietaryNote || selectedOcc.desc}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedOccasion(selectedOcc)}
+                        className="shrink-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-white border border-[#411902]/25 text-[#411902] text-xs font-semibold hover:bg-[#411902] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <span>Inspect ₹{selectedOcc.basePerPlate}/guest Breakdown</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   );
-                })}
+                })()}
               </div>
 
               {/* Cultural & Religious Ceremony Style */}
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-[#411902]">
-                    Ceremony Tradition &amp; Gate-to-Stage Theme Alignment
-                  </p>
-                  <span className="text-[11px] text-[#85746C]">
-                    Tailors mandap, gate blooms, seating &amp; dietary protocol
-                  </span>
+              <div className="flex flex-col gap-3 pt-1">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-display font-bold text-[#1D1B17]">
+                      Ceremony Tradition &amp; Gate-to-Stage Theme Alignment
+                    </p>
+                    <p className="text-xs text-[#6E5D55] mt-0.5">
+                      Tailors mandap, gate blooms, seating flow, colour story &amp; dietary protocol
+                    </p>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {CATERING_TRADITIONS.map((trad) => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-stretch">
+                  {activeTraditions.map((trad) => {
                     const active = religionTradition === trad.id;
+                    const palette =
+                      trad.colorPalette && trad.colorPalette.length > 0
+                        ? trad.colorPalette
+                        : ['#411902', '#B45309', '#FAF4EC', '#1D1B17'];
                     return (
-                      <button
+                      <article
                         key={trad.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setReligionTradition(trad.id)}
-                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setReligionTradition(trad.id);
+                          }
+                        }}
+                        className={`group flex flex-col rounded-xl overflow-hidden text-left transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#411902] ${
                           active
-                            ? 'bg-[#FAF4EC] border-[#411902] ring-1 ring-[#411902]'
-                            : 'bg-[#FFFDF9] border-[#D7C2B9]/80 hover:border-[#411902]/70'
+                            ? 'bg-[#FAF4EC] border border-[#411902] shadow-sm ring-1 ring-[#411902]/40'
+                            : 'bg-[#FFFDF9] border border-[#E3D4C8] hover:border-[#8B4513]/60 hover:-translate-y-0.5 hover:shadow-xs'
                         }`}
                       >
-                        <p className="text-xs font-bold text-[#1D1B17]">{trad.label}</p>
-                        <p className="text-[11px] text-[#52443D] mt-0.5 leading-snug">
-                          {trad.setupNote}
-                        </p>
-                      </button>
+                        {/* Slim Heritage Palette Band */}
+                        <div className="h-1.5 w-full flex shrink-0">
+                          {palette.map((hex, i) => (
+                            <div
+                              key={`${hex}-${i}`}
+                              className="flex-1 h-full"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+
+                        <div className="p-3.5 flex flex-col flex-1 gap-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-display text-sm font-bold text-[#1D1B17] leading-snug">
+                              {trad.label}
+                            </h3>
+                            {active && (
+                              <span className="h-5 w-5 rounded-full bg-[#411902] text-white flex items-center justify-center shrink-0">
+                                <Check className="w-3 h-3 stroke-[2.5]" />
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#5A4B43] leading-relaxed flex-1">
+                            {trad.setupNote}
+                          </p>
+                          <div className="pt-2 border-t border-[#EAE0D7] flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1" aria-label="Theme colour palette">
+                              {palette.slice(0, 4).map((hex, i) => (
+                                <span
+                                  key={`${hex}-dot-${i}`}
+                                  className="w-3 h-3 rounded-full border border-black/15"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectedTradition(trad);
+                              }}
+                              className="text-[11px] font-semibold text-[#8B4513] hover:underline inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+                              aria-label={`View styling guide for ${trad.label}`}
+                            >
+                              <span>Styling Guide</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </article>
                     );
                   })}
                 </div>
@@ -1267,12 +1696,150 @@ export function CateringBookingView({
                 })}
               </div>
 
-              {/* Pick Specific Signature Dishes */}
-              <div className="flex flex-col gap-2.5">
+              {/* BHOJAN / FULL INDIAN BANQUET FOOD MENU SELECTOR */}
+              <div className="pt-4 border-t border-[#D7C2B9]/60 flex flex-col gap-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#A5374F]">
+                      Complete Bhojan &amp; Banquet Food Menu
+                    </p>
+                    <h3 className="font-display text-lg sm:text-xl font-bold text-[#1D1B17] mt-0.5">
+                      Select Welcome Drinks, Starters, Main Course, Breads, Rice &amp; Mithai
+                    </h3>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-[#411902] tabular-nums bg-[#FAF4EC] border border-[#D7C2B9] px-3 py-1 rounded-lg">
+                    {activeSelectedFoodMenu.length} Selected
+                    {pricing.foodMenuExtraCost > 0
+                      ? ` · +₹${pricing.foodMenuExtraCost.toLocaleString('en-IN')}`
+                      : ' · Included'}
+                  </span>
+                </div>
+
+                {/* Search + Category Filter Strip */}
+                <div className="flex flex-col gap-2.5">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#85746C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={foodMenuSearch}
+                      onChange={(e) => setFoodMenuSearch(e.target.value)}
+                      placeholder="Search paneer, dal, chaat, biryani, naan, gulab jamun..."
+                      className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs text-[#1D1B17] placeholder:text-[#9E8D84] focus:outline-none focus:ring-2 focus:ring-[#411902]/30"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setFoodMenuCat('all')}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        foodMenuCat === 'all'
+                          ? 'bg-[#411902] text-white border-[#411902]'
+                          : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                      }`}
+                    >
+                      All ({activeFoodMenu.length})
+                    </button>
+                    {CATERING_FOOD_MENU_CATEGORY_META.map((cat) => {
+                      const totalInCat = activeFoodMenu.filter((f) => f.category === cat.id).length;
+                      if (totalInCat === 0) return null;
+                      const pickedInCat = activeFoodMenu.filter(
+                        (f) => f.category === cat.id && activeSelectedFoodMenu.includes(f.name)
+                      ).length;
+                      const active = foodMenuCat === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setFoodMenuCat(cat.id)}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                            active
+                              ? 'bg-[#411902] text-white border-[#411902]'
+                              : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
+                          }`}
+                        >
+                          <span>{cat.shortLabel}</span>
+                          {pickedInCat > 0 && (
+                            <span
+                              className={`font-mono text-[10px] font-bold tabular-nums ${
+                                active ? 'text-[#F5D8A8]' : 'text-[#A5374F]'
+                              }`}
+                            >
+                              {pickedInCat}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Dish Selection Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
+                  {visibleFoodMenuItems.map((dish) => {
+                    const checked = activeSelectedFoodMenu.includes(dish.name);
+                    return (
+                      <button
+                        key={dish.id}
+                        type="button"
+                        onClick={() => toggleInList(dish.name, setSelectedFoodMenu)}
+                        className={`p-3 rounded-xl border text-left flex items-start justify-between gap-2.5 transition-all cursor-pointer ${
+                          checked
+                            ? 'bg-[#FAF4EC] border-[#411902] ring-1 ring-[#411902]'
+                            : 'bg-[#FFFDF9] border-[#D7C2B9]/75 hover:border-[#411902]/70'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <p className="text-xs sm:text-[13px] font-bold text-[#1D1B17] leading-snug">
+                              {dish.name}
+                            </p>
+                            {dish.isJainFriendly && (
+                              <span className="text-[10px] font-semibold text-[#1E6B43]">
+                                Jain Opt
+                              </span>
+                            )}
+                          </div>
+                          {dish.desc && (
+                            <p className="text-[11px] text-[#52443D] mt-0.5 leading-snug line-clamp-2">
+                              {dish.desc}
+                            </p>
+                          )}
+                          <p
+                            className={`font-mono text-[11px] font-semibold mt-1 tabular-nums ${
+                              dish.extraPerGuest > 0 ? 'text-[#A5374F]' : 'text-[#1E6B43]'
+                            }`}
+                          >
+                            {dish.extraPerGuest > 0
+                              ? `+₹${dish.extraPerGuest}/guest upgrade`
+                              : 'Included in base plate'}
+                          </p>
+                        </div>
+                        <span
+                          className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
+                            checked
+                              ? 'bg-[#411902] text-white'
+                              : 'border border-[#D7C2B9] bg-white'
+                          }`}
+                        >
+                          {checked && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {visibleFoodMenuItems.length === 0 && (
+                    <p className="col-span-full text-xs text-[#85746C] py-6 text-center">
+                      No dishes matched your search. Try another keyword or switch category.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Pick Specific Signature Dessert / Parlour Dishes */}
+              <div className="pt-4 border-t border-[#D7C2B9]/50 flex flex-col gap-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[#411902] flex items-center gap-1.5">
                     <Utensils className="w-3.5 h-3.5 text-[#A5374F]" />
-                    <span>Include Specific Dishes from Our Kitchen (Optional)</span>
+                    <span>Add Gelato &amp; Parlour Specials from Our Kitchen (Optional)</span>
                   </p>
                   <span className="text-[11px] font-medium text-[#85746C]">
                     {cateringPricing.extraDishPerGuestFee > 0
@@ -1338,62 +1905,248 @@ export function CateringBookingView({
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902] mb-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-[#A5374F]" />
-                    <span>Collaborating Catering Partner</span>
-                  </label>
-                  <select
-                    value={selectedPartnerBrand}
-                    onChange={(e) => setSelectedPartnerBrand(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-[#52443D]">
+                    Select a specialist to view their full profile, awards, and whether coordination is complimentary or carries a separate fee.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenFoodExhibition}
+                    className="text-xs font-semibold text-[#A5374F] hover:text-[#411902] transition-colors cursor-pointer"
                   >
-                    <option value="">One More Scoop Direct Team</option>
-                    {activePartners.map((b) => (
-                      <option key={b.id} value={b.brandName}>
-                        {b.brandName} ({b.partnershipTier})
-                      </option>
-                    ))}
-                  </select>
+                    Explore All Partners, Chefs &amp; Organisers →
+                  </button>
                 </div>
 
-                <div>
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902] mb-1.5">
-                    <ChefHat className="w-3.5 h-3.5 text-[#A5374F]" />
-                    <span>Preferred Master Chef</span>
-                  </label>
-                  <select
-                    value={selectedMasterChef}
-                    onChange={(e) => setSelectedMasterChef(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
-                  >
-                    <option value="">Any Available Executive Chef</option>
-                    {activeChefs.map((c) => (
-                      <option key={c.id} value={c.name}>
-                        {c.name} — {c.experienceYears} yrs
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                  {/* Partner Catering House */}
+                  <div className="flex flex-col gap-2">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902]">
+                      <Building2 className="w-3.5 h-3.5 text-[#A5374F]" />
+                      <span>Collaborating Catering Partner</span>
+                    </label>
+                    <select
+                      value={selectedPartnerBrand}
+                      onChange={(e) => setSelectedPartnerBrand(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    >
+                      <option value="">One More Scoop Direct Team (Included)</option>
+                      {activePartners.map((b) => {
+                        const fee = Math.max(0, Math.round(b.bookingFee || 0));
+                        return (
+                          <option key={b.id} value={b.brandName}>
+                            {b.brandName} ({fee > 0 ? `+₹${fee.toLocaleString('en-IN')}` : 'Included'})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {selectedPartnerObj ? (
+                      <div className="rounded-xl border border-[#D7C2B9]/85 bg-[#FAF4EC] p-3 flex flex-col gap-2 flex-1">
+                        <div className="flex items-start gap-2.5">
+                          <div className="w-9 h-9 rounded-lg bg-[#411902] text-[#E6B980] overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold">
+                            {selectedPartnerObj.logoUrl ? (
+                              <OptimizedImage
+                                src={selectedPartnerObj.logoUrl}
+                                alt={selectedPartnerObj.brandName}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              selectedPartnerObj.brandName.slice(0, 2).toUpperCase()
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-[#1D1B17] truncate">
+                              {selectedPartnerObj.brandName}
+                            </p>
+                            <p className="text-[11px] text-[#52443D] line-clamp-1">
+                              {selectedPartnerObj.partnershipTier} · {selectedPartnerObj.city}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#D7C2B9]/55 text-[11px]">
+                          <span
+                            className={`font-mono font-bold tabular-nums ${
+                              partnerBrandFee > 0 ? 'text-[#A5374F]' : 'text-[#1E6B43]'
+                            }`}
+                          >
+                            {partnerBrandFee > 0
+                              ? `+₹${partnerBrandFee.toLocaleString('en-IN')} Fee`
+                              : 'Complimentary · ₹0'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectedSpecialist({
+                                kind: 'partner',
+                                data: selectedPartnerObj,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 font-semibold text-[#411902] hover:text-[#A5374F] cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>View Profile →</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#1E6B43] font-medium px-1">
+                        Complimentary · Handled directly by One More Scoop team (₹0 extra).
+                      </p>
+                    )}
+                  </div>
 
-                <div>
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902] mb-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#A5374F]" />
-                    <span>Event Organiser / Handler</span>
-                  </label>
-                  <select
-                    value={selectedEventOrganiser}
-                    onChange={(e) => setSelectedEventOrganiser(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
-                  >
-                    <option value="">Auto-Assign Best Handler</option>
-                    {activeOrganisers.map((o) => (
-                      <option key={o.id} value={o.name}>
-                        {o.name} ({o.eventsManaged}+ events)
-                      </option>
-                    ))}
-                  </select>
+                  {/* Master Chef */}
+                  <div className="flex flex-col gap-2">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902]">
+                      <ChefHat className="w-3.5 h-3.5 text-[#A5374F]" />
+                      <span>Preferred Master Chef</span>
+                    </label>
+                    <select
+                      value={selectedMasterChef}
+                      onChange={(e) => setSelectedMasterChef(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    >
+                      <option value="">Any Available Executive Chef (Included)</option>
+                      {activeChefs.map((c) => {
+                        const fee = Math.max(0, Math.round(c.bookingFee || 0));
+                        return (
+                          <option key={c.id} value={c.name}>
+                            {c.name} — {c.experienceYears} yrs ({fee > 0 ? `+₹${fee.toLocaleString('en-IN')}` : 'Included'})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {selectedChefObj ? (
+                      <div className="rounded-xl border border-[#D7C2B9]/85 bg-[#FAF4EC] p-3 flex flex-col gap-2 flex-1">
+                        <div className="flex items-start gap-2.5">
+                          <div className="w-9 h-9 rounded-lg bg-[#411902] text-[#E6B980] overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold">
+                            {selectedChefObj.photoUrl ? (
+                              <OptimizedImage
+                                src={selectedChefObj.photoUrl}
+                                alt={selectedChefObj.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              selectedChefObj.name.slice(0, 2).toUpperCase()
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-[#1D1B17] truncate">
+                              {selectedChefObj.name}
+                            </p>
+                            <p className="text-[11px] text-[#52443D] line-clamp-1">
+                              {selectedChefObj.experienceYears} yrs · {selectedChefObj.specialty}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#D7C2B9]/55 text-[11px]">
+                          <span
+                            className={`font-mono font-bold tabular-nums ${
+                              masterChefFee > 0 ? 'text-[#A5374F]' : 'text-[#1E6B43]'
+                            }`}
+                          >
+                            {masterChefFee > 0
+                              ? `+₹${masterChefFee.toLocaleString('en-IN')} Fee`
+                              : 'Complimentary · ₹0'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectedSpecialist({
+                                kind: 'chef',
+                                data: selectedChefObj,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 font-semibold text-[#411902] hover:text-[#A5374F] cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>View Profile →</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#1E6B43] font-medium px-1">
+                        Complimentary · Senior executive chef supervision included (₹0 extra).
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Event Organiser */}
+                  <div className="flex flex-col gap-2">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902]">
+                      <Sparkles className="w-3.5 h-3.5 text-[#A5374F]" />
+                      <span>Event Organiser / Handler</span>
+                    </label>
+                    <select
+                      value={selectedEventOrganiser}
+                      onChange={(e) => setSelectedEventOrganiser(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    >
+                      <option value="">Auto-Assign Best Handler (Included)</option>
+                      {activeOrganisers.map((o) => {
+                        const fee = Math.max(0, Math.round(o.bookingFee || 0));
+                        return (
+                          <option key={o.id} value={o.name}>
+                            {o.name} ({o.eventsManaged}+ events · {fee > 0 ? `+₹${fee.toLocaleString('en-IN')}` : 'Included'})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {selectedOrganiserObj ? (
+                      <div className="rounded-xl border border-[#D7C2B9]/85 bg-[#FAF4EC] p-3 flex flex-col gap-2 flex-1">
+                        <div className="flex items-start gap-2.5">
+                          <div className="w-9 h-9 rounded-lg bg-[#411902] text-[#E6B980] overflow-hidden flex items-center justify-center shrink-0 text-xs font-bold">
+                            {selectedOrganiserObj.photoUrl ? (
+                              <OptimizedImage
+                                src={selectedOrganiserObj.photoUrl}
+                                alt={selectedOrganiserObj.name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              selectedOrganiserObj.name.slice(0, 2).toUpperCase()
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-[#1D1B17] truncate">
+                              {selectedOrganiserObj.name}
+                            </p>
+                            <p className="text-[11px] text-[#52443D] line-clamp-1">
+                              {selectedOrganiserObj.eventsManaged}+ events · {selectedOrganiserObj.city}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#D7C2B9]/55 text-[11px]">
+                          <span
+                            className={`font-mono font-bold tabular-nums ${
+                              eventOrganiserFee > 0 ? 'text-[#A5374F]' : 'text-[#1E6B43]'
+                            }`}
+                          >
+                            {eventOrganiserFee > 0
+                              ? `+₹${eventOrganiserFee.toLocaleString('en-IN')} Fee`
+                              : 'Complimentary · ₹0'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectedSpecialist({
+                                kind: 'organiser',
+                                data: selectedOrganiserObj,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 font-semibold text-[#411902] hover:text-[#A5374F] cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>View Profile →</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#1E6B43] font-medium px-1">
+                        Complimentary · Best available coordinator assigned at ₹0 extra.
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1844,6 +2597,22 @@ export function CateringBookingView({
                   </span>
                 </div>
 
+                {activeSelectedFoodMenu.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Utensils className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                      <span className="truncate">
+                        Bhojan Food Menu ({activeSelectedFoodMenu.length})
+                      </span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0 text-[#F5D8A8]">
+                      {pricing.foodMenuExtraCost > 0
+                        ? `+₹${pricing.foodMenuExtraCost.toLocaleString('en-IN')}`
+                        : 'Included'}
+                    </span>
+                  </div>
+                )}
+
                 {selectedDishes.length > 0 && (
                   <div className="flex items-center justify-between gap-2 text-white/80 pt-2 border-t border-white/[0.06]">
                     <span className="inline-flex items-center gap-2 min-w-0">
@@ -1920,6 +2689,18 @@ export function CateringBookingView({
                     </span>
                     <span className="font-mono font-semibold tabular-nums shrink-0">
                       ₹{pricing.dryIceCost.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+
+                {pricing.specialistsFeeCost > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-white/85 pt-2 border-t border-white/[0.06]">
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Award className="w-3.5 h-3.5 text-[#E6B980]/85 shrink-0" />
+                      <span className="truncate">Specialist Curation Fees</span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0">
+                      ₹{pricing.specialistsFeeCost.toLocaleString('en-IN')}
                     </span>
                   </div>
                 )}
@@ -2053,6 +2834,15 @@ export function CateringBookingView({
                 <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
               </button>
 
+              <button
+                type="button"
+                onClick={handleDownloadLiveEstimatePdf}
+                className="w-full py-2.5 px-4 rounded-full border border-[#E6B980]/35 bg-white/[0.06] hover:bg-white/[0.12] text-[#F5D8A8] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Save Live Estimate as PDF</span>
+              </button>
+
               {/* Refined Assurance Footer */}
               <div className="flex items-center justify-center gap-4 pt-1 text-[11px] text-white/65 border-t border-white/[0.08]">
                 <span className="inline-flex items-center gap-1.5">
@@ -2161,6 +2951,34 @@ export function CateringBookingView({
           </div>
         </section>
       )}
+
+      {/* Luxury Occasion & Tradition Detail Modals */}
+      <OccasionDetailModal
+        occasion={inspectedOccasion}
+        guestCount={guestCount}
+        discountPct={pricing.discountPct}
+        isSelected={inspectedOccasion ? eventType === inspectedOccasion.label : false}
+        onClose={() => setInspectedOccasion(null)}
+        onSelect={(label) => {
+          setEventType(label);
+          onNotify?.(`${label} selected for your event plan.`);
+        }}
+      />
+      <TraditionDetailModal
+        tradition={inspectedTradition}
+        isSelected={inspectedTradition ? religionTradition === inspectedTradition.id : false}
+        onClose={() => setInspectedTradition(null)}
+        onSelect={(id) => {
+          setReligionTradition(id);
+          onNotify?.(`${id} theme aligned.`);
+        }}
+      />
+      <SpecialistProfileModal
+        subject={inspectedSpecialist}
+        isSelected={Boolean(inspectedSpecialist)}
+        onClose={() => setInspectedSpecialist(null)}
+        onSelect={() => setInspectedSpecialist(null)}
+      />
     </div>
   );
 }

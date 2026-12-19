@@ -242,12 +242,51 @@ export interface BulkPackage {
   active: boolean;
 }
 
+export interface CateringOccasionInclusion {
+  id: string;
+  category: string;
+  title: string;
+  detail?: string;
+}
+
+export interface CateringRateBreakdownItem {
+  label: string;
+  amount: number;
+  note?: string;
+}
+
 export interface CateringOccasionRate {
   id: string;
   label: string;
   basePerPlate: number;
   desc: string;
   active: boolean;
+  badge?: string;
+  imageUrl?: string;
+  idealGuests?: string;
+  minGuests?: number;
+  serviceDuration?: string;
+  setupLeadTime?: string;
+  overview?: string;
+  dietaryNote?: string;
+  inclusions?: CateringOccasionInclusion[];
+  sampleMenu?: string[];
+  exclusions?: string[];
+  rateBreakdown?: CateringRateBreakdownItem[];
+  recommendedAddons?: string[];
+}
+
+export interface CateringTraditionConfig {
+  id: CateringTradition;
+  label: string;
+  setupNote: string;
+  tagline?: string;
+  colorPalette?: string[];
+  gateDecor?: string[];
+  stageMandap?: string[];
+  seatingAndFlow?: string[];
+  dietaryProtocol?: string;
+  active?: boolean;
 }
 
 export interface CateringCounterOption {
@@ -320,8 +359,32 @@ export interface CateringInfraOption {
   active: boolean;
 }
 
+export type CateringFoodMenuCategory =
+  | 'welcome-drinks'
+  | 'chaat-snacks'
+  | 'starters'
+  | 'main-course'
+  | 'dal-curries'
+  | 'breads'
+  | 'rice-biryani'
+  | 'raita-sides'
+  | 'sweets-mithai';
+
+export interface CateringFoodMenuItem {
+  id: string;
+  category: CateringFoodMenuCategory;
+  name: string;
+  desc?: string;
+  extraPerGuest: number; // 0 = Included in base rate
+  isJainFriendly?: boolean;
+  isSignature?: boolean;
+  active: boolean;
+}
+
 export interface CateringPricingConfig {
   occasions: CateringOccasionRate[];
+  traditions?: CateringTraditionConfig[];
+  foodMenu?: CateringFoodMenuItem[];
   liveCounters: CateringCounterOption[];
   decorAddons: CateringDecorAddonOption[];
   infraCatalog: CateringInfraOption[];
@@ -358,6 +421,8 @@ export interface BulkInquiry {
   venueType?: 'Home / Terrace' | 'Banquet Hall' | 'Lawn / Outdoor' | 'Office / Campus';
   menuMix: string[];
   selectedDishes?: string[];
+  selectedFoodMenu?: string[];
+  foodMenuExtraCost?: number;
   liveCounters?: string[];
   decorAddons?: string[];
   dietaryPrefs?: string[];
@@ -370,6 +435,10 @@ export interface BulkInquiry {
   selectedPartnerBrand?: string;
   selectedMasterChef?: string;
   selectedEventOrganiser?: string;
+  partnerBrandFee?: number;
+  masterChefFee?: number;
+  eventOrganiserFee?: number;
+  specialistsFeeCost?: number;
   assignedTeamId?: string;
   assignedTeamName?: string;
   assignedTeamStrength?: number;
@@ -462,6 +531,8 @@ export interface CateringPartnerBrand {
   monogram: string;
   accentColor: string;
   tagline: string;
+  bookingFee?: number; // 0 or undefined = Complimentary / Included
+  feeNote?: string;
   active: boolean;
 }
 
@@ -477,6 +548,8 @@ export interface MasterChefProfile {
   bio: string;
   photoUrl: string;
   availableForCatering: boolean;
+  bookingFee?: number; // 0 or undefined = Complimentary / Included
+  feeNote?: string;
   active: boolean;
 }
 
@@ -491,6 +564,8 @@ export interface EventOrganiserProfile {
   highlights: string;
   photoUrl: string;
   availabilityStatus: 'Available for Booking' | 'Limited Dates' | 'Exhibition Lead';
+  bookingFee?: number; // 0 or undefined = Complimentary / Included
+  feeNote?: string;
   active: boolean;
 }
 
