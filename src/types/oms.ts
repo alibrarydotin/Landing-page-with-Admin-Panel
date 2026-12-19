@@ -4,6 +4,7 @@ export type ModuleId =
   | 'products'
   | 'pos'
   | 'bulk-events'
+  | 'bhojan-menu'
   | 'food-exhibition'
   | 'top-picks-reviews'
   | 'customers'
@@ -361,14 +362,38 @@ export interface CateringInfraOption {
 
 export type CateringFoodMenuCategory =
   | 'welcome-drinks'
-  | 'chaat-snacks'
-  | 'starters'
-  | 'main-course'
-  | 'dal-curries'
+  | 'soups-broths'
+  | 'raita-sides'
+  | 'chaat-street'
+  | 'veg-starters'
+  | 'non-veg-starters'
   | 'breads'
   | 'rice-biryani'
-  | 'raita-sides'
-  | 'sweets-mithai';
+  | 'dal-lentils'
+  | 'north-veg-curries'
+  | 'north-non-veg-curries'
+  | 'south-indian'
+  | 'east-northeast'
+  | 'west-central'
+  | 'indo-chinese'
+  | 'live-global'
+  | 'breakfast-brunch'
+  | 'milk-chhena-sweets'
+  | 'halwa-kheer'
+  | 'dryfruit-regional'
+  | 'south-festival-sweets'
+  | 'international-desserts'
+  | (string & {});
+
+export interface CateringFoodCategoryMeta {
+  id: CateringFoodMenuCategory;
+  order: number;
+  label: string;
+  shortLabel: string;
+  description?: string;
+  defaultVeg: boolean;
+  isCustom?: boolean;
+}
 
 export interface CateringFoodMenuItem {
   id: string;
@@ -376,6 +401,7 @@ export interface CateringFoodMenuItem {
   name: string;
   desc?: string;
   extraPerGuest: number; // 0 = Included in base rate
+  isVeg?: boolean; // undefined treated as true unless category is non-veg
   isJainFriendly?: boolean;
   isSignature?: boolean;
   active: boolean;
@@ -385,6 +411,7 @@ export interface CateringPricingConfig {
   occasions: CateringOccasionRate[];
   traditions?: CateringTraditionConfig[];
   foodMenu?: CateringFoodMenuItem[];
+  customFoodCategories?: CateringFoodCategoryMeta[];
   liveCounters: CateringCounterOption[];
   decorAddons: CateringDecorAddonOption[];
   infraCatalog: CateringInfraOption[];

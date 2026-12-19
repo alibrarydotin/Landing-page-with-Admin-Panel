@@ -1003,7 +1003,10 @@ export function AccountModal({
                               bk,
                               settings as StoreSettings | undefined,
                               cateringPricing?.foodMenu,
-                              { isDraftPreview: false }
+                              {
+                                isDraftPreview: false,
+                                customCategories: cateringPricing?.customFoodCategories,
+                              }
                             );
                           }}
                           className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-[#F5D8A8] text-xs font-semibold cursor-pointer"

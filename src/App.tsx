@@ -14,6 +14,7 @@ import { TeamChatProvider } from './context/TeamChatContext';
 import { AdminLoginScreen } from './screens/AdminLoginScreen';
 import { ApiLicenseVaultScreen } from './screens/ApiLicenseVaultScreen';
 import { BranchesScreen } from './screens/BranchesScreen';
+import { BhojanMenuStudioScreen } from './screens/BhojanMenuStudioScreen';
 import { BulkEventsScreen } from './screens/BulkEventsScreen';
 import { CakeStudioAdminScreen } from './screens/CakeStudioAdminScreen';
 import { CertificationsAwardsScreen } from './screens/CertificationsAwardsScreen';
@@ -51,6 +52,8 @@ function ActiveScreenRouter() {
       return <PosBillingScreen />;
     case 'bulk-events':
       return <BulkEventsScreen />;
+    case 'bhojan-menu':
+      return <BhojanMenuStudioScreen />;
     case 'cake-studio':
       return <CakeStudioAdminScreen />;
     case 'food-exhibition':

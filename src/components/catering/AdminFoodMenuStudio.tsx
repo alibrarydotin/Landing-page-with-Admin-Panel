@@ -1,14 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, UtensilsCrossed } from 'lucide-react';
+import { ArrowRight, Plus, Trash2, UtensilsCrossed } from 'lucide-react';
+import { useOms } from '../../context/OmsContext';
+import {
+  resolveBhojanCategories,
+  resolveBhojanFoodMenu,
+} from '../../data/bhojanMasterCatalog';
 import {
   CateringFoodMenuCategory,
   CateringFoodMenuItem,
   CateringPricingConfig,
 } from '../../types/oms';
-import {
-  CATERING_FOOD_MENU_CATEGORY_META,
-  DEFAULT_CATERING_FOOD_MENU,
-} from '../../utils/cateringPricing';
 
 interface AdminFoodMenuStudioProps {
   pricingDraft: CateringPricingConfig;
@@ -21,37 +22,40 @@ export function AdminFoodMenuStudio({
   setPricingDraft,
   onNotify,
 }: AdminFoodMenuStudioProps) {
+  const { setActiveModule } = useOms();
   const [filterCat, setFilterCat] = useState<'all' | CateringFoodMenuCategory>('all');
   const [newName, setNewName] = useState('');
-  const [newCategory, setNewCategory] = useState<CateringFoodMenuCategory>('main-course');
+  const [newCategory, setNewCategory] = useState<CateringFoodMenuCategory>('north-veg-curries');
   const [newExtra, setNewExtra] = useState('0');
   const [newDesc, setNewDesc] = useState('');
   const [newJain, setNewJain] = useState(true);
 
+  const allCategories = useMemo(
+    () => resolveBhojanCategories(pricingDraft.customFoodCategories),
+    [pricingDraft.customFoodCategories]
+  );
+
   const foodMenu = useMemo(
-    () =>
-      Array.isArray(pricingDraft.foodMenu) && pricingDraft.foodMenu.length > 0
-        ? pricingDraft.foodMenu
-        : DEFAULT_CATERING_FOOD_MENU,
+    () => resolveBhojanFoodMenu(pricingDraft.foodMenu),
     [pricingDraft.foodMenu]
   );
 
-  const visibleItems = useMemo(
-    () => (filterCat === 'all' ? foodMenu : foodMenu.filter((f) => f.category === filterCat)),
+  const visibleItems = useMemo(() => {
+    const filtered =
+      filterCat === 'all' ? foodMenu : foodMenu.filter((f) => f.category === filterCat);
+    return filtered.slice(0, 24);
+  }, [foodMenu, filterCat]);
+
+  const totalInFilter = useMemo(
+    () => (filterCat === 'all' ? foodMenu.length : foodMenu.filter((f) => f.category === filterCat).length),
     [foodMenu, filterCat]
   );
 
   const updateList = (updater: (list: CateringFoodMenuItem[]) => CateringFoodMenuItem[]) => {
-    setPricingDraft((prev) => {
-      const current =
-        Array.isArray(prev.foodMenu) && prev.foodMenu.length > 0
-          ? prev.foodMenu
-          : DEFAULT_CATERING_FOOD_MENU;
-      return {
-        ...prev,
-        foodMenu: updater(current),
-      };
-    });
+    setPricingDraft((prev) => ({
+      ...prev,
+      foodMenu: updater(resolveBhojanFoodMenu(prev.foodMenu)),
+    }));
   };
 
   const handleAddDish = () => {
@@ -59,13 +63,15 @@ export function AdminFoodMenuStudio({
       onNotify?.('Please enter a dish name before adding.');
       return;
     }
+    const targetCat = allCategories.find((c) => c.id === newCategory);
     const created: CateringFoodMenuItem = {
       id: `fm-${Date.now()}`,
       category: newCategory,
       name: newName.trim(),
       desc: newDesc.trim() || undefined,
       extraPerGuest: Math.max(0, Math.round(Number(newExtra) || 0)),
-      isJainFriendly: newJain,
+      isVeg: targetCat ? targetCat.defaultVeg : true,
+      isJainFriendly: targetCat?.defaultVeg !== false ? newJain : false,
       isSignature: false,
       active: true,
     };
@@ -81,18 +87,27 @@ export function AdminFoodMenuStudio({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#A5374F]">
-            Storefront Step 02 · Complete Bhojan / Banquet Food Menu
+            Storefront Step 02 · Complete Bhojan / Banquet Food Menu ({allCategories.length} Categories)
           </p>
           <h3 className="font-title text-title-md text-light-on-surface mt-0.5 flex items-center gap-2">
             <UtensilsCrossed className="w-4 h-4 text-[#8B4513]" />
-            <span>Indian Food, Starters, Main Course, Breads, Rice &amp; Mithai ({foodMenu.length})</span>
+            <span>Master Indian &amp; Global Banquet Menu ({foodMenu.length} Dishes)</span>
           </h3>
           <p className="font-body text-body-sm text-light-on-surface-variant max-w-2xl">
-            Manage all catering food items guests can pick for their party. Set Extra ₹/Guest to{' '}
-            <strong>0</strong> for dishes included in the base rate, or add a per-guest upgrade fee for
-            premium dishes. Every selected dish auto-appears in the Booking Estimate PDF &amp; Admin Material Prep List PDF.
+            Quick preview &amp; rapid add inside Catering Settings. For full category management,
+            Veg/Non-Veg filters, bulk enable/pause, CSV export &amp; custom category creation, open
+            the dedicated <strong>Bhojan Food Menu Studio</strong>.
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveModule('bhojan-menu')}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2C1409] text-[#F5D8A8] text-xs font-bold hover:bg-[#411902] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <span>Open Full Bhojan Menu Studio ({foodMenu.length}+ Dishes)</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       {/* Quick Add Dish Bar */}
@@ -106,9 +121,9 @@ export function AdminFoodMenuStudio({
             onChange={(e) => setNewCategory(e.target.value as CateringFoodMenuCategory)}
             className="w-full px-2.5 py-2 rounded-lg border border-[#D7C2B9] bg-white text-xs"
           >
-            {CATERING_FOOD_MENU_CATEGORY_META.map((cat) => (
+            {allCategories.map((cat) => (
               <option key={cat.id} value={cat.id}>
-                {cat.shortLabel}
+                {String(cat.order).padStart(2, '0')}. {cat.shortLabel}
               </option>
             ))}
           </select>
@@ -184,7 +199,7 @@ export function AdminFoodMenuStudio({
         >
           All ({foodMenu.length})
         </button>
-        {CATERING_FOOD_MENU_CATEGORY_META.map((cat) => {
+        {allCategories.map((cat) => {
           const count = foodMenu.filter((f) => f.category === cat.id).length;
           return (
             <button
@@ -197,14 +212,14 @@ export function AdminFoodMenuStudio({
                   : 'bg-[#F5EFE9] text-[#5A4B43] hover:bg-[#EAE0D7]'
               }`}
             >
-              {cat.shortLabel} ({count})
+              {String(cat.order).padStart(2, '0')} · {cat.shortLabel} ({count})
             </button>
           );
         })}
       </div>
 
-      {/* Dish Rows */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+      {/* Preview Dish Rows */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
         {visibleItems.map((item) => (
           <div
             key={item.id}
@@ -213,25 +228,17 @@ export function AdminFoodMenuStudio({
             }`}
           >
             <div className="flex items-center gap-2">
-              <select
-                value={item.category}
-                onChange={(e) =>
-                  updateList((list) =>
-                    list.map((x) =>
-                      x.id === item.id
-                        ? { ...x, category: e.target.value as CateringFoodMenuCategory }
-                        : x
-                    )
-                  )
-                }
-                className="px-2 py-1 rounded border border-[#D7C2B9] bg-white text-[10px] font-semibold text-[#5A4B43] shrink-0"
+              <span
+                className={`w-3.5 h-3.5 shrink-0 inline-flex items-center justify-center rounded-[2px] border bg-white ${
+                  item.isVeg !== false ? 'border-[#1E6B43]' : 'border-[#8E2424]'
+                }`}
               >
-                {CATERING_FOOD_MENU_CATEGORY_META.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.shortLabel}
-                  </option>
-                ))}
-              </select>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    item.isVeg !== false ? 'bg-[#1E6B43]' : 'bg-[#8E2424]'
+                  }`}
+                />
+              </span>
               <input
                 type="text"
                 value={item.name}
@@ -277,21 +284,6 @@ export function AdminFoodMenuStudio({
                 className="flex-1 min-w-0 px-2 py-1 rounded border border-[#E6DCD4] bg-white text-[11px]"
               />
               <div className="flex items-center gap-2 shrink-0 text-[10px]">
-                <label className="inline-flex items-center gap-1 cursor-pointer text-[#1E6B43]">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(item.isJainFriendly)}
-                    onChange={(e) =>
-                      updateList((list) =>
-                        list.map((x) =>
-                          x.id === item.id ? { ...x, isJainFriendly: e.target.checked } : x
-                        )
-                      )
-                    }
-                    className="accent-[#1E6B43]"
-                  />
-                  <span>Jain</span>
-                </label>
                 <label className="inline-flex items-center gap-1 cursor-pointer text-[#52443D]">
                   <input
                     type="checkbox"
@@ -318,6 +310,21 @@ export function AdminFoodMenuStudio({
           </div>
         ))}
       </div>
+
+      {totalInFilter > visibleItems.length && (
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E5D5C8] text-xs text-[#6E5D55]">
+          <span>
+            Showing first {visibleItems.length} of {totalInFilter} dishes in this preview.
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveModule('bhojan-menu')}
+            className="text-[#942A43] font-semibold hover:underline cursor-pointer"
+          >
+            Manage all {foodMenu.length} dishes in Bhojan Menu Studio →
+          </button>
+        </div>
+      )}
     </div>
   );
 }

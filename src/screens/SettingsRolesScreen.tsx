@@ -74,6 +74,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   products: 'Products & Pricing',
   pos: 'Billing & POS',
   'bulk-events': 'Bulk & Events',
+  'bhojan-menu': 'Bhojan Food Menu (500+)',
   'cake-studio': 'Cake Studio & Brands',
   'food-exhibition': 'Food Exhibition & Partners',
   'top-picks-reviews': 'Top Picks & Reviews',

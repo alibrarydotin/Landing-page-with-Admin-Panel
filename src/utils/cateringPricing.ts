@@ -8,8 +8,15 @@ import imgHousewarming from '../assets/images/occasion_housewarming_festival_179
 import imgReceptionSangeet from '../assets/images/occasion_reception_sangeet_1797680299821.jpg';
 import imgWeddingShaadi from '../assets/images/occasion_wedding_shaadi_1797680299654.jpg';
 import {
+  BHOJAN_STANDARD_CATEGORIES,
+  MASTER_BHOJAN_FOOD_MENU,
+  resolveBhojanCategories,
+  resolveBhojanFoodMenu,
+} from '../data/bhojanMasterCatalog';
+import {
   BulkInquiry,
   BulkPackage,
+  CateringFoodCategoryMeta,
   CateringFoodMenuCategory,
   CateringFoodMenuItem,
   CateringInfraCategory,
@@ -27,106 +34,19 @@ export const CATERING_FOOD_MENU_CATEGORY_META: {
   label: string;
   shortLabel: string;
   subtitle: string;
-}[] = [
-  {
-    id: 'welcome-drinks',
-    label: 'Welcome Drinks & Mocktails',
-    shortLabel: 'Welcome Drinks',
-    subtitle: 'Refreshing arrival pours served chilled to greeting guests',
-  },
-  {
-    id: 'chaat-snacks',
-    label: 'Chaat & Live Street Snacks',
-    shortLabel: 'Chaat & Snacks',
-    subtitle: 'Crisp live-assembled Indian chaat favourites',
-  },
-  {
-    id: 'starters',
-    label: 'Starters & Tandoori Appetizers',
-    shortLabel: 'Starters',
-    subtitle: 'Warm passed snacks & tandoor skewers before dinner',
-  },
-  {
-    id: 'main-course',
-    label: 'Main Course (Paneer & Veg)',
-    shortLabel: 'Main Course',
-    subtitle: 'Rich banquet sabzis, paneer gravies & seasonal specials',
-  },
-  {
-    id: 'dal-curries',
-    label: 'Dal & Comfort Curries',
-    shortLabel: 'Dal & Curries',
-    subtitle: 'Slow-simmered lentils finished with desi ghee & tadka',
-  },
-  {
-    id: 'breads',
-    label: 'Breads, Roti & Naan',
-    shortLabel: 'Breads & Naan',
-    subtitle: 'Fresh tandoor breads, pooris & flaky parathas',
-  },
-  {
-    id: 'rice-biryani',
-    label: 'Rice, Pulao & Veg Biryani',
-    shortLabel: 'Rice & Biryani',
-    subtitle: 'Aromatic long-grain basmati preparations',
-  },
-  {
-    id: 'raita-sides',
-    label: 'Raita, Salad & Sides',
-    shortLabel: 'Raita & Sides',
-    subtitle: 'Cooling accompaniments, papad, chutney & pickles',
-  },
-  {
-    id: 'sweets-mithai',
-    label: 'Traditional Sweets & Mithai',
-    shortLabel: 'Sweets & Mithai',
-    subtitle: 'Warm Indian classics paired alongside artisanal gelato',
-  },
-];
+  order: number;
+  defaultVeg: boolean;
+}[] = BHOJAN_STANDARD_CATEGORIES.map((c) => ({
+  id: c.id,
+  label: c.label,
+  shortLabel: c.shortLabel,
+  subtitle: c.description || '',
+  order: c.order,
+  defaultVeg: c.defaultVeg,
+}));
 
-export const DEFAULT_CATERING_FOOD_MENU: CateringFoodMenuItem[] = [
-  // Welcome Drinks
-  { id: 'fm-drink-rose', category: 'welcome-drinks', name: 'Royal Rose & Saffron Sharbat', desc: 'Chilled fragrant welcome drink with basil seeds', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-drink-aam', category: 'welcome-drinks', name: 'Mint Masala Shikanji / Aam Panna', desc: 'Classic refreshing summer cooler with roasted cumin', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-drink-mocktail', category: 'welcome-drinks', name: 'Virgin Mojito & Blue Lagoon Mocktails', desc: 'Live bartender-poured sparkling coolers', extraPerGuest: 25, isJainFriendly: true, isSignature: true, active: true },
-  // Chaat & Live Snacks
-  { id: 'fm-chaat-pani', category: 'chaat-snacks', name: 'Mineral Water Golgappa / Pani Puri', desc: '5-flavour chilled tangy waters with crisp puris', extraPerGuest: 0, isJainFriendly: true, isSignature: true, active: true },
-  { id: 'fm-chaat-tikki', category: 'chaat-snacks', name: 'Desi Ghee Aloo Tikki Chaat', desc: 'Crisp tikkis with sweet curd, saunth & pomegranate', extraPerGuest: 0, active: true },
-  { id: 'fm-chaat-papdi', category: 'chaat-snacks', name: 'Dahi Bhalla & Raj Kachori', desc: 'Soft lentil dumplings & stuffed kachori delight', extraPerGuest: 20, isJainFriendly: true, active: true },
-  // Starters
-  { id: 'fm-st-paneer', category: 'starters', name: 'Smoky Paneer Tikka Skewers', desc: 'Char-grilled cottage cheese with mint chutney', extraPerGuest: 0, isJainFriendly: true, isSignature: true, active: true },
-  { id: 'fm-st-harabhara', category: 'starters', name: 'Hara Bhara Kebab & Crispy Corn', desc: 'Golden spinach-pea patties & spiced sweet corn', extraPerGuest: 0, active: true },
-  { id: 'fm-st-momos', category: 'starters', name: 'Veg Spring Rolls & Chilli Paneer Dry', desc: 'Indo-Chinese hot passed appetizer tray', extraPerGuest: 20, active: true },
-  { id: 'fm-st-dahi', category: 'starters', name: 'Royal Dahi ke Sholay / Malai Chaap', desc: 'Crisp hung-curd rolls & creamy soya malai chaap', extraPerGuest: 30, isSignature: true, active: true },
-  // Main Course
-  { id: 'fm-mc-kadhai', category: 'main-course', name: 'Paneer Butter Masala / Kadhai Paneer', desc: 'Velvety tomato-cashew gravy with soft paneer', extraPerGuest: 0, isJainFriendly: true, isSignature: true, active: true },
-  { id: 'fm-mc-shahi', category: 'main-course', name: 'Shahi Malai Kofta (Cashew Gravy)', desc: 'Rich saffron-cream kofta curry for royal feasts', extraPerGuest: 25, isJainFriendly: true, active: true },
-  { id: 'fm-mc-mixveg', category: 'main-course', name: 'Seasonal Mix Veg / Veg Jalfrezi', desc: 'Garden-fresh vegetables tossed in aromatic masala', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-mc-palak', category: 'main-course', name: 'Lahsooni Palak Paneer / Matar Paneer', desc: 'Classic North Indian spinach or green-pea paneer', extraPerGuest: 0, active: true },
-  { id: 'fm-mc-gobhi', category: 'main-course', name: 'Banarasi Aloo Gobhi / Dum Aloo', desc: 'Traditional festive dry potato-cauliflower curry', extraPerGuest: 0, active: true },
-  { id: 'fm-mc-mushroom', category: 'main-course', name: 'Kadhai Mushroom Masala', desc: 'Button mushrooms in spiced onion-bell pepper masala', extraPerGuest: 20, active: true },
-  // Dal & Curries
-  { id: 'fm-dal-makhani', category: 'dal-curries', name: 'Slow-Cooked Dal Makhani (12 Hr)', desc: 'Whole black urad simmered overnight with butter & cream', extraPerGuest: 0, isSignature: true, active: true },
-  { id: 'fm-dal-tadka', category: 'dal-curries', name: 'Yellow Dal Tadka (Desi Ghee Hing)', desc: 'Comforting arhar dal finished with cumin-ghee tadka', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-dal-chhole', category: 'dal-curries', name: 'Pindi Chhole / Amritsari Chana', desc: 'Slow-braised spiced chickpeas with ginger juliennes', extraPerGuest: 0, active: true },
-  // Breads
-  { id: 'fm-br-naan', category: 'breads', name: 'Butter Naan & Garlic Naan', desc: 'Live clay-tandoor soft blistered breads', extraPerGuest: 0, active: true },
-  { id: 'fm-br-roti', category: 'breads', name: 'Tandoori Roti & Missi Roti', desc: 'Whole-wheat & gram-flour herb-crusted breads', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-br-laccha', category: 'breads', name: 'Laccha Paratha & Stuffed Kulcha', desc: 'Flaky layered bread brushed with cultured butter', extraPerGuest: 15, isSignature: true, active: true },
-  { id: 'fm-br-poori', category: 'breads', name: 'Bedmi / Festive Ajwain Poori', desc: 'Golden puffed pooris ideal for pujas & weddings', extraPerGuest: 0, isJainFriendly: true, active: true },
-  // Rice & Biryani
-  { id: 'fm-rc-jeera', category: 'rice-biryani', name: 'Steamed Basmati / Jeera Rice', desc: 'Fragrant long-grain rice tempered with royal cumin', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-rc-pulao', category: 'rice-biryani', name: 'Kashmiri / Matar Paneer Pulao', desc: 'Mild saffron rice dotted with peas, nuts & raisins', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-rc-biryani', category: 'rice-biryani', name: 'Awadhi Subz Dum Biryani + Mirchi Salan', desc: 'Slow-sealed aromatic vegetable biryani with mint & saffron', extraPerGuest: 30, isSignature: true, active: true },
-  // Raita & Sides
-  { id: 'fm-sd-raita', category: 'raita-sides', name: 'Boondi / Mix Veg Curd Raita', desc: 'Chilled spiced yoghurt topped with roasted jeera', extraPerGuest: 0, isJainFriendly: true, active: true },
-  { id: 'fm-sd-salad', category: 'raita-sides', name: 'Fresh Green Salad, Papad & Pickle Bar', desc: 'Crisp cucumber, lemon, roasted papad & chutneys', extraPerGuest: 0, isJainFriendly: true, active: true },
-  // Sweets & Mithai
-  { id: 'fm-sw-gj', category: 'sweets-mithai', name: 'Hot Khoya Gulab Jamun', desc: 'Warm melt-in-mouth dumplings in cardamom syrup', extraPerGuest: 0, isJainFriendly: true, isSignature: true, active: true },
-  { id: 'fm-sw-halwa', category: 'sweets-mithai', name: 'Desi Ghee Moong Dal / Gajar Halwa', desc: 'Seasonal slow-roasted halwa garnished with dry fruits', extraPerGuest: 25, isJainFriendly: true, isSignature: true, active: true },
-  { id: 'fm-sw-rabdi', category: 'sweets-mithai', name: 'Kesariya Rasmalai / Malai Rabdi', desc: 'Chilled saffron-pistachio cottage cheese discs', extraPerGuest: 30, isJainFriendly: true, active: true },
-  { id: 'fm-sw-jalebi', category: 'sweets-mithai', name: 'Live Crispy Desi Ghee Jalebi + Rabdi', desc: 'Hot spiral jalebis dipped fresh in saffron syrup', extraPerGuest: 35, isJainFriendly: true, isSignature: true, active: true },
-];
+export const DEFAULT_CATERING_FOOD_MENU: CateringFoodMenuItem[] = MASTER_BHOJAN_FOOD_MENU;
+export { resolveBhojanCategories, resolveBhojanFoodMenu };
 
 export const OCCASION_IMAGE_PRESETS: { id: string; label: string; url: string }[] = [
   { id: 'preset-wedding', label: 'Royal Wedding Courtyard', url: imgWeddingShaadi },
@@ -591,6 +511,7 @@ export const DEFAULT_CATERING_INFRA_CATALOG: CateringInfraOption[] = [
 
 export const DEFAULT_CATERING_PRICING_CONFIG: CateringPricingConfig = {
   foodMenu: DEFAULT_CATERING_FOOD_MENU,
+  customFoodCategories: [],
   occasions: [
     {
       id: 'occ-wedding',
@@ -1232,26 +1153,43 @@ export function resolveCateringPricingConfig(
         }))
       : DEFAULT_CATERING_INFRA_CATALOG;
 
-  const foodMenu: CateringFoodMenuItem[] =
-    Array.isArray(raw.foodMenu) && raw.foodMenu.length > 0
-      ? raw.foodMenu
-          .filter((f) => f && String(f.name || '').trim())
-          .map((f, idx) => ({
-            id: f.id || `fm-${idx}`,
-            category: f.category || 'main-course',
-            name: String(f.name || 'Dish').trim(),
-            desc: f.desc ? String(f.desc).trim() : undefined,
-            extraPerGuest: sanitizeNonNegInt(f.extraPerGuest, 0, 2000),
-            isJainFriendly: Boolean(f.isJainFriendly),
-            isSignature: Boolean(f.isSignature),
-            active: f.active !== false,
-          }))
-      : DEFAULT_CATERING_FOOD_MENU;
+  const customFoodCategories: CateringFoodCategoryMeta[] = Array.isArray(raw.customFoodCategories)
+    ? raw.customFoodCategories
+        .filter((c) => c && String(c.id || '').trim() && String(c.label || '').trim())
+        .map((c, idx) => ({
+          id: String(c.id).trim(),
+          order: sanitizeNonNegInt(c.order, BHOJAN_STANDARD_CATEGORIES.length + idx + 1, 200),
+          label: String(c.label).trim(),
+          shortLabel: String(c.shortLabel || c.label).trim().slice(0, 24),
+          description: c.description ? String(c.description).trim() : undefined,
+          defaultVeg: c.defaultVeg !== false,
+          isCustom: true,
+        }))
+    : [];
+
+  const sanitizedRawFood: CateringFoodMenuItem[] | undefined = Array.isArray(raw.foodMenu)
+    ? raw.foodMenu
+        .filter((f) => f && String(f.name || '').trim())
+        .map((f, idx) => ({
+          id: f.id || `fm-${idx}`,
+          category: f.category || 'north-veg-curries',
+          name: String(f.name || 'Dish').trim(),
+          desc: f.desc ? String(f.desc).trim() : undefined,
+          extraPerGuest: sanitizeNonNegInt(f.extraPerGuest, 0, 2000),
+          isVeg: typeof f.isVeg === 'boolean' ? f.isVeg : undefined,
+          isJainFriendly: Boolean(f.isJainFriendly),
+          isSignature: Boolean(f.isSignature),
+          active: f.active !== false,
+        }))
+    : undefined;
+
+  const foodMenu: CateringFoodMenuItem[] = resolveBhojanFoodMenu(sanitizedRawFood);
 
   return {
     occasions,
     traditions,
     foodMenu,
+    customFoodCategories,
     liveCounters,
     decorAddons,
     infraCatalog,

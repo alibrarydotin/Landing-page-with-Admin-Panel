@@ -72,14 +72,14 @@ import {
   pickBestTeamForBooking,
 } from '../../utils/cateringCapacity';
 import {
-  CATERING_FOOD_MENU_CATEGORY_META,
   CATERING_INFRA_CATEGORY_META,
   CATERING_TRADITIONS,
-  DEFAULT_CATERING_FOOD_MENU,
   DEFAULT_CATERING_INFRA_CATALOG,
   calculateCateringEstimate,
   getGuestTierLabel,
   matchReadyPackagePreset,
+  resolveBhojanCategories,
+  resolveBhojanFoodMenu,
 } from '../../utils/cateringPricing';
 import {
   downloadCateringEstimatePdf,
@@ -268,13 +268,13 @@ export function CateringBookingView({
       ).filter((item) => item.active),
     [cateringPricing]
   );
+  const allFoodCategories = useMemo(
+    () => resolveBhojanCategories(cateringPricing.customFoodCategories),
+    [cateringPricing.customFoodCategories]
+  );
   const activeFoodMenu = useMemo(
-    () =>
-      (Array.isArray(cateringPricing.foodMenu) && cateringPricing.foodMenu.length > 0
-        ? cateringPricing.foodMenu
-        : DEFAULT_CATERING_FOOD_MENU
-      ).filter((item) => item.active),
-    [cateringPricing]
+    () => resolveBhojanFoodMenu(cateringPricing.foodMenu).filter((item) => item.active),
+    [cateringPricing.foodMenu]
   );
 
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
@@ -319,6 +319,8 @@ export function CateringBookingView({
   ]);
   const [foodMenuCat, setFoodMenuCat] = useState<'all' | CateringFoodMenuCategory>('all');
   const [foodMenuSearch, setFoodMenuSearch] = useState('');
+  const [foodDietFilter, setFoodDietFilter] = useState<'all' | 'veg' | 'non-veg' | 'jain'>('all');
+  const [foodVisibleLimit, setFoodVisibleLimit] = useState(40);
   const [dietaryPrefs, setDietaryPrefs] = useState<string[]>(['100% Pure Veg', 'Eggless Only']);
 
   // Step 3: Styling, Gate-to-Stage Infra & Specialists
@@ -424,13 +426,17 @@ export function CateringBookingView({
     return activeFoodMenu.filter((item) => {
       const catMatch = foodMenuCat === 'all' || item.category === foodMenuCat;
       if (!catMatch) return false;
+      const isVegDish = item.isVeg !== false;
+      if (foodDietFilter === 'veg' && !isVegDish) return false;
+      if (foodDietFilter === 'non-veg' && isVegDish) return false;
+      if (foodDietFilter === 'jain' && !(isVegDish && item.isJainFriendly)) return false;
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
         (item.desc || '').toLowerCase().includes(q)
       );
     });
-  }, [activeFoodMenu, foodMenuCat, foodMenuSearch]);
+  }, [activeFoodMenu, foodMenuCat, foodDietFilter, foodMenuSearch]);
 
   const selectedPartnerObj = useMemo(
     () => activePartners.find((p) => p.brandName === selectedPartnerBrand) || null,
@@ -804,6 +810,7 @@ export function CateringBookingView({
     };
     void downloadCateringEstimatePdf(draftSnapshot, settings, activeFoodMenu, {
       isDraftPreview: true,
+      customCategories: cateringPricing.customFoodCategories,
     }).then((fileName) => {
       onNotify?.(`Estimate PDF downloaded: ${fileName}`);
     });
@@ -936,7 +943,10 @@ export function CateringBookingView({
                       lastSubmittedInquiry,
                       settings,
                       activeFoodMenu,
-                      { isDraftPreview: false }
+                      {
+                        isDraftPreview: false,
+                        customCategories: cateringPricing.customFoodCategories,
+                      }
                     ).then((file) => {
                       onNotify?.(`Official booking PDF saved: ${file}`);
                     });
@@ -1715,23 +1725,58 @@ export function CateringBookingView({
                   </span>
                 </div>
 
-                {/* Search + Category Filter Strip */}
+                {/* Search + Dietary & 22-Category Filter Strip */}
                 <div className="flex flex-col gap-2.5">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#85746C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={foodMenuSearch}
-                      onChange={(e) => setFoodMenuSearch(e.target.value)}
-                      placeholder="Search paneer, dal, chaat, biryani, naan, gulab jamun..."
-                      className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs text-[#1D1B17] placeholder:text-[#9E8D84] focus:outline-none focus:ring-2 focus:ring-[#411902]/30"
-                    />
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="w-3.5 h-3.5 text-[#85746C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={foodMenuSearch}
+                        onChange={(e) => {
+                          setFoodMenuSearch(e.target.value);
+                          setFoodVisibleLimit(40);
+                        }}
+                        placeholder={`Search ${activeFoodMenu.length} dishes (paneer, biryani, chaat, dosa, tikka, sweets...)`}
+                        className="w-full pl-9 pr-3.5 py-2 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs text-[#1D1B17] placeholder:text-[#9E8D84] focus:outline-none focus:ring-2 focus:ring-[#411902]/30"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1 p-1 bg-[#F2E9DF] rounded-xl shrink-0 overflow-x-auto">
+                      {(
+                        [
+                          ['all', 'All'],
+                          ['veg', 'Pure Veg'],
+                          ['non-veg', 'Non-Veg'],
+                          ['jain', 'Jain'],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => {
+                            setFoodDietFilter(val);
+                            setFoodVisibleLimit(40);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                            foodDietFilter === val
+                              ? 'bg-[#411902] text-white'
+                              : 'text-[#52443D] hover:text-[#1D1B17]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                     <button
                       type="button"
-                      onClick={() => setFoodMenuCat('all')}
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      onClick={() => {
+                        setFoodMenuCat('all');
+                        setFoodVisibleLimit(40);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         foodMenuCat === 'all'
                           ? 'bg-[#411902] text-white border-[#411902]'
                           : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
@@ -1739,7 +1784,7 @@ export function CateringBookingView({
                     >
                       All ({activeFoodMenu.length})
                     </button>
-                    {CATERING_FOOD_MENU_CATEGORY_META.map((cat) => {
+                    {allFoodCategories.map((cat) => {
                       const totalInCat = activeFoodMenu.filter((f) => f.category === cat.id).length;
                       if (totalInCat === 0) return null;
                       const pickedInCat = activeFoodMenu.filter(
@@ -1750,13 +1795,19 @@ export function CateringBookingView({
                         <button
                           key={cat.id}
                           type="button"
-                          onClick={() => setFoodMenuCat(cat.id)}
-                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                          onClick={() => {
+                            setFoodMenuCat(cat.id);
+                            setFoodVisibleLimit(60);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
                             active
                               ? 'bg-[#411902] text-white border-[#411902]'
                               : 'bg-[#FFFDF9] border-[#D7C2B9] text-[#52443D] hover:border-[#411902]'
                           }`}
                         >
+                          <span className="font-mono text-[10px] opacity-70">
+                            {String(cat.order).padStart(2, '0')}
+                          </span>
                           <span>{cat.shortLabel}</span>
                           {pickedInCat > 0 && (
                             <span
@@ -1764,7 +1815,7 @@ export function CateringBookingView({
                                 active ? 'text-[#F5D8A8]' : 'text-[#A5374F]'
                               }`}
                             >
-                              {pickedInCat}
+                              ({pickedInCat})
                             </span>
                           )}
                         </button>
@@ -1774,9 +1825,10 @@ export function CateringBookingView({
                 </div>
 
                 {/* Dish Selection Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
-                  {visibleFoodMenuItems.map((dish) => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+                  {visibleFoodMenuItems.slice(0, foodVisibleLimit).map((dish) => {
                     const checked = activeSelectedFoodMenu.includes(dish.name);
+                    const isVegDish = dish.isVeg !== false;
                     return (
                       <button
                         key={dish.id}
@@ -1789,30 +1841,51 @@ export function CateringBookingView({
                         }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                            <p className="text-xs sm:text-[13px] font-bold text-[#1D1B17] leading-snug">
-                              {dish.name}
-                            </p>
-                            {dish.isJainFriendly && (
-                              <span className="text-[10px] font-semibold text-[#1E6B43]">
-                                Jain Opt
-                              </span>
-                            )}
+                          <div className="flex items-start gap-2">
+                            <span
+                              title={isVegDish ? 'Pure Veg' : 'Non-Veg'}
+                              className={`mt-1 w-3.5 h-3.5 shrink-0 inline-flex items-center justify-center rounded-[2px] border bg-white ${
+                                isVegDish ? 'border-[#1E6B43]' : 'border-[#8E2424]'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  isVegDish ? 'bg-[#1E6B43]' : 'bg-[#8E2424]'
+                                }`}
+                              />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs sm:text-[13px] font-bold text-[#1D1B17] leading-snug">
+                                {dish.name}
+                              </p>
+                              {dish.desc && (
+                                <p className="text-[11px] text-[#52443D] mt-0.5 leading-snug line-clamp-2">
+                                  {dish.desc}
+                                </p>
+                              )}
+                              <p className="text-[11px] mt-1 flex flex-wrap items-center gap-x-2">
+                                <span
+                                  className={`font-mono font-semibold tabular-nums ${
+                                    dish.extraPerGuest > 0 ? 'text-[#A5374F]' : 'text-[#1E6B43]'
+                                  }`}
+                                >
+                                  {dish.extraPerGuest > 0
+                                    ? `+₹${dish.extraPerGuest}/guest`
+                                    : 'Included'}
+                                </span>
+                                {isVegDish && dish.isJainFriendly && (
+                                  <span className="text-[10px] font-medium text-[#1E6B43]">
+                                    · Jain Opt
+                                  </span>
+                                )}
+                                {!isVegDish && (
+                                  <span className="text-[10px] font-medium text-[#8E2424]">
+                                    · Non-Veg
+                                  </span>
+                                )}
+                              </p>
+                            </div>
                           </div>
-                          {dish.desc && (
-                            <p className="text-[11px] text-[#52443D] mt-0.5 leading-snug line-clamp-2">
-                              {dish.desc}
-                            </p>
-                          )}
-                          <p
-                            className={`font-mono text-[11px] font-semibold mt-1 tabular-nums ${
-                              dish.extraPerGuest > 0 ? 'text-[#A5374F]' : 'text-[#1E6B43]'
-                            }`}
-                          >
-                            {dish.extraPerGuest > 0
-                              ? `+₹${dish.extraPerGuest}/guest upgrade`
-                              : 'Included in base plate'}
-                          </p>
                         </div>
                         <span
                           className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
@@ -1828,10 +1901,22 @@ export function CateringBookingView({
                   })}
                   {visibleFoodMenuItems.length === 0 && (
                     <p className="col-span-full text-xs text-[#85746C] py-6 text-center">
-                      No dishes matched your search. Try another keyword or switch category.
+                      No dishes matched your search or filter. Try another keyword or switch category.
                     </p>
                   )}
                 </div>
+
+                {visibleFoodMenuItems.length > foodVisibleLimit && (
+                  <div className="flex justify-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setFoodVisibleLimit((n) => n + 48)}
+                      className="px-4 py-2 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-xs font-bold text-[#411902] hover:border-[#411902] transition-colors cursor-pointer"
+                    >
+                      Show More Dishes ({visibleFoodMenuItems.length - foodVisibleLimit} remaining)
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Pick Specific Signature Dessert / Parlour Dishes */}

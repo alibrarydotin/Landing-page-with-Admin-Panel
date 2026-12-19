@@ -2092,7 +2092,10 @@ export function BulkEventsScreen() {
                           inq,
                           settings,
                           cateringPricing.foodMenu,
-                          { isDraftPreview: false }
+                          {
+                            isDraftPreview: false,
+                            customCategories: cateringPricing.customFoodCategories,
+                          }
                         ).then((file) => {
                           showToast(`Booking PDF saved: ${file}`);
                         });

@@ -3,12 +3,13 @@ import autoTable from 'jspdf-autotable';
 import { STITCH_LOGO_URL } from '../data/seedData';
 import {
   BulkInquiry,
+  CateringFoodCategoryMeta,
   CateringFoodMenuItem,
   StoreSettings,
 } from '../types/oms';
 import {
-  CATERING_FOOD_MENU_CATEGORY_META,
   DEFAULT_CATERING_FOOD_MENU,
+  resolveBhojanCategories,
 } from './cateringPricing';
 
 const BRAND = {
@@ -558,7 +559,7 @@ export async function downloadCateringEstimatePdf(
   inquiry: BulkInquiry,
   settings?: Partial<StoreSettings>,
   foodMenuCatalog: CateringFoodMenuItem[] = DEFAULT_CATERING_FOOD_MENU,
-  options?: { isDraftPreview?: boolean }
+  options?: { isDraftPreview?: boolean; customCategories?: CateringFoodCategoryMeta[] }
 ): Promise<string> {
   const meta = extractBrandMeta(settings);
   const { sealDataUrl, watermarkDataUrl } = await resolveBrandLogoAssets(
@@ -866,11 +867,17 @@ export async function downloadCateringEstimatePdf(
       watermarkDataUrl
     );
     const catalogMap = new Map(foodMenuCatalog.map((f) => [f.name, f]));
-    const catMap = new Map(CATERING_FOOD_MENU_CATEGORY_META.map((c) => [c.id, c.shortLabel]));
+    const allCats = resolveBhojanCategories(options?.customCategories);
+    const catMap = new Map(allCats.map((c) => [c.id, c.shortLabel]));
     const foodRows = selectedFoodNames.map((name, idx) => {
       const item = catalogMap.get(name);
       const catLabel = item ? catMap.get(item.category) || item.category : 'Banquet Dish';
-      const dietTag = item?.isJainFriendly ? 'Pure Veg | Jain Opt' : '100% Pure Veg';
+      const isVegDish = item?.isVeg !== false;
+      const dietTag = !isVegDish
+        ? 'Non-Veg'
+        : item?.isJainFriendly
+          ? 'Pure Veg | Jain Opt'
+          : '100% Pure Veg';
       const feeText = item && item.extraPerGuest > 0 ? `+${inr(item.extraPerGuest)}/guest` : 'Included';
       return [String(idx + 1).padStart(2, '0'), ascii(catLabel), ascii(name), dietTag, feeText];
     });
@@ -1300,31 +1307,56 @@ export async function downloadCateringMaterialPrepPdf(
     foodItems.forEach((dish) => {
       const lower = dish.toLowerCase();
       const info = catalogMap.get(dish);
+      const isVegDish = info?.isVeg !== false;
       let req = '';
-      const note = info?.isJainFriendly ? 'Jain-safe batch opt' : 'Standard banquet';
-      if (lower.includes('paneer')) {
+      const note = !isVegDish
+        ? 'Separate Non-Veg station'
+        : info?.isJainFriendly
+          ? 'Jain-safe batch opt'
+          : 'Standard banquet';
+      if (lower.includes('mutton') || lower.includes('gosht') || lower.includes('lamb') || lower.includes('nalli') || lower.includes('nihari') || lower.includes('keema')) {
+        req = `Bone-in/Boneless Mutton ${kg(prepGuests * 0.14)}, Gravy Base & Whole Spices ${kg(prepGuests * 0.06)}, Ghee/Oil ${kg(prepGuests * 0.02)}`;
+      } else if (lower.includes('chicken') || lower.includes('murgh') || lower.includes('tangdi') || lower.includes('kalmi') || lower.includes('resha') || lower.includes('afghani')) {
+        req = `Chicken Cuts ${kg(prepGuests * 0.13)}, Marinade/Curd/Gravy ${kg(prepGuests * 0.065)}, Butter/Oil ${kg(prepGuests * 0.018)}`;
+      } else if (lower.includes('fish') || lower.includes('prawn') || lower.includes('pomfret') || lower.includes('amritsari fish') || lower.includes('salmon')) {
+        req = `Seafood Fillet/Prawns ${kg(prepGuests * 0.12)}, Batter/Spices ${kg(prepGuests * 0.035)}, Frying Oil ${ltr(prepGuests * 0.02)}`;
+      } else if (lower.includes('egg') || lower.includes('anda')) {
+        req = `Farm Eggs ${pcs(prepGuests * 1.5)}, Tomato-Onion Masala ${kg(prepGuests * 0.05)}, Oil/Spices ${kg(prepGuests * 0.012)}`;
+      } else if (lower.includes('paneer')) {
         req = `Paneer ${kg(prepGuests * 0.085)}, Tomato/Cashew Gravy ${kg(prepGuests * 0.09)}, Butter/Oil ${kg(prepGuests * 0.015)}`;
       } else if (lower.includes('kofta')) {
         req = `Khoya/Paneer ${kg(prepGuests * 0.055)}, Potato ${kg(prepGuests * 0.04)}, Cashew-Cream Gravy ${kg(prepGuests * 0.08)}`;
       } else if (lower.includes('dal makhani')) {
         req = `Black Urad ${kg(prepGuests * 0.035)}, Rajma ${kg(prepGuests * 0.01)}, Butter ${kg(prepGuests * 0.015)}, Cream ${ltr(prepGuests * 0.015)}`;
-      } else if (lower.includes('dal') || lower.includes('chhole') || lower.includes('chana')) {
+      } else if (lower.includes('dal') || lower.includes('chhole') || lower.includes('chana') || lower.includes('rajma') || lower.includes('kadhi')) {
         req = `Raw Lentils/Chickpeas ${kg(prepGuests * 0.04)}, Ghee/Oil ${kg(prepGuests * 0.012)}, Spices & Tadka ${kg(prepGuests * 0.01)}`;
-      } else if (lower.includes('biryani') || lower.includes('pulao') || lower.includes('rice')) {
+      } else if (lower.includes('biryani') || lower.includes('pulao') || lower.includes('fried rice') || lower.includes('rice')) {
         req = `Aged Basmati Rice ${kg(prepGuests * 0.075)}, Mixed Veg/Nuts ${kg(prepGuests * 0.04)}, Desi Ghee ${kg(prepGuests * 0.012)}`;
-      } else if (lower.includes('naan') || lower.includes('roti') || lower.includes('paratha') || lower.includes('kulcha') || lower.includes('poori')) {
+      } else if (lower.includes('noodle') || lower.includes('hakka') || lower.includes('chowmein') || lower.includes('pasta') || lower.includes('macaroni')) {
+        req = `Dry Pasta/Noodles ${kg(prepGuests * 0.055)}, Sauce/Veggies ${kg(prepGuests * 0.05)}, Olive/Cooking Oil ${ltr(prepGuests * 0.012)}`;
+      } else if (lower.includes('pizza')) {
+        req = `Pizza Base/Dough ${pcs(prepGuests * 0.45)}, Mozzarella Cheese ${kg(prepGuests * 0.04)}, Sauce & Toppings ${kg(prepGuests * 0.035)}`;
+      } else if (lower.includes('momo') || lower.includes('dim sum') || lower.includes('manchurian') || lower.includes('spring roll')) {
+        req = `Prepared Filling/Batter ${kg(prepGuests * 0.075)}, Chilli-Garlic Dip ${ltr(prepGuests * 0.02)}, Wrapping Sheets/Oil`;
+      } else if (lower.includes('dosa') || lower.includes('idli') || lower.includes('uttapam') || lower.includes('vada') || lower.includes('appam')) {
+        req = `Fermented Batter ${ltr(prepGuests * 0.11)}, Sambar ${ltr(prepGuests * 0.09)}, Coconut/Tomato Chutney ${ltr(prepGuests * 0.035)}`;
+      } else if (lower.includes('soup') || lower.includes('shorba') || lower.includes('broth')) {
+        req = `Simmered Soup/Shorba ${ltr(prepGuests * 0.15)}, Croutons/Breadsticks ${pcs(prepGuests * 1.1)}, Soup Bowls ${pcs(prepGuests * 1.15)}`;
+      } else if (lower.includes('naan') || lower.includes('roti') || lower.includes('paratha') || lower.includes('kulcha') || lower.includes('poori') || lower.includes('bhature')) {
         req = `Atta/Maida Flour ${kg(prepGuests * 0.095)}, Butter/Ghee ${kg(prepGuests * 0.015)}, Tandoor Coal/LPG Set`;
       } else if (lower.includes('golgappa') || lower.includes('pani puri')) {
         req = `Crisp Puris ${pcs(prepGuests * 6)}, Flavoured Pani ${ltr(prepGuests * 0.16)}, Boiled Potato/Chana ${kg(prepGuests * 0.035)}`;
-      } else if (lower.includes('tikki') || lower.includes('chaat') || lower.includes('bhalla') || lower.includes('kachori')) {
+      } else if (lower.includes('tikki') || lower.includes('chaat') || lower.includes('bhalla') || lower.includes('kachori') || lower.includes('papdi') || lower.includes('bhel')) {
         req = `Base Prep ${pcs(prepGuests * 1.4)}, Sweet Curd ${ltr(prepGuests * 0.045)}, Tamarind/Mint Chutneys ${ltr(prepGuests * 0.025)}`;
-      } else if (lower.includes('drink') || lower.includes('sharbat') || lower.includes('shikanji') || lower.includes('mocktail') || lower.includes('panna')) {
+      } else if (lower.includes('drink') || lower.includes('sharbat') || lower.includes('shikanji') || lower.includes('mocktail') || lower.includes('panna') || lower.includes('lassi') || lower.includes('chaas') || lower.includes('coffee') || lower.includes('chai') || lower.includes('mojito')) {
         req = `Prepared Beverage ${ltr(prepGuests * 0.22)}, Ice Cubes ${kg(prepGuests * 0.08)}, Cups ${pcs(prepGuests * 1.25)}`;
-      } else if (lower.includes('gulab jamun') || lower.includes('rasmalai') || lower.includes('halwa') || lower.includes('jalebi') || lower.includes('rabdi')) {
+      } else if (lower.includes('waffle') || lower.includes('cake') || lower.includes('brownie') || lower.includes('pastry') || lower.includes('tiramisu') || lower.includes('cheesecake') || lower.includes('mousse') || lower.includes('gelato') || lower.includes('kulfi') || lower.includes('ice cream')) {
+        req = `Bakery/Dairy Dessert Mix ${kg(prepGuests * 0.085)}, Ganache/Toppings ${kg(prepGuests * 0.02)}, Serving Cups/Spoons`;
+      } else if (lower.includes('gulab jamun') || lower.includes('rasmalai') || lower.includes('halwa') || lower.includes('jalebi') || lower.includes('rabdi') || lower.includes('kheer') || lower.includes('barfi') || lower.includes('katli') || lower.includes('laddu') || lower.includes('mysore') || lower.includes('modak') || lower.includes('rasgulla') || lower.includes('sandesh')) {
         req = `Khoya/Milk Solids ${kg(prepGuests * 0.06)}, Sugar ${kg(prepGuests * 0.04)}, Desi Ghee ${kg(prepGuests * 0.018)}, Dry-Fruits`;
-      } else if (lower.includes('raita') || lower.includes('salad')) {
+      } else if (lower.includes('raita') || lower.includes('salad') || lower.includes('papad') || lower.includes('chutney')) {
         req = `Fresh Curd / Seasonal Veg ${kg(prepGuests * 0.065)}, Roasted Jeera/Chutney Mix ${kg(prepGuests * 0.008)}`;
-      } else if (lower.includes('kebab') || lower.includes('roll') || lower.includes('corn') || lower.includes('chaap') || lower.includes('sholay')) {
+      } else if (lower.includes('kebab') || lower.includes('roll') || lower.includes('corn') || lower.includes('chaap') || lower.includes('sholay') || lower.includes('tikka') || lower.includes('pakora')) {
         req = `Prepared Starter Mix ${kg(prepGuests * 0.08)}, Oil/Butter ${kg(prepGuests * 0.015)}, Mint Dip ${ltr(prepGuests * 0.02)}`;
       } else {
         req = `Raw Produce & Gravy Base ${kg(prepGuests * 0.075)}, Cooking Fat ${kg(prepGuests * 0.014)}, Spices Pack`;
@@ -1480,7 +1512,7 @@ export async function downloadCateringMaterialPrepPdf(
   doc.setFontSize(7);
   doc.setTextColor(...BRAND.muted);
   doc.text(
-    'Note: Quantities above are operational catering averages incl. a 10% safety buffer for pure-veg events. Head Chef should fine-tune for season, guest mix & exact serving duration.',
+    'Note: Quantities above are operational catering averages incl. a 10% safety buffer (Veg & Non-Veg segregated). Head Chef should fine-tune for season, guest mix & exact serving duration.',
     18,
     y + 5,
     { maxWidth: 174 }

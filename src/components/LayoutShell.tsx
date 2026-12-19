@@ -26,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'cake-studio', label: 'Cake Studio & Brands', icon: 'cake', section: 'Catalogue & Studios' },
   { id: 'food-exhibition', label: 'Food Exhibition', icon: 'local_dining', section: 'Catalogue & Studios' },
   { id: 'bulk-events', label: 'Catering & Events', icon: 'celebration', section: 'Events, Vendors & Billing' },
+  { id: 'bhojan-menu', label: 'Bhojan Food Menu', icon: 'restaurant_menu', section: 'Events, Vendors & Billing' },
   { id: 'vendors-venues', label: 'Vendors, Venues & Assets', icon: 'domain', section: 'Events, Vendors & Billing' },
   { id: 'quotations-payments', label: 'Quotations & Payments', icon: 'request_quote', section: 'Events, Vendors & Billing' },
   { id: 'customers', label: 'Customers & Loyalty', icon: 'group', section: 'Customers & Growth' },
@@ -47,6 +48,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   products: 'Products & Pricing',
   pos: 'Billing & Walk-in POS',
   'bulk-events': 'Enquiries, Multi-Function Weddings, Catering & Events',
+  'bhojan-menu': 'Complete Bhojan & Banquet Food Menu Studio',
   'cake-studio': 'Bespoke Cake Studio, Uploaded Designs & Luxury Brands',
   'food-exhibition': 'Food Exhibition, Partner Brands, Chefs & Organisers',
   'top-picks-reviews': 'Top Picks & Local Reviews',
@@ -157,7 +159,10 @@ export function LayoutShell({
   };
 
   const visibleNavItems = NAV_ITEMS.filter((item) =>
-    allowedModulesForActiveRole.includes(item.id)
+    item.id === 'bhojan-menu'
+      ? allowedModulesForActiveRole.includes('bhojan-menu') ||
+        allowedModulesForActiveRole.includes('bulk-events')
+      : allowedModulesForActiveRole.includes(item.id)
   );
   const customPagesList = resolveCustomPages(settings);
   const sidebarCustomPages = customPagesList.filter(

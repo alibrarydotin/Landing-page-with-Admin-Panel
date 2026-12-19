@@ -265,6 +265,7 @@ export const ALL_MODULE_IDS: ModuleId[] = [
   'cake-studio',
   'pos',
   'bulk-events',
+  'bhojan-menu',
   'quotations-payments',
   'vendors-venues',
   'food-exhibition',
@@ -293,6 +294,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, ModuleId[]> = {
     'cake-studio',
     'pos',
     'bulk-events',
+    'bhojan-menu',
     'quotations-payments',
     'vendors-venues',
     'food-exhibition',
@@ -316,6 +318,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, ModuleId[]> = {
     'cake-studio',
     'inventory',
     'bulk-events',
+    'bhojan-menu',
     'planner-chat',
   ],
   'POS Cashier': [
