@@ -360,9 +360,9 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                       <button
                         type="button"
                         onClick={() => openMainGallery(venue, 0)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[10px] font-mono font-semibold tabular-nums cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[10px] font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <Layers className="w-3 h-3" />
+                        <Layers className="w-3 h-3 shrink-0" />
                         <span>
                           Main Venue · {photos.length}
                         </span>
@@ -373,20 +373,22 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
 
                 {/* Bottom subtle booking summary on image */}
                 <div className="absolute bottom-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2 text-white text-[11px] pointer-events-none">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/65 backdrop-blur-xs font-medium">
-                    <Building2 className="w-3.5 h-3.5 text-[#F5D8A8]" />
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/65 backdrop-blur-xs font-medium whitespace-nowrap">
+                    <Building2 className="w-3.5 h-3.5 text-[#F5D8A8] shrink-0" />
                     <span>
-                      {spaces.length} {spaces.length === 1 ? 'Hall / Lawn' : 'Halls & Lawns'}
+                      {spaces.length > 0
+                        ? `${spaces.length} ${spaces.length === 1 ? 'Hall / Lawn' : 'Halls & Lawns'}`
+                        : 'Hall Details Updating'}
                     </span>
                   </span>
                   {upcomingRanges.length > 0 ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-900/85 text-rose-100 font-semibold tabular-nums">
-                      <Calendar className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-900/85 text-rose-100 font-semibold tabular-nums whitespace-nowrap">
+                      <Calendar className="w-3 h-3 shrink-0" />
                       {upcomingRanges.length} Booked {upcomingRanges.length === 1 ? 'Slot' : 'Slots'}
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1E6B43]/85 text-white font-semibold">
-                      <CalendarCheck className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1E6B43]/85 text-white font-semibold whitespace-nowrap">
+                      <CalendarCheck className="w-3 h-3 shrink-0" />
                       Open for Booking
                     </span>
                   )}
@@ -536,6 +538,17 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                                   </span>
                                   <span>·</span>
                                   <span>{sp.areaSqFt.toLocaleString('en-IN')} sq.ft</span>
+                                  {(typeof sp.roomsAvailableCount === 'number' ||
+                                    typeof sp.parkingCapacityCars === 'number') && (
+                                    <>
+                                      <span>·</span>
+                                      <span>
+                                        {sp.roomsAvailableCount ?? venue.roomsAvailableCount} Rooms
+                                        {' · '}
+                                        {sp.parkingCapacityCars ?? venue.parkingCapacityCars} Cars
+                                      </span>
+                                    </>
+                                  )}
                                 </div>
 
                               {/* Live Availability Status */}
@@ -653,6 +666,8 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
     const spaces = Array.isArray(venue.spaces) ? venue.spaces : [];
     const currentSpace = detailTarget.space || spaces[0];
     const photos = Array.isArray(venue.photos) ? venue.photos.filter(Boolean) : [];
+    const displayRooms = currentSpace?.roomsAvailableCount ?? venue.roomsAvailableCount;
+    const displayParking = currentSpace?.parkingCapacityCars ?? venue.parkingCapacityCars;
     const spaceBookedRanges = getActiveBookedRangesForSpace(venue, currentSpace?.id);
     const dateConflict = checkDate
       ? checkSpaceAvailabilityOnDate(venue, currentSpace?.id, checkDate)
@@ -701,26 +716,41 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {spaces.map((sp) => {
                     const active = currentSpace?.id === sp.id;
+                    const tileThumb = Array.isArray(sp.photos) ? sp.photos.find(Boolean) : undefined;
+                    const spRooms = sp.roomsAvailableCount ?? venue.roomsAvailableCount;
+                    const spParking = sp.parkingCapacityCars ?? venue.parkingCapacityCars;
                     return (
                       <button
                         key={sp.id}
                         type="button"
                         onClick={() => setDetailTarget({ venue, space: sp })}
-                        className={`text-left rounded-xl border p-3 transition-all cursor-pointer ${
+                        className={`text-left rounded-xl border p-2.5 transition-all cursor-pointer flex items-center gap-2.5 ${
                           active
                             ? 'bg-[#FFF8EE] border-[#411902] ring-1 ring-[#411902]/25'
                             : 'bg-white border-[#D7C2B9] hover:border-[#9A6B2F]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#411902] truncate">
-                            {sp.name}
+                        {tileThumb && (
+                          <img
+                            src={tileThumb}
+                            alt=""
+                            className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#E5D6C5]"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[#411902] truncate">
+                              {sp.name}
+                            </span>
+                            {active && <Check className="w-4 h-4 text-[#1E6B43] shrink-0" />}
+                          </div>
+                          <span className="font-mono text-xs font-bold text-[#A5374F] tabular-nums block mt-0.5">
+                            ₹{sp.baseRentalInr.toLocaleString('en-IN')} / slot
                           </span>
-                          {active && <Check className="w-4 h-4 text-[#1E6B43] shrink-0" />}
+                          <span className="text-[10.5px] text-[#6B574C] tabular-nums block">
+                            {sp.capacitySeating} Seat · {spRooms} Rooms · {spParking} Cars
+                          </span>
                         </div>
-                        <span className="font-mono text-xs font-bold text-[#A5374F] tabular-nums block mt-0.5">
-                          ₹{sp.baseRentalInr.toLocaleString('en-IN')} / slot
-                        </span>
                       </button>
                     );
                   })}
@@ -753,7 +783,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                   <div className="rounded-xl bg-[#FAF6F0] border border-[#E5D6C5] p-3 text-center">
                     <Users className="w-4 h-4 text-[#9A6B2F] mx-auto mb-1" />
                     <span className="font-mono text-sm font-bold text-[#411902] tabular-nums block">
@@ -774,6 +804,20 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                       {currentSpace.areaSqFt.toLocaleString('en-IN')}
                     </span>
                     <span className="text-[10px] text-[#6B574C]">Area (sq.ft)</span>
+                  </div>
+                  <div className="rounded-xl bg-[#FAF6F0] border border-[#E5D6C5] p-3 text-center">
+                    <Home className="w-4 h-4 text-[#9A6B2F] mx-auto mb-1" />
+                    <span className="font-mono text-sm font-bold text-[#411902] tabular-nums block">
+                      {displayRooms}
+                    </span>
+                    <span className="text-[10px] text-[#6B574C]">Guest Rooms</span>
+                  </div>
+                  <div className="rounded-xl bg-[#FAF6F0] border border-[#E5D6C5] p-3 text-center col-span-2 sm:col-span-1">
+                    <Car className="w-4 h-4 text-[#9A6B2F] mx-auto mb-1" />
+                    <span className="font-mono text-sm font-bold text-[#411902] tabular-nums block">
+                      {displayParking}
+                    </span>
+                    <span className="text-[10px] text-[#6B574C]">Car Parking</span>
                   </div>
                 </div>
               </div>
@@ -874,13 +918,14 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                 </span>
               </p>
               <div className="flex flex-wrap gap-x-5 gap-y-1.5 pt-1">
-                <span className="inline-flex items-center gap-1.5 font-medium">
+                <span className="inline-flex items-center gap-1.5 font-medium tabular-nums">
                   <Home className="w-3.5 h-3.5 text-[#9A6B2F]" />
-                  {venue.roomsAvailableCount} Guest Rooms
+                  {displayRooms} Guest Rooms
+                  {currentSpace ? ` (${currentSpace.name})` : ''}
                 </span>
-                <span className="inline-flex items-center gap-1.5 font-medium">
+                <span className="inline-flex items-center gap-1.5 font-medium tabular-nums">
                   <Car className="w-3.5 h-3.5 text-[#9A6B2F]" />
-                  {venue.parkingCapacityCars} Car Parking
+                  {displayParking} Car Parking
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-medium text-[#1E6B43]">
                   <UtensilsCrossed className="w-3.5 h-3.5" />
@@ -906,8 +951,8 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
               )}
             </div>
 
-            {/* Clearly separated Hall Photos vs Main Venue Photos */}
-            {currentSpace && (() => {
+            {/* Show strictly the selected hall's photos when a hall tile is active; only show Main Venue photos when a venue has no halls */}
+            {currentSpace ? (() => {
               const currentHallPhotos = Array.isArray(currentSpace.photos)
                 ? currentSpace.photos.filter(Boolean)
                 : [];
@@ -933,38 +978,38 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                             onClick={() => openHallGallery(venue, currentSpace, idx)}
                             className="aspect-[4/3] rounded-lg overflow-hidden border border-[#C99B63] hover:border-[#411902] cursor-pointer relative"
                           >
-                            <img src={url} alt="" className="w-full h-full object-cover" />
+                            <img src={url} alt={`${currentSpace.name} photo ${idx + 1}`} className="w-full h-full object-cover" />
                           </button>
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[11px] text-stone-500 italic">
+                      <p className="text-[11px] text-stone-500 italic bg-[#FAF6F0] border border-dashed border-[#D7C2B9] rounded-xl px-3.5 py-3">
                         No dedicated photos uploaded specifically for {currentSpace.name} yet.
                       </p>
                     )}
                   </div>
                 </div>
               );
-            })()}
-
-            {photos.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-[#E5D6C5]">
-                <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#85746C]">
-                  Main Venue / Property Photos · {venue.name} ({photos.length})
-                </p>
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                  {photos.map((url, idx) => (
-                    <button
-                      key={`${url.slice(0, 24)}-${idx}`}
-                      type="button"
-                      onClick={() => openMainGallery(venue, idx)}
-                      className="aspect-[4/3] rounded-lg overflow-hidden border border-[#D7C2B9] hover:border-[#411902] cursor-pointer"
-                    >
-                      <img src={url} alt="" className="w-full h-full object-cover" />
-                    </button>
-                  ))}
+            })() : (
+              photos.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-[#E5D6C5]">
+                  <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#85746C]">
+                    Main Venue / Property Photos · {venue.name} ({photos.length})
+                  </p>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    {photos.map((url, idx) => (
+                      <button
+                        key={`${url.slice(0, 24)}-${idx}`}
+                        type="button"
+                        onClick={() => openMainGallery(venue, idx)}
+                        className="aspect-[4/3] rounded-lg overflow-hidden border border-[#D7C2B9] hover:border-[#411902] cursor-pointer"
+                      >
+                        <img src={url} alt={`${venue.name} photo ${idx + 1}`} className="w-full h-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )
             )}
 
             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#E5D6C5]">

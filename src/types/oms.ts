@@ -1786,6 +1786,8 @@ export interface VenueSpaceItem {
   capacityFloating: number;
   areaSqFt: number;
   baseRentalInr: number;
+  roomsAvailableCount?: number;
+  parkingCapacityCars?: number;
   description?: string;
   photos?: string[];
 }

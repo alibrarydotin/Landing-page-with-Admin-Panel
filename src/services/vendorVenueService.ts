@@ -331,12 +331,25 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
         .slice(0, 40)
     : [];
   const cleanSpaces = Array.isArray(venue.spaces)
-    ? venue.spaces.slice(0, 30).map((sp) => ({
-        ...sp,
-        name: sp.name.trim(),
-        description: sp.description?.trim().slice(0, 300) || '',
-        photos: Array.isArray(sp.photos) ? sp.photos.filter(Boolean).slice(0, 8) : [],
-      }))
+    ? venue.spaces.slice(0, 30).map((sp) => {
+        const sanitized = {
+          ...sp,
+          name: sp.name.trim(),
+          description: sp.description?.trim().slice(0, 300) || '',
+          photos: Array.isArray(sp.photos) ? sp.photos.filter(Boolean).slice(0, 8) : [],
+        };
+        if (typeof sp.roomsAvailableCount === 'number' && Number.isFinite(sp.roomsAvailableCount)) {
+          sanitized.roomsAvailableCount = clampNum(sp.roomsAvailableCount, 0, 5000);
+        } else {
+          delete sanitized.roomsAvailableCount;
+        }
+        if (typeof sp.parkingCapacityCars === 'number' && Number.isFinite(sp.parkingCapacityCars)) {
+          sanitized.parkingCapacityCars = clampNum(sp.parkingCapacityCars, 0, 20000);
+        } else {
+          delete sanitized.parkingCapacityCars;
+        }
+        return sanitized;
+      })
     : [];
   const clean: VenueProfileDoc = {
     ...venue,

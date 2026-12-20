@@ -150,13 +150,17 @@ export const VendorsVenuesScreen: React.FC = () => {
     });
   };
 
+  const [autoSeededHallNotice, setAutoSeededHallNotice] = useState(false);
+
   const openNewVenue = () => {
     const nowIso = new Date().toISOString();
+    setAutoSeededHallNotice(false);
     setVenuePhotoUrlDraft('');
     setSpacePhotoUrlDrafts({});
     setBookedFromDraft('');
     setBookedToDraft('');
     setBookedNoteDraft('');
+    setBookedSpaceDraft('all');
     setEditingVenue({
       id: `ven_${Date.now().toString(36)}`,
       name: '',
@@ -172,6 +176,8 @@ export const VendorsVenuesScreen: React.FC = () => {
           capacityFloating: 450,
           areaSqFt: 8000,
           baseRentalInr: 45000,
+          roomsAvailableCount: 12,
+          parkingCapacityCars: 60,
           description: '',
           photos: [],
         },
@@ -191,6 +197,46 @@ export const VendorsVenuesScreen: React.FC = () => {
       createdAtIso: nowIso,
       updatedAtIso: nowIso,
     });
+  };
+
+  const openEditVenue = (ven: VenueProfileDoc) => {
+    setVenuePhotoUrlDraft('');
+    setSpacePhotoUrlDrafts({});
+    setBookedFromDraft('');
+    setBookedToDraft('');
+    setBookedNoteDraft('');
+    setBookedSpaceDraft('all');
+    const existingSpaces = Array.isArray(ven.spaces) ? ven.spaces : [];
+    if (existingSpaces.length === 0) {
+      setAutoSeededHallNotice(true);
+      setEditingVenue({
+        ...ven,
+        spaces: [
+          {
+            id: `spc_${Date.now().toString(36)}`,
+            name: ven.name.trim(),
+            indoorOutdoor: ven.venueType === 'Wedding Lawn' ? 'Open Lawn' : 'Indoor AC',
+            capacitySeating: 250,
+            capacityFloating: 450,
+            areaSqFt: 8000,
+            baseRentalInr: 45000,
+            roomsAvailableCount: ven.roomsAvailableCount,
+            parkingCapacityCars: ven.parkingCapacityCars,
+            description: '',
+            photos: [],
+          },
+        ],
+      });
+    } else {
+      setAutoSeededHallNotice(false);
+      setEditingVenue({
+        ...ven,
+        spaces: existingSpaces.map((sp) => ({
+          ...sp,
+          photos: Array.isArray(sp.photos) ? sp.photos : [],
+        })),
+      });
+    }
   };
 
   const openNewAsset = () => {
@@ -494,7 +540,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                     {ven.photos.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => setEditingVenue(ven)}
+                        onClick={() => openEditVenue(ven)}
                         title="Manage venue photos"
                         className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/65 hover:bg-black/80 text-white text-[10px] font-mono font-semibold tabular-nums cursor-pointer"
                       >
@@ -522,25 +568,39 @@ export const VendorsVenuesScreen: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="space-y-1.5 pt-1">
-                    {ven.spaces.map((sp) => (
-                      <div
-                        key={sp.id}
-                        className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <span className="font-bold text-[#411902]">{sp.name}</span>
-                          <span className="text-[11px] text-stone-500 block">
-                            {sp.indoorOutdoor} • Seat {sp.capacitySeating} / Float{' '}
-                            {sp.capacityFloating} • {sp.areaSqFt.toLocaleString('en-IN')} sq.ft
-                          </span>
-                        </div>
-                        <span className="font-mono font-bold text-[#A5374F]">
-                          ₹{sp.baseRentalInr.toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                  {ven.spaces.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                      <strong>Hall details missing:</strong> Click{' '}
+                      <span className="underline font-semibold">Edit Venue &amp; Spaces</span> to
+                      add Seating Guests, Floating Guests, Area (sq.ft), Rental &amp; Hall Photos.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 pt-1">
+                      {ven.spaces.map((sp) => {
+                        const spRooms = sp.roomsAvailableCount ?? ven.roomsAvailableCount;
+                        const spCars = sp.parkingCapacityCars ?? ven.parkingCapacityCars;
+                        return (
+                          <div
+                            key={sp.id}
+                            className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs gap-2"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-bold text-[#411902]">{sp.name}</span>
+                              <span className="text-[11px] text-stone-500 block">
+                                {sp.indoorOutdoor} • Seat {sp.capacitySeating} / Float{' '}
+                                {sp.capacityFloating} • {sp.areaSqFt.toLocaleString('en-IN')} sq.ft
+                                {' • '}
+                                {spRooms} Rooms • {spCars} Cars
+                              </span>
+                            </div>
+                            <span className="font-mono font-bold text-[#A5374F] shrink-0">
+                              ₹{sp.baseRentalInr.toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {(() => {
                     const upcoming = getActiveBookedRangesForSpace(ven);
@@ -579,7 +639,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setEditingVenue(ven)}
+                  onClick={() => openEditVenue(ven)}
                   className="px-3.5 py-1.5 rounded-lg bg-[#411902] text-white text-xs font-bold cursor-pointer"
                 >
                   Edit Venue &amp; Spaces
@@ -1155,7 +1215,9 @@ export const VendorsVenuesScreen: React.FC = () => {
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="font-semibold text-[#411902]">Guest Rooms Available</span>
+                  <span className="font-semibold text-[#411902]">
+                    Default Guest Rooms (Property)
+                  </span>
                   <input
                     type="number"
                     min={0}
@@ -1170,7 +1232,9 @@ export const VendorsVenuesScreen: React.FC = () => {
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="font-semibold text-[#411902]">Parking Capacity (Cars)</span>
+                  <span className="font-semibold text-[#411902]">
+                    Default Parking Capacity (Cars)
+                  </span>
                   <input
                     type="number"
                     min={0}
@@ -1184,6 +1248,35 @@ export const VendorsVenuesScreen: React.FC = () => {
                     className="h-9 px-3 rounded-lg border border-stone-300 bg-white font-mono tabular-nums focus:outline-none focus:border-[#411902]"
                   />
                 </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-[#411902]">Catering Policy *</span>
+                  <select
+                    value={editingVenue.cateringPolicy}
+                    onChange={(e) =>
+                      setEditingVenue({
+                        ...editingVenue,
+                        cateringPolicy: e.target.value as VenueProfileDoc['cateringPolicy'],
+                      })
+                    }
+                    className="h-9 px-3 rounded-lg border border-stone-300 bg-white focus:outline-none focus:border-[#411902]"
+                  >
+                    <option value="outside_allowed">Outside Catering Allowed</option>
+                    <option value="in_house_only">In-House Catering Only</option>
+                    <option value="panel_royalty">Panel Catering (Royalty Applies)</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-[#411902]">Decor &amp; Setup Policy</span>
+                  <input
+                    type="text"
+                    value={editingVenue.decorPolicy}
+                    onChange={(e) =>
+                      setEditingVenue({ ...editingVenue, decorPolicy: e.target.value })
+                    }
+                    placeholder="e.g. Approved panel decor permitted"
+                    className="h-9 px-3 rounded-lg border border-stone-300 bg-white focus:outline-none focus:border-[#411902]"
+                  />
+                </label>
                 </div>
               </div>
 
@@ -1195,8 +1288,9 @@ export const VendorsVenuesScreen: React.FC = () => {
                       Step 2 · Individual Halls &amp; Lawns Inside This Venue ({editingVenue.spaces.length})
                     </p>
                     <p className="text-[11px] text-stone-500">
-                      Har Hall / Lawn ki poori detail aur uski apni alag photos upload karein. Naya
-                      hall add karne se pehle pichle hall ka naam &amp; seating complete karein.
+                      Har Hall / Lawn ki Seating, Floating, Area, Rental, Guest Rooms, Car Parking
+                      aur uski apni alag Photos neeche bharein. Customer jab tile badlega to yeh
+                      saari detail aur photo automatically change hongi.
                     </p>
                   </div>
                   <button
@@ -1222,6 +1316,8 @@ export const VendorsVenuesScreen: React.FC = () => {
                         capacityFloating: 450,
                         areaSqFt: 5000,
                         baseRentalInr: 45000,
+                        roomsAvailableCount: editingVenue.roomsAvailableCount,
+                        parkingCapacityCars: editingVenue.parkingCapacityCars,
                         description: '',
                         photos: [],
                       };
@@ -1230,9 +1326,22 @@ export const VendorsVenuesScreen: React.FC = () => {
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#411902] text-white font-bold cursor-pointer hover:bg-[#5B270A] transition-colors shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add Another Hall / Lawn</span>
+                    <span>
+                      {editingVenue.spaces.length === 0
+                        ? 'Add First Hall / Lawn'
+                        : 'Add Another Hall / Lawn'}
+                    </span>
                   </button>
                 </div>
+
+                {autoSeededHallNotice && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                    Is venue me abhi koi individual Hall / Lawn add nahi tha, isliye neeche pehla
+                    Hall card ready kar diya gaya hai. Kripya iski{' '}
+                    <strong>Seating, Floating, Area (sq.ft), Rental, Rooms, Parking</strong> aur{' '}
+                    <strong>Photos</strong> check karke <strong>Save Venue</strong> dabayein.
+                  </div>
+                )}
 
                 {editingVenue.spaces.map((sp, idx) => {
                   const spPhotos = Array.isArray(sp.photos) ? sp.photos.filter(Boolean) : [];
@@ -1304,10 +1413,10 @@ export const VendorsVenuesScreen: React.FC = () => {
                         </label>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         <label className="flex flex-col gap-1">
                           <span className="text-[10.5px] font-semibold text-[#411902]">
-                            Seating Capacity *
+                            Seating Guests *
                           </span>
                           <input
                             type="number"
@@ -1321,7 +1430,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                         </label>
                         <label className="flex flex-col gap-1">
                           <span className="text-[10.5px] font-semibold text-[#411902]">
-                            Floating Capacity
+                            Floating Guests
                           </span>
                           <input
                             type="number"
@@ -1357,6 +1466,38 @@ export const VendorsVenuesScreen: React.FC = () => {
                             value={sp.baseRentalInr}
                             onChange={(e) =>
                               updateSpace({ baseRentalInr: Math.max(0, Number(e.target.value) || 0) })
+                            }
+                            className="h-9 px-2.5 rounded-lg border border-stone-300 bg-white font-mono tabular-nums focus:outline-none focus:border-[#411902]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10.5px] font-semibold text-[#411902]">
+                            Guest Rooms (This Hall)
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={sp.roomsAvailableCount ?? editingVenue.roomsAvailableCount}
+                            onChange={(e) =>
+                              updateSpace({
+                                roomsAvailableCount: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="h-9 px-2.5 rounded-lg border border-stone-300 bg-white font-mono tabular-nums focus:outline-none focus:border-[#411902]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10.5px] font-semibold text-[#411902]">
+                            Car Parking (This Hall)
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={sp.parkingCapacityCars ?? editingVenue.parkingCapacityCars}
+                            onChange={(e) =>
+                              updateSpace({
+                                parkingCapacityCars: Math.max(0, Number(e.target.value) || 0),
+                              })
                             }
                             className="h-9 px-2.5 rounded-lg border border-stone-300 bg-white font-mono tabular-nums focus:outline-none focus:border-[#411902]"
                           />
