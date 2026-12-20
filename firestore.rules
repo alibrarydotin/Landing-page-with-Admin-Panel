@@ -1427,7 +1427,7 @@ service cloud.firestore {
           'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'name', 'venueType', 'city', 'address', 'googleMapsUrl', 'spaces',
+          'id', 'name', 'venueType', 'city', 'address', 'googleMapsUrl', 'spaces', 'bookedRanges',
           'parkingCapacityCars', 'roomsAvailableCount', 'cateringPolicy', 'decorPolicy',
           'photos', 'floorplanUrl', 'contactManagerName', 'contactPhone', 'published',
           'active', 'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso',
@@ -1438,7 +1438,7 @@ service cloud.firestore {
     function isValidVenueProfileBody(data, venueId) {
       return (data.id is string && data.id == venueId && isValidId(data.id) && isStr(data.name, 1, 160) &&
           data.venueType in ['Banquet Hall', 'Wedding Lawn', 'Resort', 'Hotel', 'Farmhouse', 'Community Hall']) &&
-        (isStr(data.city, 1, 100) && isStr(data.address, 1, 400) && isOptStr(data, 'googleMapsUrl', 1500) && isListMax(data.spaces, 30)) &&
+        (isStr(data.city, 1, 100) && isStr(data.address, 1, 400) && isOptStr(data, 'googleMapsUrl', 1500) && isListMax(data.spaces, 30) && isOptList(data, 'bookedRanges', 40)) &&
         (isNum(data.parkingCapacityCars, 0, 20000) && isNum(data.roomsAvailableCount, 0, 5000) &&
           data.cateringPolicy in ['in_house_only', 'outside_allowed', 'panel_royalty'] && isStr(data.decorPolicy, 0, 500)) &&
         (isListMax(data.photos, 20) && isOptStr(data, 'floorplanUrl', 250000) && isStr(data.contactManagerName, 1, 120) && isStr(data.contactPhone, 6, 30)) &&
@@ -1484,17 +1484,22 @@ service cloud.firestore {
           ]) &&
           data.keys().hasOnly([
             'id', 'name', 'category', 'totalUnitsOwned', 'unitLabel', 'dailyRentalRateInr',
-            'linkedCatalogueItemId', 'notes', 'active', 'createdByUid', 'updatedByUid',
+            'linkedCatalogueItemId', 'photos', 'youtubeUrl', 'howItWorks', 'showOnStorefront',
+            'notes', 'active', 'createdByUid', 'updatedByUid',
             'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
           ])) &&
         (data.id is string && data.id == assetId && isValidId(data.id) && isStr(data.name, 1, 160) && isStr(data.category, 1, 100)) &&
         (isNum(data.totalUnitsOwned, 0, 100000) && isStr(data.unitLabel, 1, 60) && isNum(data.dailyRentalRateInr, 0, 5000000)) &&
-        (isOptStr(data, 'linkedCatalogueItemId', 128) && isOptStr(data, 'notes', 1000) && data.active is bool && hasAuditStamps(data));
+        (isOptStr(data, 'linkedCatalogueItemId', 128) && isOptList(data, 'photos', 12) &&
+          isOptStr(data, 'youtubeUrl', 500) && isOptStr(data, 'howItWorks', 1200) &&
+          (!('showOnStorefront' in data) || data.showOnStorefront is bool) &&
+          isOptStr(data, 'notes', 1000) && data.active is bool && hasAuditStamps(data));
     }
 
     match /equipmentAssets/{assetId} {
-      allow get: if isVerifiedUser() && isValidId(assetId) && isStaff();
-      allow list: if isStaff();
+      allow get: if isValidId(assetId) &&
+        ((existing().active == true && existing().showOnStorefront == true) || isStaff());
+      allow list: if (resource.data.active == true && resource.data.showOnStorefront == true) || isStaff();
 
       allow create: if isVerifiedUser() &&
         isValidId(assetId) &&

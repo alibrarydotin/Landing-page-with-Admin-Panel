@@ -265,6 +265,21 @@ async function startServer() {
   app.set('trust proxy', 1);
   ensureInvoiceStoreDir();
 
+  // Authoritative server clock for Open/Closed hours & scheduled closures (IST / Asia/Kolkata)
+  app.get('/api/server-time', (_req: Request, res: Response) => {
+    const nowMs = Date.now();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json({
+      ok: true,
+      nowMs,
+      iso: new Date(nowMs).toISOString(),
+      timezone: 'Asia/Kolkata',
+      offsetMinutes: 330,
+    });
+  });
+
   // Health & WhatsApp Cloud API readiness status (never exposes secrets)
   app.get('/api/whatsapp/status', (_req: Request, res: Response) => {
     const cfg = getWhatsAppConfig();

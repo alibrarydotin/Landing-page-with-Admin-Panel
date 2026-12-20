@@ -92,6 +92,8 @@ import {
 } from '../../utils/cateringPdfEngine';
 import { OptimizedImage } from '../OptimizedImage';
 import { OccasionDetailModal, TraditionDetailModal } from './OccasionDetailModal';
+import { OwnedEquipmentShowcase } from './OwnedEquipmentShowcase';
+import { PartnerVenuesShowcase } from './PartnerVenuesShowcase';
 import {
   SpecialistModalSubject,
   SpecialistProfileModal,
@@ -330,10 +332,57 @@ export function CateringBookingView({
     return d.toISOString().slice(0, 10);
   });
   const [eventTime, setEventTime] = useState('19:00');
-  const [venue, setVenue] = useState('');
+  const [venue, setVenue] = useState(() => {
+    if (prefill?.selectedVenueName) {
+      return prefill.selectedHallName
+        ? `${prefill.selectedVenueName} — ${prefill.selectedHallName}${prefill.selectedVenueAddress ? `, ${prefill.selectedVenueAddress}` : ''}`
+        : `${prefill.selectedVenueName}${prefill.selectedVenueAddress ? ` — ${prefill.selectedVenueAddress}` : ''}`;
+    }
+    return '';
+  });
   const [cityArea, setCityArea] = useState<string>(profile.locality || LOCAL_AREAS[0]);
   const [venueType, setVenueType] =
-    useState<NonNullable<BulkInquiry['venueType']>>('Banquet Hall');
+    useState<NonNullable<BulkInquiry['venueType']>>(() => {
+      if (prefill?.selectedVenueType) {
+        const match = venueTypeOptions.find(
+          (vt) =>
+            vt.toLowerCase().includes(prefill.selectedVenueType!.toLowerCase()) ||
+            prefill.selectedVenueType!.toLowerCase().includes(vt.toLowerCase())
+        );
+        if (match) return match as NonNullable<BulkInquiry['venueType']>;
+        if (prefill.selectedVenueType.toLowerCase().includes('lawn')) {
+          return 'Outdoor Lawn' as NonNullable<BulkInquiry['venueType']>;
+        }
+      }
+      return 'Banquet Hall';
+    });
+  const [selectedPartnerHall, setSelectedPartnerHall] = useState<{
+    venueId: string;
+    venueName: string;
+    venueAddress?: string;
+    hallId?: string;
+    hallName?: string;
+    rentalInr?: number;
+    seating?: number;
+    floating?: number;
+    areaSqFt?: number;
+    indoorOutdoor?: string;
+  } | null>(() =>
+    prefill?.selectedVenueId && prefill?.selectedVenueName
+      ? {
+          venueId: prefill.selectedVenueId,
+          venueName: prefill.selectedVenueName,
+          venueAddress: prefill.selectedVenueAddress,
+          hallId: prefill.selectedHallId,
+          hallName: prefill.selectedHallName,
+          rentalInr: prefill.selectedHallRentalInr,
+          seating: prefill.selectedHallSeating,
+          floating: prefill.selectedHallFloating,
+          areaSqFt: prefill.selectedHallAreaSqFt,
+          indoorOutdoor: prefill.selectedHallIndoorOutdoor,
+        }
+      : null
+  );
   const [appliedPackage, setAppliedPackage] = useState<BulkPackage | null>(null);
   const [preferredTeamId, setPreferredTeamId] = useState<string>('');
 
@@ -411,6 +460,52 @@ export function CateringBookingView({
   useEffect(() => {
     preloadCateringPdfLogo(settings.theme?.brandLogoUrl);
   }, [settings.theme?.brandLogoUrl]);
+
+  // Sync newly prefilled Partner Venue & Hall when navigating from the Landing Page
+  useEffect(() => {
+    if (!prefill?.selectedVenueId || !prefill?.selectedVenueName) return;
+    setSelectedPartnerHall({
+      venueId: prefill.selectedVenueId,
+      venueName: prefill.selectedVenueName,
+      venueAddress: prefill.selectedVenueAddress,
+      hallId: prefill.selectedHallId,
+      hallName: prefill.selectedHallName,
+      rentalInr: prefill.selectedHallRentalInr,
+      seating: prefill.selectedHallSeating,
+      floating: prefill.selectedHallFloating,
+      areaSqFt: prefill.selectedHallAreaSqFt,
+      indoorOutdoor: prefill.selectedHallIndoorOutdoor,
+    });
+    const label = prefill.selectedHallName
+      ? `${prefill.selectedVenueName} — ${prefill.selectedHallName}${prefill.selectedVenueAddress ? `, ${prefill.selectedVenueAddress}` : ''}`
+      : `${prefill.selectedVenueName}${prefill.selectedVenueAddress ? ` — ${prefill.selectedVenueAddress}` : ''}`;
+    setVenue(label);
+    if (prefill.selectedVenueType) {
+      const match = venueTypeOptions.find(
+        (vt) =>
+          vt.toLowerCase().includes(prefill.selectedVenueType!.toLowerCase()) ||
+          prefill.selectedVenueType!.toLowerCase().includes(vt.toLowerCase())
+      );
+      if (match) {
+        setVenueType(match as NonNullable<BulkInquiry['venueType']>);
+      } else if (prefill.selectedVenueType.toLowerCase().includes('lawn')) {
+        setVenueType('Outdoor Lawn' as NonNullable<BulkInquiry['venueType']>);
+      }
+    }
+  }, [
+    prefill?.selectedVenueId,
+    prefill?.selectedVenueName,
+    prefill?.selectedVenueAddress,
+    prefill?.selectedVenueType,
+    prefill?.selectedHallId,
+    prefill?.selectedHallName,
+    prefill?.selectedHallRentalInr,
+    prefill?.selectedHallSeating,
+    prefill?.selectedHallFloating,
+    prefill?.selectedHallAreaSqFt,
+    prefill?.selectedHallIndoorOutdoor,
+    venueTypeOptions,
+  ]);
 
   // Keep selections valid when Admin toggles occasions/counters/decor
   useEffect(() => {
@@ -718,7 +813,32 @@ export function CateringBookingView({
       policyAcceptedAtIso: policyAccepted ? new Date().toISOString() : undefined,
       policyTitleSnapshot: cateringPricing.bookingPolicyTitle,
       estimatedQuote: pricing.estimatedQuote,
-      notes: notes.trim() || `Point-to-point catering booking for ${eventType} (${religionTradition}).`,
+      notes: (() => {
+        const hallNote = selectedPartnerHall
+          ? `Partner Venue Selected: ${selectedPartnerHall.venueName}${
+              selectedPartnerHall.hallName
+                ? ` | Hall/Lawn: ${selectedPartnerHall.hallName}${
+                    selectedPartnerHall.indoorOutdoor ? ` (${selectedPartnerHall.indoorOutdoor})` : ''
+                  }${
+                    selectedPartnerHall.seating
+                      ? `, Seat ${selectedPartnerHall.seating} / Float ${selectedPartnerHall.floating ?? '-'}`
+                      : ''
+                  }${
+                    selectedPartnerHall.areaSqFt
+                      ? `, ${selectedPartnerHall.areaSqFt.toLocaleString('en-IN')} sq.ft`
+                      : ''
+                  }${
+                    typeof selectedPartnerHall.rentalInr === 'number'
+                      ? `, Base Rental ₹${selectedPartnerHall.rentalInr.toLocaleString('en-IN')} (separate from catering)`
+                      : ''
+                  }`
+                : ''
+            }`
+          : '';
+        const base =
+          notes.trim() || `Point-to-point catering booking for ${eventType} (${religionTradition}).`;
+        return hallNote ? `${hallNote}\n${base}` : base;
+      })(),
     };
 
     const refId = onSubmitCateringBooking(bookingPayload);
@@ -1482,10 +1602,81 @@ export function CateringBookingView({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#411902] mb-1">
-                  Venue Name &amp; Landmark *
-                </label>
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-[#411902]">
+                    Venue Name &amp; Landmark *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      document
+                        .getElementById('catering-partner-venues')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#A5374F] hover:underline cursor-pointer"
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>
+                      {selectedPartnerHall ? 'Change Partner Hall' : 'Browse Partner Venues & Halls'}
+                    </span>
+                  </button>
+                </div>
+
+                {selectedPartnerHall && (
+                  <div className="rounded-xl bg-[#FFF8EE] border border-[#C99B63] px-4 py-3 flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#1E6B43] inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Selected Partner Hall / Venue</span>
+                      </p>
+                      <p className="text-sm font-bold text-[#411902] mt-0.5">
+                        {selectedPartnerHall.hallName
+                          ? `${selectedPartnerHall.hallName} · ${selectedPartnerHall.venueName}`
+                          : selectedPartnerHall.venueName}
+                      </p>
+                      <p className="text-[11px] text-[#6B574C] mt-0.5 tabular-nums">
+                        {selectedPartnerHall.indoorOutdoor && (
+                          <span>{selectedPartnerHall.indoorOutdoor} · </span>
+                        )}
+                        {selectedPartnerHall.seating && (
+                          <span>
+                            Seat {selectedPartnerHall.seating} / Float{' '}
+                            {selectedPartnerHall.floating ?? '-'} ·{' '}
+                          </span>
+                        )}
+                        {selectedPartnerHall.areaSqFt && (
+                          <span>
+                            {selectedPartnerHall.areaSqFt.toLocaleString('en-IN')} sq.ft
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {typeof selectedPartnerHall.rentalInr === 'number' && (
+                        <div className="text-right">
+                          <span className="block text-[9.5px] uppercase tracking-wider text-[#85746C] font-bold">
+                            Hall Base Slot
+                          </span>
+                          <span className="font-mono text-sm font-bold text-[#A5374F] tabular-nums">
+                            ₹{selectedPartnerHall.rentalInr.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPartnerHall(null);
+                          setVenue('');
+                        }}
+                        className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <input
                   type="text"
                   required
@@ -2494,6 +2685,53 @@ export function CateringBookingView({
                 </div>
               </div>
             </div>
+
+            {/* PARTNER VENUES & BANQUET HALLS */}
+            <PartnerVenuesShowcase
+              variant="embedded"
+              sectionId="catering-partner-venues"
+              selectedVenueId={selectedPartnerHall?.venueId}
+              selectedHallId={selectedPartnerHall?.hallId}
+              preferredEventDate={eventDate}
+              actionLabel="Use This Hall"
+              onSelectVenue={(selected, space) => {
+                setSelectedPartnerHall({
+                  venueId: selected.id,
+                  venueName: selected.name,
+                  venueAddress: selected.address,
+                  hallId: space?.id,
+                  hallName: space?.name,
+                  rentalInr: space?.baseRentalInr,
+                  seating: space?.capacitySeating,
+                  floating: space?.capacityFloating,
+                  areaSqFt: space?.areaSqFt,
+                  indoorOutdoor: space?.indoorOutdoor,
+                });
+                const venueLabel = space
+                  ? `${selected.name} — ${space.name}, ${selected.address}`
+                  : `${selected.name} — ${selected.address}`;
+                setVenue(venueLabel);
+                const matchType = venueTypeOptions.find(
+                  (vt) =>
+                    vt.toLowerCase().includes(selected.venueType.toLowerCase()) ||
+                    selected.venueType.toLowerCase().includes(vt.toLowerCase())
+                );
+                if (matchType) {
+                  setVenueType(matchType as NonNullable<BulkInquiry['venueType']>);
+                } else if (selected.venueType.toLowerCase().includes('lawn')) {
+                  setVenueType('Outdoor Lawn' as NonNullable<BulkInquiry['venueType']>);
+                }
+                onNotify?.(
+                  space
+                    ? `Selected "${space.name}" at ${selected.name} — Step 01 updated`
+                    : `Venue selected: ${selected.name} — Step 01 updated`
+                );
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+
+            {/* OWNED EQUIPMENT PHOTOS & LIVE YOUTUBE WORKING DEMOS */}
+            <OwnedEquipmentShowcase />
 
             {/* STEP 4: HOST CONTACT DETAILS */}
             <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-8 flex flex-col gap-5 shadow-xs">

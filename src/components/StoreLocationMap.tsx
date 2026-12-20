@@ -13,6 +13,7 @@ import {
 import { Outlet } from '../types/oms';
 import { CLOUDINARY_STORE_PIN_LOGO_URL } from '../utils/logoResolver';
 import { getOutletOperatingStatus } from '../utils/outletHours';
+import { useServerClock } from '../utils/serverTime';
 
 const GOOGLE_MAPS_API_KEY =
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
@@ -629,12 +630,7 @@ export function StoreLocationMap({
     [visibleOutlets]
   );
 
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const { nowMs } = useServerClock(30_000);
 
   const [selectedOutletId, setSelectedOutletId] = useState<string>(
     mappedOutlets[0]?.outlet.id ?? visibleOutlets[0]?.id ?? ''

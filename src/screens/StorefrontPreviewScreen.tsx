@@ -70,6 +70,7 @@ import {
   phonesMatch,
 } from '../utils/occasionCalendar';
 import { getStorefrontOrderingStatus } from '../utils/outletHours';
+import { useServerClock } from '../utils/serverTime';
 import {
   formatServiceResumeDisplay,
   getServiceControlByRoute,
@@ -259,7 +260,7 @@ export function StorefrontPreviewScreen({
   );
   const [viewingCredential, setViewingCredential] = useState<TrustCredential | null>(null);
   const [localToast, setLocalToast] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const { nowMs } = useServerClock(30_000);
   const [masterCatalogue, setMasterCatalogue] = useState<MasterCatalogueSnapshot>({
     pages: [],
     categories: [],
@@ -286,11 +287,6 @@ export function StorefrontPreviewScreen({
   useEffect(() => {
     writeStoredJson(LS_EVENT_BASKET_KEY, eventBasket);
   }, [eventBasket]);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   const storefrontOutletStatus = useMemo(
     () => getStorefrontOrderingStatus(outlets, nowMs),
@@ -1295,6 +1291,27 @@ export function StorefrontPreviewScreen({
             onOpenDecorGifts={(tab) => {
               setDecorGiftsInitialTab(tab);
               navigateRoute('gifts-decor');
+            }}
+            onSelectVenueHall={(venue, space) => {
+              setBulkPrefill({
+                selectedVenueId: venue.id,
+                selectedVenueName: venue.name,
+                selectedVenueAddress: venue.address,
+                selectedVenueType: venue.venueType,
+                selectedHallId: space?.id,
+                selectedHallName: space?.name,
+                selectedHallRentalInr: space?.baseRentalInr,
+                selectedHallSeating: space?.capacitySeating,
+                selectedHallFloating: space?.capacityFloating,
+                selectedHallAreaSqFt: space?.areaSqFt,
+                selectedHallIndoorOutdoor: space?.indoorOutdoor,
+              });
+              navigateRoute('catering');
+              notify(
+                space
+                  ? `Selected "${space.name}" at ${venue.name} — Step 01 pre-filled`
+                  : `Selected ${venue.name} — Step 01 pre-filled`
+              );
             }}
             onViewCredential={(cred) => setViewingCredential(cred)}
           />

@@ -20,6 +20,7 @@ import {
 import { STORE_LOCATION, StorefrontRoute } from '../types/storefront';
 import { resolveSlotLogoSrc } from '../utils/logoResolver';
 import { getOutletOperatingStatus } from '../utils/outletHours';
+import { useServerClock } from '../utils/serverTime';
 import { normalizeSocialUrl } from '../utils/socialLinks';
 import { buildDirectionsUrl } from './StoreLocationMap';
 
@@ -62,11 +63,7 @@ export function StorefrontFooter({
   const flagship = outlets[0];
   const logoSrc = resolveSlotLogoSrc(theme, 'landingFooter');
 
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const { nowMs } = useServerClock(30_000);
 
   const flagshipStatus = getOutletOperatingStatus(
     flagship ?? { hours: STORE_LOCATION.hours, onlineOrderingOpen: true },

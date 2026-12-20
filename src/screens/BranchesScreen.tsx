@@ -16,6 +16,7 @@ import {
   getOutletOperatingStatus,
   parseLocalDateTimeMs,
 } from '../utils/outletHours';
+import { useServerClock } from '../utils/serverTime';
 
 const FESTIVAL_CLOSURE_PRESETS = [
   {
@@ -102,12 +103,7 @@ export function BranchesScreen() {
   const [openTime24, setOpenTime24] = useState('10:30');
   const [closeTime24, setCloseTime24] = useState('22:30');
   const [onlineOrderingOpen, setOnlineOrderingOpen] = useState(true);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const { nowMs } = useServerClock(30_000);
 
   const [latInput, setLatInput] = useState('24.214565');
   const [lngInput, setLngInput] = useState('83.036483');

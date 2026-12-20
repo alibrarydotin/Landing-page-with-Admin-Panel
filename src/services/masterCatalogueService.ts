@@ -309,7 +309,7 @@ export function formatCataloguePriceDisplay(item: CatalogueItemDoc): string {
 
 export async function uploadCatalogueMediaFile(
   file: File,
-  folder: 'pages' | 'items' | 'venues' | 'vendors' = 'items'
+  folder: 'pages' | 'items' | 'venues' | 'vendors' | 'equipment' = 'items'
 ): Promise<string> {
   const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
   const safeName = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;

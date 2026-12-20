@@ -31,6 +31,7 @@ import {
 } from '../../types/storefront';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { getOutletOperatingStatus } from '../../utils/outletHours';
+import { useServerClock } from '../../utils/serverTime';
 import { downloadCredentialPdf } from '../../utils/pdfReportEngine';
 import { resolveCraftPillars } from '../../utils/storefrontLists';
 import { PdfThumbnailPreview } from '../PdfThumbnailPreview';
@@ -80,11 +81,7 @@ export function AboutContactView({
   const theme = settings.theme;
   const resolvedMapPinLogo = resolveSlotLogoInfo(theme, 'storeMapPin');
   const flagship = outlets[0];
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const { nowMs } = useServerClock(30_000);
   const flagshipStatus = getOutletOperatingStatus(
     flagship ?? { hours: STORE_LOCATION.hours, onlineOrderingOpen: true },
     nowMs

@@ -1,4 +1,11 @@
 import { Outlet } from '../types/oms';
+import {
+  IST_TIMEZONE,
+  getIstClockParts,
+  getServerNowMs,
+  istWallTimeToEpochMs,
+  parseIstLocalDateTimeMs,
+} from './serverTime';
 
 export interface ParsedOutletSchedule {
   is24Hours: boolean;
@@ -83,23 +90,23 @@ export function formatMinutes24h(totalMinutes: number): string {
 
 export function formatReopenDateTimeLabel(date: Date): string {
   const datePart = date.toLocaleDateString('en-IN', {
+    timeZone: IST_TIMEZONE,
     weekday: 'short',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   });
   const timePart = date.toLocaleTimeString('en-IN', {
+    timeZone: IST_TIMEZONE,
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
   });
-  return `${datePart} at ${timePart}`;
+  return `${datePart} at ${timePart} IST`;
 }
 
 export function parseLocalDateTimeMs(isoLike?: string): number | null {
-  if (!isoLike || !isoLike.trim()) return null;
-  const ms = Date.parse(isoLike.trim());
-  return Number.isFinite(ms) ? ms : null;
+  return parseIstLocalDateTimeMs(isoLike);
 }
 
 export function parseOutletHours(hoursText?: string): ParsedOutletSchedule | null {
@@ -185,24 +192,34 @@ export function buildOutletHoursText(open24: string, close24: string): string {
 }
 
 function computeNextClockReopenDate(parsed: ParsedOutletSchedule, nowMs: number): Date {
-  const base = new Date(nowMs);
+  const istNow = getIstClockParts(nowMs);
   const openHour = Math.floor(parsed.openMinutes / 60);
   const openMin = parsed.openMinutes % 60;
-  const currentMins = base.getHours() * 60 + base.getMinutes();
+  const currentMins = istNow.totalMinutes;
 
   for (let offset = 0; offset <= 7; offset++) {
-    const candidate = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset, openHour, openMin, 0, 0);
+    const candidateMs = istWallTimeToEpochMs(
+      istNow.year,
+      istNow.month,
+      istNow.day + offset,
+      openHour,
+      openMin,
+      0
+    );
     if (offset === 0 && currentMins >= parsed.openMinutes) continue;
-    if (!parsed.closedWeekdays.includes(candidate.getDay())) {
-      return candidate;
+    const candidateWeekday = getIstClockParts(candidateMs).weekday;
+    if (!parsed.closedWeekdays.includes(candidateWeekday)) {
+      return new Date(candidateMs);
     }
   }
-  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1, openHour, openMin, 0, 0);
+  return new Date(
+    istWallTimeToEpochMs(istNow.year, istNow.month, istNow.day + 1, openHour, openMin, 0)
+  );
 }
 
 export function getOutletOperatingStatus(
   outlet?: Pick<Outlet, 'hours' | 'onlineOrderingOpen' | 'scheduledClosure'> | null,
-  nowMs: number = Date.now()
+  nowMs: number = getServerNowMs()
 ): OutletOperatingStatus {
   if (!outlet) {
     return {
@@ -298,9 +315,9 @@ export function getOutletOperatingStatus(
     };
   }
 
-  const now = new Date(nowMs);
-  const weekday = now.getDay();
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const istNow = getIstClockParts(nowMs);
+  const weekday = istNow.weekday;
+  const currentMinutes = istNow.totalMinutes;
 
   if (parsed.closedWeekdays.includes(weekday)) {
     const reopenDate = computeNextClockReopenDate(parsed, nowMs);
@@ -362,7 +379,7 @@ export function getOutletOperatingStatus(
 
 export function getStorefrontOrderingStatus(
   outlets: Outlet[],
-  nowMs: number = Date.now()
+  nowMs: number = getServerNowMs()
 ): { outlet: Outlet | null; status: OutletOperatingStatus } {
   const primary = outlets[0] ?? null;
   const status = getOutletOperatingStatus(primary, nowMs);

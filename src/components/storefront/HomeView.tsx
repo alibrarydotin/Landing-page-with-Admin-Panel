@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { getOutletOperatingStatus } from '../../utils/outletHours';
+import { useServerClock } from '../../utils/serverTime';
 import {
   BulkPackage,
   CakeDesignExample,
@@ -34,6 +35,7 @@ import {
   StorefrontServiceConfig,
   StoreSettings,
   TrustCredential,
+  VenueProfileDoc,
 } from '../../types/oms';
 import {
   STORE_LOCATION,
@@ -51,6 +53,7 @@ import { MenuThumbnail } from '../MenuThumbnail';
 import { PdfThumbnailPreview } from '../PdfThumbnailPreview';
 import { StoreLocationMap, buildDirectionsUrl } from '../StoreLocationMap';
 import { ComingSoonPreBookPayload, ComingSoonShowcase } from './ComingSoonShowcase';
+import { PartnerVenuesShowcase } from './PartnerVenuesShowcase';
 import { ProductCard } from './ProductCard';
 
 interface HomeViewProps {
@@ -80,6 +83,7 @@ interface HomeViewProps {
   onSelectCategoryAndGoMenu: (category: string) => void;
   onSelectCakeExample?: (example: CakeDesignExample) => void;
   onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
+  onSelectVenueHall?: (venue: VenueProfileDoc, space?: VenueProfileDoc['spaces'][number]) => void;
   onViewCredential: (cred: TrustCredential) => void;
 }
 
@@ -110,6 +114,7 @@ export function HomeView({
   onSelectCategoryAndGoMenu,
   onSelectCakeExample,
   onOpenDecorGifts,
+  onSelectVenueHall,
   onViewCredential,
 }: HomeViewProps) {
   const [activeEventIdx, setActiveEventIdx] = useState(0);
@@ -122,11 +127,7 @@ export function HomeView({
   const logoSrc = resolvedHeroLogo.src;
   const heroLogoShape = resolvedHeroLogo.shape;
   const flagship = outlets[0];
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const { nowMs } = useServerClock(30_000);
   const flagshipStatus = getOutletOperatingStatus(
     flagship ?? { hours: STORE_LOCATION.hours, onlineOrderingOpen: true },
     nowMs
@@ -1097,6 +1098,20 @@ export function HomeView({
           </article>
         </div>
       </section>
+
+      {/* PARTNER VENUES & BANQUET HALLS */}
+      <PartnerVenuesShowcase
+        variant="section"
+        headingFont={theme.displayFont}
+        secondaryColor={theme.secondaryColor}
+        onSelectVenue={(venue, space) => {
+          if (onSelectVenueHall) {
+            onSelectVenueHall(venue, space);
+          } else {
+            onNavigate('catering');
+          }
+        }}
+      />
 
       {/* SECTION 4: LOCAL CUSTOMER REVIEWS PREVIEW */}
       <section className="bg-[#F9F3EB]/75 py-14 sm:py-16 border-y border-[#D7C2B9]/40">

@@ -675,6 +675,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 160 },
+        "bookedRanges": { "type": "array", "maxItems": 40 },
         "published": { "type": "boolean" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -684,12 +685,15 @@
     },
     "EquipmentAsset": {
       "title": "EquipmentAsset",
-      "description": "Own tent, decor, seating, or climate control rental asset inventory.",
+      "description": "Own tent, decor, seating, or climate control rental asset inventory with optional storefront photo gallery and YouTube demo video.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 160 },
         "totalUnitsOwned": { "type": "number" },
+        "youtubeUrl": { "type": "string", "maxLength": 500 },
+        "howItWorks": { "type": "string", "maxLength": 1200 },
+        "showOnStorefront": { "type": "boolean" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

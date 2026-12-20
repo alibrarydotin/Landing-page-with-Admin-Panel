@@ -115,6 +115,17 @@ export interface BulkPrefillState {
   partnerBrand?: string;
   masterChef?: string;
   eventOrganiser?: string;
+  selectedVenueId?: string;
+  selectedVenueName?: string;
+  selectedVenueAddress?: string;
+  selectedVenueType?: string;
+  selectedHallId?: string;
+  selectedHallName?: string;
+  selectedHallRentalInr?: number;
+  selectedHallSeating?: number;
+  selectedHallFloating?: number;
+  selectedHallAreaSqFt?: number;
+  selectedHallIndoorOutdoor?: string;
 }
 
 export const LOCAL_AREAS = [

@@ -1786,6 +1786,17 @@ export interface VenueSpaceItem {
   capacityFloating: number;
   areaSqFt: number;
   baseRentalInr: number;
+  description?: string;
+  photos?: string[];
+}
+
+export interface VenueBookedRange {
+  id: string;
+  spaceId?: string;
+  fromDate: string;
+  toDate: string;
+  status: 'booked' | 'hold' | 'maintenance';
+  note?: string;
 }
 
 export interface VenueProfileDoc {
@@ -1796,6 +1807,7 @@ export interface VenueProfileDoc {
   address: string;
   googleMapsUrl?: string;
   spaces: VenueSpaceItem[];
+  bookedRanges?: VenueBookedRange[];
   parkingCapacityCars: number;
   roomsAvailableCount: number;
   cateringPolicy: 'in_house_only' | 'outside_allowed' | 'panel_royalty';
@@ -1820,6 +1832,10 @@ export interface EquipmentAssetDoc {
   unitLabel: string;
   dailyRentalRateInr: number;
   linkedCatalogueItemId?: string;
+  photos?: string[];
+  youtubeUrl?: string;
+  howItWorks?: string;
+  showOnStorefront?: boolean;
   notes?: string;
   active: boolean;
   createdByUid: string;
