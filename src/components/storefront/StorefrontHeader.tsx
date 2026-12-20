@@ -320,13 +320,18 @@ export function StorefrontHeader({
                 ? `${activeNoticeCount} page removal notice${activeNoticeCount > 1 ? 's' : ''} active`
                 : 'Open Account & Scoop Club'
             }
-            className="relative inline-flex items-center justify-center gap-1.5 h-8 sm:h-auto min-w-[32px] px-1.5 sm:px-3 sm:py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
+            className={`relative inline-flex items-center justify-center gap-1.5 h-8 sm:h-auto min-w-[32px] rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px] ${
+              customerAvatar || storefrontAccount?.avatarUrl
+                ? 'w-8 p-0 sm:w-auto sm:px-3 sm:py-1.5'
+                : 'px-1.5 sm:px-3 sm:py-1.5'
+            }`}
           >
             {customerAvatar || storefrontAccount?.avatarUrl ? (
               <img
                 src={customerAvatar || storefrontAccount?.avatarUrl}
                 alt={displayName || 'Guest'}
-                className="w-5 h-5 sm:w-4.5 sm:h-4.5 rounded-full object-cover shrink-0"
+                referrerPolicy="no-referrer"
+                className="w-full h-full sm:w-5 sm:h-5 rounded-full object-cover shrink-0"
               />
             ) : (
               <User className="w-3.5 h-3.5 text-[#52443D] shrink-0" />
