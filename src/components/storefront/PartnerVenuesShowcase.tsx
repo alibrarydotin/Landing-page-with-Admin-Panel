@@ -7,12 +7,16 @@ import {
   CalendarX2,
   Car,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Eye,
   Home,
   Info,
   Layers,
+  LayoutGrid,
+  List,
   MapPin,
   Maximize2,
   Phone,
@@ -73,6 +77,12 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
 
   // Local highlight map so users can see their chosen hall on the card
   const [localHallByVenue, setLocalHallByVenue] = useState<Record<string, string>>({});
+  // Per-venue UI controls so venues with 8-10+ halls stay compact & easy to scan
+  const [expandedVenues, setExpandedVenues] = useState<Record<string, boolean>>({});
+  const [hallTypeFilterByVenue, setHallTypeFilterByVenue] = useState<Record<string, string>>({});
+  const [hallViewModeByVenue, setHallViewModeByVenue] = useState<
+    Record<string, 'grid' | 'list'>
+  >({});
   const [galleryTarget, setGalleryTarget] = useState<{
     sourceLabel: string;
     title: string;
@@ -310,178 +320,342 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
           const activeHall = spaces.find((s) => s.id === activeHallId);
           const isVenueSelected = selectedVenueId === venue.id;
           const upcomingRanges = getActiveBookedRangesForSpace(venue);
+          const hallTypes = Array.from(
+            new Set(spaces.map((s) => s.indoorOutdoor).filter(Boolean))
+          );
+          const hallTypeFilter = hallTypeFilterByVenue[venue.id] || 'All';
+          const filteredSpaces =
+            hallTypeFilter === 'All'
+              ? spaces
+              : spaces.filter((s) => s.indoorOutdoor === hallTypeFilter);
+          const defaultViewMode: 'grid' | 'list' = spaces.length > 6 ? 'list' : 'grid';
+          const viewMode = hallViewModeByVenue[venue.id] || defaultViewMode;
+          const isExpanded = Boolean(expandedVenues[venue.id]);
+          const collapseLimit = 6;
+          const hasOverflow = filteredSpaces.length > collapseLimit;
+          const visibleSpaces =
+            hasOverflow && !isExpanded ? filteredSpaces.slice(0, collapseLimit) : filteredSpaces;
 
           return (
             <article
               key={venue.id}
-              className={`rounded-2xl border bg-white overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-xs hover:shadow-md transition-all ${
+              className={`rounded-2xl border bg-white overflow-hidden shadow-xs hover:shadow-md transition-shadow ${
                 isVenueSelected
                   ? 'border-[#C99B63] ring-2 ring-[#C99B63]/25'
                   : 'border-[#D7C2B9]/85'
               }`}
             >
-              {/* Left 5 Cols: Rich Venue Cover Photo */}
-              <div className="lg:col-span-5 relative min-h-[240px] lg:min-h-[340px] bg-[#241309] overflow-hidden">
-                {cover ? (
-                  <button
-                    type="button"
-                    onClick={() => openMainGallery(venue, 0)}
-                    aria-label={`View Main Venue photos of ${venue.name}`}
-                    className="w-full h-full block group cursor-pointer"
-                  >
-                    <img
-                      src={cover}
-                      alt={`${venue.name} main venue photo`}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/25" />
-                  </button>
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#D7C2B9]">
-                    <Building2 className="w-10 h-10 opacity-70" />
-                    <span className="text-xs font-semibold uppercase tracking-wider">
-                      {venue.venueType}
-                    </span>
-                  </div>
-                )}
-
-                <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2 pointer-events-none">
-                  <span className="px-2.5 py-1 rounded-md bg-black/70 backdrop-blur-xs text-[#F5D8A8] text-[10px] font-bold uppercase tracking-wider">
-                    {venue.venueType} · {areaLabel}
-                  </span>
-                  <div className="flex items-center gap-1.5 pointer-events-auto">
-                    {isVenueSelected && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1E6B43] text-white text-[10px] font-bold">
-                        <Check className="w-3 h-3" />
-                        Selected
+              {/* TOP ZONE: Fixed-proportion Banner + Property Summary (NEVER stretches with hall count) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                {/* Left 5 Cols: Fixed-aspect Cover Photo */}
+                <div className="lg:col-span-5 relative aspect-[16/10] lg:aspect-auto lg:h-[268px] xl:h-[280px] bg-[#241309] overflow-hidden shrink-0">
+                  {cover ? (
+                    <button
+                      type="button"
+                      onClick={() => openMainGallery(venue, 0)}
+                      aria-label={`View Main Venue photos of ${venue.name}`}
+                      className="w-full h-full block group cursor-pointer"
+                    >
+                      <img
+                        src={cover}
+                        alt={`${venue.name} main venue photo`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/30" />
+                    </button>
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#D7C2B9]">
+                      <Building2 className="w-10 h-10 opacity-70" />
+                      <span className="text-xs font-semibold tracking-wide">
+                        {venue.venueType}
                       </span>
-                    )}
-                    {photos.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => openMainGallery(venue, 0)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[10px] font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Layers className="w-3 h-3 shrink-0" />
-                        <span>
-                          Main Venue · {photos.length}
+                    </div>
+                  )}
+
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+                    <span className="px-2.5 py-1 rounded-md bg-black/70 backdrop-blur-xs text-[#F5D8A8] text-[10.5px] font-semibold tracking-wide whitespace-nowrap truncate max-w-[65%]">
+                      {venue.venueType} · {areaLabel}
+                    </span>
+                    <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+                      {isVenueSelected && (
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#1E6B43] text-white text-[10.5px] font-semibold whitespace-nowrap">
+                          <Check className="w-3 h-3" />
+                          Selected
                         </span>
-                      </button>
+                      )}
+                      {photos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openMainGallery(venue, 0)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[10.5px] font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                        >
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>{photos.length} Photos</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bottom concise property availability overlay */}
+                  <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 text-white text-[11px] pointer-events-none">
+                    <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap drop-shadow-xs">
+                      <Building2 className="w-3.5 h-3.5 text-[#F5D8A8] shrink-0" />
+                      <span className="tabular-nums">
+                        {spaces.length > 0
+                          ? `${spaces.length} ${spaces.length === 1 ? 'Hall / Lawn' : 'Halls & Lawns'}`
+                          : 'Hall Details Updating'}
+                      </span>
+                    </span>
+                    {upcomingRanges.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-900/90 text-rose-100 font-semibold tabular-nums whitespace-nowrap text-[10.5px]">
+                        <Calendar className="w-3 h-3 shrink-0" />
+                        {upcomingRanges.length} Booked {upcomingRanges.length === 1 ? 'Slot' : 'Slots'}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1E6B43]/90 text-white font-semibold whitespace-nowrap text-[10.5px]">
+                        <CalendarCheck className="w-3 h-3 shrink-0" />
+                        Open for Booking
+                      </span>
                     )}
                   </div>
                 </div>
 
-                {/* Bottom subtle booking summary on image */}
-                <div className="absolute bottom-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2 text-white text-[11px] pointer-events-none">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/65 backdrop-blur-xs font-medium whitespace-nowrap">
-                    <Building2 className="w-3.5 h-3.5 text-[#F5D8A8] shrink-0" />
-                    <span>
-                      {spaces.length > 0
-                        ? `${spaces.length} ${spaces.length === 1 ? 'Hall / Lawn' : 'Halls & Lawns'}`
-                        : 'Hall Details Updating'}
-                    </span>
-                  </span>
-                  {upcomingRanges.length > 0 ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-900/85 text-rose-100 font-semibold tabular-nums whitespace-nowrap">
-                      <Calendar className="w-3 h-3 shrink-0" />
-                      {upcomingRanges.length} Booked {upcomingRanges.length === 1 ? 'Slot' : 'Slots'}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1E6B43]/85 text-white font-semibold whitespace-nowrap">
-                      <CalendarCheck className="w-3 h-3 shrink-0" />
-                      Open for Booking
-                    </span>
-                  )}
+                {/* Right 7 Cols: Clean Property Overview & Primary Actions */}
+                <div className="lg:col-span-7 p-5 sm:p-6 flex flex-col justify-between gap-4">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <h3
+                          className="font-display text-xl sm:text-2xl font-bold text-[#411902] leading-snug"
+                          style={headingStyle}
+                        >
+                          {venue.name}
+                        </h3>
+                        <p className="text-xs sm:text-[13px] text-[#6B574C] flex items-start gap-1.5 mt-1 leading-relaxed">
+                          <MapPin className="w-3.5 h-3.5 shrink-0 text-[#9A6B2F] mt-0.5" />
+                          <span className="line-clamp-2">{venue.address}</span>
+                        </p>
+                      </div>
+                      {minRental !== null && (
+                        <div className="shrink-0 text-right pl-4 border-l border-[#E5D6C5]">
+                          <span className="block text-[10.5px] font-semibold text-[#85746C]">
+                            Starting From
+                          </span>
+                          <span className="font-mono text-xl font-bold text-[#A5374F] tabular-nums">
+                            ₹{minRental.toLocaleString('en-IN')}
+                          </span>
+                          <span className="block text-[10.5px] text-[#85746C]">per slot</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Clean unboxed inline venue specs */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#52443D] pb-3 border-b border-[#E5D6C5]/75">
+                      <span className="inline-flex items-center gap-1.5 font-medium tabular-nums">
+                        <Home className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                        {venue.roomsAvailableCount} Guest Rooms
+                      </span>
+                      <span aria-hidden="true" className="text-[#D7C2B9]">·</span>
+                      <span className="inline-flex items-center gap-1.5 font-medium tabular-nums">
+                        <Car className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                        {venue.parkingCapacityCars} Car Parking
+                      </span>
+                      <span aria-hidden="true" className="text-[#D7C2B9]">·</span>
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E6B43]">
+                        <UtensilsCrossed className="w-3.5 h-3.5" />
+                        {CATERING_POLICY_LABEL[venue.cateringPolicy] || 'Flexible Catering'}
+                      </span>
+                    </div>
+
+                    {venue.decorPolicy && (
+                      <p className="text-xs text-[#6B574C] leading-relaxed line-clamp-2">
+                        <strong className="text-[#411902]">Decor &amp; Setup:</strong> {venue.decorPolicy}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Property Actions Row */}
+                  <div className="pt-3 border-t border-[#E5D6C5]/75 flex flex-wrap items-center justify-between gap-3">
+                    {venue.contactPhone ? (
+                      <a
+                        href={`tel:${venue.contactPhone.replace(/[^\d+]/g, '')}`}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#411902] hover:underline tabular-nums whitespace-nowrap"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-[#9A6B2F] shrink-0" />
+                        <span className="truncate max-w-[220px]">
+                          {venue.contactManagerName ? `${venue.contactManagerName} · ` : ''}
+                          {venue.contactPhone}
+                        </span>
+                      </a>
+                    ) : (
+                      <span />
+                    )}
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {photos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openMainGallery(venue, 0)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D7C2B9] bg-white hover:border-[#411902] text-xs font-semibold text-[#411902] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Main Photos</span>
+                        </button>
+                      )}
+
+                      {onSelectVenue && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeHall) {
+                              handleConfirmSelection(venue, activeHall);
+                            } else if (spaces.length > 0) {
+                              setDetailTarget({ venue, space: spaces[0] });
+                            } else {
+                              handleConfirmSelection(venue);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#411902] hover:bg-[#5B270A] text-[#FCE6B8] text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          <span>
+                            {activeHall
+                              ? `Use "${activeHall.name.length > 18 ? 'Selected Hall' : activeHall.name}"`
+                              : spaces.length > 0
+                                ? 'Choose Hall & Book'
+                                : actionLabel}
+                          </span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* Right 7 Cols: Details, Individual Halls & Booking Actions */}
-              <div className="lg:col-span-7 p-5 sm:p-6 flex flex-col justify-between gap-5">
-                <div className="flex flex-col gap-4">
-                  {/* Title & Starting Rate (clean typography, no bloated pill) */}
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      <h3
-                        className="font-display text-xl sm:text-2xl font-bold text-[#411902] leading-snug"
-                        style={headingStyle}
-                      >
-                        {venue.name}
-                      </h3>
-                      <p className="text-xs sm:text-[13px] text-[#6B574C] flex items-start gap-1.5 mt-1 leading-relaxed">
-                        <MapPin className="w-3.5 h-3.5 shrink-0 text-[#9A6B2F] mt-0.5" />
-                        <span>{venue.address}</span>
+              {/* BOTTOM ZONE: Full-Width Halls & Lawns Showcase (independent of banner height) */}
+              {spaces.length > 0 && (
+                <div className="border-t border-[#E5D6C5] bg-[#FAF6F0]/65 p-4 sm:p-5 space-y-4">
+                  {/* Toolbar: Heading + Interactive Type Filter + Grid/List View Toggle */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-[#411902] tabular-nums">
+                        Individual Halls &amp; Lawns ({filteredSpaces.length}
+                        {hallTypeFilter !== 'All' ? ` of ${spaces.length}` : ''})
+                      </p>
+                      <p className="text-[11px] text-[#6B574C] mt-0.5">
+                        Tap any hall to inspect photos, guest capacity &amp; partner-reported booked dates.
                       </p>
                     </div>
-                    {minRental !== null && (
-                      <div className="shrink-0 text-right pl-4 border-l border-[#E5D6C5]">
-                        <span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#85746C]">
-                          Starting From
-                        </span>
-                        <span className="font-mono text-xl font-bold text-[#A5374F] tabular-nums">
-                          ₹{minRental.toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Filter tabs shown when venue has multiple space types */}
+                      {hallTypes.length > 1 && (
+                        <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#EFE6DA] border border-[#E2D4C3]">
+                          {['All', ...hallTypes].map((typeLabel) => {
+                            const isActive = hallTypeFilter === typeLabel;
+                            return (
+                              <button
+                                key={typeLabel}
+                                type="button"
+                                onClick={() => {
+                                  setHallTypeFilterByVenue((prev) => ({
+                                    ...prev,
+                                    [venue.id]: typeLabel,
+                                  }));
+                                  setExpandedVenues((prev) => ({ ...prev, [venue.id]: false }));
+                                }}
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                  isActive
+                                    ? 'bg-white text-[#411902] shadow-2xs'
+                                    : 'text-[#6B574C] hover:text-[#411902]'
+                                }`}
+                              >
+                                {typeLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Grid vs Compact List switcher when 4+ halls exist */}
+                      {spaces.length >= 4 && (
+                        <div
+                          className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#EFE6DA] border border-[#E2D4C3]"
+                          role="group"
+                          aria-label="Hall layout view"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHallViewModeByVenue((prev) => ({ ...prev, [venue.id]: 'grid' }))
+                            }
+                            aria-label="Grid view"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                              viewMode === 'grid'
+                                ? 'bg-white text-[#411902] shadow-2xs'
+                                : 'text-[#6B574C] hover:text-[#411902]'
+                            }`}
+                          >
+                            <LayoutGrid className="w-3.5 h-3.5" />
+                            <span>Grid</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHallViewModeByVenue((prev) => ({ ...prev, [venue.id]: 'list' }))
+                            }
+                            aria-label="Compact list view"
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                              viewMode === 'list'
+                                ? 'bg-white text-[#411902] shadow-2xs'
+                                : 'text-[#6B574C] hover:text-[#411902]'
+                            }`}
+                          >
+                            <List className="w-3.5 h-3.5" />
+                            <span>List</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Key Venue Specs */}
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#52443D] pb-3.5 border-b border-[#E5D6C5]/80">
-                    <span className="inline-flex items-center gap-1.5 font-medium tabular-nums">
-                      <Home className="w-3.5 h-3.5 text-[#9A6B2F]" />
-                      {venue.roomsAvailableCount} Guest Rooms
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 font-medium tabular-nums">
-                      <Car className="w-3.5 h-3.5 text-[#9A6B2F]" />
-                      {venue.parkingCapacityCars} Car Parking
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E6B43]">
-                      <UtensilsCrossed className="w-3.5 h-3.5" />
-                      {CATERING_POLICY_LABEL[venue.cateringPolicy] || 'Flexible Catering'}
-                    </span>
-                  </div>
+                  {/* Halls Content: Compact List Mode (best for 8-10+ halls) */}
+                  {viewMode === 'list' ? (
+                    <div className="rounded-xl border border-[#E5D6C5] bg-white overflow-hidden divide-y divide-[#EFE6DA]">
+                      {visibleSpaces.map((sp) => {
+                        const isHallActive = activeHallId === sp.id;
+                        const dateCheck = checkDate
+                          ? checkSpaceAvailabilityOnDate(venue, sp.id, checkDate)
+                          : null;
+                        const hallBookedRanges = getActiveBookedRangesForSpace(venue, sp.id);
+                        const hallPhotos = Array.isArray(sp.photos) ? sp.photos.filter(Boolean) : [];
+                        const spRooms = sp.roomsAvailableCount ?? venue.roomsAvailableCount;
+                        const spCars = sp.parkingCapacityCars ?? venue.parkingCapacityCars;
 
-                  {/* Individual Clickable Halls & Lawns */}
-                  {spaces.length > 0 && (
-                    <div className="flex flex-col gap-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#85746C]">
-                          Individual Halls &amp; Lawns ({spaces.length})
-                        </p>
-                        <span className="text-[11px] font-medium text-[#9A6B2F]">
-                          Click any hall to view details, booked dates &amp; select
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {spaces.map((sp) => {
-                          const isHallActive = activeHallId === sp.id;
-                          const dateCheck = checkDate
-                            ? checkSpaceAvailabilityOnDate(venue, sp.id, checkDate)
-                            : null;
-                          const hallBookedRanges = getActiveBookedRangesForSpace(venue, sp.id);
-                          const hallPhotos = Array.isArray(sp.photos) ? sp.photos.filter(Boolean) : [];
-
-                          return (
-                            <div
-                              key={sp.id}
-                              onClick={() => setDetailTarget({ venue, space: sp })}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  setDetailTarget({ venue, space: sp });
-                                }
-                              }}
-                              className={`text-left rounded-xl border overflow-hidden flex flex-col justify-between transition-all cursor-pointer group ${
-                                isHallActive
-                                  ? 'bg-[#FFF8EE] border-[#411902] ring-1 ring-[#411902]/25 shadow-xs'
-                                  : dateCheck && !dateCheck.available
-                                    ? 'bg-rose-50/40 border-rose-200 hover:border-rose-400'
-                                    : 'bg-[#FAF6F0] border-[#E5D6C5] hover:border-[#9A6B2F] hover:bg-[#FFFBF4]'
-                              }`}
-                            >
-                              {hallPhotos.length > 0 && (
+                        return (
+                          <div
+                            key={sp.id}
+                            onClick={() => setDetailTarget({ venue, space: sp })}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setDetailTarget({ venue, space: sp });
+                              }
+                            }}
+                            className={`px-3.5 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer transition-colors group ${
+                              isHallActive
+                                ? 'bg-[#FFF8EE]'
+                                : dateCheck && !dateCheck.available
+                                  ? 'bg-rose-50/35 hover:bg-rose-50/60'
+                                  : 'hover:bg-[#FFFBF4]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              {/* Fixed thumbnail */}
+                              {hallPhotos.length > 0 ? (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -489,81 +663,225 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                                     openHallGallery(venue, sp, 0);
                                   }}
                                   aria-label={`View photos of ${sp.name}`}
-                                  className="h-24 w-full relative overflow-hidden bg-stone-200 block cursor-pointer"
+                                  className="w-16 h-12 rounded-lg overflow-hidden shrink-0 bg-stone-200 border border-[#E5D6C5] relative cursor-pointer"
                                 >
                                   <img
                                     src={hallPhotos[0]}
-                                    alt={`${sp.name} hall photo`}
+                                    alt={`${sp.name} thumbnail`}
+                                    referrerPolicy="no-referrer"
                                     className="w-full h-full object-cover"
                                   />
-                                  <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/70 text-[#F5D8A8] text-[9.5px] font-bold">
-                                    Hall Photo · {hallPhotos.length}
-                                  </span>
+                                  {hallPhotos.length > 1 && (
+                                    <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/75 text-white text-[9px] font-mono">
+                                      +{hallPhotos.length}
+                                    </span>
+                                  )}
                                 </button>
+                              ) : (
+                                <div className="w-16 h-12 rounded-lg shrink-0 bg-[#F3EAE0] border border-[#E5D6C5] flex items-center justify-center text-[#9A6B2F]">
+                                  <Building2 className="w-4 h-4 opacity-75" />
+                                </div>
                               )}
 
-                              <div className="p-3.5 flex flex-col justify-between gap-2.5 flex-1">
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="flex items-start gap-2 min-w-0">
-                                    <span
-                                      className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
-                                        isHallActive
-                                          ? 'bg-[#411902] text-[#FCE6B8]'
-                                          : 'border border-[#BFA898] bg-white group-hover:border-[#411902]'
-                                      }`}
-                                    >
-                                      {isHallActive && <Check className="w-2.5 h-2.5" />}
-                                    </span>
-                                    <div className="min-w-0">
-                                      <p className="text-[13px] font-bold text-[#411902] leading-snug">
-                                        {sp.name}
-                                      </p>
-                                      <p className="text-[11px] text-[#6B574C] mt-0.5">
-                                        {sp.indoorOutdoor}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="text-right shrink-0">
-                                    <span className="font-mono text-sm font-bold text-[#A5374F] tabular-nums block">
-                                      ₹{sp.baseRentalInr.toLocaleString('en-IN')}
-                                    </span>
-                                    <span className="text-[10px] text-[#85746C]">per slot</span>
-                                  </div>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#52443D] tabular-nums">
-                                  <span className="inline-flex items-center gap-1">
-                                    <Users className="w-3 h-3 text-[#9A6B2F]" />
-                                    Seat {sp.capacitySeating} / Float {sp.capacityFloating}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
+                                      isHallActive
+                                        ? 'bg-[#411902] text-[#FCE6B8]'
+                                        : 'border border-[#BFA898] bg-white group-hover:border-[#411902]'
+                                    }`}
+                                  >
+                                    {isHallActive && <Check className="w-2.5 h-2.5" />}
                                   </span>
-                                  <span>·</span>
-                                  <span>{sp.areaSqFt.toLocaleString('en-IN')} sq.ft</span>
-                                  {(typeof sp.roomsAvailableCount === 'number' ||
-                                    typeof sp.parkingCapacityCars === 'number') && (
-                                    <>
-                                      <span>·</span>
-                                      <span>
-                                        {sp.roomsAvailableCount ?? venue.roomsAvailableCount} Rooms
-                                        {' · '}
-                                        {sp.parkingCapacityCars ?? venue.parkingCapacityCars} Cars
-                                      </span>
-                                    </>
-                                  )}
+                                  <p className="text-[13px] font-bold text-[#411902] truncate">
+                                    {sp.name}
+                                  </p>
+                                  <span className="text-[11px] text-[#7D6658] whitespace-nowrap hidden sm:inline">
+                                    · {sp.indoorOutdoor}
+                                  </span>
                                 </div>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#52443D] tabular-nums mt-0.5 pl-6">
+                                  <span>Seat {sp.capacitySeating} / Float {sp.capacityFloating}</span>
+                                  <span className="text-[#D7C2B9]">·</span>
+                                  <span>{sp.areaSqFt.toLocaleString('en-IN')} sq.ft</span>
+                                  <span className="text-[#D7C2B9]">·</span>
+                                  <span>{spRooms} Rooms</span>
+                                  <span className="text-[#D7C2B9]">·</span>
+                                  <span>{spCars} Cars</span>
+                                </div>
+                              </div>
+                            </div>
 
-                              {/* Live Availability Status */}
-                              <div className="pt-2 border-t border-[#E5D6C5]/75 flex items-center justify-between gap-2 text-[10.5px]">
+                            {/* Right side: Availability + Rate + Details */}
+                            <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 sm:gap-5 pl-6 md:pl-0 shrink-0">
+                              <div className="text-[11px]">
                                 {dateCheck ? (
                                   dateCheck.available ? (
-                                    <span className="inline-flex items-center gap-1 font-bold text-[#1E6B43]">
+                                    <span className="inline-flex items-center gap-1 font-semibold text-[#1E6B43] whitespace-nowrap">
                                       <CalendarCheck className="w-3.5 h-3.5" />
+                                      Open {formatShortDateLabel(checkDate)}
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 font-semibold text-rose-700 whitespace-nowrap">
+                                      <CalendarX2 className="w-3.5 h-3.5 shrink-0" />
+                                      {dateCheck.conflict?.status === 'hold' ? 'On Hold' : 'Booked'}
+                                    </span>
+                                  )
+                                ) : hallBookedRanges.length > 0 ? (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-rose-700 whitespace-nowrap">
+                                    <Calendar className="w-3 h-3 shrink-0" />
+                                    {hallBookedRanges.length} booked {hallBookedRanges.length === 1 ? 'date' : 'dates'}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 font-semibold text-[#1E6B43] whitespace-nowrap">
+                                    <CalendarCheck className="w-3 h-3" />
+                                    Available
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="text-right min-w-[82px]">
+                                <span className="font-mono text-sm font-bold text-[#A5374F] tabular-nums block leading-tight">
+                                  ₹{sp.baseRentalInr.toLocaleString('en-IN')}
+                                </span>
+                                <span className="text-[10px] text-[#85746C]">per slot</span>
+                              </div>
+
+                              <span className="text-[11.5px] font-bold text-[#411902] group-hover:underline whitespace-nowrap inline-flex items-center gap-1">
+                                Details
+                                <ArrowRight className="w-3 h-3" />
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    /* Spacious 3-column balanced Hall Grid Mode */
+                    <div
+                      className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${
+                        spaces.length === 1
+                          ? 'lg:grid-cols-2'
+                          : spaces.length === 2
+                            ? 'lg:grid-cols-2'
+                            : 'lg:grid-cols-3'
+                      }`}
+                    >
+                      {visibleSpaces.map((sp) => {
+                        const isHallActive = activeHallId === sp.id;
+                        const dateCheck = checkDate
+                          ? checkSpaceAvailabilityOnDate(venue, sp.id, checkDate)
+                          : null;
+                        const hallBookedRanges = getActiveBookedRangesForSpace(venue, sp.id);
+                        const hallPhotos = Array.isArray(sp.photos) ? sp.photos.filter(Boolean) : [];
+                        const spRooms = sp.roomsAvailableCount ?? venue.roomsAvailableCount;
+                        const spCars = sp.parkingCapacityCars ?? venue.parkingCapacityCars;
+
+                        return (
+                          <div
+                            key={sp.id}
+                            onClick={() => setDetailTarget({ venue, space: sp })}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setDetailTarget({ venue, space: sp });
+                              }
+                            }}
+                            className={`text-left rounded-xl border overflow-hidden flex flex-col justify-between transition-all cursor-pointer group bg-white ${
+                              isHallActive
+                                ? 'border-[#411902] ring-1 ring-[#411902]/25 shadow-xs'
+                                : dateCheck && !dateCheck.available
+                                  ? 'border-rose-200 hover:border-rose-400'
+                                  : 'border-[#E5D6C5] hover:border-[#9A6B2F]'
+                            }`}
+                          >
+                            {hallPhotos.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openHallGallery(venue, sp, 0);
+                                }}
+                                aria-label={`View photos of ${sp.name}`}
+                                className="h-32 w-full relative overflow-hidden bg-stone-200 block cursor-pointer shrink-0"
+                              >
+                                <img
+                                  src={hallPhotos[0]}
+                                  alt={`${sp.name} hall photo`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                />
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
+                                <span className="absolute bottom-2 left-2.5 text-white text-[10.5px] font-semibold tabular-nums drop-shadow-xs">
+                                  {hallPhotos.length} Hall {hallPhotos.length === 1 ? 'Photo' : 'Photos'}
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="h-20 w-full bg-[#F5EDE3] border-b border-[#E5D6C5]/70 flex items-center justify-center gap-2 text-[#9A6B2F] shrink-0">
+                                <Building2 className="w-4 h-4 opacity-70" />
+                                <span className="text-[11px] font-medium">{sp.indoorOutdoor}</span>
+                              </div>
+                            )}
+
+                            <div className="p-3.5 flex flex-col justify-between gap-2.5 flex-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2 min-w-0">
+                                  <span
+                                    className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                                      isHallActive
+                                        ? 'bg-[#411902] text-[#FCE6B8]'
+                                        : 'border border-[#BFA898] bg-white group-hover:border-[#411902]'
+                                    }`}
+                                  >
+                                    {isHallActive && <Check className="w-2.5 h-2.5" />}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="text-[13px] font-bold text-[#411902] leading-snug line-clamp-1">
+                                      {sp.name}
+                                    </p>
+                                    <p className="text-[11px] text-[#6B574C] mt-0.5">
+                                      {sp.indoorOutdoor}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <span className="font-mono text-sm font-bold text-[#A5374F] tabular-nums block leading-tight">
+                                    ₹{sp.baseRentalInr.toLocaleString('en-IN')}
+                                  </span>
+                                  <span className="text-[10px] text-[#85746C]">per slot</span>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#52443D] tabular-nums">
+                                <span className="inline-flex items-center gap-1">
+                                  <Users className="w-3 h-3 text-[#9A6B2F]" />
+                                  Seat {sp.capacitySeating} / Float {sp.capacityFloating}
+                                </span>
+                                <span className="text-[#D7C2B9]">·</span>
+                                <span>{sp.areaSqFt.toLocaleString('en-IN')} sq.ft</span>
+                                <span className="text-[#D7C2B9]">·</span>
+                                <span>{spRooms} Rooms · {spCars} Cars</span>
+                              </div>
+
+                              <div className="pt-2 border-t border-[#EFE6DA] flex items-center justify-between gap-2 text-[10.5px]">
+                                {dateCheck ? (
+                                  dateCheck.available ? (
+                                    <span className="inline-flex items-center gap-1 font-semibold text-[#1E6B43] truncate">
+                                      <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
                                       Open on {formatShortDateLabel(checkDate)}
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 font-bold text-rose-700 truncate">
+                                    <span className="inline-flex items-center gap-1 font-semibold text-rose-700 truncate">
                                       <CalendarX2 className="w-3.5 h-3.5 shrink-0" />
-                                      {dateCheck.conflict?.status === 'hold' ? 'On Hold' : 'Booked'}{' '}
-                                      ({formatDateRangeLabel(dateCheck.conflict!.fromDate, dateCheck.conflict!.toDate)})
+                                      {dateCheck.conflict?.status === 'hold' ? 'On Hold' : 'Booked'} (
+                                      {formatDateRangeLabel(
+                                        dateCheck.conflict!.fromDate,
+                                        dateCheck.conflict!.toDate
+                                      )}
+                                      )
                                     </span>
                                   )
                                 ) : hallBookedRanges.length > 0 ? (
@@ -574,7 +892,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 font-semibold text-[#1E6B43]">
-                                    <CalendarCheck className="w-3 h-3" />
+                                    <CalendarCheck className="w-3 h-3 shrink-0" />
                                     Available for Enquiry
                                   </span>
                                 )}
@@ -583,77 +901,45 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                                   Details
                                 </span>
                               </div>
-                              </div>
                             </div>
-                          );
-                        })}
-                      </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
-                  {venue.decorPolicy && (
-                    <p className="text-[11.5px] text-[#6B574C] leading-relaxed">
-                      <strong className="text-[#411902]">Decor &amp; Setup:</strong> {venue.decorPolicy}
-                    </p>
-                  )}
-                </div>
-
-                {/* Footer Actions */}
-                <div className="pt-4 border-t border-[#E5D6C5]/80 flex flex-wrap items-center justify-between gap-3">
-                  {venue.contactPhone ? (
-                    <a
-                      href={`tel:${venue.contactPhone.replace(/[^\d+]/g, '')}`}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#411902] hover:underline tabular-nums"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-[#9A6B2F]" />
-                      <span>
-                        {venue.contactManagerName ? `${venue.contactManagerName} · ` : ''}
-                        {venue.contactPhone}
-                      </span>
-                    </a>
-                  ) : (
-                    <span />
-                  )}
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {photos.length > 0 && (
+                  {/* Clean Expand / Collapse Footer when venue has 7+ halls */}
+                  {hasOverflow && (
+                    <div className="pt-1 flex justify-center">
                       <button
                         type="button"
-                        onClick={() => openMainGallery(venue, 0)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#D7C2B9] bg-white hover:border-[#411902] text-xs font-semibold text-[#411902] cursor-pointer whitespace-nowrap"
+                        onClick={() =>
+                          setExpandedVenues((prev) => ({
+                            ...prev,
+                            [venue.id]: !isExpanded,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#D7C2B9] bg-white hover:border-[#411902] text-xs font-bold text-[#411902] cursor-pointer whitespace-nowrap transition-colors"
                       >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Main Venue Photos</span>
+                        {isExpanded ? (
+                          <>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                            <span>Show Fewer Halls</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                            <span className="tabular-nums">
+                              View All {filteredSpaces.length} Halls &amp; Lawns (+
+                              {filteredSpaces.length - visibleSpaces.length} more)
+                            </span>
+                          </>
+                        )}
                       </button>
-                    )}
-
-                    {onSelectVenue && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeHall) {
-                            handleConfirmSelection(venue, activeHall);
-                          } else if (spaces.length > 0) {
-                            setDetailTarget({ venue, space: spaces[0] });
-                          } else {
-                            handleConfirmSelection(venue);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#411902] hover:bg-[#5B270A] text-[#FCE6B8] text-xs font-bold cursor-pointer whitespace-nowrap transition-colors"
-                      >
-                        <span>
-                          {activeHall
-                            ? `Use "${activeHall.name.length > 20 ? 'Selected Hall' : activeHall.name}"`
-                            : spaces.length > 0
-                              ? 'Choose Hall & Book'
-                              : actionLabel}
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
             </article>
           );
         })}
@@ -710,10 +996,16 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
           <div className="p-5 sm:p-6 space-y-5">
             {spaces.length > 1 && (
               <div className="space-y-2">
-                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#85746C]">
+                <p className="text-[11px] font-semibold text-[#85746C] tabular-nums">
                   Compare &amp; Switch Individual Hall / Lawn ({spaces.length})
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div
+                  className={
+                    spaces.length > 2
+                      ? 'flex items-stretch gap-2.5 overflow-x-auto pb-1.5 snap-x'
+                      : 'grid grid-cols-1 sm:grid-cols-2 gap-2.5'
+                  }
+                >
                   {spaces.map((sp) => {
                     const active = currentSpace?.id === sp.id;
                     const tileThumb = Array.isArray(sp.photos) ? sp.photos.find(Boolean) : undefined;
@@ -724,7 +1016,9 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                         key={sp.id}
                         type="button"
                         onClick={() => setDetailTarget({ venue, space: sp })}
-                        className={`text-left rounded-xl border p-2.5 transition-all cursor-pointer flex items-center gap-2.5 ${
+                        className={`text-left rounded-xl border p-2.5 transition-all cursor-pointer flex items-center gap-2.5 snap-start ${
+                          spaces.length > 2 ? 'min-w-[235px] max-w-[260px] shrink-0' : ''
+                        } ${
                           active
                             ? 'bg-[#FFF8EE] border-[#411902] ring-1 ring-[#411902]/25'
                             : 'bg-white border-[#D7C2B9] hover:border-[#9A6B2F]'
@@ -734,6 +1028,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                           <img
                             src={tileThumb}
                             alt=""
+                            referrerPolicy="no-referrer"
                             className="w-12 h-12 rounded-lg object-cover shrink-0 border border-[#E5D6C5]"
                           />
                         )}
@@ -978,7 +1273,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                             onClick={() => openHallGallery(venue, currentSpace, idx)}
                             className="aspect-[4/3] rounded-lg overflow-hidden border border-[#C99B63] hover:border-[#411902] cursor-pointer relative"
                           >
-                            <img src={url} alt={`${currentSpace.name} photo ${idx + 1}`} className="w-full h-full object-cover" />
+                            <img src={url} alt={`${currentSpace.name} photo ${idx + 1}`} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                           </button>
                         ))}
                       </div>
@@ -1004,7 +1299,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                         onClick={() => openMainGallery(venue, idx)}
                         className="aspect-[4/3] rounded-lg overflow-hidden border border-[#D7C2B9] hover:border-[#411902] cursor-pointer"
                       >
-                        <img src={url} alt={`${venue.name} photo ${idx + 1}`} className="w-full h-full object-cover" />
+                        <img src={url} alt={`${venue.name} photo ${idx + 1}`} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                       </button>
                     ))}
                   </div>
@@ -1076,6 +1371,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
             <img
               src={galleryTarget.photos[galleryIdx]}
               alt={`${galleryTarget.title} photo ${galleryIdx + 1}`}
+              referrerPolicy="no-referrer"
               className="w-full h-full object-contain"
             />
           )}
@@ -1118,7 +1414,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                   idx === galleryIdx ? 'border-[#411902]' : 'border-transparent opacity-70'
                 }`}
               >
-                <img src={url} alt="" className="w-full h-full object-cover" />
+                <img src={url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               </button>
             ))}
           </div>

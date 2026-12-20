@@ -30,6 +30,237 @@ import { getProjectSubcollectionsSnapshot } from './eventManagementService';
 const LS_VENDORS = 'oms_master_vendors_v1';
 const LS_VENUES = 'oms_master_venues_v1';
 const LS_EQUIPMENT = 'oms_master_equipment_v1';
+const LS_EQUIPMENT_PENDING = 'oms_master_equipment_pending_v1';
+const LS_EQUIPMENT_DELETED = 'oms_master_equipment_deleted_v1';
+const EQUIP_IDB_NAME = 'oms_equipment_store_v1';
+const EQUIP_IDB_STORE = 'equipment';
+
+let inMemoryEquipmentCache: EquipmentAssetDoc[] | null = null;
+let inMemoryPendingEquipmentIds: Set<string> | null = null;
+let inMemoryDeletedEquipmentIds: Set<string> | null = null;
+let equipmentIdbHydrated = false;
+let equipmentIdbPromise: Promise<IDBDatabase | null> | null = null;
+const equipmentListeners = new Set<(rows: EquipmentAssetDoc[]) => void>();
+
+function openEquipmentIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (equipmentIdbPromise) return equipmentIdbPromise;
+  equipmentIdbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = indexedDB.open(EQUIP_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const dbInst = req.result;
+        if (!dbInst.objectStoreNames.contains(EQUIP_IDB_STORE)) {
+          dbInst.createObjectStore(EQUIP_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return equipmentIdbPromise;
+}
+
+async function readAllEquipmentFromIdb(): Promise<EquipmentAssetDoc[]> {
+  const dbInst = await openEquipmentIdb();
+  if (!dbInst) return [];
+  return await new Promise<EquipmentAssetDoc[]>((resolve) => {
+    try {
+      const tx = dbInst.transaction(EQUIP_IDB_STORE, 'readonly');
+      const store = tx.objectStore(EQUIP_IDB_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const result = Array.isArray(req.result) ? (req.result as EquipmentAssetDoc[]) : [];
+        resolve(result);
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function writeAllEquipmentToIdb(rows: EquipmentAssetDoc[]): Promise<void> {
+  const dbInst = await openEquipmentIdb();
+  if (!dbInst) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = dbInst.transaction(EQUIP_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(EQUIP_IDB_STORE);
+      store.clear();
+      rows.forEach((row) => {
+        store.put(row);
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function readIdSetFromLs(key: string): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return new Set(parsed.filter((x) => typeof x === 'string'));
+    }
+  } catch {
+    // ignore
+  }
+  return new Set();
+}
+
+function writeIdSetToLs(key: string, ids: Set<string>): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(Array.from(ids)));
+  } catch {
+    // ignore (in-memory Set remains authoritative for this session)
+  }
+}
+
+function getPendingEquipmentIds(): Set<string> {
+  if (!inMemoryPendingEquipmentIds) {
+    inMemoryPendingEquipmentIds = readIdSetFromLs(LS_EQUIPMENT_PENDING);
+  }
+  return inMemoryPendingEquipmentIds;
+}
+
+function persistPendingEquipmentIds(): void {
+  writeIdSetToLs(LS_EQUIPMENT_PENDING, getPendingEquipmentIds());
+}
+
+function getDeletedEquipmentIds(): Set<string> {
+  if (!inMemoryDeletedEquipmentIds) {
+    inMemoryDeletedEquipmentIds = readIdSetFromLs(LS_EQUIPMENT_DELETED);
+  }
+  return inMemoryDeletedEquipmentIds;
+}
+
+function persistDeletedEquipmentIds(): void {
+  writeIdSetToLs(LS_EQUIPMENT_DELETED, getDeletedEquipmentIds());
+}
+
+function stripBase64FromEquipmentList(rows: EquipmentAssetDoc[]): EquipmentAssetDoc[] {
+  return rows.map((row) => ({
+    ...row,
+    photos: Array.isArray(row.photos)
+      ? row.photos.filter((p) => typeof p === 'string' && !p.startsWith('data:'))
+      : [],
+  }));
+}
+
+function persistEquipmentCache(rows: EquipmentAssetDoc[]): void {
+  inMemoryEquipmentCache = rows;
+  void writeAllEquipmentToIdb(rows);
+  try {
+    window.localStorage.setItem(LS_EQUIPMENT, JSON.stringify(rows));
+  } catch {
+    // QuotaExceededError when many base64 photos are stored — save compact metadata copy so LS stays healthy
+    try {
+      window.localStorage.setItem(LS_EQUIPMENT, JSON.stringify(stripBase64FromEquipmentList(rows)));
+    } catch {
+      // IndexedDB & in-memory cache still hold the complete list
+    }
+  }
+}
+
+function notifyEquipmentListeners(rows: EquipmentAssetDoc[]): void {
+  persistEquipmentCache(rows);
+  equipmentListeners.forEach((cb) => cb(rows));
+}
+
+function sortByNewest<T extends { updatedAtIso?: string; createdAtIso?: string }>(
+  rows: T[]
+): T[] {
+  return [...rows].sort((a, b) => {
+    const tA = a.updatedAtIso || a.createdAtIso || '';
+    const tB = b.updatedAtIso || b.createdAtIso || '';
+    return tB.localeCompare(tA);
+  });
+}
+
+function sortEquipmentByNewest(rows: EquipmentAssetDoc[]): EquipmentAssetDoc[] {
+  return sortByNewest(rows);
+}
+
+const vendorListeners = new Set<(rows: VendorProfileDoc[]) => void>();
+const venueListeners = new Set<(rows: VenueProfileDoc[]) => void>();
+
+function mergeEquipmentLists(
+  baseRows: EquipmentAssetDoc[],
+  incomingRows: EquipmentAssetDoc[]
+): EquipmentAssetDoc[] {
+  const deletedIds = getDeletedEquipmentIds();
+  const byId = new Map<string, EquipmentAssetDoc>();
+
+  for (const row of baseRows) {
+    if (!row?.id || deletedIds.has(row.id)) continue;
+    byId.set(row.id, row);
+  }
+
+  for (const row of incomingRows) {
+    if (!row?.id || deletedIds.has(row.id)) continue;
+    const prev = byId.get(row.id);
+    if (!prev) {
+      byId.set(row.id, row);
+    } else {
+      const prevTs = prev.updatedAtIso || prev.createdAtIso || '';
+      const nextTs = row.updatedAtIso || row.createdAtIso || '';
+      const newer = nextTs >= prevTs ? row : prev;
+      const older = nextTs >= prevTs ? prev : row;
+      byId.set(row.id, {
+        ...older,
+        ...newer,
+        photos:
+          Array.isArray(newer.photos) && newer.photos.length > 0
+            ? newer.photos
+            : Array.isArray(older.photos)
+              ? older.photos
+              : [],
+        youtubeUrl:
+          typeof newer.youtubeUrl === 'string' && newer.youtubeUrl.trim().length > 0
+            ? newer.youtubeUrl
+            : older.youtubeUrl || '',
+        howItWorks:
+          typeof newer.howItWorks === 'string' && newer.howItWorks.trim().length > 0
+            ? newer.howItWorks
+            : older.howItWorks || '',
+        showOnStorefront:
+          typeof newer.showOnStorefront === 'boolean'
+            ? newer.showOnStorefront
+            : (older.showOnStorefront ?? true),
+      });
+    }
+  }
+
+  return sortEquipmentByNewest(Array.from(byId.values()));
+}
+
+function getCurrentEquipmentList(): EquipmentAssetDoc[] {
+  if (inMemoryEquipmentCache !== null) {
+    return inMemoryEquipmentCache;
+  }
+  const rows = readOrSeed(LS_EQUIPMENT, () =>
+    buildInitialEquipmentAssets(getUid(), new Date().toISOString())
+  );
+  inMemoryEquipmentCache = rows;
+  return rows;
+}
+
+function hydrateEquipmentFromIdbOnce(): void {
+  if (equipmentIdbHydrated) return;
+  equipmentIdbHydrated = true;
+  void readAllEquipmentFromIdb().then((idbRows) => {
+    if (idbRows.length === 0) return;
+    const merged = mergeEquipmentLists(getCurrentEquipmentList(), idbRows);
+    inMemoryEquipmentCache = merged;
+    equipmentListeners.forEach((cb) => cb(merged));
+  });
+}
 
 function readOrSeed<T>(key: string, seeder: () => T[]): T[] {
   try {
@@ -63,22 +294,30 @@ function getUid(): string {
 }
 
 export function subscribeVendors(onData: (rows: VendorProfileDoc[]) => void): () => void {
-  const initial = readOrSeed(LS_VENDORS, () =>
-    buildInitialMasterVendors(getUid(), new Date().toISOString())
+  vendorListeners.add(onData);
+  const initial = sortByNewest(
+    readOrSeed(LS_VENDORS, () =>
+      buildInitialMasterVendors(getUid(), new Date().toISOString())
+    )
   );
   onData(initial);
 
-  return onSnapshot(
+  const unsub = onSnapshot(
     query(collection(db, 'vendors'), limit(200)),
     (snap) => {
       if (!snap.empty) {
-        const rows = snap.docs.map((d) => d.data() as VendorProfileDoc);
+        const rows = sortByNewest(snap.docs.map((d) => d.data() as VendorProfileDoc));
         writeCache(LS_VENDORS, rows);
         onData(rows);
       }
     },
     (err) => logFirestoreError(err, OperationType.LIST, 'vendors')
   );
+
+  return () => {
+    vendorListeners.delete(onData);
+    unsub();
+  };
 }
 
 function mergeCachedBookedRanges(
@@ -98,19 +337,24 @@ function mergeCachedBookedRanges(
 }
 
 export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
-  const initial = readOrSeed(LS_VENUES, () =>
-    buildInitialMasterVenues(getUid(), new Date().toISOString())
+  venueListeners.add(onData);
+  const initial = sortByNewest(
+    readOrSeed(LS_VENUES, () =>
+      buildInitialMasterVenues(getUid(), new Date().toISOString())
+    )
   );
   onData(initial);
 
-  return onSnapshot(
+  const unsub = onSnapshot(
     query(collection(db, 'venues'), limit(150)),
     (snap) => {
       if (!snap.empty) {
         const cachedNow = readOrSeed<VenueProfileDoc>(LS_VENUES, () => []);
-        const rows = mergeCachedBookedRanges(
-          snap.docs.map((d) => d.data() as VenueProfileDoc),
-          cachedNow
+        const rows = sortByNewest(
+          mergeCachedBookedRanges(
+            snap.docs.map((d) => d.data() as VenueProfileDoc),
+            cachedNow
+          )
         );
         writeCache(LS_VENUES, rows);
         onData(rows);
@@ -118,6 +362,11 @@ export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () =
     },
     (err) => logFirestoreError(err, OperationType.LIST, 'venues')
   );
+
+  return () => {
+    venueListeners.delete(onData);
+    unsub();
+  };
 }
 
 /**
@@ -125,9 +374,11 @@ export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () =
  * Matches firestore.rules allow list predicate (published == true && active == true).
  */
 export function subscribePublicVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
-  const cached = readOrSeed(LS_VENUES, () =>
-    buildInitialMasterVenues(getUid(), new Date().toISOString())
-  ).filter((v) => v.published && v.active);
+  const cached = sortByNewest(
+    readOrSeed(LS_VENUES, () =>
+      buildInitialMasterVenues(getUid(), new Date().toISOString())
+    ).filter((v) => v.published && v.active)
+  );
   onData(cached);
 
   return onSnapshot(
@@ -139,9 +390,11 @@ export function subscribePublicVenues(onData: (rows: VenueProfileDoc[]) => void)
     ),
     (snap) => {
       const cachedNow = readOrSeed<VenueProfileDoc>(LS_VENUES, () => []);
-      const rows = mergeCachedBookedRanges(
-        snap.docs.map((d) => d.data() as VenueProfileDoc),
-        cachedNow
+      const rows = sortByNewest(
+        mergeCachedBookedRanges(
+          snap.docs.map((d) => d.data() as VenueProfileDoc),
+          cachedNow
+        )
       );
       if (rows.length > 0) {
         writeCache(LS_VENUES, rows);
@@ -154,25 +407,192 @@ export function subscribePublicVenues(onData: (rows: VenueProfileDoc[]) => void)
   );
 }
 
+function mergeCachedEquipmentMedia(
+  cloudRows: EquipmentAssetDoc[],
+  cachedRows: EquipmentAssetDoc[],
+  preserveLocalItems: boolean
+): EquipmentAssetDoc[] {
+  const deletedIds = getDeletedEquipmentIds();
+  const pendingIds = getPendingEquipmentIds();
+  const cachedById = new Map(cachedRows.map((a) => [a.id, a]));
+  const cloudIds = new Set<string>();
+
+  const merged = cloudRows
+    .filter((row) => row?.id && !deletedIds.has(row.id))
+    .map((row) => {
+      cloudIds.add(row.id);
+      const prev = cachedById.get(row.id);
+      if (!prev) return row;
+      return {
+        ...row,
+        photos:
+          Array.isArray(row.photos) && row.photos.length > 0
+            ? row.photos
+            : prev.photos || [],
+        youtubeUrl:
+          typeof row.youtubeUrl === 'string' && row.youtubeUrl.trim().length > 0
+            ? row.youtubeUrl
+            : prev.youtubeUrl || '',
+        howItWorks:
+          typeof row.howItWorks === 'string' && row.howItWorks.trim().length > 0
+            ? row.howItWorks
+            : prev.howItWorks || '',
+        showOnStorefront:
+          typeof row.showOnStorefront === 'boolean'
+            ? row.showOnStorefront
+            : (prev.showOnStorefront ?? true),
+      };
+    });
+
+  let pendingChanged = false;
+  for (const cid of cloudIds) {
+    if (pendingIds.delete(cid)) pendingChanged = true;
+  }
+  if (pendingChanged) persistPendingEquipmentIds();
+
+  if (!preserveLocalItems) return sortEquipmentByNewest(merged);
+
+  // Preserve any pending or locally-created equipment items not yet present in Firestore
+  const preservedLocals = cachedRows.filter(
+    (item) => item?.id && !cloudIds.has(item.id) && !deletedIds.has(item.id)
+  );
+  return sortEquipmentByNewest([...preservedLocals, ...merged]);
+}
+
+function buildVendorCloudPayload(
+  clean: VendorProfileDoc,
+  createdByUid: string,
+  createdAtVal: unknown,
+  updatedAtVal: unknown
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: clean.id,
+    businessName: (clean.businessName.trim() || 'Partner Vendor').slice(0, 160),
+    contactPerson: (clean.contactPerson.trim() || 'Contact Person').slice(0, 120),
+    phone: (clean.phone.trim() || '+91 0000000000').slice(0, 30),
+    city: (clean.city.trim() || 'Sonbhadra').slice(0, 100),
+    serviceAreas: (Array.isArray(clean.serviceAreas) ? clean.serviceAreas.filter(Boolean) : []).slice(
+      0,
+      30
+    ),
+    vendorCategory: (clean.vendorCategory.trim() || 'General Services').slice(0, 100),
+    linkedCataloguePageIds: (Array.isArray(clean.linkedCataloguePageIds)
+      ? clean.linkedCataloguePageIds.filter(Boolean)
+      : []
+    ).slice(0, 30),
+    linkedCatalogueItemIds: (Array.isArray(clean.linkedCatalogueItemIds)
+      ? clean.linkedCatalogueItemIds.filter(Boolean)
+      : []
+    ).slice(0, 100),
+    rateCardNotes: (clean.rateCardNotes ?? '').trim().slice(0, 1000),
+    defaultRateInr: clampNum(clean.defaultRateInr, 0, 50000000),
+    rating: Math.min(5, Math.max(0, Number.isFinite(Number(clean.rating)) ? Number(clean.rating) : 4.8)),
+    kycVerified: Boolean(clean.kycVerified),
+    blockedDates: (Array.isArray(clean.blockedDates) ? clean.blockedDates.filter(Boolean) : []).slice(
+      0,
+      365
+    ),
+    active: Boolean(clean.active),
+    createdByUid,
+    updatedByUid: clean.updatedByUid,
+    createdAtIso: clean.createdAtIso.slice(0, 40),
+    updatedAtIso: clean.updatedAtIso.slice(0, 40),
+    createdAt: createdAtVal,
+    updatedAt: updatedAtVal,
+  };
+
+  if (typeof clean.email === 'string' && clean.email.trim().length > 0) {
+    payload.email = clean.email.trim().slice(0, 254);
+  }
+  if (typeof clean.gstin === 'string' && clean.gstin.trim().length > 0) {
+    payload.gstin = clean.gstin.trim().slice(0, 30);
+  }
+  if (typeof clean.payoutSummaryNote === 'string' && clean.payoutSummaryNote.trim().length > 0) {
+    payload.payoutSummaryNote = clean.payoutSummaryNote.trim().slice(0, 500);
+  }
+  return payload;
+}
+
+function buildEquipmentCloudPayload(
+  clean: EquipmentAssetDoc,
+  createdByUid: string,
+  createdAtVal: unknown,
+  updatedAtVal: unknown,
+  includeStorefrontMedia: boolean
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: clean.id,
+    name: (clean.name.trim() || 'Equipment Asset').slice(0, 160),
+    category: (clean.category.trim() || 'General Equipment').slice(0, 100),
+    totalUnitsOwned: clampNum(clean.totalUnitsOwned, 0, 100000),
+    unitLabel: (clean.unitLabel.trim() || 'Units').slice(0, 60),
+    dailyRentalRateInr: clampNum(clean.dailyRentalRateInr, 0, 5000000),
+    active: Boolean(clean.active),
+    createdByUid,
+    updatedByUid: clean.updatedByUid,
+    createdAtIso: clean.createdAtIso.slice(0, 40),
+    updatedAtIso: clean.updatedAtIso.slice(0, 40),
+    createdAt: createdAtVal,
+    updatedAt: updatedAtVal,
+  };
+
+  if (
+    typeof clean.linkedCatalogueItemId === 'string' &&
+    clean.linkedCatalogueItemId.trim().length > 0
+  ) {
+    payload.linkedCatalogueItemId = clean.linkedCatalogueItemId.trim().slice(0, 128);
+  }
+  if (typeof clean.notes === 'string' && clean.notes.trim().length > 0) {
+    payload.notes = clean.notes.trim().slice(0, 1000);
+  }
+
+  if (includeStorefrontMedia) {
+    if (Array.isArray(clean.photos) && clean.photos.length > 0) {
+      payload.photos = clean.photos.filter(Boolean).slice(0, 12);
+    }
+    if (typeof clean.youtubeUrl === 'string' && clean.youtubeUrl.trim().length > 0) {
+      payload.youtubeUrl = clean.youtubeUrl.trim().slice(0, 500);
+    }
+    if (typeof clean.howItWorks === 'string' && clean.howItWorks.trim().length > 0) {
+      payload.howItWorks = clean.howItWorks.trim().slice(0, 1200);
+    }
+    if (typeof clean.showOnStorefront === 'boolean') {
+      payload.showOnStorefront = clean.showOnStorefront;
+    }
+  }
+
+  return payload;
+}
+
 export function subscribeEquipmentAssets(
   onData: (rows: EquipmentAssetDoc[]) => void
 ): () => void {
-  const initial = readOrSeed(LS_EQUIPMENT, () =>
-    buildInitialEquipmentAssets(getUid(), new Date().toISOString())
-  );
+  equipmentListeners.add(onData);
+  const initial = getCurrentEquipmentList();
   onData(initial);
+  hydrateEquipmentFromIdbOnce();
 
-  return onSnapshot(
+  const unsub = onSnapshot(
     query(collection(db, 'equipmentAssets'), limit(200)),
     (snap) => {
       if (!snap.empty) {
-        const rows = snap.docs.map((d) => d.data() as EquipmentAssetDoc);
-        writeCache(LS_EQUIPMENT, rows);
+        const cachedNow = getCurrentEquipmentList();
+        const rows = mergeCachedEquipmentMedia(
+          snap.docs.map((d) => d.data() as EquipmentAssetDoc),
+          cachedNow,
+          true
+        );
+        persistEquipmentCache(rows);
         onData(rows);
       }
     },
     (err) => logFirestoreError(err, OperationType.LIST, 'equipmentAssets')
   );
+
+  return () => {
+    equipmentListeners.delete(onData);
+    unsub();
+  };
 }
 
 /**
@@ -182,12 +602,18 @@ export function subscribeEquipmentAssets(
 export function subscribePublicEquipmentAssets(
   onData: (rows: EquipmentAssetDoc[]) => void
 ): () => void {
-  const cached = readOrSeed(LS_EQUIPMENT, () =>
-    buildInitialEquipmentAssets(getUid(), new Date().toISOString())
-  ).filter((a) => a.active && a.showOnStorefront !== false);
-  onData(cached);
+  const cachedInitial = getCurrentEquipmentList().filter(
+    (a) => a.active && a.showOnStorefront !== false
+  );
+  onData(cachedInitial);
+  hydrateEquipmentFromIdbOnce();
 
-  return onSnapshot(
+  const listener = (rows: EquipmentAssetDoc[]) => {
+    onData(rows.filter((a) => a.active && a.showOnStorefront !== false));
+  };
+  equipmentListeners.add(listener);
+
+  const unsub = onSnapshot(
     query(
       collection(db, 'equipmentAssets'),
       where('active', '==', true),
@@ -195,15 +621,25 @@ export function subscribePublicEquipmentAssets(
       limit(60)
     ),
     (snap) => {
-      const rows = snap.docs.map((d) => d.data() as EquipmentAssetDoc);
+      const cachedNow = getCurrentEquipmentList();
+      const rows = mergeCachedEquipmentMedia(
+        snap.docs.map((d) => d.data() as EquipmentAssetDoc),
+        cachedNow,
+        true
+      ).filter((a) => a.active && a.showOnStorefront !== false);
       if (rows.length > 0) {
         onData(rows);
-      } else if (!snap.metadata.fromCache) {
+      } else if (!snap.metadata.fromCache && cachedNow.length === 0) {
         onData([]);
       }
     },
     (err) => logFirestoreError(err, OperationType.LIST, 'equipmentAssets/public')
   );
+
+  return () => {
+    equipmentListeners.delete(listener);
+    unsub();
+  };
 }
 
 export async function saveVendorProfile(vendor: VendorProfileDoc): Promise<void> {
@@ -217,20 +653,19 @@ export async function saveVendorProfile(vendor: VendorProfileDoc): Promise<void>
     updatedAtIso: nowIso,
   };
   const current = readOrSeed<VendorProfileDoc>(LS_VENDORS, () => []);
-  const next = current.some((v) => v.id === clean.id)
-    ? current.map((v) => (v.id === clean.id ? clean : v))
-    : [clean, ...current];
+  const next = sortByNewest([clean, ...current.filter((v) => v.id !== clean.id)]);
   writeCache(LS_VENDORS, next);
+  vendorListeners.forEach((cb) => cb(next));
 
   try {
     const refDoc = doc(db, 'vendors', clean.id);
     const prev = await getDoc(refDoc);
-    await setDoc(refDoc, {
-      ...clean,
-      createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-      createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const createdByUid = prev.exists() ? (prev.data().createdByUid || uid) : uid;
+    const createdAtVal = prev.exists() ? (prev.data().createdAt || serverTimestamp()) : serverTimestamp();
+    await setDoc(
+      refDoc,
+      buildVendorCloudPayload(clean, createdByUid, createdAtVal, serverTimestamp())
+    );
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, `vendors/${clean.id}`);
   }
@@ -327,7 +762,6 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
           status: r.status || 'booked',
           note: r.note?.trim().slice(0, 120) || '',
         }))
-        .sort((a, b) => a.fromDate.localeCompare(b.fromDate))
         .slice(0, 40)
     : [];
   const cleanSpaces = Array.isArray(venue.spaces)
@@ -361,10 +795,9 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
     updatedAtIso: nowIso,
   };
   const current = readOrSeed<VenueProfileDoc>(LS_VENUES, () => []);
-  const next = current.some((v) => v.id === clean.id)
-    ? current.map((v) => (v.id === clean.id ? clean : v))
-    : [clean, ...current];
+  const next = sortByNewest([clean, ...current.filter((v) => v.id !== clean.id)]);
   writeCache(LS_VENUES, next);
+  venueListeners.forEach((cb) => cb(next));
 
   try {
     const refDoc = doc(db, 'venues', clean.id);
@@ -405,13 +838,25 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
   }
 }
 
-export async function saveEquipmentAsset(asset: EquipmentAssetDoc): Promise<void> {
+export interface SaveEquipmentResult {
+  asset: EquipmentAssetDoc;
+  savedToCloud: boolean;
+  usedLegacySchema: boolean;
+}
+
+export async function saveEquipmentAsset(asset: EquipmentAssetDoc): Promise<SaveEquipmentResult> {
   const uid = getUid();
   const nowIso = new Date().toISOString();
+  const safeId =
+    asset.id && asset.id.trim().length > 0
+      ? asset.id.trim()
+      : `eq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
   const clean: EquipmentAssetDoc = {
     ...asset,
+    id: safeId,
     showOnStorefront: asset.showOnStorefront ?? true,
-    photos: Array.isArray(asset.photos) ? asset.photos.slice(0, 12) : [],
+    photos: Array.isArray(asset.photos) ? asset.photos.filter(Boolean).slice(0, 12) : [],
     youtubeUrl: asset.youtubeUrl?.trim() || '',
     howItWorks: asset.howItWorks?.trim() || '',
     createdByUid: asset.createdByUid || uid,
@@ -419,32 +864,91 @@ export async function saveEquipmentAsset(asset: EquipmentAssetDoc): Promise<void
     createdAtIso: asset.createdAtIso || nowIso,
     updatedAtIso: nowIso,
   };
-  const current = readOrSeed<EquipmentAssetDoc>(LS_EQUIPMENT, () => []);
-  const next = current.some((a) => a.id === clean.id)
-    ? current.map((a) => (a.id === clean.id ? clean : a))
-    : [clean, ...current];
-  writeCache(LS_EQUIPMENT, next);
+
+  // Un-mark deleted if re-saved, and track pending in memory + LS until cloud confirms.
+  const deletedIds = getDeletedEquipmentIds();
+  if (deletedIds.delete(clean.id)) persistDeletedEquipmentIds();
+
+  const pendingIds = getPendingEquipmentIds();
+  pendingIds.add(clean.id);
+  persistPendingEquipmentIds();
+
+  const current = getCurrentEquipmentList();
+  const next = sortEquipmentByNewest(
+    current.some((a) => a.id === clean.id)
+      ? current.map((a) => (a.id === clean.id ? clean : a))
+      : [clean, ...current]
+  );
+  notifyEquipmentListeners(next);
 
   try {
     const refDoc = doc(db, 'equipmentAssets', clean.id);
     const prev = await getDoc(refDoc);
-    await setDoc(refDoc, {
-      ...clean,
-      createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-      createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const createdByUid = prev.exists() ? (prev.data().createdByUid || uid) : uid;
+    const createdAtVal = prev.exists() ? (prev.data().createdAt || serverTimestamp()) : serverTimestamp();
+    const payloadWithMedia = buildEquipmentCloudPayload(
+      clean,
+      createdByUid,
+      createdAtVal,
+      serverTimestamp(),
+      true
+    );
+
+    // Avoid Firestore 1MB document limit when photos are base64 data URLs.
+    const approxBytes = JSON.stringify({
+      ...payloadWithMedia,
+      createdAt: null,
+      updatedAt: null,
+    }).length;
+    const canSendMediaToCloud = approxBytes < 850000;
+
+    try {
+      await setDoc(
+        refDoc,
+        canSendMediaToCloud
+          ? payloadWithMedia
+          : buildEquipmentCloudPayload(clean, createdByUid, createdAtVal, serverTimestamp(), false)
+      );
+      return {
+        asset: clean,
+        savedToCloud: true,
+        usedLegacySchema: !canSendMediaToCloud,
+      };
+    } catch (writeErr) {
+      if (canSendMediaToCloud && isPermissionDeniedError(writeErr)) {
+        // Live deployed rules may not include photos/youtubeUrl/howItWorks/showOnStorefront yet.
+        const legacyPayload = buildEquipmentCloudPayload(
+          clean,
+          createdByUid,
+          createdAtVal,
+          serverTimestamp(),
+          false
+        );
+        await setDoc(refDoc, legacyPayload);
+        console.warn(
+          `Saved equipmentAsset ${clean.id} using legacy fields because deployed Firestore rules rejected storefront media fields. Photos/video remain saved in IndexedDB.`
+        );
+        return { asset: clean, savedToCloud: true, usedLegacySchema: true };
+      } else {
+        throw writeErr;
+      }
+    }
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, `equipmentAssets/${clean.id}`);
+    return { asset: clean, savedToCloud: false, usedLegacySchema: false };
   }
 }
 
 export async function deleteEquipmentAsset(id: string): Promise<void> {
-  const current = readOrSeed<EquipmentAssetDoc>(LS_EQUIPMENT, () => []);
-  writeCache(
-    LS_EQUIPMENT,
-    current.filter((a) => a.id !== id)
-  );
+  const deletedIds = getDeletedEquipmentIds();
+  deletedIds.add(id);
+  persistDeletedEquipmentIds();
+
+  const pendingIds = getPendingEquipmentIds();
+  if (pendingIds.delete(id)) persistPendingEquipmentIds();
+
+  const current = getCurrentEquipmentList();
+  notifyEquipmentListeners(current.filter((a) => a.id !== id));
   try {
     await deleteDoc(doc(db, 'equipmentAssets', id));
   } catch (err) {
@@ -473,39 +977,79 @@ export async function seedInitialVendorsAndVenuesToCloud(): Promise<void> {
   const equipment = readOrSeed(LS_EQUIPMENT, () => buildInitialEquipmentAssets(uid, nowIso));
 
   try {
+    const [vendorSnaps, venueSnaps, eqSnaps] = await Promise.all([
+      Promise.all(vendors.map((v) => getDoc(doc(db, 'vendors', v.id)))),
+      Promise.all(venues.map((v) => getDoc(doc(db, 'venues', v.id)))),
+      Promise.all(equipment.map((e) => getDoc(doc(db, 'equipmentAssets', e.id)))),
+    ]);
+
     const batch = writeBatch(db);
-    vendors.forEach((v) =>
-      batch.set(doc(db, 'vendors', v.id), {
-        ...v,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
-    venues.forEach((v) =>
+
+    vendors.forEach((v, idx) => {
+      const prev = vendorSnaps[idx];
+      const createdByUid = prev.exists() ? (prev.data().createdByUid || uid) : uid;
+      const createdAtVal = prev.exists() ? (prev.data().createdAt || serverTimestamp()) : serverTimestamp();
+      batch.set(
+        doc(db, 'vendors', v.id),
+        buildVendorCloudPayload(
+          {
+            ...v,
+            createdByUid,
+            updatedByUid: uid,
+            createdAtIso: v.createdAtIso || nowIso,
+            updatedAtIso: nowIso,
+          },
+          createdByUid,
+          createdAtVal,
+          serverTimestamp()
+        )
+      );
+    });
+
+    venues.forEach((v, idx) => {
+      const prev = venueSnaps[idx];
+      const createdByUid = prev.exists() ? (prev.data().createdByUid || uid) : uid;
+      const createdAtVal = prev.exists() ? (prev.data().createdAt || serverTimestamp()) : serverTimestamp();
       batch.set(
         doc(db, 'venues', v.id),
         buildVenueCloudPayload(
           {
             ...v,
-            createdByUid: v.createdByUid || uid,
+            createdByUid,
             updatedByUid: uid,
             createdAtIso: v.createdAtIso || nowIso,
             updatedAtIso: nowIso,
           },
-          v.createdByUid || uid,
-          serverTimestamp(),
+          createdByUid,
+          createdAtVal,
           serverTimestamp(),
           false
         )
-      )
-    );
-    equipment.forEach((e) =>
-      batch.set(doc(db, 'equipmentAssets', e.id), {
-        ...e,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      })
-    );
+      );
+    });
+
+    equipment.forEach((e, idx) => {
+      const prev = eqSnaps[idx];
+      const createdByUid = prev.exists() ? (prev.data().createdByUid || uid) : uid;
+      const createdAtVal = prev.exists() ? (prev.data().createdAt || serverTimestamp()) : serverTimestamp();
+      batch.set(
+        doc(db, 'equipmentAssets', e.id),
+        buildEquipmentCloudPayload(
+          {
+            ...e,
+            createdByUid,
+            updatedByUid: uid,
+            createdAtIso: e.createdAtIso || nowIso,
+            updatedAtIso: nowIso,
+          },
+          createdByUid,
+          createdAtVal,
+          serverTimestamp(),
+          false
+        )
+      );
+    });
+
     await batch.commit();
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, 'vendors_venues_seed');

@@ -97,6 +97,7 @@ export const VendorsVenuesScreen: React.FC = () => {
   const [bookedNoteDraft, setBookedNoteDraft] = useState('');
 
   const [editingAsset, setEditingAsset] = useState<EquipmentAssetDoc | null>(null);
+  const [savingAsset, setSavingAsset] = useState(false);
   const [uploadingAssetPhoto, setUploadingAssetPhoto] = useState(false);
   const [assetPhotoUrlDraft, setAssetPhotoUrlDraft] = useState('');
   const [previewVideoAsset, setPreviewVideoAsset] = useState<EquipmentAssetDoc | null>(null);
@@ -162,14 +163,14 @@ export const VendorsVenuesScreen: React.FC = () => {
     setBookedNoteDraft('');
     setBookedSpaceDraft('all');
     setEditingVenue({
-      id: `ven_${Date.now().toString(36)}`,
+      id: `ven_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       name: '',
       venueType: 'Wedding Lawn',
       city: 'Renukoot',
       address: '',
       spaces: [
         {
-          id: `spc_${Date.now().toString(36)}`,
+          id: `spc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
           name: '',
           indoorOutdoor: 'Open Lawn',
           capacitySeating: 250,
@@ -242,8 +243,9 @@ export const VendorsVenuesScreen: React.FC = () => {
   const openNewAsset = () => {
     const nowIso = new Date().toISOString();
     setAssetPhotoUrlDraft('');
+    setConfirmDeleteAssetId(null);
     setEditingAsset({
-      id: `eq_${Date.now().toString(36)}`,
+      id: `eq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       name: '',
       category: 'Live Food Counters',
       totalUnitsOwned: 5,
@@ -264,24 +266,36 @@ export const VendorsVenuesScreen: React.FC = () => {
 
   const filteredVendors = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return vendors.filter((v) => {
-      if (!q) return true;
-      return `${v.businessName} ${v.contactPerson} ${v.vendorCategory} ${v.city} ${v.phone}`
-        .toLowerCase()
-        .includes(q);
-    });
+    return [...vendors]
+      .filter((v) => {
+        if (!q) return true;
+        return `${v.businessName} ${v.contactPerson} ${v.vendorCategory} ${v.city} ${v.phone}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) =>
+        (b.updatedAtIso || b.createdAtIso || '').localeCompare(
+          a.updatedAtIso || a.createdAtIso || ''
+        )
+      );
   }, [vendors, search]);
 
   const filteredVenues = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return venues.filter((v) => {
-      if (!matchVenueArea(v, venueAreaFilter)) return false;
-      if (!q) return true;
-      const spaceNames = (v.spaces || []).map((s) => s.name).join(' ');
-      return `${v.name} ${v.venueType} ${v.city} ${v.address} ${spaceNames}`
-        .toLowerCase()
-        .includes(q);
-    });
+    return [...venues]
+      .filter((v) => {
+        if (!matchVenueArea(v, venueAreaFilter)) return false;
+        if (!q) return true;
+        const spaceNames = (v.spaces || []).map((s) => s.name).join(' ');
+        return `${v.name} ${v.venueType} ${v.city} ${v.address} ${spaceNames}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) =>
+        (b.updatedAtIso || b.createdAtIso || '').localeCompare(
+          a.updatedAtIso || a.createdAtIso || ''
+        )
+      );
   }, [venues, search, venueAreaFilter]);
 
   const conflictSummaryForDate = useMemo(() => {
@@ -1008,7 +1022,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                       if (!editingVendor.blockedDates.includes(blockedDateInput)) {
                         setEditingVendor({
                           ...editingVendor,
-                          blockedDates: [...editingVendor.blockedDates, blockedDateInput],
+                          blockedDates: [blockedDateInput, ...editingVendor.blockedDates],
                         });
                       }
                       setBlockedDateInput('');
@@ -1309,7 +1323,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                         return;
                       }
                       const sp: VenueSpaceItem = {
-                        id: `spc_${Date.now().toString(36)}`,
+                        id: `spc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
                         name: '',
                         indoorOutdoor: 'Open Lawn',
                         capacitySeating: 250,
@@ -1321,7 +1335,8 @@ export const VendorsVenuesScreen: React.FC = () => {
                         description: '',
                         photos: [],
                       };
-                      setEditingVenue({ ...editingVenue, spaces: [...editingVenue.spaces, sp] });
+                      setEditingVenue({ ...editingVenue, spaces: [sp, ...editingVenue.spaces] });
+                      showToast('Naya Hall / Lawn upar add ho gaya — details bharein.');
                     }}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#411902] text-white font-bold cursor-pointer hover:bg-[#5B270A] transition-colors shrink-0"
                   >
@@ -1359,9 +1374,16 @@ export const VendorsVenuesScreen: React.FC = () => {
                       className="p-4 rounded-xl bg-[#FAF6F0] border border-[#D7C2B9] space-y-3"
                     >
                       <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E5D6C5]">
-                        <span className="text-xs font-bold text-[#411902]">
-                          Hall / Lawn #{idx + 1}
-                          {sp.name.trim() ? ` · ${sp.name.trim()}` : ' (Details Required)'}
+                        <span className="text-xs font-bold text-[#411902] inline-flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            Hall / Lawn #{editingVenue.spaces.length - idx}
+                            {sp.name.trim() ? ` · ${sp.name.trim()}` : ' (Details Required)'}
+                          </span>
+                          {!sp.name.trim() && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase">
+                              New
+                            </span>
+                          )}
                         </span>
                         {editingVenue.spaces.length > 1 && (
                           <button
@@ -1577,7 +1599,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                                       };
                                     });
                                     showToast(
-                                      `${uploaded.length} photo uploaded for ${sp.name.trim() || `Hall #${idx + 1}`}`
+                                      `${uploaded.length} photo uploaded for ${sp.name.trim() || `Hall #${editingVenue.spaces.length - idx}`}`
                                     );
                                   }
                                 } catch {
@@ -1775,9 +1797,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                           };
                           setEditingVenue({
                             ...editingVenue,
-                            bookedRanges: [...(editingVenue.bookedRanges || []), entry].sort(
-                              (a, b) => a.fromDate.localeCompare(b.fromDate)
-                            ),
+                            bookedRanges: [entry, ...(editingVenue.bookedRanges || [])],
                           });
                           setBookedFromDraft('');
                           setBookedToDraft('');
@@ -2582,6 +2602,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    disabled={savingAsset}
                     onClick={async () => {
                       if (!editingAsset.name.trim()) {
                         showToast('Equipment name is required');
@@ -2594,15 +2615,32 @@ export const VendorsVenuesScreen: React.FC = () => {
                         showToast('Please fix the invalid YouTube link before saving');
                         return;
                       }
-                      await saveEquipmentAsset(editingAsset);
-                      setEditingAsset(null);
-                      setAssetPhotoUrlDraft('');
-                      setConfirmDeleteAssetId(null);
-                      showToast('Equipment photo, video & stock saved live!');
+                      setSavingAsset(true);
+                      try {
+                        const result = await saveEquipmentAsset(editingAsset);
+                        setEditingAsset(null);
+                        setAssetPhotoUrlDraft('');
+                        setConfirmDeleteAssetId(null);
+                        if (result.savedToCloud && !result.usedLegacySchema) {
+                          showToast('Equipment photo, video & stock saved live!');
+                        } else if (result.savedToCloud) {
+                          showToast(
+                            'Equipment saved! Photos/video are stored safely on this device until Firestore rules are deployed.'
+                          );
+                        } else {
+                          showToast(
+                            'Equipment saved on this device — cloud sync blocked until Firestore rules are deployed.'
+                          );
+                        }
+                      } finally {
+                        setSavingAsset(false);
+                      }
                     }}
-                    className="px-5 py-2 rounded-xl bg-[#411902] hover:bg-[#5B270A] text-white text-xs font-bold cursor-pointer"
+                    className={`px-5 py-2 rounded-xl bg-[#411902] text-white text-xs font-bold ${
+                      savingAsset ? 'opacity-70 cursor-wait' : 'hover:bg-[#5B270A] cursor-pointer'
+                    }`}
                   >
-                    Save Equipment
+                    {savingAsset ? 'Saving...' : 'Save Equipment'}
                   </button>
                 </div>
               </div>
