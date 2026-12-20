@@ -213,26 +213,28 @@ export function HomeView({
     .slice(0, 4);
 
   const flagshipPill = (
-    <div className="inline-flex items-center gap-3 px-4 py-2 rounded-full bg-white/95 backdrop-blur-sm border border-[#D7C2B9]/60 text-[#1D1B17] shadow-lg">
+    <div className="inline-flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl sm:rounded-full max-w-full bg-white/95 backdrop-blur-sm border border-[#D7C2B9]/60 text-[#1D1B17] shadow-lg">
       <img
         src={logoSrc}
         alt="One More Scoop"
         referrerPolicy="no-referrer"
         className={
           heroLogoShape === 'circle'
-            ? 'h-9 w-9 rounded-full object-cover shrink-0'
+            ? 'h-7 w-7 sm:h-9 sm:w-9 rounded-full object-cover shrink-0'
             : heroLogoShape === 'square'
-              ? 'h-9 w-9 rounded-md object-contain shrink-0'
-              : 'h-9 w-12 rounded-md object-contain shrink-0'
+              ? 'h-7 w-7 sm:h-9 sm:w-9 rounded-md object-contain shrink-0'
+              : 'h-7 w-9 sm:h-9 sm:w-12 rounded-md object-contain shrink-0'
         }
       />
-      <span className="h-5 w-px bg-[#D7C2B9]/80 shrink-0" aria-hidden="true" />
-      <MapPin className="w-4 h-4 text-[#A5374F] shrink-0" />
-      <span className="font-title text-xs sm:text-[13px] font-semibold text-[#411902] whitespace-nowrap">
-        {STORE_LOCATION.shortTag}
-      </span>
+      <span className="h-4 sm:h-5 w-px bg-[#D7C2B9]/80 shrink-0" aria-hidden="true" />
+      <div className="inline-flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+        <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#A5374F] shrink-0" />
+        <span className="font-title text-[11px] sm:text-[13px] font-semibold text-[#411902] truncate sm:whitespace-nowrap">
+          {STORE_LOCATION.shortTag}
+        </span>
+      </div>
       <span
-        className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${
+        className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 ${
           flagshipStatus.isOpen
             ? 'bg-[#ECFDF5] text-[#1E6B43]'
             : flagshipStatus.state === 'closed'
@@ -251,41 +253,41 @@ export function HomeView({
   const headingStyle = { fontFamily: `"${theme.displayFont}", Georgia, serif` };
 
   const heroCtaButtons = (
-    <div className="flex flex-wrap items-center gap-3 pt-1">
+    <div className="flex flex-wrap items-center gap-2 sm:gap-3 pt-1">
       <button
         type="button"
         onClick={() => onNavigate('menu')}
-        className="inline-flex items-center gap-2 rounded-full px-6 py-3 bg-[#FEB693] hover:bg-white text-[#411902] font-title text-sm font-bold shadow-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex items-center gap-2 rounded-full px-4 py-2.5 sm:px-6 sm:py-3 bg-[#FEB693] hover:bg-white text-[#411902] font-title text-xs sm:text-sm font-bold shadow-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
         <span>Order Online</span>
-        <ArrowRight className="w-4 h-4 shrink-0" />
+        <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
       </button>
 
       <button
         type="button"
         onClick={() => onNavigate('cake-studio')}
-        className="inline-flex items-center gap-2 rounded-full px-6 py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-white/35 backdrop-blur-sm text-white font-title text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex items-center gap-2 rounded-full px-4 py-2.5 sm:px-6 sm:py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-white/35 backdrop-blur-sm text-white font-title text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
-        <Cake className="w-4 h-4 text-[#FEB693] shrink-0" />
+        <Cake className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FEB693] shrink-0" />
         <span>Custom Cake Studio</span>
       </button>
 
       <button
         type="button"
         onClick={() => onNavigate('top-picks')}
-        className="inline-flex items-center gap-2 rounded-full px-6 py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-white/35 backdrop-blur-sm text-white font-title text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex items-center gap-2 rounded-full px-4 py-2.5 sm:px-6 sm:py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-white/35 backdrop-blur-sm text-white font-title text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
       >
-        <Crown className="w-4 h-4 text-[#FEB693] shrink-0" />
+        <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FEB693] shrink-0" />
         <span>Most Loved Picks</span>
       </button>
 
       <button
         type="button"
         onClick={() => onNavigate('catalogue-hub')}
-        className="inline-flex items-center gap-2 rounded-full px-6 py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-[#FEB693]/55 backdrop-blur-sm text-[#FFFDF9] font-title text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex items-center gap-2 rounded-full px-4 py-2.5 sm:px-6 sm:py-3 bg-[#1D140E]/60 hover:bg-white/15 border border-[#FEB693]/55 backdrop-blur-sm text-[#FFFDF9] font-title text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap max-w-full shrink-0 cursor-pointer"
       >
-        <Sparkles className="w-4 h-4 text-[#FEB693] shrink-0" />
-        <span>Explore All 21 Event Services</span>
+        <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#FEB693] shrink-0" />
+        <span className="truncate">Explore All 21 Event Services</span>
       </button>
     </div>
   );
@@ -698,7 +700,7 @@ export function HomeView({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
           {/* LEFT FOLIO: Velvet Catering & Live Events Atelier */}
           <article
-            className="text-white p-7 sm:p-8 flex flex-col justify-between gap-6 overflow-hidden relative shadow-[0_22px_50px_-28px_rgba(44,16,5,0.55)] border border-white/10"
+            className="text-white p-4 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6 overflow-hidden relative shadow-[0_22px_50px_-28px_rgba(44,16,5,0.55)] border border-white/10"
             style={{
               background: `linear-gradient(145deg, ${theme.primaryColor} 0%, #240914 58%, #16060B 100%)`,
               borderRadius: cardRadius,
@@ -775,8 +777,8 @@ export function HomeView({
                   </div>
 
                   {publishedEvents.length > 1 && (
-                    <div className="px-3 py-2 bg-black/30 border-t border-white/10 flex items-center justify-between gap-2 overflow-x-auto">
-                      <div className="flex items-center gap-1.5">
+                    <div className="px-3 py-2 bg-black/30 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                         {publishedEvents.map((ev, idx) => {
                           const isSelected = idx === activeEventIdx % publishedEvents.length;
                           return (
@@ -784,7 +786,7 @@ export function HomeView({
                               key={ev.id}
                               type="button"
                               onClick={() => setActiveEventIdx(idx)}
-                              className={`px-2.5 py-1 rounded-[8px] text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              className={`px-2.5 py-1 rounded-[8px] text-[10.5px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                                 isSelected
                                   ? 'bg-[#F2C978] text-[#240D04]'
                                   : 'bg-white/10 text-white/80 hover:bg-white/20'
@@ -805,13 +807,13 @@ export function HomeView({
 
               {/* Smart Interactive Bulk Catering Tier Estimator */}
               {selectedTier && (
-                <div className="rounded-[14px] bg-white/[0.07] border border-white/12 p-4 flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#F5CD7A]">
-                      <Users className="w-3.5 h-3.5" />
+                <div className="rounded-[14px] bg-white/[0.07] border border-white/12 p-3.5 sm:p-4 flex flex-col gap-3 min-w-0 overflow-hidden">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10.5px] sm:text-[11px] font-semibold uppercase tracking-[0.14em] text-[#F5CD7A]">
+                      <Users className="w-3.5 h-3.5 shrink-0" />
                       <span>Instant Catering Estimator</span>
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       {estimatorTiers.map((tier, idx) => {
                         const active = idx === activeTierIdx % estimatorTiers.length;
                         return (
@@ -819,7 +821,7 @@ export function HomeView({
                             key={tier.id}
                             type="button"
                             onClick={() => setActiveTierIdx(idx)}
-                            className={`px-2.5 py-1 rounded-[7px] text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            className={`px-2.5 py-1 rounded-[7px] text-[10.5px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                               active
                                 ? 'bg-white text-[#240D04]'
                                 : 'bg-white/10 text-white/80 hover:bg-white/20'
@@ -878,7 +880,7 @@ export function HomeView({
 
           {/* RIGHT FOLIO: Porcelain Couture Hall of Fame & 1-Click Smart Combos */}
           <article
-            className={`relative overflow-hidden p-7 sm:p-8 flex flex-col justify-between gap-6 border border-[#DFCEBE] ${cardCls}`}
+            className={`relative overflow-hidden p-4 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6 border border-[#DFCEBE] ${cardCls}`}
             style={{
               ...cardStyle,
               background: 'linear-gradient(155deg, #FFFDF9 0%, #FAF3E8 100%)',

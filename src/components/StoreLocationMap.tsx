@@ -806,12 +806,12 @@ export function StoreLocationMap({
           const activeStatus = getOutletOperatingStatus(activeOutlet, nowMs);
           return (
           <div
-            className="px-4 py-3.5 border-t flex flex-wrap items-center justify-between gap-3 bg-[#FFFDF9]"
+            className="px-4 py-3.5 border-t flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 bg-[#FFFDF9]"
             style={{ borderColor: `${primaryColor}1A` }}
           >
-            <div className="min-w-0 flex-1 flex items-center gap-3">
+            <div className="w-full sm:w-auto min-w-0 flex-1 flex items-start gap-3">
               <div
-                className={`relative w-11 h-11 p-0.5 bg-white shrink-0 shadow-xs ${
+                className={`relative w-11 h-11 p-0.5 bg-white shrink-0 shadow-xs mt-0.5 ${
                   pinShape === 'circle'
                     ? 'rounded-full'
                     : pinShape === 'square'
@@ -834,70 +834,70 @@ export function StoreLocationMap({
                 </span>
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span
-                  className="font-mono font-semibold uppercase tracking-wide"
-                  style={{ color: secondaryColor }}
-                >
-                  {activeOutlet.code}
-                </span>
-                <span aria-hidden="true" className="opacity-35">
-                  ·
-                </span>
-                <span
-                  className={`font-semibold ${
-                    activeStatus.isOpen
-                      ? 'text-[#1E6B43]'
-                      : activeStatus.state === 'closed'
-                        ? 'text-[#9F1239]'
-                        : 'text-[#92400E]'
-                  }`}
-                >
-                  {activeStatus.statusText}
-                </span>
-                {activeStatus.nextChangeText && (
-                  <>
-                    <span aria-hidden="true" className="opacity-35">
-                      ·
-                    </span>
-                    <span className="text-[#6B5A52]">
-                      {activeStatus.nextChangeText}
-                    </span>
-                  </>
-                )}
-                {activeEntry?.coords && (
-                  <>
-                    <span aria-hidden="true" className="opacity-35">
-                      ·
-                    </span>
-                    <span className="font-mono text-[#7A6961] tabular-nums">
-                      {activeEntry.coords.lat.toFixed(5)}°N, {activeEntry.coords.lng.toFixed(5)}°E
-                    </span>
-                  </>
-                )}
-              </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug">
+                  <span
+                    className="font-mono font-semibold uppercase tracking-wide whitespace-nowrap"
+                    style={{ color: secondaryColor }}
+                  >
+                    {activeOutlet.code}
+                  </span>
+                  <span aria-hidden="true" className="opacity-35">
+                    ·
+                  </span>
+                  <span
+                    className={`font-semibold whitespace-nowrap ${
+                      activeStatus.isOpen
+                        ? 'text-[#1E6B43]'
+                        : activeStatus.state === 'closed'
+                          ? 'text-[#9F1239]'
+                          : 'text-[#92400E]'
+                    }`}
+                  >
+                    {activeStatus.statusText}
+                  </span>
+                  {activeStatus.nextChangeText && (
+                    <>
+                      <span aria-hidden="true" className="opacity-35 hidden sm:inline">
+                        ·
+                      </span>
+                      <span className="text-[#6B5A52] break-words">
+                        {activeStatus.nextChangeText}
+                      </span>
+                    </>
+                  )}
+                  {activeEntry?.coords && (
+                    <>
+                      <span aria-hidden="true" className="opacity-35 hidden sm:inline">
+                        ·
+                      </span>
+                      <span className="font-mono text-[#7A6961] tabular-nums whitespace-nowrap">
+                        {activeEntry.coords.lat.toFixed(5)}°N, {activeEntry.coords.lng.toFixed(5)}°E
+                      </span>
+                    </>
+                  )}
+                </div>
                 <p
-                  className="text-sm font-bold leading-snug mt-0.5 truncate"
+                  className="text-sm font-bold leading-snug mt-1 break-words sm:truncate"
                   style={{ fontFamily: `"${displayFont}", serif`, color: primaryColor }}
                 >
                   One More Scoop — {activeOutlet.name}
                 </p>
-                <p className="text-xs text-[#52443D] leading-snug mt-0.5">
+                <p className="text-xs text-[#52443D] leading-relaxed mt-0.5 break-words">
                   {activeOutlet.address}
                   {activeOutlet.landmark ? ` (Near ${activeOutlet.landmark})` : ''}
                 </p>
-                <p className="text-[11px] font-mono text-[#7A6961] mt-1">
+                <p className="text-[11px] font-mono text-[#7A6961] mt-1 break-words">
                   {activeOutlet.hours} · {activeOutlet.phone}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 sm:shrink-0">
               <a
                 href={buildDirectionsUrl(activeOutlet)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap shrink-0"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap"
                 style={{ backgroundColor: primaryColor, borderRadius }}
               >
                 <span className={`${iconCls} text-sm`} aria-hidden="true">
@@ -909,7 +909,7 @@ export function StoreLocationMap({
                 href={buildPlaceUrl(activeOutlet)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold border hover:bg-black/[0.03] whitespace-nowrap shrink-0"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-semibold border hover:bg-black/[0.03] whitespace-nowrap"
                 style={{ borderColor: `${primaryColor}35`, color: primaryColor, borderRadius }}
               >
                 <span className={`${iconCls} text-sm`} aria-hidden="true">

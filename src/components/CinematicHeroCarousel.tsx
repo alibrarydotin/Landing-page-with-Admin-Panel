@@ -197,44 +197,44 @@ export function CinematicHeroCarousel({
         }`}
       >
         {/* Top Bar: Badge + Live Auto-Schedule Status */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span
-              className={`inline-flex items-center gap-1.5 backdrop-blur-md bg-white/15 border border-white/25 font-semibold tracking-wider uppercase ${
-                compact ? 'px-2 py-0.5 text-[9px]' : 'px-3 py-1 text-[11px]'
+              className={`inline-flex items-center gap-1.5 backdrop-blur-md bg-white/15 border border-white/25 font-semibold tracking-wider uppercase max-w-full ${
+                compact ? 'px-2 py-0.5 text-[9px]' : 'px-2.5 py-1 sm:px-3 text-[10px] sm:text-[11px]'
               }`}
               style={{ borderRadius: compact ? '6px' : '999px' }}
             >
-              <span className={`material-symbols-outlined ${compact ? 'text-[12px]' : 'text-[14px]'}`}>
+              <span className={`material-symbols-outlined shrink-0 ${compact ? 'text-[12px]' : 'text-[13px] sm:text-[14px]'}`}>
                 auto_awesome
               </span>
-              {displayBadge}
+              <span className="truncate">{displayBadge}</span>
             </span>
 
             {activeSlide?.scheduleEnabled && (
               <span
-                className={`inline-flex items-center gap-1 backdrop-blur-md bg-emerald-500/25 border border-emerald-200/40 text-emerald-100 font-semibold ${
+                className={`inline-flex items-center gap-1 backdrop-blur-md bg-emerald-500/25 border border-emerald-200/40 text-emerald-100 font-semibold whitespace-nowrap ${
                   compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2.5 py-1 text-[10px]'
                 }`}
                 style={{ borderRadius: '999px' }}
                 title={`Scheduled window: ${formatScheduleStamp(activeSlide.scheduleStart)} → ${formatScheduleStamp(activeSlide.scheduleEnd)}`}
               >
-                <span className="material-symbols-outlined text-[12px]">schedule</span>
+                <span className="material-symbols-outlined text-[12px] shrink-0">schedule</span>
                 Scheduled Live
               </span>
             )}
           </div>
 
           {liveSlides.length > 0 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               {scheduledUpcomingCount > 0 && compact && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-200/40 text-amber-100 text-[9px] font-semibold">
                   +{scheduledUpcomingCount} Scheduled
                 </span>
               )}
               <span
-                className={`font-mono backdrop-blur-md bg-black/30 border border-white/20 text-white/90 ${
-                  compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2.5 py-1 text-[11px]'
+                className={`font-mono backdrop-blur-md bg-black/30 border border-white/20 text-white/90 whitespace-nowrap ${
+                  compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2.5 py-1 text-[10.5px] sm:text-[11px]'
                 }`}
                 style={{ borderRadius: '999px' }}
               >
@@ -245,13 +245,13 @@ export function CinematicHeroCarousel({
         </div>
 
         {/* Center Headline & Subheadline */}
-        <div className={compact ? 'my-3 max-w-full' : 'my-6 sm:my-8 max-w-2xl'}>
-          {beforeHeadline && <div className="mb-4">{beforeHeadline}</div>}
+        <div className={compact ? 'my-3 max-w-full' : 'my-5 sm:my-8 w-full max-w-2xl min-w-0'}>
+          {beforeHeadline && <div className="mb-3.5 sm:mb-4 max-w-full">{beforeHeadline}</div>}
           <h1
-            className="font-bold leading-[1.12] text-white drop-shadow-sm transition-all duration-500"
+            className="font-bold leading-[1.12] text-white drop-shadow-sm transition-all duration-500 break-words"
             style={{
               fontFamily: `"${theme.displayFont}", Georgia, serif`,
-              fontSize: compact ? '17px' : 'clamp(2.25rem, 4.4vw, 3.5rem)',
+              fontSize: compact ? '17px' : 'clamp(1.75rem, 6.2vw, 3.5rem)',
             }}
           >
             {displayTitle}
@@ -265,7 +265,7 @@ export function CinematicHeroCarousel({
             {displaySubheadline}
           </p>
 
-          {children && <div className={compact ? 'mt-3' : 'mt-6'}>{children}</div>}
+          {children && <div className={compact ? 'mt-3' : 'mt-5 sm:mt-6'}>{children}</div>}
         </div>
 
         {/* Bottom Controls: Progress Bars + Prev/Next + Play/Pause */}
