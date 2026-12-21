@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { useOms } from '../context/OmsContext';
 import {
   CakeDesignExample,
@@ -1153,7 +1154,7 @@ export function CakeStudioAdminScreen() {
               <div className="flex flex-wrap items-center gap-3">
                 <div className="w-28 aspect-[4/3] rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-low shrink-0">
                   {exImageUrl ? (
-                    <img src={exImageUrl} alt="Cake preview" className="w-full h-full object-cover" />
+                    <img src={exImageUrl} alt="Cake preview" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                   ) : null}
                 </div>
                 <div className="flex-1 min-w-[200px] flex flex-col gap-2">
@@ -1165,6 +1166,16 @@ export function CakeStudioAdminScreen() {
                   >
                     {uploadingExPhoto ? 'Optimizing...' : 'Upload Cake Photo (PNG/JPEG)'}
                   </button>
+                  <ImageUrlInputBar
+                    compact
+                    placeholder="Or paste cake image URL (Cloudinary / R2 / ImageKit)..."
+                    initialValue={exImageUrl && !exImageUrl.startsWith('data:') ? exImageUrl : ''}
+                    onApply={(url, provider) => {
+                      setExImageUrl(url);
+                      showToast(`Cake photo URL applied (${provider})`);
+                    }}
+                    onError={(msg) => showToast(msg)}
+                  />
                   <div className="flex flex-wrap gap-1.5">
                     {EXAMPLE_PRESET_IMAGES.map((preset) => (
                       <button

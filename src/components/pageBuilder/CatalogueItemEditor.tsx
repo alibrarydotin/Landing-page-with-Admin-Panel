@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import { CUSTOM_PAGE_IMAGE_PRESETS } from '../../utils/customPages';
 import {
   loadCatalogueItemPrivateMeta,
@@ -423,6 +424,26 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
                 />
               </label>
             </div>
+
+            <ImageUrlInputBar
+              compact
+              clearOnApply
+              buttonLabel="Add URL"
+              label="Or Add Image URL to Gallery"
+              placeholder="https://... (Cloudinary, R2, ImageKit, ImgBB or /images/...)"
+              onApply={(url) => {
+                setDraft((prev) => {
+                  const nextGallery = Array.from(
+                    new Set([...(prev.galleryImages || []), url])
+                  ).slice(0, 12);
+                  return {
+                    ...prev,
+                    mainImageUrl: prev.mainImageUrl || url,
+                    galleryImages: nextGallery,
+                  };
+                });
+              }}
+            />
 
             <div className="flex flex-wrap gap-2">
               {CUSTOM_PAGE_IMAGE_PRESETS.map((preset) => (

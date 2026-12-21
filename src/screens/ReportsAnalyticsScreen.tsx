@@ -4,6 +4,7 @@ import { useOms } from '../context/OmsContext';
 import { SeoKeyword, SocialChannel, SocialPost } from '../types/oms';
 import { processProductImageFile } from '../utils/imageUpload';
 import { downloadAnalyticsA4ReportPdf } from '../utils/pdfReportEngine';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { extractDisplayDomain, normalizeSocialUrl } from '../utils/socialLinks';
 
 type AnalyticsTab = 'sales' | 'social' | 'seo';
@@ -1469,11 +1470,40 @@ export function ReportsAnalyticsScreen() {
                   <button
                     type="button"
                     onClick={() => postFileRef.current?.click()}
-                    className="w-full py-gutter-sm px-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm"
+                    className="w-full py-gutter-sm px-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm cursor-pointer"
                   >
                     {postImage ? 'Change Creative (PNG/JPG)' : 'Attach Creative (PNG/JPG)'}
                   </button>
                 </div>
+              </div>
+              <div className="rounded-md border border-light-outline-variant/60 bg-light-surface-container-low/50 p-2.5 flex flex-col gap-2">
+                <ImageUrlInputBar
+                  compact
+                  label="Or Paste Creative Image URL"
+                  initialValue={postImage && !postImage.startsWith('data:') ? postImage : ''}
+                  onApply={(url, provider) => {
+                    setPostImage(url);
+                    showToast(`Creative URL set (${provider})`);
+                  }}
+                  onError={(msg) => showToast(msg)}
+                />
+                {postImage && (
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <img
+                      src={postImage}
+                      alt="Social creative preview"
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded object-cover border border-light-outline-variant bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPostImage(undefined)}
+                      className="font-label text-label-sm text-light-error hover:underline cursor-pointer"
+                    >
+                      Remove Creative
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="flex justify-end gap-gutter-sm pt-2">
                 <button

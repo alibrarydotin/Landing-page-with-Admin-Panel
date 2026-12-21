@@ -3,6 +3,7 @@ import { SlowMoVideoPlayer } from '../components/CinematicHeroCarousel';
 import { AdminCateringOptionsStudio } from '../components/catering/AdminCateringOptionsStudio';
 import { AdminFoodMenuStudio } from '../components/catering/AdminFoodMenuStudio';
 import { AdminOccasionTraditionStudio } from '../components/catering/AdminOccasionTraditionStudio';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { EventFunctionsManager } from '../components/events/EventFunctionsManager';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useAuth } from '../context/AuthContext';
@@ -4605,7 +4606,7 @@ export function BulkEventsScreen() {
               >
                 <div className="w-24 aspect-[4/3] rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-low shrink-0">
                   {decorImage ? (
-                    <img src={decorImage} alt="Preview" className="w-full h-full object-cover" />
+                    <img src={decorImage} alt="Preview" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-light-outline">
                       <span className="material-symbols-outlined">celebration</span>
@@ -4640,6 +4641,17 @@ export function BulkEventsScreen() {
                       </button>
                     ))}
                   </div>
+                  <ImageUrlInputBar
+                    compact
+                    className="mt-1"
+                    placeholder="Or paste decor image URL (Cloudinary / R2 / ImageKit)..."
+                    initialValue={decorImage && !decorImage.startsWith('data:') ? decorImage : ''}
+                    onApply={(url, provider) => {
+                      setDecorImage(url);
+                      showToast(`Decor photo URL applied (${provider})`);
+                    }}
+                    onError={(msg) => showToast(msg)}
+                  />
                 </div>
               </div>
               <input
@@ -4849,7 +4861,7 @@ export function BulkEventsScreen() {
               >
                 <div className="w-24 aspect-[4/3] rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container-low shrink-0">
                   {giftImage ? (
-                    <img src={giftImage} alt="Gift preview" className="w-full h-full object-cover" />
+                    <img src={giftImage} alt="Gift preview" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                   ) : null}
                 </div>
                 <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
@@ -4878,6 +4890,17 @@ export function BulkEventsScreen() {
                       Luxury Chocolate Gift Box
                     </button>
                   </div>
+                  <ImageUrlInputBar
+                    compact
+                    className="mt-1"
+                    placeholder="Or paste gift image URL (Cloudinary / R2 / ImageKit)..."
+                    initialValue={giftImage && !giftImage.startsWith('data:') ? giftImage : ''}
+                    onApply={(url, provider) => {
+                      setGiftImage(url);
+                      showToast(`Gift photo URL applied (${provider})`);
+                    }}
+                    onError={(msg) => showToast(msg)}
+                  />
                 </div>
               </div>
 
@@ -5139,24 +5162,36 @@ export function BulkEventsScreen() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-gutter-md">
-                <div className="w-28 aspect-video rounded-md overflow-hidden border border-light-outline-variant shrink-0 bg-light-surface-container">
-                  {evtImage?.trim() ? (
-                    <img src={evtImage} alt="Event preview" className="w-full h-full object-cover" />
-                  ) : null}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-gutter-md">
+                  <div className="w-28 aspect-video rounded-md overflow-hidden border border-light-outline-variant shrink-0 bg-light-surface-container">
+                    {evtImage?.trim() ? (
+                      <img src={evtImage} alt="Event preview" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    ) : null}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => evtFileRef.current?.click()}
+                      className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                    >
+                      Re-upload Photo (PNG/JPEG)
+                    </button>
+                    <span className="text-[10px] text-light-on-surface-variant">
+                      Cover photo shown on gallery &amp; video poster
+                    </span>
+                  </div>
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => evtFileRef.current?.click()}
-                    className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
-                  >
-                    Re-upload Photo (PNG/JPEG)
-                  </button>
-                  <span className="text-[10px] text-light-on-surface-variant">
-                    Cover photo shown on gallery &amp; video poster
-                  </span>
-                </div>
+                <ImageUrlInputBar
+                  compact
+                  placeholder="Or paste event cover URL (Cloudinary / R2 / ImageKit)..."
+                  initialValue={evtImage && !evtImage.startsWith('data:') ? evtImage : ''}
+                  onApply={(url, provider) => {
+                    setEvtImage(url);
+                    showToast(`Event photo URL applied (${provider})`);
+                  }}
+                  onError={(msg) => showToast(msg)}
+                />
               </div>
 
               {/* Slow-Motion Short Video Clip Uploader */}
@@ -5230,6 +5265,18 @@ export function BulkEventsScreen() {
                     Upload Short Slow-Mo Video Clip (MP4 / WebM)
                   </button>
                 )}
+                <ImageUrlInputBar
+                  compact
+                  kind="video"
+                  label="Or Paste Direct Video URL (.mp4 / .webm)"
+                  initialValue={evtVideoUrl && !evtVideoUrl.startsWith('data:') ? evtVideoUrl : ''}
+                  onApply={(url, provider) => {
+                    setEvtVideoUrl(url);
+                    setEvtVideoMeta(`${provider} · Direct URL · ${evtVideoRate}× Slow-Mo`);
+                    showToast(`Event video URL applied (${provider})`);
+                  }}
+                  onError={(msg) => showToast(msg)}
+                />
               </div>
               <input
                 type="text"

@@ -22,6 +22,7 @@ import {
   Type,
   Upload,
 } from 'lucide-react';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { CustomPageRenderer } from '../components/CustomPageRenderer';
@@ -1662,16 +1663,32 @@ export const PageBuilderStudioScreen: React.FC = () => {
                             className="w-full px-2.5 py-1.5 rounded border border-light-outline-variant bg-white text-xs"
                           />
                           {newIconMode === 'upload' ? (
-                            <label className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded border border-dashed border-[#411902] bg-white text-xs font-semibold text-[#411902] cursor-pointer">
-                              <Upload className="w-3.5 h-3.5" />
-                              {uploadingCustomIcon ? 'Processing...' : 'Choose Icon File'}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={handleCustomIconFileSelect}
-                                className="hidden"
+                            <div className="space-y-1.5">
+                              <label className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded border border-dashed border-[#411902] bg-white text-xs font-semibold text-[#411902] cursor-pointer">
+                                <Upload className="w-3.5 h-3.5" />
+                                {uploadingCustomIcon ? 'Processing...' : 'Choose Icon File'}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={handleCustomIconFileSelect}
+                                  className="hidden"
+                                />
+                              </label>
+                              <ImageUrlInputBar
+                                compact
+                                placeholder="Or paste icon URL (Cloudinary / R2 / ImageKit)..."
+                                initialValue={
+                                  newIconUploadedUrl && !newIconUploadedUrl.startsWith('data:')
+                                    ? newIconUploadedUrl
+                                    : ''
+                                }
+                                onApply={(url, provider) => {
+                                  setNewIconUploadedUrl(url);
+                                  showToast(`Icon URL ready (${provider})`);
+                                }}
+                                onError={(msg) => showToast(msg)}
                               />
-                            </label>
+                            </div>
                           ) : (
                             <input
                               type="text"
@@ -1837,6 +1854,25 @@ export const PageBuilderStudioScreen: React.FC = () => {
                           className="hidden"
                         />
                       </label>
+
+                      <ImageUrlInputBar
+                        compact
+                        placeholder="Or paste banner URL (Cloudinary / R2 / ImageKit)..."
+                        initialValue={
+                          activePage.bannerImageUrl &&
+                          !activePage.bannerImageUrl.startsWith('data:')
+                            ? activePage.bannerImageUrl
+                            : ''
+                        }
+                        onApply={(url, provider) => {
+                          handleUpdatePageField({
+                            bannerImageUrl: url,
+                            showBanner: true,
+                          });
+                          showToast(`Banner URL applied (${provider}) — click Save Page`);
+                        }}
+                        onError={(msg) => showToast(msg)}
+                      />
 
                       {activePage.bannerImageUrl && (
                         <button

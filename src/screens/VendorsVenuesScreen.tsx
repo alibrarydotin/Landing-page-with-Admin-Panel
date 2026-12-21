@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
+import { validateExternalMediaUrl } from '../utils/mediaUrlValidator';
 import {
   getProjectSubcollectionsSnapshot,
   subscribeEventProjects,
@@ -1657,11 +1658,14 @@ export const VendorsVenuesScreen: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              const url = spUrlDraft.trim();
-                              if (!url) return;
-                              updateSpace({ photos: [url, ...spPhotos].slice(0, 8) });
+                              const check = validateExternalMediaUrl(spUrlDraft, 'image');
+                              if (!check.ok) {
+                                showToast(check.error);
+                                return;
+                              }
+                              updateSpace({ photos: [check.url, ...spPhotos].slice(0, 8) });
                               setSpacePhotoUrlDrafts((prev) => ({ ...prev, [sp.id]: '' }));
-                              showToast('Hall photo URL added');
+                              showToast(`Hall photo URL added (${check.providerLabel})`);
                             }}
                             className="h-8 px-3 rounded-lg border border-[#411902] text-[#411902] bg-white hover:bg-[#FAF4EC] font-bold text-[11px] cursor-pointer shrink-0"
                           >
@@ -1981,24 +1985,30 @@ export const VendorsVenuesScreen: React.FC = () => {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        const url = venuePhotoUrlDraft.trim();
-                        if (!url) return;
-                        setEditingVenue({ ...editingVenue, photos: [url, ...editingVenue.photos] });
+                        const check = validateExternalMediaUrl(venuePhotoUrlDraft, 'image');
+                        if (!check.ok) {
+                          showToast(check.error);
+                          return;
+                        }
+                        setEditingVenue({ ...editingVenue, photos: [check.url, ...editingVenue.photos] });
                         setVenuePhotoUrlDraft('');
-                        showToast('Image URL added as cover');
+                        showToast(`Image URL added as cover (${check.providerLabel})`);
                       }
                     }}
-                    placeholder="Or paste an image URL (https://...)"
+                    placeholder="Or paste an image URL (Cloudinary / R2 / ImageKit · no Google Drive)"
                     className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-stone-300 bg-white text-xs focus:outline-none focus:border-[#411902]"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      const url = venuePhotoUrlDraft.trim();
-                      if (!url) return;
-                      setEditingVenue({ ...editingVenue, photos: [url, ...editingVenue.photos] });
+                      const check = validateExternalMediaUrl(venuePhotoUrlDraft, 'image');
+                      if (!check.ok) {
+                        showToast(check.error);
+                        return;
+                      }
+                      setEditingVenue({ ...editingVenue, photos: [check.url, ...editingVenue.photos] });
                       setVenuePhotoUrlDraft('');
-                      showToast('Image URL added as cover');
+                      showToast(`Image URL added as cover (${check.providerLabel})`);
                     }}
                     className="h-9 px-3.5 rounded-lg border border-[#411902] text-[#411902] hover:bg-[#FAF4EC] font-bold text-xs cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -2502,30 +2512,36 @@ export const VendorsVenuesScreen: React.FC = () => {
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
-                          const url = assetPhotoUrlDraft.trim();
-                          if (!url) return;
+                          const check = validateExternalMediaUrl(assetPhotoUrlDraft, 'image');
+                          if (!check.ok) {
+                            showToast(check.error);
+                            return;
+                          }
                           setEditingAsset({
                             ...editingAsset,
-                            photos: [url, ...assetPhotos].slice(0, 12),
+                            photos: [check.url, ...assetPhotos].slice(0, 12),
                           });
                           setAssetPhotoUrlDraft('');
-                          showToast('Image URL added as cover');
+                          showToast(`Image URL added as cover (${check.providerLabel})`);
                         }
                       }}
-                      placeholder="Or paste an image URL (https://...)"
+                      placeholder="Or paste an image URL (Cloudinary / R2 / ImageKit · no Google Drive)"
                       className="flex-1 min-w-0 h-9 px-3 rounded-lg border border-stone-300 bg-white text-xs focus:outline-none focus:border-[#411902]"
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        const url = assetPhotoUrlDraft.trim();
-                        if (!url) return;
+                        const check = validateExternalMediaUrl(assetPhotoUrlDraft, 'image');
+                        if (!check.ok) {
+                          showToast(check.error);
+                          return;
+                        }
                         setEditingAsset({
                           ...editingAsset,
-                          photos: [url, ...assetPhotos].slice(0, 12),
+                          photos: [check.url, ...assetPhotos].slice(0, 12),
                         });
                         setAssetPhotoUrlDraft('');
-                        showToast('Image URL added as cover');
+                        showToast(`Image URL added as cover (${check.providerLabel})`);
                       }}
                       className="h-9 px-3.5 rounded-lg border border-[#411902] text-[#411902] hover:bg-[#FAF4EC] font-bold text-xs cursor-pointer whitespace-nowrap shrink-0"
                     >

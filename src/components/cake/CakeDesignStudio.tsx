@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import berryGanacheCakeImg from '../../assets/images/product_berry_ganache_cake_1797087066044.jpg';
 import redVelvetBiscoffImg from '../../assets/images/product_redvelvet_biscoff_cake_1797146817034.jpg';
+import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import {
   CakeDesignExample,
   CakeMaterialCategory,
@@ -757,6 +758,23 @@ export function CakeDesignStudio({
                   Drag any Pinterest photo, birthday screenshot, or hand sketch straight from your computer or tap to browse — our cake artists use it directly alongside your selected brands.
                 </p>
               </div>
+              <ImageUrlInputBar
+                compact
+                className="mt-1"
+                label="Or Paste Reference Photo URL"
+                placeholder="https://... (Cloudinary, R2, ImageKit, ImgBB or /images/...)"
+                initialValue={
+                  referenceImageUrl && !referenceImageUrl.startsWith('data:')
+                    ? referenceImageUrl
+                    : ''
+                }
+                onApply={(url, provider) => {
+                  setReferenceImageUrl(url);
+                  setReferenceImageName(`External URL (${provider})`);
+                  onNotify?.(`Cake reference photo URL attached (${provider}).`);
+                }}
+                onError={(msg) => onNotify?.(msg)}
+              />
 
               {/* Quick Parlour Style Inspirations */}
               <div className="flex flex-wrap items-center gap-2">

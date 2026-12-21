@@ -11,6 +11,7 @@ import {
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useOms } from '../context/OmsContext';
 import {
@@ -689,9 +690,24 @@ export function FoodExhibitionAdminScreen() {
                 <img
                   src={configDraft.heroImage}
                   alt="Exhibition Banner Preview"
+                  referrerPolicy="no-referrer"
                   className="w-full aspect-[16/9] object-cover rounded-lg border border-light-outline-variant/50"
                 />
               ) : null}
+              <ImageUrlInputBar
+                compact
+                placeholder="Or paste banner URL (Cloudinary / R2 / ImageKit)..."
+                initialValue={
+                  configDraft.heroImage && !configDraft.heroImage.startsWith('data:')
+                    ? configDraft.heroImage
+                    : ''
+                }
+                onApply={(url, provider) => {
+                  setConfigDraft((p) => ({ ...p, heroImage: url }));
+                  showToast(`Exhibition hero URL applied (${provider})`);
+                }}
+                onError={(msg) => showToast(msg)}
+              />
               <input
                 ref={heroUploadRef}
                 type="file"
@@ -723,9 +739,25 @@ export function FoodExhibitionAdminScreen() {
                 <img
                   src={configDraft.cateringHeroImage}
                   alt="Catering Banner Preview"
+                  referrerPolicy="no-referrer"
                   className="w-full aspect-[16/9] object-cover rounded-lg border border-light-outline-variant/50"
                 />
               ) : null}
+              <ImageUrlInputBar
+                compact
+                placeholder="Or paste catering banner URL (Cloudinary / R2 / ImageKit)..."
+                initialValue={
+                  configDraft.cateringHeroImage &&
+                  !configDraft.cateringHeroImage.startsWith('data:')
+                    ? configDraft.cateringHeroImage
+                    : ''
+                }
+                onApply={(url, provider) => {
+                  setConfigDraft((p) => ({ ...p, cateringHeroImage: url }));
+                  showToast(`Catering hero URL applied (${provider})`);
+                }}
+                onError={(msg) => showToast(msg)}
+              />
               <input
                 ref={cateringHeroUploadRef}
                 type="file"
@@ -890,28 +922,41 @@ export function FoodExhibitionAdminScreen() {
               />
             </div>
 
-            <div className="flex items-center gap-3">
-              <img
-                src={presImage}
-                alt="Dish preview"
-                className="w-16 h-12 rounded-lg object-cover border border-light-outline-variant"
-              />
-              <button
-                type="button"
-                onClick={() => presFileRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
-              >
-                <ImagePlus className="w-3.5 h-3.5" />
-                <span>Upload Dish Photo (Auto-WebP)</span>
-              </button>
-              <input
-                ref={presFileRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) =>
-                  void handleUploadHelper(e.target.files?.[0], 'product', setPresImage)
-                }
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-3">
+                <img
+                  src={presImage}
+                  alt="Dish preview"
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-12 rounded-lg object-cover border border-light-outline-variant"
+                />
+                <button
+                  type="button"
+                  onClick={() => presFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Upload Dish Photo (Auto-WebP)</span>
+                </button>
+                <input
+                  ref={presFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) =>
+                    void handleUploadHelper(e.target.files?.[0], 'product', setPresImage)
+                  }
+                />
+              </div>
+              <ImageUrlInputBar
+                compact
+                placeholder="Or paste dish photo URL (Cloudinary / R2 / ImageKit)..."
+                initialValue={presImage && !presImage.startsWith('data:') ? presImage : ''}
+                onApply={(url, provider) => {
+                  setPresImage(url);
+                  showToast(`Dish photo URL applied (${provider})`);
+                }}
+                onError={(msg) => showToast(msg)}
               />
             </div>
 
@@ -1141,51 +1186,64 @@ export function FoodExhibitionAdminScreen() {
               />
             </div>
 
-            {/* Partner Brand Logo Upload */}
-            <div className="flex items-center gap-3">
-              <div
-                className="w-14 h-14 rounded-xl border border-light-outline-variant flex items-center justify-center overflow-hidden shrink-0"
-                style={{ backgroundColor: brandLogoUrl ? '#FFFFFF' : brandAccent }}
-              >
-                {brandLogoUrl ? (
-                  <img
-                    src={brandLogoUrl}
-                    alt="Brand logo"
-                    className="w-full h-full object-contain p-1"
-                  />
-                ) : (
-                  <span className="font-display text-lg font-bold text-white">{brandMonogram}</span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => partnerLogoRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
+            {/* Partner Brand Logo Upload + URL */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-14 h-14 rounded-xl border border-light-outline-variant flex items-center justify-center overflow-hidden shrink-0"
+                  style={{ backgroundColor: brandLogoUrl ? '#FFFFFF' : brandAccent }}
                 >
-                  <ImagePlus className="w-3.5 h-3.5" />
-                  <span>Upload Brand Logo</span>
-                </button>
-                {brandLogoUrl && (
+                  {brandLogoUrl ? (
+                    <img
+                      src={brandLogoUrl}
+                      alt="Brand logo"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain p-1"
+                    />
+                  ) : (
+                    <span className="font-display text-lg font-bold text-white">{brandMonogram}</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => setBrandLogoUrl(undefined)}
-                    className="px-2.5 py-2 text-xs font-semibold text-light-error hover:underline cursor-pointer"
+                    onClick={() => partnerLogoRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
                   >
-                    Remove Logo
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>Upload Brand Logo</span>
                   </button>
-                )}
+                  {brandLogoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setBrandLogoUrl(undefined)}
+                      className="px-2.5 py-2 text-xs font-semibold text-light-error hover:underline cursor-pointer"
+                    >
+                      Remove Logo
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={partnerLogoRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) =>
+                    void handleUploadHelper(e.target.files?.[0], 'logo', (url) =>
+                      setBrandLogoUrl(url)
+                    )
+                  }
+                />
               </div>
-              <input
-                ref={partnerLogoRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) =>
-                  void handleUploadHelper(e.target.files?.[0], 'logo', (url) =>
-                    setBrandLogoUrl(url)
-                  )
-                }
+              <ImageUrlInputBar
+                compact
+                placeholder="Or paste brand logo URL (Cloudinary / R2 / ImageKit)..."
+                initialValue={brandLogoUrl && !brandLogoUrl.startsWith('data:') ? brandLogoUrl : ''}
+                onApply={(url, provider) => {
+                  setBrandLogoUrl(url);
+                  showToast(`Brand logo URL applied (${provider})`);
+                }}
+                onError={(msg) => showToast(msg)}
               />
             </div>
 
@@ -1385,28 +1443,41 @@ export function FoodExhibitionAdminScreen() {
               <span>Available to Request for Event Catering Bookings</span>
             </label>
 
-            <div className="flex items-center gap-3">
-              <img
-                src={chefPhoto}
-                alt="Chef portrait preview"
-                className="w-12 h-16 rounded-lg object-cover object-top border border-light-outline-variant"
-              />
-              <button
-                type="button"
-                onClick={() => chefFileRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
-              >
-                <ImagePlus className="w-3.5 h-3.5" />
-                <span>Upload Chef Portrait</span>
-              </button>
-              <input
-                ref={chefFileRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) =>
-                  void handleUploadHelper(e.target.files?.[0], 'product', setChefPhoto)
-                }
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-3">
+                <img
+                  src={chefPhoto}
+                  alt="Chef portrait preview"
+                  referrerPolicy="no-referrer"
+                  className="w-12 h-16 rounded-lg object-cover object-top border border-light-outline-variant"
+                />
+                <button
+                  type="button"
+                  onClick={() => chefFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Upload Chef Portrait</span>
+                </button>
+                <input
+                  ref={chefFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) =>
+                    void handleUploadHelper(e.target.files?.[0], 'product', setChefPhoto)
+                  }
+                />
+              </div>
+              <ImageUrlInputBar
+                compact
+                placeholder="Or paste chef portrait URL (Cloudinary / R2 / ImageKit)..."
+                initialValue={chefPhoto && !chefPhoto.startsWith('data:') ? chefPhoto : ''}
+                onApply={(url, provider) => {
+                  setChefPhoto(url);
+                  showToast(`Chef portrait URL applied (${provider})`);
+                }}
+                onError={(msg) => showToast(msg)}
               />
             </div>
 
@@ -1601,28 +1672,41 @@ export function FoodExhibitionAdminScreen() {
               />
             </div>
 
-            <div className="flex items-center gap-3">
-              <img
-                src={orgPhoto}
-                alt="Organiser portrait"
-                className="w-12 h-16 rounded-lg object-cover object-top border border-light-outline-variant"
-              />
-              <button
-                type="button"
-                onClick={() => orgFileRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
-              >
-                <ImagePlus className="w-3.5 h-3.5" />
-                <span>Upload Organiser Portrait</span>
-              </button>
-              <input
-                ref={orgFileRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) =>
-                  void handleUploadHelper(e.target.files?.[0], 'product', setOrgPhoto)
-                }
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-3">
+                <img
+                  src={orgPhoto}
+                  alt="Organiser portrait"
+                  referrerPolicy="no-referrer"
+                  className="w-12 h-16 rounded-lg object-cover object-top border border-light-outline-variant"
+                />
+                <button
+                  type="button"
+                  onClick={() => orgFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-xs font-semibold hover:bg-light-surface-container cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Upload Organiser Portrait</span>
+                </button>
+                <input
+                  ref={orgFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) =>
+                    void handleUploadHelper(e.target.files?.[0], 'product', setOrgPhoto)
+                  }
+                />
+              </div>
+              <ImageUrlInputBar
+                compact
+                placeholder="Or paste organiser portrait URL (Cloudinary / R2 / ImageKit)..."
+                initialValue={orgPhoto && !orgPhoto.startsWith('data:') ? orgPhoto : ''}
+                onApply={(url, provider) => {
+                  setOrgPhoto(url);
+                  showToast(`Organiser portrait URL applied (${provider})`);
+                }}
+                onError={(msg) => showToast(msg)}
               />
             </div>
 

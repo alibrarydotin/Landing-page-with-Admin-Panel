@@ -6,6 +6,7 @@ import {
   HERO_OVERLAY_PRESETS,
   SlowMoVideoPlayer,
 } from '../components/CinematicHeroCarousel';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { GoogleBucketSettingsCard } from '../components/GoogleBucketSettingsCard';
 import { parseGoogleMapEmbedInput } from '../components/StoreLocationMap';
 import { AdminStorefrontListsCard } from '../components/settings/AdminStorefrontListsCard';
@@ -4103,8 +4104,9 @@ export function SettingsRolesScreen() {
 
             <form
               onSubmit={handleAddStaff}
-              className="p-gutter-lg border-t border-light-outline-variant/50 bg-light-surface-container-low/40 flex flex-wrap lg:flex-nowrap items-center gap-2"
+              className="p-gutter-lg border-t border-light-outline-variant/50 bg-light-surface-container-low/40 flex flex-col gap-2"
             >
+              <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => newStaffAvatarInputRef.current?.click()}
@@ -4115,6 +4117,7 @@ export function SettingsRolesScreen() {
                   <img
                     src={newStaffAvatarUrl}
                     alt="New staff preview"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -4179,6 +4182,23 @@ export function SettingsRolesScreen() {
               >
                 + Add Staff
               </button>
+              </div>
+              <div className="max-w-md">
+                <ImageUrlInputBar
+                  compact
+                  placeholder="Optional: paste staff avatar URL (Cloudinary / R2 / ImageKit)..."
+                  initialValue={
+                    newStaffAvatarUrl && !newStaffAvatarUrl.startsWith('data:')
+                      ? newStaffAvatarUrl
+                      : ''
+                  }
+                  onApply={(url, provider) => {
+                    setNewStaffAvatarUrl(url);
+                    showToast(`Staff avatar URL set (${provider})`);
+                  }}
+                  onError={(msg) => showToast(msg)}
+                />
+              </div>
             </form>
           </section>
 

@@ -7,6 +7,7 @@ import {
   isIngredientLowForScope,
   resolveOutletStocks,
 } from '../utils/branchInventory';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { processMaterialPhotoFile } from '../utils/mediaTools';
 import {
   downloadInventoryA4ReportPdf,
@@ -1587,6 +1588,7 @@ export function InventoryRecipesScreen() {
                     <img
                       src={imageUrl}
                       alt="Material preview"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -1603,7 +1605,7 @@ export function InventoryRecipesScreen() {
                     Raw Material Pack / Product Image
                   </p>
                   <p className="font-body text-body-sm text-light-on-surface-variant">
-                    Upload packet photo so staff &amp; buyers recognize the exact item instantly.
+                    Upload packet photo or paste a direct image URL.
                   </p>
                   <div className="flex items-center gap-2 mt-1.5">
                     <button
@@ -1628,6 +1630,17 @@ export function InventoryRecipesScreen() {
                       </button>
                     )}
                   </div>
+                  <ImageUrlInputBar
+                    compact
+                    className="mt-2"
+                    placeholder="Or paste pack image URL (Cloudinary / R2 / ImageKit)..."
+                    initialValue={imageUrl && !imageUrl.startsWith('data:') ? imageUrl : ''}
+                    onApply={(url, provider) => {
+                      setImageUrl(url);
+                      showToast(`Material photo URL ready (${provider})`);
+                    }}
+                    onError={(msg) => showToast(msg)}
+                  />
                 </div>
               </div>
 

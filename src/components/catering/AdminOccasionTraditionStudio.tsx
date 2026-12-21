@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import {
   Check,
   Eye,
@@ -649,14 +650,19 @@ export function AdminOccasionTraditionStudio({
                       />
                     </div>
 
-                    <input
-                      type="url"
-                      value={editingOcc.imageUrl || ''}
-                      onChange={(e) =>
-                        updateOccasionAt(editingOccIdx, (o) => ({ ...o, imageUrl: e.target.value }))
+                    <ImageUrlInputBar
+                      compact
+                      placeholder="https://... (Cloudinary, R2, ImageKit or select preset below)"
+                      initialValue={
+                        editingOcc.imageUrl && !editingOcc.imageUrl.startsWith('data:')
+                          ? editingOcc.imageUrl
+                          : ''
                       }
-                      placeholder="https://... or select preset below"
-                      className="w-full px-3 py-1.5 rounded-lg border border-[#D7C2B9] bg-white text-xs"
+                      onApply={(url, provider) => {
+                        updateOccasionAt(editingOccIdx, (o) => ({ ...o, imageUrl: url }));
+                        onNotify?.(`Occasion photo URL applied (${provider}). Save & Sync Live to publish.`);
+                      }}
+                      onError={(msg) => onNotify?.(msg)}
                     />
 
                     <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">

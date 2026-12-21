@@ -11,6 +11,7 @@ import {
   Trash2,
   Video,
 } from 'lucide-react';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { useOms } from '../context/OmsContext';
 import {
   StorefrontServiceCategory,
@@ -733,20 +734,61 @@ export function ServicesStatusScreen() {
                             </label>
                           </div>
 
-                          {/* Poster / Thumbnail Upload */}
-                          <div className="pt-2 border-t border-light-outline-variant/50 flex flex-wrap items-center justify-between gap-3">
-                            <span className="text-xs font-semibold text-light-on-surface">
-                              Showcase Poster Image (Optional)
-                            </span>
-                            <label className="px-3 py-1.5 rounded-lg border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container text-xs font-semibold text-light-primary cursor-pointer">
-                              Upload Poster Photo
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => void handlePosterUpload(e, 'card', svc)}
+                          {/* Poster / Thumbnail Upload + External URL */}
+                          <div className="pt-2 border-t border-light-outline-variant/50 flex flex-col gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <span className="text-xs font-semibold text-light-on-surface">
+                                Showcase Poster Image (Optional)
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {edited.posterImageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateLocalField(svc, { posterImageUrl: undefined })
+                                    }
+                                    className="text-xs font-semibold text-light-error hover:underline cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                                <label className="px-3 py-1.5 rounded-lg border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container text-xs font-semibold text-light-primary cursor-pointer">
+                                  Upload Poster Photo
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => void handlePosterUpload(e, 'card', svc)}
+                                  />
+                                </label>
+                              </div>
+                            </div>
+                            <div className="flex items-start gap-2.5">
+                              {edited.posterImageUrl && (
+                                <img
+                                  src={edited.posterImageUrl}
+                                  alt={`${edited.name} poster`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-16 h-12 rounded-md object-cover border border-light-outline-variant shrink-0 bg-white"
+                                />
+                              )}
+                              <ImageUrlInputBar
+                                compact
+                                className="flex-1"
+                                placeholder="Or paste poster URL (Cloudinary / R2 / ImageKit)..."
+                                initialValue={
+                                  edited.posterImageUrl &&
+                                  !edited.posterImageUrl.startsWith('data:')
+                                    ? edited.posterImageUrl
+                                    : ''
+                                }
+                                onApply={(url, provider) => {
+                                  updateLocalField(svc, { posterImageUrl: url });
+                                  showToast(`Poster URL applied (${provider})`);
+                                }}
+                                onError={(msg) => showToast(msg)}
                               />
-                            </label>
+                            </div>
                           </div>
                         </div>
 
@@ -994,31 +1036,59 @@ export function ServicesStatusScreen() {
                 </label>
               )}
 
-              <div className="flex items-center justify-between pt-2">
-                <label className="flex items-center gap-2 text-xs font-semibold text-light-on-surface cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(draftModalService.preBookEnabled)}
-                    onChange={(e) =>
-                      setDraftModalService({
-                        ...draftModalService,
-                        preBookEnabled: e.target.checked,
-                      })
-                    }
-                    className="w-4 h-4 accent-light-primary"
-                  />
-                  <span>Allow Guests to Pre-Book / Reserve Online</span>
-                </label>
+              <div className="flex flex-col gap-2.5 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-light-on-surface cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draftModalService.preBookEnabled)}
+                      onChange={(e) =>
+                        setDraftModalService({
+                          ...draftModalService,
+                          preBookEnabled: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 accent-light-primary"
+                    />
+                    <span>Allow Guests to Pre-Book / Reserve Online</span>
+                  </label>
 
-                <label className="px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-semibold text-light-primary cursor-pointer hover:bg-light-surface-container-low">
-                  Upload Cover Image
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => void handlePosterUpload(e, 'modal')}
+                  <label className="px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-semibold text-light-primary cursor-pointer hover:bg-light-surface-container-low">
+                    Upload Cover Image
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => void handlePosterUpload(e, 'modal')}
+                    />
+                  </label>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  {draftModalService.posterImageUrl && (
+                    <img
+                      src={draftModalService.posterImageUrl}
+                      alt="Cover preview"
+                      referrerPolicy="no-referrer"
+                      className="w-16 h-12 rounded-md object-cover border border-light-outline-variant shrink-0 bg-white"
+                    />
+                  )}
+                  <ImageUrlInputBar
+                    compact
+                    className="flex-1"
+                    placeholder="Or paste cover image URL (Cloudinary / R2 / ImageKit)..."
+                    initialValue={
+                      draftModalService.posterImageUrl &&
+                      !draftModalService.posterImageUrl.startsWith('data:')
+                        ? draftModalService.posterImageUrl
+                        : ''
+                    }
+                    onApply={(url, provider) => {
+                      setDraftModalService({ ...draftModalService, posterImageUrl: url });
+                      showToast(`Cover URL applied (${provider})`);
+                    }}
+                    onError={(msg) => showToast(msg)}
                   />
-                </label>
+                </div>
               </div>
             </div>
 

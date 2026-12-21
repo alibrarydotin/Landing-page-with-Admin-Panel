@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import {
   Check,
   ImagePlus,
@@ -427,18 +428,17 @@ export const CatalogueHeroStudioModal: React.FC<CatalogueHeroStudioModalProps> =
               </div>
 
               {/* Direct Image URL */}
-              <div>
-                <label className="block text-xs font-semibold text-[#411902] mb-1">
-                  Or paste a Banner Image URL
-                </label>
-                <input
-                  type="url"
-                  value={draft.bannerImageUrl}
-                  onChange={(e) => update({ bannerImageUrl: e.target.value, showBannerImage: true })}
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 rounded-lg border border-[#D7C2B9] text-xs bg-white"
-                />
-              </div>
+              <ImageUrlInputBar
+                compact
+                label="Or paste a Banner Image URL"
+                placeholder="https://... (Cloudinary, R2, ImageKit, ImgBB or /images/...)"
+                initialValue={
+                  draft.bannerImageUrl && !draft.bannerImageUrl.startsWith('data:')
+                    ? draft.bannerImageUrl
+                    : ''
+                }
+                onApply={(url) => update({ bannerImageUrl: url, showBannerImage: true })}
+              />
             </div>
           )}
 

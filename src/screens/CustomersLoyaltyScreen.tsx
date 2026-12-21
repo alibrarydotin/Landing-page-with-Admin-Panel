@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useOms } from '../context/OmsContext';
 import { Customer } from '../types/oms';
+import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { validateAndProcessProductImage } from '../utils/imageUpload';
 import {
   calculateLoyaltyDiscountRupees,
@@ -544,6 +545,7 @@ export function CustomersLoyaltyScreen() {
                         <img
                           src={viewingCustomer.avatarUrl}
                           alt={viewingCustomer.name}
+                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                       ) : (
@@ -594,6 +596,21 @@ export function CustomersLoyaltyScreen() {
                     <p className="text-[11px] text-light-on-surface-variant mt-0.5">
                       Recommended: 400×400 px (1:1) PNG/JPEG
                     </p>
+                    <ImageUrlInputBar
+                      compact
+                      className="mt-2 max-w-sm"
+                      placeholder="Or paste avatar URL (Cloudinary / R2 / ImageKit)..."
+                      initialValue={
+                        viewingCustomer.avatarUrl && !viewingCustomer.avatarUrl.startsWith('data:')
+                          ? viewingCustomer.avatarUrl
+                          : ''
+                      }
+                      onApply={(url, provider) => {
+                        updateCustomer({ ...viewingCustomer, avatarUrl: url });
+                        showToast(`Profile photo URL saved (${provider})`);
+                      }}
+                      onError={(msg) => showToast(msg)}
+                    />
                   </div>
                 </div>
 
@@ -870,7 +887,7 @@ export function CustomersLoyaltyScreen() {
                 />
                 <div className="w-14 h-14 rounded-full overflow-hidden border border-light-outline-variant bg-light-primary text-light-on-primary flex items-center justify-center font-label text-title-md shrink-0">
                   {avatarUrl ? (
-                    <img src={avatarUrl} alt="Profile preview" className="w-full h-full object-cover" />
+                    <img src={avatarUrl} alt="Profile preview" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                   ) : (
                     <span>{name ? getInitials(name) : <span className="material-symbols-outlined">person</span>}</span>
                   )}
@@ -897,6 +914,17 @@ export function CustomersLoyaltyScreen() {
                   <p className="text-[10px] text-light-on-surface-variant mt-1">
                     Recommended: 400×400 px (1:1) PNG/JPEG · Max 10 MB
                   </p>
+                  <ImageUrlInputBar
+                    compact
+                    className="mt-2"
+                    placeholder="Or paste image URL (Cloudinary / R2 / ImageKit)..."
+                    initialValue={avatarUrl && !avatarUrl.startsWith('data:') ? avatarUrl : ''}
+                    onApply={(url, provider) => {
+                      setAvatarUrl(url);
+                      showToast(`Profile photo URL ready (${provider})`);
+                    }}
+                    onError={(msg) => showToast(msg)}
+                  />
                 </div>
               </div>
 
