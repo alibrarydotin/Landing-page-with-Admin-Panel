@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { CentralMediaUploadDrawer } from '../media/CentralMediaUploadDrawer';
 import {
   validateExternalMediaUrl,
   type MediaUrlKind,
@@ -15,6 +16,7 @@ interface ImageUrlInputBarProps {
   onError?: (message: string) => void;
   compact?: boolean;
   className?: string;
+  showLibraryButton?: boolean;
 }
 
 export const ImageUrlInputBar: React.FC<ImageUrlInputBarProps> = ({
@@ -28,10 +30,12 @@ export const ImageUrlInputBar: React.FC<ImageUrlInputBarProps> = ({
   onError,
   compact = false,
   className = '',
+  showLibraryButton = true,
 }) => {
   const [draft, setDraft] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
   const [appliedLabel, setAppliedLabel] = useState<string | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   useEffect(() => {
     setDraft(initialValue);
@@ -101,6 +105,19 @@ export const ImageUrlInputBar: React.FC<ImageUrlInputBarProps> = ({
         >
           {buttonLabel}
         </button>
+        {showLibraryButton && (
+          <button
+            type="button"
+            onClick={() => setLibraryOpen(true)}
+            title="Pick from Central Cloud Media Library"
+            className={`shrink-0 inline-flex items-center gap-1 rounded-md border border-light-outline-variant bg-[#fffaf4] text-light-on-surface font-label font-semibold hover:border-light-primary hover:text-light-primary transition-colors cursor-pointer whitespace-nowrap ${
+              compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[14px]">perm_media</span>
+            <span>Library</span>
+          </button>
+        )}
       </div>
       {error ? (
         <p className="text-[11px] text-light-error leading-snug">{error}</p>
@@ -114,6 +131,21 @@ export const ImageUrlInputBar: React.FC<ImageUrlInputBarProps> = ({
             ? 'Direct .mp4 / .webm URL only · Google Drive & YouTube page links blocked'
             : 'Cloudinary, Cloudflare R2, ImageKit, ImgBB, GitHub/Vercel · Google Drive blocked'}
         </p>
+      )}
+
+      {showLibraryButton && (
+        <CentralMediaUploadDrawer
+          open={libraryOpen}
+          onClose={() => setLibraryOpen(false)}
+          kindFilter={kind === 'video' ? 'video' : 'image'}
+          onSelectUrl={(url, rec) => {
+            setDraft(url);
+            setError(null);
+            setAppliedLabel(`Media Library (${rec.provider})`);
+            onApply(url, `Media Library (${rec.provider})`);
+            if (clearOnApply) setDraft('');
+          }}
+        />
       )}
     </div>
   );

@@ -25,6 +25,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'page-builder', label: 'Create Page & Studio', icon: 'design_services', section: 'Catalogue & Studios' },
   { id: 'cake-studio', label: 'Cake Studio & Brands', icon: 'cake', section: 'Catalogue & Studios' },
   { id: 'food-exhibition', label: 'Food Exhibition', icon: 'local_dining', section: 'Catalogue & Studios' },
+  { id: 'media-library', label: 'Media Library & Upload', icon: 'cloud_upload', section: 'Catalogue & Studios' },
   { id: 'bulk-events', label: 'Catering & Events', icon: 'celebration', section: 'Events, Vendors & Billing' },
   { id: 'bhojan-menu', label: 'Bhojan Food Menu', icon: 'restaurant_menu', section: 'Events, Vendors & Billing' },
   { id: 'vendors-venues', label: 'Vendors, Venues & Assets', icon: 'domain', section: 'Events, Vendors & Billing' },
@@ -65,6 +66,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'custom-page': 'Custom Studio Page Showcase',
   'vendors-venues': 'Vendors, Venues, Halls & Equipment Conflict Directory',
   'quotations-payments': 'Event Quotations, A4 PDF Proposals & Payment Ledger',
+  'media-library': 'Universal Cloud Media Library & Upload Router',
   settings: 'Landing Theme, Role Controls & Config',
   'storefront-preview': 'Live Customer Storefront & Catering Portal',
 };

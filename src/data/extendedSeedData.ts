@@ -281,6 +281,7 @@ export const ALL_MODULE_IDS: ModuleId[] = [
   'services',
   'page-builder',
   'custom-page',
+  'media-library',
   'settings',
   'storefront-preview',
 ];
@@ -309,6 +310,7 @@ export const INITIAL_ROLE_PERMISSIONS: Record<string, ModuleId[]> = {
     'services',
     'page-builder',
     'custom-page',
+    'media-library',
     'storefront-preview',
   ],
   'Kitchen Lead': [

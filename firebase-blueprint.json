@@ -749,6 +749,54 @@
         "deletedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "entityType", "entityId", "title", "deletedAtIso", "deletedByUid", "payload", "deletedAt"]
+    },
+    "CloudMediaRecord": {
+      "title": "CloudMediaRecord",
+      "description": "Metadata and verified public HTTPS delivery URL for files uploaded directly to Cloudinary, Cloudflare R2, ImageKit, or optional Google Storage Bucket. Binary media is never stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "publicUrl": { "type": "string", "maxLength": 1000 },
+        "provider": { "type": "string", "enum": ["cloudinary", "cloudflare-r2", "imagekit", "google-bucket"] },
+        "providerFileId": { "type": "string", "maxLength": 300 },
+        "resourceType": { "type": "string", "enum": ["image", "video", "raw"] },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "fileKind": { "type": "string", "enum": ["image", "video", "document"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "altText": { "type": "string", "maxLength": 240 },
+        "tags": { "type": "array", "maxItems": 15, "items": { "type": "string", "maxLength": 40 } },
+        "verified": { "type": "boolean" },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "uploadedByEmail": { "type": "string", "maxLength": 254 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fileName", "publicUrl", "provider", "providerFileId", "mimeType", "fileKind", "category", "sizeBytes", "verified", "uploadedByUid", "uploadedByEmail", "createdAtIso", "updatedAtIso", "createdAt", "updatedAt"]
+    },
+    "MediaUploadLog": {
+      "title": "MediaUploadLog",
+      "description": "Immutable append-only audit log of cloud file uploads, replacements, deletions, and failed attempts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "enum": ["upload", "replace", "delete", "error"] },
+        "provider": { "type": "string", "enum": ["cloudinary", "cloudflare-r2", "imagekit", "google-bucket"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "publicUrl": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["success", "failed"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "uploadedByEmail": { "type": "string", "maxLength": 254 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "provider", "fileName", "status", "uploadedByUid", "uploadedByEmail", "createdAtIso", "createdAt"]
     }
   },
   "firestore": {
@@ -855,6 +903,14 @@
     "/recycleBin/{entryId}": {
       "schema": { "$ref": "#/entities/RecycleBinEntry" },
       "description": "Staff-managed soft-delete archive for pages, categories, subcategories, items, images, packages, decor, and gifts with optional 48-hour sunset expiry."
+    },
+    "/cloudMediaLibrary/{fileId}": {
+      "schema": { "$ref": "#/entities/CloudMediaRecord" },
+      "description": "Central Media Library registry storing cloud-hosted HTTPS URLs and metadata only (never binary files)."
+    },
+    "/mediaUploadLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MediaUploadLog" },
+      "description": "Immutable upload, replacement, deletion, and error audit logs for the Central Media Library."
     }
   }
 }

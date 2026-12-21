@@ -94,6 +94,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   'custom-page': 'Custom Studio Pages',
   'vendors-venues': 'Vendors, Venues & Assets',
   'quotations-payments': 'Quotations & Payments',
+  'media-library': 'Media Library & Upload',
   settings: 'Settings & Roles',
   'storefront-preview': 'Live Storefront',
 };

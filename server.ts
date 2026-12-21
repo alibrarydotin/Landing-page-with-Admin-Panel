@@ -177,7 +177,7 @@ function resolvePublicOrigin(req: Request): string {
 }
 
 async function verifyStaffRequest(req: Request): Promise<
-  | { ok: true; uid: string; email: string }
+  | { ok: true; uid: string; email: string; role: string; isOwner: boolean }
   | { ok: false; status: number; error: string }
 > {
   const authHeader = req.headers.authorization || '';
@@ -237,7 +237,7 @@ async function verifyStaffRequest(req: Request): Promise<
 
   const email = (user.email || '').trim().toLowerCase();
   if (BOOTSTRAPPED_OWNER_EMAILS.includes(email) && user.emailVerified) {
-    return { ok: true, uid: user.localId, email };
+    return { ok: true, uid: user.localId, email, role: 'Store Owner', isOwner: true };
   }
 
   // 2. Confirm staff role from the caller's own Firestore user profile document
@@ -257,7 +257,260 @@ async function verifyStaffRequest(req: Request): Promise<
     return { ok: false, status: 403, error: 'Staff permission required for direct WhatsApp billing.' };
   }
 
-  return { ok: true, uid: user.localId, email };
+  return {
+    ok: true,
+    uid: user.localId,
+    email,
+    role,
+    isOwner: role === 'Store Owner',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Universal Cloud Media Routing Helpers (Secrets strictly server-side only)
+// ---------------------------------------------------------------------------
+type ExternalMediaProviderId = 'cloudinary' | 'cloudflare-r2' | 'imagekit';
+
+const MEDIA_UPLOADER_ROLES = new Set(['Store Owner', 'Outlet Manager']);
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']);
+const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+const ALLOWED_DOC_MIMES = new Set(['application/pdf']);
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
+const MAX_DOC_BYTES = 25 * 1024 * 1024; // 25 MB
+
+function classifyMediaMime(mimeRaw: string): {
+  ok: true;
+  kind: 'image' | 'video' | 'document';
+  maxBytes: number;
+  ext: string;
+} | { ok: false; error: string } {
+  const mime = (mimeRaw || '').trim().toLowerCase().split(';')[0];
+  if (ALLOWED_IMAGE_MIMES.has(mime)) {
+    const ext =
+      mime === 'image/png'
+        ? '.png'
+        : mime === 'image/webp'
+          ? '.webp'
+          : mime === 'image/svg+xml'
+            ? '.svg'
+            : '.jpg';
+    return { ok: true, kind: 'image', maxBytes: MAX_IMAGE_BYTES, ext };
+  }
+  if (ALLOWED_VIDEO_MIMES.has(mime)) {
+    const ext =
+      mime === 'video/webm' ? '.webm' : mime === 'video/quicktime' ? '.mov' : '.mp4';
+    return { ok: true, kind: 'video', maxBytes: MAX_VIDEO_BYTES, ext };
+  }
+  if (ALLOWED_DOC_MIMES.has(mime)) {
+    return { ok: true, kind: 'document', maxBytes: MAX_DOC_BYTES, ext: '.pdf' };
+  }
+  return {
+    ok: false,
+    error: 'Unsupported file type. Allowed: JPG, PNG, WEBP, SVG, MP4, WEBM, MOV, and PDF.',
+  };
+}
+
+function sanitizeMediaSegment(raw: unknown, fallback: string, maxLen = 48): string {
+  const str = typeof raw === 'string' ? path.basename(raw.trim()) : '';
+  const cleaned = str
+    .toLowerCase()
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLen);
+  return cleaned || fallback;
+}
+
+function sanitizeMediaFolder(raw: unknown): string {
+  const base = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const parts = base
+    .split('/')
+    .map((p) => p.replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32))
+    .filter((p) => Boolean(p) && p !== '.' && p !== '..')
+    .slice(0, 3);
+  return parts.length > 0 ? `one-more-scoop/${parts.join('/')}` : 'one-more-scoop/general';
+}
+
+function getCloudinaryEnv() {
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+  const missing: string[] = [];
+  if (!cloudName) missing.push('CLOUDINARY_CLOUD_NAME');
+  if (!apiKey) missing.push('CLOUDINARY_API_KEY');
+  if (!apiSecret) missing.push('CLOUDINARY_API_SECRET');
+  return { configured: missing.length === 0, cloudName, apiKey, apiSecret, missing };
+}
+
+function getR2Env() {
+  const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
+  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
+  const bucketName = (process.env.R2_BUCKET_NAME || '').trim();
+  const publicBaseUrl = (process.env.R2_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  const missing: string[] = [];
+  if (!accountId) missing.push('R2_ACCOUNT_ID');
+  if (!accessKeyId) missing.push('R2_ACCESS_KEY_ID');
+  if (!secretAccessKey) missing.push('R2_SECRET_ACCESS_KEY');
+  if (!bucketName) missing.push('R2_BUCKET_NAME');
+  if (!publicBaseUrl) missing.push('R2_PUBLIC_BASE_URL');
+  return {
+    configured: missing.length === 0,
+    accountId,
+    accessKeyId,
+    secretAccessKey,
+    bucketName,
+    publicBaseUrl,
+    missing,
+  };
+}
+
+function getImageKitEnv() {
+  const publicKey = (process.env.IMAGEKIT_PUBLIC_KEY || '').trim();
+  const privateKey = (process.env.IMAGEKIT_PRIVATE_KEY || '').trim();
+  const urlEndpoint = (process.env.IMAGEKIT_URL_ENDPOINT || '').trim().replace(/\/+$/, '');
+  const missing: string[] = [];
+  if (!publicKey) missing.push('IMAGEKIT_PUBLIC_KEY');
+  if (!privateKey) missing.push('IMAGEKIT_PRIVATE_KEY');
+  return { configured: missing.length === 0, publicKey, privateKey, urlEndpoint, missing };
+}
+
+function hmacSha256(key: Buffer | string, data: string): Buffer {
+  return crypto.createHmac('sha256', key).update(data, 'utf8').digest();
+}
+
+function sha256HexServer(data: string): string {
+  return crypto.createHash('sha256').update(data, 'utf8').digest('hex');
+}
+
+function encodeRfc3986(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (c) =>
+    `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
+function buildR2PresignedUrl(params: {
+  method: 'PUT' | 'DELETE';
+  accountId: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucketName: string;
+  objectKey: string;
+  expiresInSec?: number;
+}): { url: string; host: string; canonicalUri: string } {
+  const host = `${params.accountId}.r2.cloudflarestorage.com`;
+  const region = 'auto';
+  const service = 's3';
+  const expires = Math.max(60, Math.min(900, params.expiresInSec ?? 300));
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const scope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const canonicalUri = `/${encodeRfc3986(params.bucketName)}/${params.objectKey
+    .split('/')
+    .map(encodeRfc3986)
+    .join('/')}`;
+
+  const queryEntries: Array<[string, string]> = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${params.accessKeyId}/${scope}`],
+    ['X-Amz-Date', amzDate],
+    ['X-Amz-Expires', String(expires)],
+    ['X-Amz-SignedHeaders', 'host'],
+  ];
+  queryEntries.sort((a, b) => a[0].localeCompare(b[0]));
+  const canonicalQuery = queryEntries
+    .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+    .join('&');
+
+  const canonicalHeaders = `host:${host}\n`;
+  const canonicalRequest = [
+    params.method,
+    canonicalUri,
+    canonicalQuery,
+    canonicalHeaders,
+    'host',
+    'UNSIGNED-PAYLOAD',
+  ].join('\n');
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    scope,
+    sha256HexServer(canonicalRequest),
+  ].join('\n');
+
+  const kDate = hmacSha256(`AWS4${params.secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, service);
+  const kSigning = hmacSha256(kService, 'aws4_request');
+  const signature = crypto
+    .createHmac('sha256', kSigning)
+    .update(stringToSign, 'utf8')
+    .digest('hex');
+
+  return {
+    url: `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`,
+    host,
+    canonicalUri,
+  };
+}
+
+function isAllowedProviderPublicUrl(
+  rawUrl: string,
+  provider: ExternalMediaProviderId | 'google-bucket'
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '169.254.169.254' ||
+    host.endsWith('.local') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    return false;
+  }
+  if (provider === 'cloudinary') {
+    const cloud = getCloudinaryEnv().cloudName.toLowerCase();
+    return host === 'res.cloudinary.com' && (!cloud || parsed.pathname.toLowerCase().startsWith(`/${cloud}/`));
+  }
+  if (provider === 'imagekit') {
+    const endpoint = getImageKitEnv().urlEndpoint;
+    if (endpoint) {
+      try {
+        return host === new URL(endpoint).hostname.toLowerCase();
+      } catch {
+        return false;
+      }
+    }
+    return host === 'ik.imagekit.io';
+  }
+  if (provider === 'cloudflare-r2') {
+    const base = getR2Env().publicBaseUrl;
+    if (base) {
+      try {
+        return host === new URL(base).hostname.toLowerCase();
+      } catch {
+        return false;
+      }
+    }
+    return host.endsWith('.r2.dev');
+  }
+  if (provider === 'google-bucket') {
+    return host === 'firebasestorage.googleapis.com' || host === 'storage.googleapis.com';
+  }
+  return false;
 }
 
 async function startServer() {
@@ -823,6 +1076,440 @@ async function startServer() {
       );
       fs.writeFileSync(PUBLIC_ENQUIRIES_FILE, JSON.stringify(updated));
       res.json({ ok: true });
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Universal Cloud Media Routing API (Cloudinary, Cloudflare R2, ImageKit)
+  // Private secrets remain strictly on the server; never returned to client.
+  // ---------------------------------------------------------------------------
+  app.get('/api/media/providers/status', async (req: Request, res: Response) => {
+    const authCheck = await verifyStaffRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const cloud = getCloudinaryEnv();
+    const r2 = getR2Env();
+    const ik = getImageKitEnv();
+    const gcsBucket = (
+      process.env.VITE_FIREBASE_STORAGE_BUCKET ||
+      process.env.FIREBASE_STORAGE_BUCKET ||
+      ''
+    ).trim();
+
+    res.json({
+      ok: true,
+      canUpload: authCheck.isOwner || MEDIA_UPLOADER_ROLES.has(authCheck.role),
+      canDelete: authCheck.isOwner,
+      providers: [
+        {
+          id: 'cloudinary',
+          name: 'Cloudinary',
+          configured: cloud.configured,
+          verifiedMode: cloud.configured ? 'Signed direct upload (SHA-1)' : 'Missing server secrets',
+          missingEnvVars: cloud.missing,
+          storageHint: 'Free tier: 25 GB credits/mo · Fast auto-optimization CDN',
+          maxFileSizeMb: { image: 15, video: 100, document: 25 },
+          publicHostHint: cloud.configured ? `res.cloudinary.com/${cloud.cloudName}` : '',
+          optional: false,
+        },
+        {
+          id: 'cloudflare-r2',
+          name: 'Cloudflare R2',
+          configured: r2.configured,
+          verifiedMode: r2.configured ? 'AWS SigV4 presigned PUT (5 min)' : 'Missing server secrets',
+          missingEnvVars: r2.missing,
+          storageHint: 'Free tier: 10 GB storage + zero egress bandwidth fees',
+          maxFileSizeMb: { image: 15, video: 100, document: 25 },
+          publicHostHint: r2.configured ? r2.publicBaseUrl : '',
+          optional: false,
+        },
+        {
+          id: 'imagekit',
+          name: 'ImageKit',
+          configured: ik.configured,
+          verifiedMode: ik.configured ? 'HMAC-SHA1 signed direct upload' : 'Missing server secrets',
+          missingEnvVars: ik.missing,
+          storageHint: 'Free tier: 20 GB bandwidth/mo · Real-time resize & WebP CDN',
+          maxFileSizeMb: { image: 15, video: 100, document: 25 },
+          publicHostHint: ik.configured ? (ik.urlEndpoint || 'ik.imagekit.io (auto from upload response)') : '',
+          optional: false,
+        },
+        {
+          id: 'google-bucket',
+          name: 'Google Cloud Storage Bucket',
+          configured: Boolean(gcsBucket),
+          verifiedMode: gcsBucket
+            ? 'Optional client SDK bucket (only when manually selected)'
+            : 'Configured inside Admin Settings → Google Bucket card',
+          missingEnvVars: gcsBucket ? [] : ['Google Bucket Settings (optional)'],
+          storageHint: 'Optional Blaze Plan bucket — never auto-selected',
+          maxFileSizeMb: { image: 15, video: 25, document: 25 },
+          publicHostHint: gcsBucket,
+          optional: true,
+        },
+      ],
+    });
+  });
+
+  app.post(
+    '/api/media/sign-upload',
+    express.json({ limit: '64kb' }),
+    async (req: Request, res: Response) => {
+      try {
+        const authCheck = await verifyStaffRequest(req);
+        if (!authCheck.ok) {
+          res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+          return;
+        }
+        if (!authCheck.isOwner && !MEDIA_UPLOADER_ROLES.has(authCheck.role)) {
+          res.status(403).json({
+            ok: false,
+            error: 'Only Store Owner or Outlet Manager can upload files to cloud storage.',
+          });
+          return;
+        }
+
+        const body = (req.body || {}) as {
+          provider?: unknown;
+          fileName?: unknown;
+          mimeType?: unknown;
+          fileSizeBytes?: unknown;
+          category?: unknown;
+        };
+
+        const provider = String(body.provider || '').trim().toLowerCase() as ExternalMediaProviderId;
+        if (!['cloudinary', 'cloudflare-r2', 'imagekit'].includes(provider)) {
+          res.status(400).json({
+            ok: false,
+            error: 'Invalid storage provider selected for server-signed upload.',
+          });
+          return;
+        }
+
+        const mimeCheck = classifyMediaMime(String(body.mimeType || ''));
+        if (!mimeCheck.ok) {
+          res.status(400).json({ ok: false, error: mimeCheck.error });
+          return;
+        }
+
+        const fileSizeBytes = Number(body.fileSizeBytes || 0);
+        if (!Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0) {
+          res.status(400).json({ ok: false, error: 'File appears to be empty.' });
+          return;
+        }
+        if (fileSizeBytes > mimeCheck.maxBytes) {
+          const maxMb = Math.round(mimeCheck.maxBytes / (1024 * 1024));
+          res.status(400).json({
+            ok: false,
+            error: `File exceeds the ${maxMb} MB limit for ${mimeCheck.kind} uploads.`,
+          });
+          return;
+        }
+
+        const stem = sanitizeMediaSegment(body.fileName, 'asset');
+        const folder = sanitizeMediaFolder(body.category);
+        const uniqueId = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+        const finalFileName = `${stem}-${uniqueId}${mimeCheck.ext}`;
+
+        if (provider === 'cloudinary') {
+          const env = getCloudinaryEnv();
+          if (!env.configured) {
+            res.status(503).json({
+              ok: false,
+              error: `Cloudinary is not configured on the server. Missing: ${env.missing.join(', ')}.`,
+            });
+            return;
+          }
+          const resourceType =
+            mimeCheck.kind === 'video' ? 'video' : mimeCheck.kind === 'document' ? 'raw' : 'image';
+          const timestamp = Math.floor(Date.now() / 1000);
+          const publicId = `${stem}-${uniqueId}`;
+          const signBase = `folder=${folder}&public_id=${publicId}&timestamp=${timestamp}${env.apiSecret}`;
+          const signature = crypto.createHash('sha1').update(signBase).digest('hex');
+
+          res.json({
+            ok: true,
+            provider: 'cloudinary',
+            fileKind: mimeCheck.kind,
+            method: 'POST',
+            uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(env.cloudName)}/${resourceType}/upload`,
+            resourceType,
+            fields: {
+              api_key: env.apiKey,
+              timestamp: String(timestamp),
+              signature,
+              folder,
+              public_id: publicId,
+            },
+          });
+          return;
+        }
+
+        if (provider === 'cloudflare-r2') {
+          const env = getR2Env();
+          if (!env.configured) {
+            res.status(503).json({
+              ok: false,
+              error: `Cloudflare R2 is not configured on the server. Missing: ${env.missing.join(', ')}.`,
+            });
+            return;
+          }
+          const objectKey = `${folder}/${finalFileName}`;
+          const signed = buildR2PresignedUrl({
+            method: 'PUT',
+            accountId: env.accountId,
+            accessKeyId: env.accessKeyId,
+            secretAccessKey: env.secretAccessKey,
+            bucketName: env.bucketName,
+            objectKey,
+            expiresInSec: 300,
+          });
+          const publicUrl = `${env.publicBaseUrl}/${objectKey
+            .split('/')
+            .map(encodeURIComponent)
+            .join('/')}`;
+
+          res.json({
+            ok: true,
+            provider: 'cloudflare-r2',
+            fileKind: mimeCheck.kind,
+            method: 'PUT',
+            uploadUrl: signed.url,
+            objectKey,
+            publicUrl,
+            headers: {
+              'Content-Type': String(body.mimeType || 'application/octet-stream'),
+            },
+          });
+          return;
+        }
+
+        if (provider === 'imagekit') {
+          const env = getImageKitEnv();
+          if (!env.configured) {
+            res.status(503).json({
+              ok: false,
+              error: `ImageKit is not configured on the server. Missing: ${env.missing.join(', ')}.`,
+            });
+            return;
+          }
+          const token = crypto.randomUUID();
+          const expire = Math.floor(Date.now() / 1000) + 300;
+          const signature = crypto
+            .createHmac('sha1', env.privateKey)
+            .update(`${token}${expire}`)
+            .digest('hex');
+
+          res.json({
+            ok: true,
+            provider: 'imagekit',
+            fileKind: mimeCheck.kind,
+            method: 'POST',
+            uploadUrl: 'https://upload.imagekit.io/api/v1/files/upload',
+            fields: {
+              publicKey: env.publicKey,
+              token,
+              expire: String(expire),
+              signature,
+              fileName: finalFileName,
+              folder: `/${folder}`,
+              useUniqueFileName: 'false',
+            },
+          });
+          return;
+        }
+      } catch (err) {
+        console.error('Cloud media sign-upload error:', err);
+        res.status(500).json({
+          ok: false,
+          error: 'Could not generate secure upload credentials. Please try again.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/media/verify-upload',
+    express.json({ limit: '16kb' }),
+    async (req: Request, res: Response) => {
+      const authCheck = await verifyStaffRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+        return;
+      }
+      const body = (req.body || {}) as { provider?: unknown; publicUrl?: unknown };
+      const provider = String(body.provider || '').trim().toLowerCase() as
+        | ExternalMediaProviderId
+        | 'google-bucket';
+      const publicUrl = String(body.publicUrl || '').trim();
+
+      if (!isAllowedProviderPublicUrl(publicUrl, provider)) {
+        res.status(400).json({
+          ok: false,
+          error: 'Returned URL did not match the selected cloud storage provider domain.',
+        });
+        return;
+      }
+
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const headRes = await fetch(publicUrl, {
+          method: 'HEAD',
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        if (headRes.status >= 400) {
+          res.json({
+            ok: true,
+            verified: false,
+            httpStatus: headRes.status,
+            warning: `Upload returned URL, but verification received HTTP ${headRes.status}. Check bucket public access.`,
+          });
+          return;
+        }
+        res.json({
+          ok: true,
+          verified: true,
+          httpStatus: headRes.status,
+          contentType: headRes.headers.get('content-type') || '',
+        });
+      } catch {
+        res.json({
+          ok: true,
+          verified: false,
+          httpStatus: 0,
+          warning: 'URL domain matches provider, but HEAD check timed out or was blocked by CDN.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/media/delete',
+    express.json({ limit: '16kb' }),
+    async (req: Request, res: Response) => {
+      try {
+        const authCheck = await verifyStaffRequest(req);
+        if (!authCheck.ok) {
+          res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+          return;
+        }
+        if (!authCheck.isOwner) {
+          res.status(403).json({
+            ok: false,
+            error: 'Only the Store Owner can permanently delete files from cloud storage.',
+          });
+          return;
+        }
+
+        const body = (req.body || {}) as {
+          provider?: unknown;
+          providerFileId?: unknown;
+          resourceType?: unknown;
+        };
+        const provider = String(body.provider || '').trim().toLowerCase() as ExternalMediaProviderId;
+        const providerFileId = String(body.providerFileId || '').trim();
+        if (!providerFileId || providerFileId.length > 300 || providerFileId.includes('..')) {
+          res.status(400).json({ ok: false, error: 'Valid provider file ID is required.' });
+          return;
+        }
+
+        if (provider === 'cloudinary') {
+          const env = getCloudinaryEnv();
+          if (!env.configured) {
+            res.status(503).json({ ok: false, error: 'Cloudinary server secrets are missing.' });
+            return;
+          }
+          const resourceType = ['image', 'video', 'raw'].includes(String(body.resourceType))
+            ? String(body.resourceType)
+            : 'image';
+          const timestamp = Math.floor(Date.now() / 1000);
+          const signBase = `public_id=${providerFileId}&timestamp=${timestamp}${env.apiSecret}`;
+          const signature = crypto.createHash('sha1').update(signBase).digest('hex');
+
+          const form = new URLSearchParams();
+          form.set('public_id', providerFileId);
+          form.set('api_key', env.apiKey);
+          form.set('timestamp', String(timestamp));
+          form.set('signature', signature);
+
+          const delRes = await fetch(
+            `https://api.cloudinary.com/v1_1/${encodeURIComponent(env.cloudName)}/${resourceType}/destroy`,
+            { method: 'POST', body: form }
+          );
+          const delJson = (await delRes.json().catch(() => ({}))) as { result?: string; error?: { message?: string } };
+          if (!delRes.ok || (delJson.result !== 'ok' && delJson.result !== 'not found')) {
+            res.status(502).json({
+              ok: false,
+              error: delJson.error?.message || 'Cloudinary refused to delete this file.',
+            });
+            return;
+          }
+          res.json({ ok: true, result: delJson.result });
+          return;
+        }
+
+        if (provider === 'cloudflare-r2') {
+          const env = getR2Env();
+          if (!env.configured) {
+            res.status(503).json({ ok: false, error: 'Cloudflare R2 server secrets are missing.' });
+            return;
+          }
+          const signed = buildR2PresignedUrl({
+            method: 'DELETE',
+            accountId: env.accountId,
+            accessKeyId: env.accessKeyId,
+            secretAccessKey: env.secretAccessKey,
+            bucketName: env.bucketName,
+            objectKey: providerFileId,
+            expiresInSec: 120,
+          });
+          const delRes = await fetch(signed.url, { method: 'DELETE' });
+          if (!delRes.ok && delRes.status !== 404) {
+            res.status(502).json({
+              ok: false,
+              error: `Cloudflare R2 delete failed with HTTP ${delRes.status}.`,
+            });
+            return;
+          }
+          res.json({ ok: true, result: 'deleted' });
+          return;
+        }
+
+        if (provider === 'imagekit') {
+          const env = getImageKitEnv();
+          if (!env.configured) {
+            res.status(503).json({ ok: false, error: 'ImageKit server secrets are missing.' });
+            return;
+          }
+          const basicAuth = Buffer.from(`${env.privateKey}:`).toString('base64');
+          const delRes = await fetch(
+            `https://api.imagekit.io/v1/files/${encodeURIComponent(providerFileId)}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Basic ${basicAuth}` },
+            }
+          );
+          if (!delRes.ok && delRes.status !== 404) {
+            res.status(502).json({
+              ok: false,
+              error: `ImageKit delete failed with HTTP ${delRes.status}.`,
+            });
+            return;
+          }
+          res.json({ ok: true, result: 'deleted' });
+          return;
+        }
+
+        res.status(400).json({ ok: false, error: 'Unsupported provider for remote delete.' });
+      } catch (err) {
+        console.error('Cloud media delete error:', err);
+        res.status(500).json({ ok: false, error: 'Failed to delete file from cloud provider.' });
+      }
     }
   );
 

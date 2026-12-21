@@ -1736,6 +1736,143 @@ service cloud.firestore {
 
       allow delete: if isVerifiedUser() && isValidId(entryId) && isStaff();
     }
+
+    // ---------------------------------------------------------
+    // 27. Central Cloud Media Library (/cloudMediaLibrary/{fileId})
+    // ---------------------------------------------------------
+    function isMediaUploader() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        hasUserDoc() &&
+        userDoc().role == 'Outlet Manager'
+      );
+    }
+
+    function isValidCloudProvider(provider) {
+      return provider in ['cloudinary', 'cloudflare-r2', 'imagekit', 'google-bucket'];
+    }
+
+    function isValidCloudMediaKeys(data) {
+      return data.keys().hasAll([
+          'id', 'fileName', 'publicUrl', 'provider', 'providerFileId',
+          'mimeType', 'fileKind', 'category', 'sizeBytes', 'verified',
+          'uploadedByUid', 'uploadedByEmail', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fileName', 'publicUrl', 'provider', 'providerFileId',
+          'resourceType', 'mimeType', 'fileKind', 'category', 'sizeBytes',
+          'width', 'height', 'altText', 'tags', 'verified',
+          'uploadedByUid', 'uploadedByEmail', 'createdAtIso', 'updatedAtIso',
+          'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidCloudMediaBody(data, fileId) {
+      return (data.id is string && data.id == fileId && isValidId(data.id)) &&
+        isStr(data.fileName, 1, 200) &&
+        (isStr(data.publicUrl, 12, 1000) && data.publicUrl.matches('^https://.+')) &&
+        isValidCloudProvider(data.provider) &&
+        isStr(data.providerFileId, 1, 300) &&
+        (!('resourceType' in data) || data.resourceType in ['image', 'video', 'raw']) &&
+        isStr(data.mimeType, 3, 100) &&
+        (data.fileKind in ['image', 'video', 'document']) &&
+        isStr(data.category, 1, 80) &&
+        isNum(data.sizeBytes, 1, 104857600) &&
+        isOptNum(data, 'width', 20000) &&
+        isOptNum(data, 'height', 20000) &&
+        isOptStr(data, 'altText', 240) &&
+        isOptList(data, 'tags', 15) &&
+        (data.verified is bool) &&
+        isStr(data.uploadedByUid, 1, 128) &&
+        isStr(data.uploadedByEmail, 3, 254) &&
+        isStr(data.createdAtIso, 10, 40) &&
+        isStr(data.updatedAtIso, 10, 40) &&
+        (data.createdAt is timestamp) &&
+        (data.updatedAt is timestamp);
+    }
+
+    function isValidCloudMediaRecord(data, fileId) {
+      return isValidCloudMediaKeys(data) && isValidCloudMediaBody(data, fileId);
+    }
+
+    match /cloudMediaLibrary/{fileId} {
+      allow get: if isVerifiedUser() && isValidId(fileId) && isStaff();
+      allow list: if isStaff();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(fileId) &&
+        isMediaUploader() &&
+        isValidCloudMediaRecord(incoming(), fileId) &&
+        incoming().uploadedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(fileId) &&
+        isMediaUploader() &&
+        isValidCloudMediaRecord(incoming(), fileId) &&
+        incoming().id == existing().id &&
+        incoming().uploadedByUid == existing().uploadedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(fileId);
+    }
+
+    // ---------------------------------------------------------
+    // 28. Immutable Media Upload Audit Logs (/mediaUploadLogs/{logId})
+    // ---------------------------------------------------------
+    function isValidMediaUploadLogKeys(data) {
+      return data.keys().hasAll([
+          'id', 'action', 'provider', 'fileName', 'status',
+          'uploadedByUid', 'uploadedByEmail', 'createdAtIso', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'action', 'provider', 'fileName', 'publicUrl',
+          'status', 'errorMessage', 'uploadedByUid', 'uploadedByEmail',
+          'createdAtIso', 'createdAt'
+        ]);
+    }
+
+    function isValidMediaUploadLogBody(data, logId) {
+      return (data.id is string && data.id == logId && isValidId(data.id)) &&
+        (data.action in ['upload', 'replace', 'delete', 'error']) &&
+        isValidCloudProvider(data.provider) &&
+        isStr(data.fileName, 1, 200) &&
+        (!('publicUrl' in data) || (isStr(data.publicUrl, 1, 1000) && data.publicUrl.matches('^https://.+'))) &&
+        (data.status in ['success', 'failed']) &&
+        isOptStr(data, 'errorMessage', 500) &&
+        isStr(data.uploadedByUid, 1, 128) &&
+        isStr(data.uploadedByEmail, 3, 254) &&
+        isStr(data.createdAtIso, 10, 40) &&
+        (data.createdAt is timestamp);
+    }
+
+    function isValidMediaUploadLog(data, logId) {
+      return isValidMediaUploadLogKeys(data) && isValidMediaUploadLogBody(data, logId);
+    }
+
+    match /mediaUploadLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) && (
+        isAdmin() ||
+        existing().uploadedByUid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() ||
+        resource.data.uploadedByUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isMediaUploader() &&
+        isValidMediaUploadLog(incoming(), logId) &&
+        incoming().uploadedByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
   }
 }
 

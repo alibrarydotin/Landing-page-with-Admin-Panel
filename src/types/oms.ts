@@ -22,6 +22,7 @@ export type ModuleId =
   | 'custom-page'
   | 'vendors-venues'
   | 'quotations-payments'
+  | 'media-library'
   | 'storefront-preview';
 
 export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';
@@ -1052,6 +1053,7 @@ export interface StoreSettings {
   showFeedbackQrOnBill?: boolean;
   feedbackQrUrl?: string;
   googleBucketConfig?: GoogleBucketConfig;
+  defaultMediaProvider?: CloudStorageProviderId;
   storefrontServices?: StorefrontServiceConfig[];
   customPages?: CustomBuiltPage[];
   customIconLibrary?: CustomUploadedIcon[];
@@ -1949,6 +1951,49 @@ export interface PaymentLedgerEntryDoc {
   recordedByName: string;
   createdAtIso: string;
   updatedAtIso: string;
+}
+
+export type CloudStorageProviderId =
+  | 'cloudinary'
+  | 'cloudflare-r2'
+  | 'imagekit'
+  | 'google-bucket';
+
+export type CloudMediaFileKind = 'image' | 'video' | 'document';
+
+export interface CloudMediaRecord {
+  id: string;
+  fileName: string;
+  publicUrl: string;
+  provider: CloudStorageProviderId;
+  providerFileId: string;
+  resourceType?: 'image' | 'video' | 'raw';
+  mimeType: string;
+  fileKind: CloudMediaFileKind;
+  category: string;
+  sizeBytes: number;
+  width?: number;
+  height?: number;
+  altText?: string;
+  tags?: string[];
+  verified: boolean;
+  uploadedByUid: string;
+  uploadedByEmail: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface MediaUploadLogEntry {
+  id: string;
+  action: 'upload' | 'replace' | 'delete' | 'error';
+  provider: CloudStorageProviderId;
+  fileName: string;
+  publicUrl?: string;
+  status: 'success' | 'failed';
+  errorMessage?: string;
+  uploadedByUid: string;
+  uploadedByEmail: string;
+  createdAtIso: string;
 }
 
 

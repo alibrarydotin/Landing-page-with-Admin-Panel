@@ -22,6 +22,7 @@ import { CustomersLoyaltyScreen } from './screens/CustomersLoyaltyScreen';
 import { FoodExhibitionAdminScreen } from './screens/FoodExhibitionAdminScreen';
 import { InventoryRecipesScreen } from './screens/InventoryRecipesScreen';
 import { MarketingScreen } from './screens/MarketingScreen';
+import { MediaLibraryScreen } from './screens/MediaLibraryScreen';
 import { OrdersKitchenScreen } from './screens/OrdersKitchenScreen';
 import { OverviewScreen } from './screens/OverviewScreen';
 import { CustomPageRenderer } from './components/CustomPageRenderer';
@@ -98,6 +99,8 @@ function ActiveScreenRouter() {
       return <VendorsVenuesScreen />;
     case 'quotations-payments':
       return <QuotationsPaymentsScreen />;
+    case 'media-library':
+      return <MediaLibraryScreen />;
     case 'settings':
       return <SettingsRolesScreen />;
     case 'storefront-preview':
