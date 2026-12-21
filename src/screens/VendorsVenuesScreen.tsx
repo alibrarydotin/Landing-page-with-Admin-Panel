@@ -152,6 +152,7 @@ export const VendorsVenuesScreen: React.FC = () => {
   };
 
   const [autoSeededHallNotice, setAutoSeededHallNotice] = useState(false);
+  const [savingVenue, setSavingVenue] = useState(false);
 
   const openNewVenue = () => {
     const nowIso = new Date().toISOString();
@@ -2100,6 +2101,7 @@ export const VendorsVenuesScreen: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={savingVenue}
                 onClick={async () => {
                   if (!editingVenue.name.trim()) {
                     showToast('Step 1: Main Venue / Property Name zaroori hai');
@@ -2132,15 +2134,36 @@ export const VendorsVenuesScreen: React.FC = () => {
                     );
                     return;
                   }
-                  await saveVenueProfile(editingVenue);
-                  setEditingVenue(null);
-                  setVenuePhotoUrlDraft('');
-                  setSpacePhotoUrlDrafts({});
-                  showToast('Main Venue, individual Halls & photos saved!');
+                  setSavingVenue(true);
+                  try {
+                    const result = await saveVenueProfile(editingVenue);
+                    setEditingVenue(null);
+                    setVenuePhotoUrlDraft('');
+                    setSpacePhotoUrlDrafts({});
+                    if (
+                      result.savedToCloud &&
+                      !result.strippedBase64ForCloud &&
+                      !result.usedLegacySchema
+                    ) {
+                      showToast('Main Venue, sabhi Halls & photos live cloud par save ho gaye!');
+                    } else if (result.savedToCloud) {
+                      showToast(
+                        'Venue aur sabhi naye Halls cloud + device par save ho gaye! (Badi photos / booked dates is device par safe hain)'
+                      );
+                    } else {
+                      showToast(
+                        'Venue aur sabhi naye Halls is device par safe save ho gaye — refresh par bhi rahenge! Cloud sync abhi quota/rules ke karan pending hai.'
+                      );
+                    }
+                  } finally {
+                    setSavingVenue(false);
+                  }
                 }}
-                className="px-5 py-2 rounded-xl bg-[#411902] hover:bg-[#5B270A] text-white text-xs font-bold cursor-pointer"
+                className={`px-5 py-2 rounded-xl bg-[#411902] text-white text-xs font-bold ${
+                  savingVenue ? 'opacity-70 cursor-wait' : 'hover:bg-[#5B270A] cursor-pointer'
+                }`}
               >
-                Save Venue
+                {savingVenue ? 'Saving...' : 'Save Venue'}
               </button>
             </div>
           </div>

@@ -34,6 +34,8 @@ const LS_EQUIPMENT_PENDING = 'oms_master_equipment_pending_v1';
 const LS_EQUIPMENT_DELETED = 'oms_master_equipment_deleted_v1';
 const EQUIP_IDB_NAME = 'oms_equipment_store_v1';
 const EQUIP_IDB_STORE = 'equipment';
+const VENUE_IDB_NAME = 'oms_venues_store_v1';
+const VENUE_IDB_STORE = 'venues';
 
 let inMemoryEquipmentCache: EquipmentAssetDoc[] | null = null;
 let inMemoryPendingEquipmentIds: Set<string> | null = null;
@@ -41,6 +43,10 @@ let inMemoryDeletedEquipmentIds: Set<string> | null = null;
 let equipmentIdbHydrated = false;
 let equipmentIdbPromise: Promise<IDBDatabase | null> | null = null;
 const equipmentListeners = new Set<(rows: EquipmentAssetDoc[]) => void>();
+
+let inMemoryVenueCache: VenueProfileDoc[] | null = null;
+let venueIdbHydrated = false;
+let venueIdbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openEquipmentIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -98,6 +104,193 @@ async function writeAllEquipmentToIdb(rows: EquipmentAssetDoc[]): Promise<void> 
     } catch {
       resolve();
     }
+  });
+}
+
+function openVenueIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (venueIdbPromise) return venueIdbPromise;
+  venueIdbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = indexedDB.open(VENUE_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const dbInst = req.result;
+        if (!dbInst.objectStoreNames.contains(VENUE_IDB_STORE)) {
+          dbInst.createObjectStore(VENUE_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return venueIdbPromise;
+}
+
+async function readAllVenuesFromIdb(): Promise<VenueProfileDoc[]> {
+  const dbInst = await openVenueIdb();
+  if (!dbInst) return [];
+  return await new Promise<VenueProfileDoc[]>((resolve) => {
+    try {
+      const tx = dbInst.transaction(VENUE_IDB_STORE, 'readonly');
+      const store = tx.objectStore(VENUE_IDB_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        resolve(Array.isArray(req.result) ? (req.result as VenueProfileDoc[]) : []);
+      };
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function writeAllVenuesToIdb(rows: VenueProfileDoc[]): Promise<void> {
+  const dbInst = await openVenueIdb();
+  if (!dbInst) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = dbInst.transaction(VENUE_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(VENUE_IDB_STORE);
+      store.clear();
+      rows.forEach((row) => {
+        store.put(row);
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function stripBase64FromVenue(venue: VenueProfileDoc): VenueProfileDoc {
+  return {
+    ...venue,
+    photos: Array.isArray(venue.photos)
+      ? venue.photos.filter((p) => typeof p === 'string' && !p.startsWith('data:'))
+      : [],
+    spaces: Array.isArray(venue.spaces)
+      ? venue.spaces.map((sp) => ({
+          ...sp,
+          photos: Array.isArray(sp.photos)
+            ? sp.photos.filter((p) => typeof p === 'string' && !p.startsWith('data:'))
+            : [],
+        }))
+      : [],
+  };
+}
+
+function persistVenueCache(rows: VenueProfileDoc[]): void {
+  const sorted = sortByNewest(rows);
+  inMemoryVenueCache = sorted;
+  void writeAllVenuesToIdb(sorted);
+  try {
+    window.localStorage.setItem(LS_VENUES, JSON.stringify(sorted));
+  } catch {
+    // QuotaExceededError when base64 hall/venue photos fill localStorage — save compact copy so halls & details survive
+    try {
+      window.localStorage.setItem(
+        LS_VENUES,
+        JSON.stringify(sorted.map(stripBase64FromVenue))
+      );
+    } catch {
+      // IndexedDB & in-memory cache still hold the complete list
+    }
+  }
+}
+
+function getCurrentVenueList(): VenueProfileDoc[] {
+  if (inMemoryVenueCache !== null) {
+    return inMemoryVenueCache;
+  }
+  const rows = sortByNewest(
+    readOrSeed(LS_VENUES, () =>
+      buildInitialMasterVenues(getUid(), new Date().toISOString())
+    )
+  );
+  inMemoryVenueCache = rows;
+  return rows;
+}
+
+function mergeVenuePhotos(
+  newer: VenueProfileDoc,
+  older: VenueProfileDoc
+): VenueProfileDoc {
+  const olderSpacesById = new Map((older.spaces || []).map((s) => [s.id, s]));
+  const mergedSpaces = (newer.spaces || []).map((sp) => {
+    const prevSp = olderSpacesById.get(sp.id);
+    if (!prevSp) return sp;
+    return {
+      ...sp,
+      photos:
+        Array.isArray(sp.photos) && sp.photos.length > 0
+          ? sp.photos
+          : Array.isArray(prevSp.photos)
+            ? prevSp.photos
+            : [],
+    };
+  });
+
+  return {
+    ...older,
+    ...newer,
+    photos:
+      Array.isArray(newer.photos) && newer.photos.length > 0
+        ? newer.photos
+        : Array.isArray(older.photos)
+          ? older.photos
+          : [],
+    spaces: mergedSpaces,
+    bookedRanges:
+      Array.isArray(newer.bookedRanges) && newer.bookedRanges.length > 0
+        ? newer.bookedRanges
+        : Array.isArray(older.bookedRanges)
+          ? older.bookedRanges
+          : [],
+  };
+}
+
+function mergeVenueLists(
+  cloudRows: VenueProfileDoc[],
+  localRows: VenueProfileDoc[]
+): VenueProfileDoc[] {
+  const byId = new Map<string, VenueProfileDoc>();
+
+  for (const local of localRows) {
+    if (!local?.id) continue;
+    byId.set(local.id, local);
+  }
+
+  for (const cloud of cloudRows) {
+    if (!cloud?.id) continue;
+    const local = byId.get(cloud.id);
+    if (!local) {
+      byId.set(cloud.id, cloud);
+      continue;
+    }
+    const localTs = local.updatedAtIso || local.createdAtIso || '';
+    const cloudTs = cloud.updatedAtIso || cloud.createdAtIso || '';
+    // Keep the newer record so a stale Firestore snapshot NEVER wipes out newly added halls after refresh
+    if (localTs > cloudTs) {
+      byId.set(cloud.id, mergeVenuePhotos(local, cloud));
+    } else {
+      byId.set(cloud.id, mergeVenuePhotos(cloud, local));
+    }
+  }
+
+  return sortByNewest(Array.from(byId.values()));
+}
+
+function hydrateVenuesFromIdbOnce(): void {
+  if (venueIdbHydrated) return;
+  venueIdbHydrated = true;
+  void readAllVenuesFromIdb().then((idbRows) => {
+    if (idbRows.length === 0) return;
+    const merged = mergeVenueLists(getCurrentVenueList(), idbRows);
+    inMemoryVenueCache = merged;
+    venueListeners.forEach((cb) => cb(merged));
   });
 }
 
@@ -338,26 +531,20 @@ function mergeCachedBookedRanges(
 
 export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
   venueListeners.add(onData);
-  const initial = sortByNewest(
-    readOrSeed(LS_VENUES, () =>
-      buildInitialMasterVenues(getUid(), new Date().toISOString())
-    )
-  );
+  const initial = getCurrentVenueList();
   onData(initial);
+  hydrateVenuesFromIdbOnce();
 
   const unsub = onSnapshot(
     query(collection(db, 'venues'), limit(150)),
     (snap) => {
       if (!snap.empty) {
-        const cachedNow = readOrSeed<VenueProfileDoc>(LS_VENUES, () => []);
-        const rows = sortByNewest(
-          mergeCachedBookedRanges(
-            snap.docs.map((d) => d.data() as VenueProfileDoc),
-            cachedNow
-          )
+        const merged = mergeVenueLists(
+          snap.docs.map((d) => d.data() as VenueProfileDoc),
+          getCurrentVenueList()
         );
-        writeCache(LS_VENUES, rows);
-        onData(rows);
+        persistVenueCache(merged);
+        onData(merged);
       }
     },
     (err) => logFirestoreError(err, OperationType.LIST, 'venues')
@@ -374,14 +561,15 @@ export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () =
  * Matches firestore.rules allow list predicate (published == true && active == true).
  */
 export function subscribePublicVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
-  const cached = sortByNewest(
-    readOrSeed(LS_VENUES, () =>
-      buildInitialMasterVenues(getUid(), new Date().toISOString())
-    ).filter((v) => v.published && v.active)
-  );
-  onData(cached);
+  const emit = (rows: VenueProfileDoc[]) => {
+    onData(rows.filter((v) => v.published && v.active));
+  };
 
-  return onSnapshot(
+  emit(getCurrentVenueList());
+  hydrateVenuesFromIdbOnce();
+  venueListeners.add(emit);
+
+  const unsub = onSnapshot(
     query(
       collection(db, 'venues'),
       where('published', '==', true),
@@ -389,22 +577,24 @@ export function subscribePublicVenues(onData: (rows: VenueProfileDoc[]) => void)
       limit(40)
     ),
     (snap) => {
-      const cachedNow = readOrSeed<VenueProfileDoc>(LS_VENUES, () => []);
-      const rows = sortByNewest(
-        mergeCachedBookedRanges(
-          snap.docs.map((d) => d.data() as VenueProfileDoc),
-          cachedNow
-        )
+      const merged = mergeVenueLists(
+        snap.docs.map((d) => d.data() as VenueProfileDoc),
+        getCurrentVenueList()
       );
-      if (rows.length > 0) {
-        writeCache(LS_VENUES, rows);
-        onData(rows);
-      } else if (!snap.metadata.fromCache) {
+      if (merged.length > 0) {
+        persistVenueCache(merged);
+        emit(merged);
+      } else if (!snap.metadata.fromCache && getCurrentVenueList().length === 0) {
         onData([]);
       }
     },
     (err) => logFirestoreError(err, OperationType.LIST, 'venues/public')
   );
+
+  return () => {
+    venueListeners.delete(emit);
+    unsub();
+  };
 }
 
 function mergeCachedEquipmentMedia(
@@ -748,7 +938,14 @@ function buildVenueCloudPayload(
   return payload;
 }
 
-export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
+export interface SaveVenueResult {
+  venue: VenueProfileDoc;
+  savedToCloud: boolean;
+  strippedBase64ForCloud: boolean;
+  usedLegacySchema: boolean;
+}
+
+export async function saveVenueProfile(venue: VenueProfileDoc): Promise<SaveVenueResult> {
   const uid = getUid();
   const nowIso = new Date().toISOString();
   const cleanBookedRanges = Array.isArray(venue.bookedRanges)
@@ -794,10 +991,16 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
     createdAtIso: venue.createdAtIso || nowIso,
     updatedAtIso: nowIso,
   };
-  const current = readOrSeed<VenueProfileDoc>(LS_VENUES, () => []);
+
+  // Persist COMPLETE venue (including ALL halls & base64 photos) to memory + IndexedDB + compact LS fallback
+  const current = getCurrentVenueList();
   const next = sortByNewest([clean, ...current.filter((v) => v.id !== clean.id)]);
-  writeCache(LS_VENUES, next);
+  persistVenueCache(next);
   venueListeners.forEach((cb) => cb(next));
+
+  let savedToCloud = false;
+  let strippedBase64ForCloud = false;
+  let usedLegacySchema = false;
 
   try {
     const refDoc = doc(db, 'venues', clean.id);
@@ -805,8 +1008,17 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
     const createdByUid = prev.exists() ? (prev.data().createdByUid || uid) : uid;
     const createdAtVal = prev.exists() ? (prev.data().createdAt || serverTimestamp()) : serverTimestamp();
     const shouldTryBookedRanges = cleanBookedRanges.length > 0;
+
+    // Guard against Firestore's hard 1MB document limit when venues/halls contain base64 photos
+    const fullApproxBytes = JSON.stringify(clean).length;
+    const cloudCandidate =
+      fullApproxBytes >= 850000 ? stripBase64FromVenue(clean) : clean;
+    if (fullApproxBytes >= 850000) {
+      strippedBase64ForCloud = true;
+    }
+
     const payload = buildVenueCloudPayload(
-      clean,
+      cloudCandidate,
       createdByUid,
       createdAtVal,
       serverTimestamp(),
@@ -815,19 +1027,22 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
 
     try {
       await setDoc(refDoc, payload);
+      savedToCloud = true;
     } catch (writeErr) {
       if (shouldTryBookedRanges && isPermissionDeniedError(writeErr)) {
-        // Live deployed rules may not include bookedRanges yet; retry without it so venue & hall edits still save.
+        // Live deployed rules may not include bookedRanges yet; retry without it so venue & hall edits still save to cloud.
         const fallbackPayload = buildVenueCloudPayload(
-          clean,
+          cloudCandidate,
           createdByUid,
           createdAtVal,
           serverTimestamp(),
           false
         );
         await setDoc(refDoc, fallbackPayload);
+        savedToCloud = true;
+        usedLegacySchema = true;
         console.warn(
-          `Saved venue ${clean.id} without bookedRanges because deployed Firestore rules rejected the new field. Booked dates remain cached locally until rules are deployed.`
+          `Saved venue ${clean.id} without bookedRanges because deployed Firestore rules rejected the new field. Booked dates remain cached safely in IndexedDB.`
         );
       } else {
         throw writeErr;
@@ -836,6 +1051,13 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<void> {
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, `venues/${clean.id}`);
   }
+
+  return {
+    venue: clean,
+    savedToCloud,
+    strippedBase64ForCloud,
+    usedLegacySchema,
+  };
 }
 
 export interface SaveEquipmentResult {
@@ -973,7 +1195,7 @@ export async function seedInitialVendorsAndVenuesToCloud(): Promise<void> {
   const uid = getUid();
   const nowIso = new Date().toISOString();
   const vendors = readOrSeed(LS_VENDORS, () => buildInitialMasterVendors(uid, nowIso));
-  const venues = readOrSeed(LS_VENUES, () => buildInitialMasterVenues(uid, nowIso));
+  const venues = getCurrentVenueList();
   const equipment = readOrSeed(LS_EQUIPMENT, () => buildInitialEquipmentAssets(uid, nowIso));
 
   try {
