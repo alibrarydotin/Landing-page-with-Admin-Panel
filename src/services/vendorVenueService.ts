@@ -513,22 +513,6 @@ export function subscribeVendors(onData: (rows: VendorProfileDoc[]) => void): ()
   };
 }
 
-function mergeCachedBookedRanges(
-  cloudRows: VenueProfileDoc[],
-  cachedRows: VenueProfileDoc[]
-): VenueProfileDoc[] {
-  if (cachedRows.length === 0) return cloudRows;
-  const cachedById = new Map(cachedRows.map((v) => [v.id, v]));
-  return cloudRows.map((row) => {
-    if (Array.isArray(row.bookedRanges)) return row;
-    const prev = cachedById.get(row.id);
-    if (prev && Array.isArray(prev.bookedRanges) && prev.bookedRanges.length > 0) {
-      return { ...row, bookedRanges: prev.bookedRanges };
-    }
-    return row;
-  });
-}
-
 export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
   venueListeners.add(onData);
   const initial = getCurrentVenueList();
