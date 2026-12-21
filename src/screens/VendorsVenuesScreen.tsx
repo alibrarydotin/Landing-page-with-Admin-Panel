@@ -180,6 +180,7 @@ export const VendorsVenuesScreen: React.FC = () => {
           baseRentalInr: 45000,
           roomsAvailableCount: 12,
           parkingCapacityCars: 60,
+          cateringPolicy: 'outside_allowed',
           description: '',
           photos: [],
         },
@@ -224,6 +225,7 @@ export const VendorsVenuesScreen: React.FC = () => {
             baseRentalInr: 45000,
             roomsAvailableCount: ven.roomsAvailableCount,
             parkingCapacityCars: ven.parkingCapacityCars,
+            cateringPolicy: ven.cateringPolicy,
             description: '',
             photos: [],
           },
@@ -594,6 +596,13 @@ export const VendorsVenuesScreen: React.FC = () => {
                       {ven.spaces.map((sp) => {
                         const spRooms = sp.roomsAvailableCount ?? ven.roomsAvailableCount;
                         const spCars = sp.parkingCapacityCars ?? ven.parkingCapacityCars;
+                        const spPolicy = sp.cateringPolicy ?? ven.cateringPolicy;
+                        const spPolicyLabel =
+                          spPolicy === 'in_house_only'
+                            ? 'In-House Only'
+                            : spPolicy === 'panel_royalty'
+                              ? 'Panel Royalty'
+                              : 'Outside Allowed';
                         return (
                           <div
                             key={sp.id}
@@ -605,7 +614,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                                 {sp.indoorOutdoor} • Seat {sp.capacitySeating} / Float{' '}
                                 {sp.capacityFloating} • {sp.areaSqFt.toLocaleString('en-IN')} sq.ft
                                 {' • '}
-                                {spRooms} Rooms • {spCars} Cars
+                                {spRooms} Rooms • {spCars} Cars • {spPolicyLabel}
                               </span>
                             </div>
                             <span className="font-mono font-bold text-[#A5374F] shrink-0">
@@ -1333,6 +1342,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                         baseRentalInr: 45000,
                         roomsAvailableCount: editingVenue.roomsAvailableCount,
                         parkingCapacityCars: editingVenue.parkingCapacityCars,
+                        cateringPolicy: editingVenue.cateringPolicy,
                         description: '',
                         photos: [],
                       };
@@ -1524,6 +1534,24 @@ export const VendorsVenuesScreen: React.FC = () => {
                             }
                             className="h-9 px-2.5 rounded-lg border border-stone-300 bg-white font-mono tabular-nums focus:outline-none focus:border-[#411902]"
                           />
+                        </label>
+                        <label className="flex flex-col gap-1 col-span-2 sm:col-span-3">
+                          <span className="text-[10.5px] font-semibold text-[#411902]">
+                            Catering Policy (This Hall) *
+                          </span>
+                          <select
+                            value={sp.cateringPolicy ?? editingVenue.cateringPolicy}
+                            onChange={(e) =>
+                              updateSpace({
+                                cateringPolicy: e.target.value as VenueProfileDoc['cateringPolicy'],
+                              })
+                            }
+                            className="h-9 px-2.5 rounded-lg border border-stone-300 bg-white focus:outline-none focus:border-[#411902]"
+                          >
+                            <option value="outside_allowed">Outside Catering Allowed</option>
+                            <option value="in_house_only">In-House Catering Only</option>
+                            <option value="panel_royalty">Panel Catering (Royalty Applies)</option>
+                          </select>
                         </label>
                       </div>
 

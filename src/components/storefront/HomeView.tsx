@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { parseYouTubeVideo } from '../../utils/youtube';
 import {
   ArrowRight,
   Award,
@@ -120,6 +121,8 @@ export function HomeView({
   const [activeEventIdx, setActiveEventIdx] = useState(0);
   const [activeTierIdx, setActiveTierIdx] = useState(0);
   const [hallTab, setHallTab] = useState<'ranked' | 'combos'>('ranked');
+  const [activePromoId, setActivePromoId] = useState<string | null>(null);
+  const [promoDismissed, setPromoDismissed] = useState(false);
 
   const theme = settings.theme;
   const resolvedHeroLogo = resolveSlotLogoInfo(theme, 'landingHeroBadge');
@@ -190,6 +193,16 @@ export function HomeView({
     ? availableItems.filter((m) => m.popular)
     : availableItems
   ).slice(0, 4);
+
+  const firstHomePromoId = bestSellers.find((m) => Boolean(parseYouTubeVideo(m.promoYoutubeUrl)))?.id ?? null;
+
+  useEffect(() => {
+    if (promoDismissed || activePromoId || !firstHomePromoId) return;
+    const t = window.setTimeout(() => {
+      setActivePromoId(firstHomePromoId);
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [promoDismissed, activePromoId, firstHomePromoId]);
 
   const topCategories = menuCategories.slice(0, 5).map((cat) => {
     const itemsInCat = availableItems.filter((m) => m.category === cat);
@@ -455,9 +468,18 @@ export function HomeView({
                 item={item}
                 theme={theme}
                 isFavorite={favorites.includes(item.id)}
+                isPromoPlaying={activePromoId === item.id}
                 onToggleFavorite={onToggleFavorite}
                 onQuickAdd={onQuickAdd}
                 onCustomize={onCustomize}
+                onWatchPromo={(target) => {
+                  setPromoDismissed(false);
+                  setActivePromoId(target.id);
+                }}
+                onClosePromo={() => {
+                  setActivePromoId(null);
+                  setPromoDismissed(true);
+                }}
               />
             ))}
           </div>

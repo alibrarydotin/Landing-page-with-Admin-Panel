@@ -6,6 +6,7 @@ export const CLOUDINARY_STORE_PIN_LOGO_URL =
 
 export const DEFAULT_LOGO_PLACEMENTS: Record<LogoSlotKey, LogoSlotSource> = {
   landingHeader: 'admin',
+  mobileSidebar: 'circle',
   landingHeroBadge: 'admin',
   landingFooter: 'circle',
   storeMapPin: 'circle',
@@ -29,6 +30,12 @@ export const LOGO_SLOT_DESCRIPTORS: LogoSlotDescriptor[] = [
     label: 'Landing Page Top Navbar',
     area: 'Website',
     description: 'Main header bar logo beside One More Scoop brand title',
+  },
+  {
+    key: 'mobileSidebar',
+    label: 'Mobile Sidebar Drawer',
+    area: 'Website',
+    description: 'Logo inside the mobile slide-out navigation menu',
   },
   {
     key: 'landingHeroBadge',
@@ -99,12 +106,16 @@ export function resolveSlotLogoSrc(
   const adminUrl = theme?.adminLogoUrl?.trim();
   const circleUrl = theme?.brandLogoUrl?.trim();
   const mapPinCustomUrl = theme?.mapPinLogoUrl?.trim();
+  const mobileSidebarCustomUrl = theme?.mobileSidebarLogoUrl?.trim();
 
   if (source === 'admin') {
     return adminUrl || STITCH_LOGO_URL;
   }
   if (slot === 'storeMapPin') {
     return mapPinCustomUrl || circleUrl || CLOUDINARY_STORE_PIN_LOGO_URL;
+  }
+  if (slot === 'mobileSidebar') {
+    return mobileSidebarCustomUrl || circleUrl || STITCH_LOGO_URL;
   }
   return circleUrl || STITCH_LOGO_URL;
 }

@@ -5,7 +5,9 @@ import { useOms } from '../context/OmsContext';
 import { IMG_CAKE, IMG_COFFEE, IMG_PASTA, IMG_TRUFFLE, IMG_WAFFLE } from '../data/seedData';
 import { DietaryTag, MenuCategory, MenuItem } from '../types/oms';
 import { validateAndProcessProductImage } from '../utils/imageUpload';
+import { validateExternalMediaUrl } from '../utils/mediaUrlValidator';
 import { downloadMenuCatalogA4ReportPdf } from '../utils/pdfReportEngine';
+import { parseYouTubeVideo } from '../utils/youtube';
 
 const DEFAULT_IMAGE_BY_CATEGORY: Record<string, string> = {
   'Ice Cream': IMG_TRUFFLE,
@@ -107,6 +109,9 @@ export function ProductsPricingScreen() {
   const [formPrepMins, setFormPrepMins] = useState('5');
   const [formImage, setFormImage] = useState<string | undefined>(undefined);
   const [formImageMeta, setFormImageMeta] = useState<string | null>(null);
+  const [formImageUrlDraft, setFormImageUrlDraft] = useState('');
+  const [formPromoYoutubeUrl, setFormPromoYoutubeUrl] = useState('');
+  const [youtubeError, setYoutubeError] = useState<string | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [isProcessingModalImage, setIsProcessingModalImage] = useState(false);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
@@ -139,6 +144,9 @@ export function ProductsPricingScreen() {
     setEditingItem(null);
     setIsAdding(false);
     setImageError(null);
+    setYoutubeError(null);
+    setFormImageUrlDraft('');
+    setFormPromoYoutubeUrl('');
     setFormImageMeta(null);
     setIsDraggingImage(false);
     setIsProcessingModalImage(false);
@@ -155,6 +163,9 @@ export function ProductsPricingScreen() {
     setFormPrepMins(String(item.prepMins));
     setFormImage(item.image);
     setFormImageMeta(item.image ? 'Current product image' : null);
+    setFormImageUrlDraft(item.image && !item.image.startsWith('data:') ? item.image : '');
+    setFormPromoYoutubeUrl(item.promoYoutubeUrl ?? '');
+    setYoutubeError(null);
     setImageError(null);
     setIsDraggingImage(false);
     setIsAdding(false);
@@ -171,6 +182,9 @@ export function ProductsPricingScreen() {
     setFormPrepMins('5');
     setFormImage(undefined);
     setFormImageMeta(null);
+    setFormImageUrlDraft('');
+    setFormPromoYoutubeUrl('');
+    setYoutubeError(null);
     setImageError(null);
     setIsDraggingImage(false);
     setIsAdding(true);
@@ -243,9 +257,27 @@ export function ProductsPricingScreen() {
     await processModalFile(file);
   };
 
+  const handleApplyFormImageUrl = () => {
+    const check = validateExternalMediaUrl(formImageUrlDraft, 'image');
+    if (!check.ok) {
+      setImageError(check.error);
+      return;
+    }
+    setImageError(null);
+    setFormImage(check.url);
+    setFormImageMeta(`${check.providerLabel} · External URL`);
+    showToast(`Product image updated via ${check.providerLabel} URL`);
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (isProcessingModalImage) return;
+    const trimmedYt = formPromoYoutubeUrl.trim();
+    if (trimmedYt && !parseYouTubeVideo(trimmedYt)) {
+      setYoutubeError('Valid YouTube link daalein (watch?v=, youtu.be/ ya shorts/).');
+      return;
+    }
+    setYoutubeError(null);
     const numericPrice = Math.max(20, Number(formPrice) || 200);
     const numericPrep = Math.max(1, Number(formPrepMins) || 5);
     const selectedDietary = formDietary.length > 0 ? formDietary : ['Pure Veg'];
@@ -262,6 +294,7 @@ export function ProductsPricingScreen() {
         available: true,
         prepMins: numericPrep,
         popular: false,
+        promoYoutubeUrl: trimmedYt || undefined,
       });
       closeModal();
     } else if (editingItem) {
@@ -275,6 +308,7 @@ export function ProductsPricingScreen() {
         dietary: selectedDietary,
         prepMins: numericPrep,
         image: formImage,
+        promoYoutubeUrl: trimmedYt || undefined,
       });
       closeModal();
     }
@@ -578,11 +612,18 @@ export function ProductsPricingScreen() {
               <div>
                 <div className="aspect-[4/3] w-full bg-light-surface-container-low relative overflow-hidden group">
                   <MenuThumbnail item={item} />
-                  {!item.available && (
+                  {!item.available ? (
                     <span className="absolute top-3 left-3 px-gutter-md py-gutter-xs rounded-full bg-light-error text-light-on-error font-label text-label-sm">
                       Sold Out
                     </span>
-                  )}
+                  ) : parseYouTubeVideo(item.promoYoutubeUrl) ? (
+                    <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1E0D05]/85 backdrop-blur-xs border border-[#D9AE73]/40 text-[#FCE6B8] font-label text-[10.5px] shadow-sm">
+                      <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                        play_circle
+                      </span>
+                      Ad Video
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => toggleMenuItemBestSeller(item.id)}
@@ -832,6 +873,30 @@ export function ProductsPricingScreen() {
                   </div>
                 </div>
 
+                {/* External CDN Image URL Option (Cloudinary, Cloudflare R2, ImageKit, etc.) */}
+                <div className="mt-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="url"
+                    value={formImageUrlDraft}
+                    onChange={(e) => setFormImageUrlDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleApplyFormImageUrl();
+                      }
+                    }}
+                    placeholder="Or paste Image URL (Cloudinary / R2 / ImageKit — no Google Drive)"
+                    className="flex-1 min-w-0 h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-[11px] focus:outline-none focus:border-light-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyFormImageUrl}
+                    className="h-9 px-3.5 rounded-md border border-light-primary text-light-primary bg-light-surface-container-lowest font-label text-label-sm font-semibold hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Use URL
+                  </button>
+                </div>
+
                 {imageError && (
                   <div
                     role="alert"
@@ -949,6 +1014,74 @@ export function ProductsPricingScreen() {
                   className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
                 />
               </div>
+
+              {/* Optional YouTube Dish Ad / Promo Video */}
+              {(() => {
+                const parsedYt = parseYouTubeVideo(formPromoYoutubeUrl);
+                return (
+                  <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-low/70 p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-label text-label-md text-light-on-surface flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[18px] text-[#A5374F]" aria-hidden="true">
+                          smart_display
+                        </span>
+                        YouTube Dish Ad Video (Optional)
+                      </label>
+                      {formPromoYoutubeUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormPromoYoutubeUrl('');
+                            setYoutubeError(null);
+                          }}
+                          className="text-[11px] font-label text-light-error hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="url"
+                      value={formPromoYoutubeUrl}
+                      onChange={(e) => {
+                        setFormPromoYoutubeUrl(e.target.value);
+                        setYoutubeError(null);
+                      }}
+                      placeholder="https://youtube.com/watch?v=... or https://youtu.be/... or Shorts"
+                      className="w-full h-9 px-3 rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-[11px] focus:outline-none focus:border-light-primary"
+                    />
+                    <p className="text-[10.5px] text-light-on-surface-variant">
+                      Storefront par yeh video 5 sec me mute mode me chhote clean frame (bina YouTube controls) me chalega — Unmute, Close aur Order button ke saath.
+                    </p>
+                    {youtubeError && (
+                      <p role="alert" className="text-[11px] text-light-error font-medium">
+                        {youtubeError}
+                      </p>
+                    )}
+                    {parsedYt && (
+                      <div className="flex items-center gap-3 p-2 rounded-md bg-white border border-light-outline-variant/60">
+                        <img
+                          src={parsedYt.thumbnailUrl}
+                          alt="YouTube promo preview"
+                          referrerPolicy="no-referrer"
+                          className="w-20 h-12 rounded object-cover shrink-0 bg-black"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] font-semibold text-success flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                              verified
+                            </span>
+                            YouTube Ad Ready (Clean No-Nav Frame)
+                          </p>
+                          <p className="text-[10px] font-mono text-light-on-surface-variant truncate">
+                            ID: {parsedYt.videoId}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="flex items-center justify-between gap-gutter-md pt-2 border-t border-light-outline-variant/40">
                 <div>

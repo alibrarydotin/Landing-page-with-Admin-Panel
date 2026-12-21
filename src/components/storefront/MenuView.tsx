@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Cake, PartyPopper, Search, X } from 'lucide-react';
 import { EventDecorItem, LandingThemeSettings, MenuItem } from '../../types/oms';
+import { parseYouTubeVideo } from '../../utils/youtube';
 import {
   getButtonInlineStyle,
   getCardEffectClasses,
@@ -44,6 +45,8 @@ export function MenuView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDietary, setSelectedDietary] = useState<string>('All');
   const [showDecorSection, setShowDecorSection] = useState(false);
+  const [activePromoId, setActivePromoId] = useState<string | null>(null);
+  const [promoDismissed, setPromoDismissed] = useState(false);
 
   const primary = theme?.primaryColor || '#411902';
   const secondary = theme?.secondaryColor || '#A5374F';
@@ -76,6 +79,20 @@ export function MenuView({
       return true;
     });
   }, [availableMenu, selectedCategory, selectedDietary, searchQuery]);
+
+  const firstMenuPromoId = useMemo(
+    () =>
+      filteredItems.find((item) => Boolean(parseYouTubeVideo(item.promoYoutubeUrl)))?.id ?? null,
+    [filteredItems]
+  );
+
+  useEffect(() => {
+    if (promoDismissed || activePromoId || !firstMenuPromoId) return;
+    const t = window.setTimeout(() => {
+      setActivePromoId(firstMenuPromoId);
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [promoDismissed, activePromoId, firstMenuPromoId]);
 
   const availableDecor = useMemo(
     () => decorItems.filter((d) => d.available),
@@ -352,9 +369,18 @@ export function MenuView({
                 item={item}
                 theme={theme}
                 isFavorite={favorites.includes(item.id)}
+                isPromoPlaying={activePromoId === item.id}
                 onToggleFavorite={onToggleFavorite}
                 onQuickAdd={onQuickAdd}
                 onCustomize={onCustomize}
+                onWatchPromo={(target) => {
+                  setPromoDismissed(false);
+                  setActivePromoId(target.id);
+                }}
+                onClosePromo={() => {
+                  setActivePromoId(null);
+                  setPromoDismissed(true);
+                }}
               />
             ))}
           </div>

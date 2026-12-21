@@ -143,6 +143,7 @@ export interface MenuItem {
   available: boolean;
   prepMins: number;
   popular: boolean;
+  promoYoutubeUrl?: string;
   addons?: { name: string; price: number }[];
 }
 
@@ -865,6 +866,7 @@ export type LogoSlotSource = 'admin' | 'circle';
 
 export type LogoSlotKey =
   | 'landingHeader'
+  | 'mobileSidebar'
   | 'landingHeroBadge'
   | 'landingFooter'
   | 'storeMapPin'
@@ -900,6 +902,7 @@ export interface LandingThemeSettings {
   brandLogoUrl?: string;
   adminLogoUrl?: string;
   mapPinLogoUrl?: string;
+  mobileSidebarLogoUrl?: string;
   adminLogoShape?: 'rounded' | 'circle' | 'square';
   adminBrandTitle?: string;
   adminBrandSubtitle?: string;
@@ -1788,6 +1791,7 @@ export interface VenueSpaceItem {
   baseRentalInr: number;
   roomsAvailableCount?: number;
   parkingCapacityCars?: number;
+  cateringPolicy?: 'in_house_only' | 'outside_allowed' | 'panel_royalty';
   description?: string;
   photos?: string[];
 }

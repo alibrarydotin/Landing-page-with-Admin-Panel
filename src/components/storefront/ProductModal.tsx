@@ -103,7 +103,7 @@ export function ProductModal({ item, onClose, onAddConfiguredItem }: ProductModa
           </button>
         </div>
 
-        <div className="p-6 flex flex-col gap-5">
+        <div className="p-4 sm:p-6 flex flex-col gap-5">
           <div>
             <p className="text-xs font-semibold text-[#A5374F]">
               {item.category}
@@ -218,8 +218,8 @@ export function ProductModal({ item, onClose, onAddConfiguredItem }: ProductModa
           </label>
 
           {/* Footer Qty Stepper + Add to Cart */}
-          <div className="pt-3 border-t border-[#D7C2B9]/70 flex items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#D7C2B9] bg-white px-2 py-1">
+          <div className="pt-3 border-t border-[#D7C2B9]/70 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3">
+            <div className="inline-flex items-center gap-1 sm:gap-2 rounded-full border border-[#D7C2B9] bg-white px-1.5 sm:px-2 py-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setQty((q) => Math.max(1, q - 1))}
@@ -228,7 +228,7 @@ export function ProductModal({ item, onClose, onAddConfiguredItem }: ProductModa
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
-              <span className="font-mono text-sm font-bold w-6 text-center tabular-nums">
+              <span className="font-mono text-sm font-bold w-5 sm:w-6 text-center tabular-nums">
                 {qty}
               </span>
               <button
@@ -244,7 +244,7 @@ export function ProductModal({ item, onClose, onAddConfiguredItem }: ProductModa
             <button
               type="button"
               onClick={handleConfirm}
-              className="flex-1 py-3 px-6 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer font-mono tabular-nums"
+              className="flex-1 min-w-[168px] py-2.5 sm:py-3 px-4 sm:px-6 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer font-mono tabular-nums whitespace-nowrap text-center"
             >
               Add to Cart · ₹{lineTotal.toLocaleString('en-IN')}
             </button>

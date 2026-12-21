@@ -170,6 +170,7 @@ export function CinematicHeroCarousel({
                 key={`${slide.id}-${isCurrent ? 'active' : 'idle'}`}
                 src={slide.imageUrl}
                 alt={slide.title || 'One More Scoop Hero Banner'}
+                referrerPolicy="no-referrer"
                 className={`w-full h-full object-cover ${getHeroImageMotionClass(theme, isCurrent)}`}
               />
             ) : null}

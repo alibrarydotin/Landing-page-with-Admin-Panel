@@ -40,6 +40,7 @@ import {
   validateAndProcessLogoImage,
 } from '../utils/imageUpload';
 import { processAdminAvatarFile } from '../utils/mediaTools';
+import { validateExternalMediaUrl } from '../utils/mediaUrlValidator';
 import {
   getCalendarOccasionStatus,
   OCCASION_QUICK_PRESETS,
@@ -159,6 +160,25 @@ export function SettingsRolesScreen() {
   const [mapPinUrlInput, setMapPinUrlInput] = useState<string>(
     settings.theme.mapPinLogoUrl ?? ''
   );
+  const mobileSidebarLogoFileRef = useRef<HTMLInputElement | null>(null);
+  const [mobileSidebarUrlInput, setMobileSidebarUrlInput] = useState<string>(
+    settings.theme.mobileSidebarLogoUrl &&
+      !settings.theme.mobileSidebarLogoUrl.startsWith('data:')
+      ? settings.theme.mobileSidebarLogoUrl
+      : ''
+  );
+  const [adminLogoUrlInput, setAdminLogoUrlInput] = useState<string>(
+    settings.theme.adminLogoUrl && !settings.theme.adminLogoUrl.startsWith('data:')
+      ? settings.theme.adminLogoUrl
+      : ''
+  );
+  const [brandLogoUrlInput, setBrandLogoUrlInput] = useState<string>(
+    settings.theme.brandLogoUrl && !settings.theme.brandLogoUrl.startsWith('data:')
+      ? settings.theme.brandLogoUrl
+      : ''
+  );
+  const [newHeroImageUrl, setNewHeroImageUrl] = useState<string>('');
+  const [heroSlideUrlDrafts, setHeroSlideUrlDrafts] = useState<Record<string, string>>({});
   const heroUploadRef = useRef<HTMLInputElement | null>(null);
   const heroReplaceRef = useRef<HTMLInputElement | null>(null);
   const [replacingSlideId, setReplacingSlideId] = useState<string | null>(null);
@@ -180,8 +200,10 @@ export function SettingsRolesScreen() {
   const [evtHighlights, setEvtHighlights] = useState('');
   const [evtPhotoUrl, setEvtPhotoUrl] = useState<string>('');
   const [evtPhotoMeta, setEvtPhotoMeta] = useState<string>('');
+  const [evtPhotoUrlDraft, setEvtPhotoUrlDraft] = useState<string>('');
   const [evtVideoUrl, setEvtVideoUrl] = useState<string>('');
   const [evtVideoMeta, setEvtVideoMeta] = useState<string>('');
+  const [evtVideoUrlDraft, setEvtVideoUrlDraft] = useState<string>('');
   const [evtSlowMoRate, setEvtSlowMoRate] = useState<number>(0.65);
   const [isUploadingEvtMedia, setIsUploadingEvtMedia] = useState(false);
   const evtPhotoInputRef = useRef<HTMLInputElement | null>(null);
@@ -189,6 +211,9 @@ export function SettingsRolesScreen() {
   const existingEvtPhotoRef = useRef<HTMLInputElement | null>(null);
   const existingEvtVideoRef = useRef<HTMLInputElement | null>(null);
   const [targetEventIdForMedia, setTargetEventIdForMedia] = useState<string | null>(null);
+  const [editingEventUrlId, setEditingEventUrlId] = useState<string | null>(null);
+  const [existingEvtPhotoUrlDraft, setExistingEvtPhotoUrlDraft] = useState<string>('');
+  const [existingEvtVideoUrlDraft, setExistingEvtVideoUrlDraft] = useState<string>('');
 
   // Store & POS state
   const billModifyFloor = getBillModifyFloorMinutes(settings.billModifyTimerMinutes);
@@ -491,6 +516,32 @@ export function SettingsRolesScreen() {
     }
   };
 
+  const handleMobileSidebarLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const res = await validateAndProcessLogoImage(file);
+      setMobileSidebarUrlInput('');
+      applyThemeAndSync((prev) => ({
+        ...prev,
+        mobileSidebarLogoUrl: res.dataUrl,
+        logoPlacements: {
+          ...DEFAULT_LOGO_PLACEMENTS,
+          ...(prev.logoPlacements ?? {}),
+          mobileSidebar: 'circle',
+        },
+      }));
+      showToast(
+        res.storageProvider === 'google-bucket'
+          ? 'Mobile Sidebar logo uploaded to Google Bucket & synced live'
+          : 'Mobile Sidebar logo updated & synced live'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG, JPEG, or WebP logo file.');
+    }
+  };
+
   const handleAddHeroSlides = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
@@ -591,6 +642,132 @@ export function SettingsRolesScreen() {
       heroSlides: (prev.heroSlides ?? []).filter((s) => s.id !== slideId),
     }));
     showToast('Hero carousel slide deleted');
+  };
+
+  const handleAddHeroSlideByUrl = () => {
+    const check = validateExternalMediaUrl(newHeroImageUrl, 'image');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    const newSlide: HeroBannerSlide = {
+      id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      imageUrl: check.url,
+      title: 'Artisanal Celebration Banner',
+      subtitle: theme.heroSubheadline,
+      badgeText: 'Featured Showcase',
+      metaInfo: `${check.providerLabel} · External URL`,
+      active: true,
+      scheduleEnabled: false,
+    };
+    applyThemeAndSync((prev) => ({
+      ...prev,
+      heroSlides: [...(prev.heroSlides ?? []), newSlide],
+    }));
+    setNewHeroImageUrl('');
+    showToast(`Hero slide added via ${check.providerLabel} URL (0 KB Firebase storage)`);
+  };
+
+  const handleApplyHeroSlideUrl = (slideId: string) => {
+    const raw = heroSlideUrlDrafts[slideId] ?? '';
+    const check = validateExternalMediaUrl(raw, 'image');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    updateHeroSlide(slideId, {
+      imageUrl: check.url,
+      metaInfo: `${check.providerLabel} · External URL`,
+    });
+    setHeroSlideUrlDrafts((prev) => ({ ...prev, [slideId]: '' }));
+    showToast(`Slide image updated via ${check.providerLabel} URL & synced live`);
+  };
+
+  const handleApplyAdminLogoUrl = () => {
+    const check = validateExternalMediaUrl(adminLogoUrlInput, 'image');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    applyThemeAndSync((prev) => ({ ...prev, adminLogoUrl: check.url }));
+    setAdminLogoUrlInput(check.url);
+    showToast(`OMS Admin logo updated via ${check.providerLabel} URL & synced live`);
+  };
+
+  const handleApplyBrandLogoUrl = () => {
+    const check = validateExternalMediaUrl(brandLogoUrlInput, 'image');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    applyThemeAndSync((prev) => ({ ...prev, brandLogoUrl: check.url }));
+    setBrandLogoUrlInput(check.url);
+    showToast(`Circle Brand logo updated via ${check.providerLabel} URL & synced live`);
+  };
+
+  const handleApplyNewEventPhotoUrl = () => {
+    const check = validateExternalMediaUrl(evtPhotoUrlDraft, 'image');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    setEvtPhotoUrl(check.url);
+    setEvtPhotoMeta(`${check.providerLabel} · External Image URL`);
+    setEvtPhotoUrlDraft('');
+    showToast(`Event photo attached via ${check.providerLabel} URL`);
+  };
+
+  const handleApplyNewEventVideoUrl = () => {
+    const check = validateExternalMediaUrl(evtVideoUrlDraft, 'video');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    setEvtVideoUrl(check.url);
+    setEvtVideoMeta(`${check.providerLabel} · Direct Video URL · ${evtSlowMoRate}× Slow-Mo`);
+    setEvtVideoUrlDraft('');
+    showToast(`Slow-mo video attached via ${check.providerLabel} URL`);
+  };
+
+  const handleSaveExistingEventUrls = (ev: OrganizedEvent) => {
+    const photoDraft = existingEvtPhotoUrlDraft.trim();
+    const videoDraft = existingEvtVideoUrlDraft.trim();
+    let nextImage = ev.image;
+    let nextVideo = ev.videoUrl;
+    let nextVideoMeta = ev.videoMeta;
+
+    if (photoDraft) {
+      const checkPhoto = validateExternalMediaUrl(photoDraft, 'image');
+      if (!checkPhoto.ok) {
+        showToast(checkPhoto.error);
+        return;
+      }
+      nextImage = checkPhoto.url;
+    }
+    if (videoDraft) {
+      const checkVideo = validateExternalMediaUrl(videoDraft, 'video');
+      if (!checkVideo.ok) {
+        showToast(checkVideo.error);
+        return;
+      }
+      const speed = ev.videoSlowMoRate ?? 0.65;
+      nextVideo = checkVideo.url;
+      nextVideoMeta = `${checkVideo.providerLabel} · Direct Video URL · ${speed}× Slow-Mo`;
+    }
+    if (!photoDraft && !videoDraft) {
+      showToast('Paste a Photo URL or Video URL first.');
+      return;
+    }
+    updateOrganizedEvent({
+      ...ev,
+      image: nextImage,
+      videoUrl: nextVideo,
+      videoMeta: nextVideoMeta,
+    });
+    setEditingEventUrlId(null);
+    setExistingEvtPhotoUrlDraft('');
+    setExistingEvtVideoUrlDraft('');
+    showToast(`Updated external URL media for "${ev.title}"`);
   };
 
   const handleNewEventPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1016,8 +1193,9 @@ export function SettingsRolesScreen() {
 
       {/* TAB 1: LANDING PAGE THEME, CAROUSEL SCHEDULER, EVENT MEDIA & BRANDING */}
       {tab === 'theme' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
-          <div className="lg:col-span-7 flex flex-col gap-gutter-xl">
+        <div className="flex flex-col gap-gutter-xl">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-start">
+            <div className="lg:col-span-7 flex flex-col gap-gutter-xl">
             {/* MEDIA SIZE & FORMAT GUIDELINES COMMENT CARD */}
             <section className="rounded-lg bg-info-container/45 border border-info/30 p-gutter-lg flex flex-col gap-2.5">
               <div className="flex items-start gap-2.5">
@@ -1128,6 +1306,43 @@ export function SettingsRolesScreen() {
                       add_photo_alternate
                     </span>
                     <span>{isUploadingHero ? 'Compressing...' : 'Upload Image'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Add Hero Slide via External CDN URL (Zero Firebase Storage) */}
+              <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 p-3 flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-label text-label-sm text-light-on-surface flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-light-primary">
+                      link
+                    </span>
+                    Add Hero Slide via Image URL (Zero Firebase Space)
+                  </span>
+                  <span className="text-[10px] text-light-on-surface-variant">
+                    Cloudinary · Cloudflare R2 · ImageKit · ImgBB · /images/... (No Google Drive)
+                  </span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={newHeroImageUrl}
+                    onChange={(e) => setNewHeroImageUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddHeroSlideByUrl();
+                      }
+                    }}
+                    placeholder="https://res.cloudinary.com/... or https://pub-xxx.r2.dev/... or https://ik.imagekit.io/..."
+                    className="flex-1 min-w-0 h-9 px-3 rounded-md border border-light-outline-variant bg-white font-mono text-[11px] text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddHeroSlideByUrl}
+                    className="h-9 px-4 rounded-md bg-light-primary text-light-on-primary font-label text-label-sm hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    + Add URL Slide
                   </button>
                 </div>
               </div>
@@ -1271,6 +1486,7 @@ export function SettingsRolesScreen() {
                             <img
                               src={slide.imageUrl}
                               alt={slide.title}
+                              referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
                           ) : (
@@ -1373,6 +1589,34 @@ export function SettingsRolesScreen() {
                               placeholder="Top Badge (e.g. Festive Offer)"
                               className="px-2.5 py-1.5 rounded-sm border border-light-outline-variant/80 bg-light-surface-container-lowest font-body text-body-sm"
                             />
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5">
+                            <input
+                              type="url"
+                              value={heroSlideUrlDrafts[slide.id] ?? ''}
+                              onChange={(e) =>
+                                setHeroSlideUrlDrafts((prev) => ({
+                                  ...prev,
+                                  [slide.id]: e.target.value,
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleApplyHeroSlideUrl(slide.id);
+                                }
+                              }}
+                              placeholder="Replace with Image URL (Cloudinary / R2 / ImageKit — no Google Drive)"
+                              className="flex-1 min-w-0 h-8 px-2.5 rounded-sm border border-light-outline-variant/80 bg-light-surface-container-lowest font-mono text-[10.5px] focus:outline-none focus:border-light-primary"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleApplyHeroSlideUrl(slide.id)}
+                              className="h-8 px-3 rounded-sm border border-light-primary text-light-primary bg-light-surface-container-lowest font-label text-[11px] font-semibold hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              Apply URL
+                            </button>
                           </div>
 
                           {/* Active & Date/Time Auto-Schedule Row */}
@@ -1582,6 +1826,28 @@ export function SettingsRolesScreen() {
                         Upload Event Photo
                       </button>
                     )}
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-light-outline-variant/50">
+                      <input
+                        type="url"
+                        value={evtPhotoUrlDraft}
+                        onChange={(e) => setEvtPhotoUrlDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyNewEventPhotoUrl();
+                          }
+                        }}
+                        placeholder="Or Image URL (Cloudinary / R2 / ImageKit)"
+                        className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px] focus:outline-none focus:border-light-primary"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyNewEventPhotoUrl}
+                        className="h-8 px-2.5 rounded border border-light-primary text-[10.5px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
+                      >
+                        Use URL
+                      </button>
+                    </div>
                   </div>
 
                   <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-lowest p-3 flex flex-col gap-2">
@@ -1645,6 +1911,29 @@ export function SettingsRolesScreen() {
                       </button>
                     )}
 
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-light-outline-variant/50">
+                      <input
+                        type="url"
+                        value={evtVideoUrlDraft}
+                        onChange={(e) => setEvtVideoUrlDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyNewEventVideoUrl();
+                          }
+                        }}
+                        placeholder="Or Direct Video URL (.mp4/.webm · Cloudinary/R2/ImageKit)"
+                        className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px] focus:outline-none focus:border-light-secondary"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyNewEventVideoUrl}
+                        className="h-8 px-2.5 rounded border border-light-secondary text-[10.5px] font-label font-semibold text-light-secondary hover:bg-light-secondary hover:text-light-on-secondary transition-colors cursor-pointer shrink-0"
+                      >
+                        Use URL
+                      </button>
+                    </div>
+
                     <div className="flex items-center justify-between gap-1 pt-1">
                       <span className="text-[10px] text-light-on-surface-variant">Slow-Mo Speed:</span>
                       <div className="flex items-center gap-1">
@@ -1703,97 +1992,151 @@ export function SettingsRolesScreen() {
                 {organizedEvents.map((ev) => (
                   <div
                     key={ev.id}
-                    className="rounded-md border border-light-outline-variant/60 bg-light-surface-bright p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                    className="rounded-md border border-light-outline-variant/60 bg-light-surface-bright p-2.5 flex flex-col gap-2"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="relative w-16 h-12 rounded overflow-hidden shrink-0 border border-light-outline-variant/60 bg-black">
-                        {ev.videoUrl?.trim() ? (
-                          <video
-                            src={ev.videoUrl}
-                            poster={ev.image?.trim() || undefined}
-                            muted
-                            loop
-                            autoPlay
-                            playsInline
-                            className="w-full h-full object-cover"
-                          />
-                        ) : ev.image?.trim() ? (
-                          <img src={ev.image} alt={ev.title} className="w-full h-full object-cover" />
-                        ) : null}
-                        {ev.videoUrl && (
-                          <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[8px] font-mono text-amber-300">
-                            {ev.videoSlowMoRate ?? 0.65}×
-                          </span>
-                        )}
+                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="relative w-16 h-12 rounded overflow-hidden shrink-0 border border-light-outline-variant/60 bg-black">
+                          {ev.videoUrl?.trim() ? (
+                            <video
+                              src={ev.videoUrl}
+                              poster={ev.image?.trim() || undefined}
+                              muted
+                              loop
+                              autoPlay
+                              playsInline
+                              className="w-full h-full object-cover"
+                            />
+                          ) : ev.image?.trim() ? (
+                            <img
+                              src={ev.image}
+                              alt={ev.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : null}
+                          {ev.videoUrl && (
+                            <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[8px] font-mono text-amber-300">
+                              {ev.videoSlowMoRate ?? 0.65}×
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-title text-body-sm text-light-on-surface truncate">
+                            {ev.title}
+                          </p>
+                          <p className="text-[11px] text-light-on-surface-variant truncate">
+                            {ev.venue} · {ev.guestCount}{' '}
+                            {ev.videoUrl ? '· Slow-Mo Video Attached' : '· Photo Only'}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="font-title text-body-sm text-light-on-surface truncate">
-                          {ev.title}
-                        </p>
-                        <p className="text-[11px] text-light-on-surface-variant truncate">
-                          {ev.venue} · {ev.guestCount}{' '}
-                          {ev.videoUrl ? '· Slow-Mo Video Attached' : '· Photo Only'}
-                        </p>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleEventPublished(ev.id)}
+                          className={`px-2 py-1 rounded-full text-[10px] font-semibold ${
+                            ev.published
+                              ? 'bg-success-container text-on-success-container'
+                              : 'bg-light-surface-container-high text-light-on-surface-variant'
+                          }`}
+                        >
+                          {ev.published ? 'Live' : 'Hidden'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingEventUrlId === ev.id) {
+                              setEditingEventUrlId(null);
+                            } else {
+                              setEditingEventUrlId(ev.id);
+                              setExistingEvtPhotoUrlDraft(
+                                ev.image && !ev.image.startsWith('data:') ? ev.image : ''
+                              );
+                              setExistingEvtVideoUrlDraft(
+                                ev.videoUrl && !ev.videoUrl.startsWith('data:') && !ev.videoUrl.startsWith('blob:')
+                                  ? ev.videoUrl
+                                  : ''
+                              );
+                            }
+                          }}
+                          className="px-2 py-1 rounded border border-light-primary/60 text-light-primary text-[11px] font-label hover:bg-light-primary/10 cursor-pointer"
+                        >
+                          {editingEventUrlId === ev.id ? 'Close URL' : 'Paste URL'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTargetEventIdForMedia(ev.id);
+                            existingEvtPhotoRef.current?.click();
+                          }}
+                          className="px-2 py-1 rounded border border-light-outline-variant text-[11px] font-label hover:border-light-primary"
+                        >
+                          Re-upload Photo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTargetEventIdForMedia(ev.id);
+                            existingEvtVideoRef.current?.click();
+                          }}
+                          className="px-2 py-1 rounded border border-light-secondary/50 text-light-secondary text-[11px] font-label hover:bg-light-secondary-container/25"
+                        >
+                          {ev.videoUrl ? 'Replace Video' : '+ Slow-Mo Video'}
+                        </button>
+                        {ev.videoUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateOrganizedEvent({
+                                ...ev,
+                                videoUrl: undefined,
+                                videoMeta: undefined,
+                              })
+                            }
+                            className="px-1.5 py-1 rounded text-[11px] font-label text-warning hover:underline"
+                            title="Remove slow-mo video clip"
+                          >
+                            Clear Video
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => deleteOrganizedEvent(ev.id)}
+                          className="p-1 rounded text-light-error hover:bg-light-error-container/40"
+                          title="Delete event"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">delete</span>
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleEventPublished(ev.id)}
-                        className={`px-2 py-1 rounded-full text-[10px] font-semibold ${
-                          ev.published
-                            ? 'bg-success-container text-on-success-container'
-                            : 'bg-light-surface-container-high text-light-on-surface-variant'
-                        }`}
-                      >
-                        {ev.published ? 'Live' : 'Hidden'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTargetEventIdForMedia(ev.id);
-                          existingEvtPhotoRef.current?.click();
-                        }}
-                        className="px-2 py-1 rounded border border-light-outline-variant text-[11px] font-label hover:border-light-primary"
-                      >
-                        Re-upload Photo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTargetEventIdForMedia(ev.id);
-                          existingEvtVideoRef.current?.click();
-                        }}
-                        className="px-2 py-1 rounded border border-light-secondary/50 text-light-secondary text-[11px] font-label hover:bg-light-secondary-container/25"
-                      >
-                        {ev.videoUrl ? 'Replace Video' : '+ Slow-Mo Video'}
-                      </button>
-                      {ev.videoUrl && (
+                    {editingEventUrlId === ev.id && (
+                      <div className="pt-2 border-t border-light-outline-variant/50 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                        <input
+                          type="url"
+                          value={existingEvtPhotoUrlDraft}
+                          onChange={(e) => setExistingEvtPhotoUrlDraft(e.target.value)}
+                          placeholder="Photo URL (Cloudinary / R2 / ImageKit)"
+                          className="h-8 px-2.5 rounded border border-light-outline-variant bg-white font-mono text-[10.5px] focus:outline-none focus:border-light-primary"
+                        />
+                        <input
+                          type="url"
+                          value={existingEvtVideoUrlDraft}
+                          onChange={(e) => setExistingEvtVideoUrlDraft(e.target.value)}
+                          placeholder="Video URL (.mp4/.webm · no Google Drive)"
+                          className="h-8 px-2.5 rounded border border-light-outline-variant bg-white font-mono text-[10.5px] focus:outline-none focus:border-light-secondary"
+                        />
                         <button
                           type="button"
-                          onClick={() =>
-                            updateOrganizedEvent({
-                              ...ev,
-                              videoUrl: undefined,
-                              videoMeta: undefined,
-                            })
-                          }
-                          className="px-1.5 py-1 rounded text-[11px] font-label text-warning hover:underline"
-                          title="Remove slow-mo video clip"
+                          onClick={() => handleSaveExistingEventUrls(ev)}
+                          className="h-8 px-3 rounded bg-light-primary text-light-on-primary text-[11px] font-label font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap"
                         >
-                          Clear Video
+                          Save URLs
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => deleteOrganizedEvent(ev.id)}
-                        className="p-1 rounded text-light-error hover:bg-light-error-container/40"
-                        title="Delete event"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">delete</span>
-                      </button>
-                    </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -2003,6 +2346,32 @@ export function SettingsRolesScreen() {
                     </div>
                   );
                 })()}
+
+                <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 p-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <span className="font-label text-[11px] text-light-on-surface shrink-0">
+                    Admin Logo URL:
+                  </span>
+                  <input
+                    type="url"
+                    value={adminLogoUrlInput}
+                    onChange={(e) => setAdminLogoUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleApplyAdminLogoUrl();
+                      }
+                    }}
+                    placeholder="Cloudinary / Cloudflare R2 / ImageKit / /images/admin-logo.webp (no Google Drive)"
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded border border-light-outline-variant bg-white font-mono text-[10.5px] focus:outline-none focus:border-light-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyAdminLogoUrl}
+                    className="h-8 px-3 rounded border border-light-primary text-[11px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Apply URL
+                  </button>
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
@@ -2232,6 +2601,32 @@ export function SettingsRolesScreen() {
                   );
                 })()}
 
+                <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant/60 p-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <span className="font-label text-[11px] text-light-on-surface shrink-0">
+                    Circle Brand Logo URL:
+                  </span>
+                  <input
+                    type="url"
+                    value={brandLogoUrlInput}
+                    onChange={(e) => setBrandLogoUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleApplyBrandLogoUrl();
+                      }
+                    }}
+                    placeholder="Cloudinary / Cloudflare R2 / ImageKit / /images/logo.webp (no Google Drive)"
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded border border-light-outline-variant bg-white font-mono text-[10.5px] focus:outline-none focus:border-light-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyBrandLogoUrl}
+                    className="h-8 px-3 rounded border border-light-primary text-[11px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Apply URL
+                  </button>
+                </div>
+
                 {/* LOGO PLACEMENT CONTROL MATRIX (Collapsible dropdown to save space) */}
                 {(() => {
                   const adminSlotCount = LOGO_SLOT_DESCRIPTORS.filter(
@@ -2293,17 +2688,26 @@ export function SettingsRolesScreen() {
                             onChange={handleMapPinLogoUpload}
                             className="hidden"
                           />
+                          <input
+                            ref={mobileSidebarLogoFileRef}
+                            type="file"
+                            accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                            onChange={handleMobileSidebarLogoUpload}
+                            className="hidden"
+                          />
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="font-body text-[11px] text-light-on-surface-variant">
-                              Pick anytime whether each Website, Admin, POS Bill, Map Pin, or PDF area displays Logo #1 (OMS Admin) or Logo #2 (Circle Brand Logo)
+                              Pick anytime whether each Website, Mobile Sidebar, Admin, POS Bill, Map Pin, or PDF area displays Logo #1 (OMS Admin) or Logo #2 (Circle Brand Logo)
                             </p>
                             <button
                               type="button"
                               onClick={() => {
                                 setMapPinUrlInput('');
+                                setMobileSidebarUrlInput('');
                                 applyThemeAndSync((prev) => ({
                                   ...prev,
                                   mapPinLogoUrl: undefined,
+                                  mobileSidebarLogoUrl: undefined,
                                   logoPlacements: { ...DEFAULT_LOGO_PLACEMENTS },
                                 }));
                                 showToast(
@@ -2325,7 +2729,11 @@ export function SettingsRolesScreen() {
                                   ? theme.mapPinLogoUrl?.trim() ||
                                     theme.brandLogoUrl?.trim() ||
                                     CLOUDINARY_STORE_PIN_LOGO_URL
-                                  : theme.brandLogoUrl || STITCH_LOGO_URL;
+                                  : slot.key === 'mobileSidebar'
+                                    ? theme.mobileSidebarLogoUrl?.trim() ||
+                                      theme.brandLogoUrl?.trim() ||
+                                      STITCH_LOGO_URL
+                                    : theme.brandLogoUrl || STITCH_LOGO_URL;
                               const activeThumb = activeSource === 'admin' ? adminThumb : circleThumb;
 
                               return (
@@ -2459,14 +2867,12 @@ export function SettingsRolesScreen() {
                                           type="button"
                                           onClick={() => {
                                             const trimmed = mapPinUrlInput.trim();
-                                            if (
-                                              trimmed &&
-                                              !/^(https:\/\/|data:image\/)/i.test(trimmed)
-                                            ) {
-                                              showToast(
-                                                'Please enter a valid https:// image URL or upload a file.'
-                                              );
-                                              return;
+                                            if (trimmed && !trimmed.startsWith('data:image/')) {
+                                              const check = validateExternalMediaUrl(trimmed, 'image');
+                                              if (!check.ok) {
+                                                showToast(check.error);
+                                                return;
+                                              }
                                             }
                                             applyThemeAndSync((prev) => ({
                                               ...prev,
@@ -2490,6 +2896,81 @@ export function SettingsRolesScreen() {
                                         <button
                                           type="button"
                                           onClick={() => mapPinLogoFileRef.current?.click()}
+                                          className="h-7 px-2 rounded bg-light-surface-container-high text-[10px] font-label font-semibold text-light-on-surface hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
+                                        >
+                                          Upload
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {slot.key === 'mobileSidebar' && (
+                                    <div className="pt-2 mt-0.5 border-t border-light-outline-variant/50 flex flex-col gap-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-label text-[10px] font-semibold uppercase tracking-wider text-light-on-surface-variant">
+                                          Custom Mobile Sidebar URL / Upload
+                                        </span>
+                                        {theme.mobileSidebarLogoUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setMobileSidebarUrlInput('');
+                                              applyThemeAndSync((prev) => ({
+                                                ...prev,
+                                                mobileSidebarLogoUrl: undefined,
+                                              }));
+                                              showToast(
+                                                'Mobile Sidebar logo reset to Circle Brand default'
+                                              );
+                                            }}
+                                            className="text-[10px] font-label text-light-secondary hover:underline cursor-pointer"
+                                          >
+                                            Reset URL
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="url"
+                                          value={mobileSidebarUrlInput}
+                                          onChange={(e) => setMobileSidebarUrlInput(e.target.value)}
+                                          placeholder="Cloudinary / R2 / ImageKit / /images/..."
+                                          aria-label="Custom Mobile Sidebar Logo URL"
+                                          className="flex-1 min-w-0 h-7 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px] text-light-on-surface focus:outline-none focus:border-light-primary"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const trimmed = mobileSidebarUrlInput.trim();
+                                            if (trimmed && !trimmed.startsWith('data:image/')) {
+                                              const check = validateExternalMediaUrl(trimmed, 'image');
+                                              if (!check.ok) {
+                                                showToast(check.error);
+                                                return;
+                                              }
+                                            }
+                                            applyThemeAndSync((prev) => ({
+                                              ...prev,
+                                              mobileSidebarLogoUrl: trimmed || undefined,
+                                              logoPlacements: {
+                                                ...DEFAULT_LOGO_PLACEMENTS,
+                                                ...(prev.logoPlacements ?? {}),
+                                                mobileSidebar: 'circle',
+                                              },
+                                            }));
+                                            showToast(
+                                              trimmed
+                                                ? 'Mobile Sidebar logo URL saved & synced live'
+                                                : 'Mobile Sidebar logo reset to default'
+                                            );
+                                          }}
+                                          className="h-7 px-2 rounded border border-light-primary text-[10px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
+                                        >
+                                          Apply
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => mobileSidebarLogoFileRef.current?.click()}
                                           className="h-7 px-2 rounded bg-light-surface-container-high text-[10px] font-label font-semibold text-light-on-surface hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
                                         >
                                           Upload
@@ -3024,7 +3505,7 @@ export function SettingsRolesScreen() {
           </div>
 
           {/* LIVE ADMIN CINEMATIC CAROUSEL & THEME PREVIEW */}
-          <aside className="lg:col-span-5 sticky top-20 flex flex-col gap-gutter-md">
+          <aside className="lg:col-span-5 lg:sticky lg:top-20 flex flex-col gap-gutter-md">
             <div
               className={`border border-light-outline-variant/60 shadow-md overflow-hidden p-gutter-lg flex flex-col gap-gutter-md transition-all ${getBackdropClass(theme)}`}
               style={{
@@ -3126,9 +3607,8 @@ export function SettingsRolesScreen() {
               </div>
             </div>
           </aside>
-          <div className="lg:col-span-12">
-            <AdminStorefrontListsCard />
           </div>
+          <AdminStorefrontListsCard />
         </div>
       )}
 

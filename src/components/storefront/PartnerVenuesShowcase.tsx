@@ -632,6 +632,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                         const hallPhotos = Array.isArray(sp.photos) ? sp.photos.filter(Boolean) : [];
                         const spRooms = sp.roomsAvailableCount ?? venue.roomsAvailableCount;
                         const spCars = sp.parkingCapacityCars ?? venue.parkingCapacityCars;
+                        const spPolicy = sp.cateringPolicy ?? venue.cateringPolicy;
 
                         return (
                           <div
@@ -709,6 +710,10 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                                   <span>{spRooms} Rooms</span>
                                   <span className="text-[#D7C2B9]">·</span>
                                   <span>{spCars} Cars</span>
+                                  <span className="text-[#D7C2B9]">·</span>
+                                  <span className="text-[#1E6B43] font-medium">
+                                    {CATERING_POLICY_LABEL[spPolicy] || 'Flexible Catering'}
+                                  </span>
                                 </div>
                               </div>
                             </div>
@@ -777,6 +782,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                         const hallPhotos = Array.isArray(sp.photos) ? sp.photos.filter(Boolean) : [];
                         const spRooms = sp.roomsAvailableCount ?? venue.roomsAvailableCount;
                         const spCars = sp.parkingCapacityCars ?? venue.parkingCapacityCars;
+                        const spPolicy = sp.cateringPolicy ?? venue.cateringPolicy;
 
                         return (
                           <div
@@ -865,6 +871,12 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                                 <span className="text-[#D7C2B9]">·</span>
                                 <span>{spRooms} Rooms · {spCars} Cars</span>
                               </div>
+                              <p className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#1E6B43]">
+                                <UtensilsCrossed className="w-3 h-3 shrink-0" />
+                                <span className="truncate">
+                                  {CATERING_POLICY_LABEL[spPolicy] || 'Flexible Catering'}
+                                </span>
+                              </p>
 
                               <div className="pt-2 border-t border-[#EFE6DA] flex items-center justify-between gap-2 text-[10.5px]">
                                 {dateCheck ? (
@@ -954,6 +966,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
     const photos = Array.isArray(venue.photos) ? venue.photos.filter(Boolean) : [];
     const displayRooms = currentSpace?.roomsAvailableCount ?? venue.roomsAvailableCount;
     const displayParking = currentSpace?.parkingCapacityCars ?? venue.parkingCapacityCars;
+    const displayCateringPolicy = currentSpace?.cateringPolicy ?? venue.cateringPolicy;
     const spaceBookedRanges = getActiveBookedRangesForSpace(venue, currentSpace?.id);
     const dateConflict = checkDate
       ? checkSpaceAvailabilityOnDate(venue, currentSpace?.id, checkDate)
@@ -1224,7 +1237,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-medium text-[#1E6B43]">
                   <UtensilsCrossed className="w-3.5 h-3.5" />
-                  {CATERING_POLICY_LABEL[venue.cateringPolicy] || 'Flexible Catering'}
+                  {CATERING_POLICY_LABEL[displayCateringPolicy] || 'Flexible Catering'}
                 </span>
               </div>
               {venue.decorPolicy && (

@@ -94,6 +94,13 @@ export function StorefrontHeader({
       : resolvedHeaderLogo.shape === 'square'
         ? 'h-8 w-8 sm:h-9 sm:w-9 rounded-md object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0'
         : 'h-8 w-10 sm:h-9 sm:w-12 rounded-lg object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0';
+  const resolvedMobileSidebarLogo = resolveSlotLogoInfo(settings.theme, 'mobileSidebar');
+  const mobileSidebarLogoClass =
+    resolvedMobileSidebarLogo.shape === 'circle'
+      ? 'h-9 w-9 rounded-full object-cover border border-[#D7C2B9]/70 bg-white shrink-0'
+      : resolvedMobileSidebarLogo.shape === 'square'
+        ? 'h-9 w-9 rounded-md object-contain border border-[#D7C2B9]/70 bg-white p-0.5 shrink-0'
+        : 'h-9 w-12 rounded-lg object-contain border border-[#D7C2B9]/70 bg-white p-0.5 shrink-0';
   const displayName =
     storefrontAccount?.name?.trim().split(' ')[0] ||
     customerName?.trim().split(' ')[0] ||
@@ -411,10 +418,10 @@ export function StorefrontHeader({
           <div className="px-4 h-16 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <img
-                src={logoSrc}
+                src={resolvedMobileSidebarLogo.src}
                 alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
                 referrerPolicy="no-referrer"
-                className="h-8 w-8 rounded-full object-cover border border-[#D7C2B9]/70 bg-white shrink-0"
+                className={mobileSidebarLogoClass}
               />
               <span
                 className="font-bold text-base truncate"

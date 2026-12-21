@@ -963,6 +963,11 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<SaveVenu
         } else {
           delete sanitized.parkingCapacityCars;
         }
+        if (sp.cateringPolicy && ALLOWED_CATERING_POLICIES.has(sp.cateringPolicy)) {
+          sanitized.cateringPolicy = sp.cateringPolicy;
+        } else {
+          delete sanitized.cateringPolicy;
+        }
         return sanitized;
       })
     : [];
