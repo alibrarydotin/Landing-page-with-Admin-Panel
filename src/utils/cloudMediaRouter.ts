@@ -486,3 +486,34 @@ export async function deleteFileFromCloudProvider(record: CloudMediaRecord): Pro
     );
   }
 }
+
+export interface ImageKitRemoteFile {
+  providerFileId: string;
+  fileName: string;
+  publicUrl: string;
+  sizeBytes: number;
+  mimeType: string;
+  fileKind: CloudMediaFileKind;
+  category: string;
+  width?: number;
+  height?: number;
+  createdAtIso: string;
+}
+
+export async function fetchImageKitRemoteFiles(): Promise<ImageKitRemoteFile[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/media/imagekit-files', {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    files?: ImageKitRemoteFile[];
+    error?: string;
+  };
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || 'Could not fetch files from ImageKit.');
+  }
+  return Array.isArray(json.files) ? json.files : [];
+}

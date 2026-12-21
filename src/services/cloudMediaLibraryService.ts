@@ -53,7 +53,7 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
   return cleaned as T;
 }
 
-export async function listCloudMediaRecords(maxCount = 150): Promise<CloudMediaRecord[]> {
+export async function listCloudMediaRecords(maxCount = 50): Promise<CloudMediaRecord[]> {
   try {
     const q = query(
       collection(db, MEDIA_COLLECTION),
@@ -61,7 +61,11 @@ export async function listCloudMediaRecords(maxCount = 150): Promise<CloudMediaR
       limit(maxCount)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as CloudMediaRecord);
+    return snap.docs
+      .map((d) => d.data() as CloudMediaRecord)
+      .sort((a, b) =>
+        String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))
+      );
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, MEDIA_COLLECTION);
     return [];
@@ -257,7 +261,7 @@ export async function appendMediaUploadLog(input: {
 }
 
 export async function listMediaUploadLogs(
-  maxCount = 100,
+  maxCount = 30,
   options?: { isOwner?: boolean; uid?: string }
 ): Promise<MediaUploadLogEntry[]> {
   try {
@@ -276,6 +280,15 @@ export async function listMediaUploadLogs(
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, LOGS_COLLECTION);
     return [];
+  }
+}
+
+export async function deleteMediaUploadLog(id: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, LOGS_COLLECTION, id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `${LOGS_COLLECTION}/${id}`);
+    throw err;
   }
 }
 

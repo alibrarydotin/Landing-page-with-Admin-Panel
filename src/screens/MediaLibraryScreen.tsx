@@ -2,13 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FIREBASE_PROJECT_ID,
   FIRESTORE_DATABASE_ID,
+  FIRESTORE_UPGRADE_URL,
   isPermissionOrSetupError,
+  isQuotaExceededError,
 } from '../firebase';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import {
   appendMediaUploadLog,
   deleteCloudMediaRecord,
+  deleteMediaUploadLog,
   findMediaUrlUsagesFull,
   listCloudMediaRecords,
   listMediaUploadLogs,
@@ -26,6 +29,7 @@ import {
   CLOUD_MEDIA_CATEGORIES,
   deleteFileFromCloudProvider,
   fetchCloudProviderStatus,
+  fetchImageKitRemoteFiles,
   formatFileBytes,
   getProviderDisplayName,
   uploadFileToCloudProvider,
@@ -74,13 +78,20 @@ export function MediaLibraryScreen() {
   const [isDragging, setIsDragging] = useState(false);
   const [queue, setQueue] = useState<QueuedUploadItem[]>([]);
   const [isUploadingBatch, setIsUploadingBatch] = useState(false);
+  const [highlightUploadZone, setHighlightUploadZone] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadZoneRef = useRef<HTMLElement | null>(null);
 
   const [records, setRecords] = useState<CloudMediaRecord[]>([]);
   const [recordsLoading, setRecordsLoading] = useState(true);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [syncingImageKit, setSyncingImageKit] = useState(false);
   const [logs, setLogs] = useState<MediaUploadLogEntry[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [rulesBlocked, setRulesBlocked] = useState(false);
+  const [quotaBlocked, setQuotaBlocked] = useState(false);
+  const [deleteLogTarget, setDeleteLogTarget] = useState<MediaUploadLogEntry | null>(null);
+  const [deletingLog, setDeletingLog] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterProvider, setFilterProvider] = useState<CloudStorageProviderId | 'all'>('all');
@@ -164,14 +175,22 @@ export function MediaLibraryScreen() {
 
   const refreshLibrary = useCallback(async (showSpinner = false) => {
     if (showSpinner) setRecordsLoading(true);
+    setLibraryError(null);
     try {
-      const list = await listCloudMediaRecords(150);
+      const list = await listCloudMediaRecords(50);
       setRecords(list);
       setRulesBlocked(false);
+      setQuotaBlocked(false);
     } catch (err) {
-      if (isPermissionOrSetupError(err)) {
+      if (isQuotaExceededError(err)) {
+        setQuotaBlocked(true);
+        setLibraryError('Firestore free-tier daily read quota reached. Quota resets daily at midnight Pacific Time.');
+      } else if (isPermissionOrSetupError(err)) {
         setRulesBlocked(true);
+        setLibraryError('Firestore permission denied on cloudMediaLibrary. Publish firestore.rules and retry.');
       } else {
+        const msg = err instanceof Error ? err.message : 'Could not load Central Media Library from Firestore.';
+        setLibraryError(msg);
         showToastRef.current('Could not load Central Media Library from Firestore.');
       }
     } finally {
@@ -179,16 +198,85 @@ export function MediaLibraryScreen() {
     }
   }, []);
 
+  const handleSyncFromImageKit = async () => {
+    if (!canUpload) {
+      showToast('Only Store Owner or Outlet Manager can sync files.');
+      return;
+    }
+    setSyncingImageKit(true);
+    setLibraryError(null);
+    try {
+      const remoteFiles = await fetchImageKitRemoteFiles();
+      const existingById = new Set(records.map((r) => r.providerFileId));
+      const existingByUrl = new Set(records.map((r) => r.publicUrl));
+      let added = 0;
+
+      for (const f of remoteFiles) {
+        if (existingById.has(f.providerFileId) || existingByUrl.has(f.publicUrl)) continue;
+        await saveCloudMediaRecord({
+          fileName: f.fileName,
+          publicUrl: f.publicUrl,
+          provider: 'imagekit',
+          providerFileId: f.providerFileId,
+          resourceType: f.fileKind === 'video' ? 'video' : f.fileKind === 'document' ? 'raw' : 'image',
+          mimeType: f.mimeType,
+          fileKind: f.fileKind,
+          category: f.category,
+          sizeBytes: f.sizeBytes,
+          width: f.width,
+          height: f.height,
+          verified: true,
+          uploadedByUid: uploaderUid,
+          uploadedByEmail: uploaderEmail,
+        });
+        added += 1;
+      }
+
+      await refreshLibrary(true);
+      showToast(
+        added > 0
+          ? `Synced ${added} ImageKit file(s) into Media Library.`
+          : `All ${remoteFiles.length} ImageKit file(s) are already synced.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ImageKit sync failed.';
+      if (isPermissionOrSetupError(err)) {
+        setRulesBlocked(true);
+      }
+      setLibraryError(msg);
+      showToast(msg);
+    } finally {
+      setSyncingImageKit(false);
+    }
+  };
+
+  const handleConfirmDeleteLog = async () => {
+    if (!deleteLogTarget || !canDelete) return;
+    setDeletingLog(true);
+    try {
+      await deleteMediaUploadLog(deleteLogTarget.id);
+      setLogs((prev) => prev.filter((l) => l.id !== deleteLogTarget.id));
+      setDeleteLogTarget(null);
+      showToast('Upload log entry deleted.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete log entry.');
+    } finally {
+      setDeletingLog(false);
+    }
+  };
+
   const refreshLogs = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLogsLoading(true);
     try {
-      const list = await listMediaUploadLogs(100, {
+      const list = await listMediaUploadLogs(30, {
         isOwner: isStoreOwnerRef.current,
         uid: uploaderUidRef.current,
       });
       setLogs(list);
     } catch (err) {
-      if (isPermissionOrSetupError(err)) {
+      if (isQuotaExceededError(err)) {
+        setQuotaBlocked(true);
+      } else if (isPermissionOrSetupError(err)) {
         setRulesBlocked(true);
       }
     } finally {
@@ -331,6 +419,7 @@ export function MediaLibraryScreen() {
         )
       );
 
+      let cloudUploadedUrl = '';
       try {
         const result = await uploadFileToCloudProvider(item.file, {
           provider: selectedProvider,
@@ -345,6 +434,7 @@ export function MediaLibraryScreen() {
             );
           },
         });
+        cloudUploadedUrl = result.publicUrl;
 
         await saveCloudMediaRecord({
           fileName: item.file.name,
@@ -391,18 +481,28 @@ export function MediaLibraryScreen() {
           )
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Upload failed.';
+        const isPermError = isPermissionOrSetupError(err);
+        const msg = isPermError && cloudUploadedUrl
+          ? 'Uploaded to cloud provider successfully, but Firestore rules (sections 27 & 28) are not published yet. Copy the URL now, then publish firestore.rules in Firebase Console.'
+          : err instanceof Error
+            ? err.message
+            : 'Upload failed.';
         failCount += 1;
 
-        await appendMediaUploadLog({
-          action: 'error',
-          provider: selectedProvider,
-          fileName: item.file.name,
-          status: 'failed',
-          errorMessage: msg,
-          uploadedByUid: uploaderUid,
-          uploadedByEmail: uploaderEmail,
-        });
+        if (isPermError) {
+          setRulesBlocked(true);
+        } else {
+          await appendMediaUploadLog({
+            action: 'error',
+            provider: selectedProvider,
+            fileName: item.file.name,
+            publicUrl: cloudUploadedUrl || undefined,
+            status: 'failed',
+            errorMessage: msg,
+            uploadedByUid: uploaderUid,
+            uploadedByEmail: uploaderEmail,
+          });
+        }
 
         setQueue((prev) =>
           prev.map((q) =>
@@ -410,8 +510,9 @@ export function MediaLibraryScreen() {
               ? {
                   ...q,
                   status: 'error',
-                  stageLabel: 'Upload failed',
+                  stageLabel: cloudUploadedUrl ? 'Cloud upload done · Firestore save pending' : 'Upload failed',
                   errorMessage: msg,
+                  uploadedUrl: cloudUploadedUrl || undefined,
                 }
               : q
           )
@@ -650,6 +751,33 @@ export function MediaLibraryScreen() {
         </div>
       </div>
 
+      {/* Firestore Daily Read Quota Notice */}
+      {quotaBlocked && (
+        <div className="rounded-2xl border border-rose-300 bg-rose-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-950">
+          <div className="flex items-start gap-2.5">
+            <span className="material-symbols-outlined text-rose-700 text-xl shrink-0 mt-0.5">
+              hourglass_disabled
+            </span>
+            <div>
+              <p className="font-bold">
+                Firestore Free-Tier Daily Read Quota Reached
+              </p>
+              <p className="mt-0.5 text-rose-900 leading-relaxed">
+                Free daily read units (50k/day) khatam ho chuke hain — ye <strong>kal midnight Pacific Time</strong> par reset honge. Aapki files ImageKit me safely stored hain; direct ImageKit uploads abhi bhi kaam karenge.
+              </p>
+            </div>
+          </div>
+          <a
+            href={FIRESTORE_UPGRADE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-rose-700 text-white font-semibold hover:bg-rose-800 whitespace-nowrap"
+          >
+            Open Database Console
+          </a>
+        </div>
+      )}
+
       {/* Firestore Rules Publish Notice */}
       {rulesBlocked && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
@@ -784,17 +912,33 @@ export function MediaLibraryScreen() {
                 {providers.map((p) => {
                   const isSelected = selectedProvider === p.id;
                   const isDefault = settings.defaultMediaProvider === p.id;
+                  const isInteractive = p.configured && canUpload;
+                  const handleSelectCard = () => {
+                    if (!isInteractive) return;
+                    setSelectedProvider(p.id);
+                    showToast(`${p.name} selected — choose or drop files below to upload.`);
+                    setHighlightUploadZone(true);
+                    uploadZoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    setTimeout(() => setHighlightUploadZone(false), 1400);
+                  };
                   return (
-                    <button
+                    <div
                       key={p.id}
-                      type="button"
-                      disabled={!p.configured || !canUpload}
-                      onClick={() => setSelectedProvider(p.id)}
+                      role={isInteractive ? 'button' : undefined}
+                      tabIndex={isInteractive ? 0 : -1}
+                      aria-pressed={isInteractive ? isSelected : undefined}
+                      onClick={handleSelectCard}
+                      onKeyDown={(e) => {
+                        if (isInteractive && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          handleSelectCard();
+                        }
+                      }}
                       className={`text-left rounded-xl p-4 border-2 transition-all flex flex-col gap-2 ${
                         !p.configured
                           ? 'border-light-outline-variant/60 bg-light-surface-container-low/60 opacity-80 cursor-not-allowed'
                           : isSelected
-                            ? 'border-light-primary bg-light-primary/5 shadow-xs cursor-pointer'
+                            ? 'border-light-primary bg-light-primary/5 shadow-sm cursor-pointer hover:shadow-md'
                             : 'border-light-outline-variant bg-white hover:border-light-primary/50 cursor-pointer'
                       }`}
                     >
@@ -848,6 +992,32 @@ export function MediaLibraryScreen() {
                         )}
                       </div>
 
+                      {p.configured && (
+                        <div className="mt-auto pt-2 border-t border-light-outline-variant/50 flex items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10.5px] font-semibold ${
+                              isSelected ? 'text-light-primary' : 'text-light-on-surface-variant'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[14px]">
+                              {isSelected ? 'check_circle' : 'radio_button_unchecked'}
+                            </span>
+                            {isSelected ? 'Selected for Upload' : 'Click to Select'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFilterProvider(p.id);
+                              setActiveTab('library');
+                            }}
+                            className="px-2 py-1 rounded-md bg-white border border-light-outline-variant text-[10px] font-semibold text-light-primary hover:border-light-primary hover:bg-light-primary/5 cursor-pointer whitespace-nowrap"
+                          >
+                            View Files →
+                          </button>
+                        </div>
+                      )}
+
                       {!p.configured && p.missingEnvVars.length > 0 && (
                         <div className="mt-1 rounded-lg bg-amber-50 border border-amber-200 p-2 text-[10px] text-amber-900">
                           <span className="font-semibold block mb-0.5">
@@ -858,7 +1028,7 @@ export function MediaLibraryScreen() {
                           </span>
                         </div>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -878,7 +1048,14 @@ export function MediaLibraryScreen() {
           </section>
 
           {/* Step 2: Category & Drag-Drop Zone */}
-          <section className="rounded-2xl border border-light-outline-variant bg-white p-5 flex flex-col gap-4">
+          <section
+            ref={uploadZoneRef}
+            className={`rounded-2xl border bg-white p-5 flex flex-col gap-4 transition-all duration-300 ${
+              highlightUploadZone
+                ? 'border-light-primary ring-4 ring-light-primary/20'
+                : 'border-light-outline-variant'
+            }`}
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-headline text-base font-bold text-light-on-surface">
@@ -1130,7 +1307,28 @@ export function MediaLibraryScreen() {
                 </option>
               ))}
             </select>
+
+            {providers.some((p) => p.id === 'imagekit' && p.configured) && (
+              <button
+                type="button"
+                disabled={syncingImageKit || !canUpload}
+                onClick={handleSyncFromImageKit}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-label font-semibold hover:bg-light-primary-container disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[16px]">
+                  {syncingImageKit ? 'progress_activity' : 'sync'}
+                </span>
+                {syncingImageKit ? 'Syncing...' : 'Sync from ImageKit'}
+              </button>
+            )}
           </div>
+
+          {libraryError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-center gap-2">
+              <span className="material-symbols-outlined text-lg shrink-0">error</span>
+              <span>{libraryError}</span>
+            </div>
+          )}
 
           {recordsLoading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-light-on-surface-variant">
@@ -1148,7 +1346,7 @@ export function MediaLibraryScreen() {
                 No files match your filters
               </p>
               <p className="text-xs text-light-on-surface-variant max-w-md">
-                Upload files in the &ldquo;Upload Files&rdquo; tab to store verified cloud URLs and metadata here.
+                Upload files in the &ldquo;Upload Files&rdquo; tab or click <strong>Sync from ImageKit</strong> to import existing files from your ImageKit account with Preview &amp; Delete controls.
               </p>
             </div>
           ) : (
@@ -1279,38 +1477,78 @@ export function MediaLibraryScreen() {
                     <th className="px-4 py-3">Admin Email</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Details / Error</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-light-outline-variant/60">
-                  {logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-[#fffaf4]">
-                      <td className="px-4 py-2.5 whitespace-nowrap text-[11px] text-light-on-surface-variant">
-                        {new Date(log.createdAtIso).toLocaleString()}
-                      </td>
-                      <td className="px-4 py-2.5 capitalize font-semibold">{log.action}</td>
-                      <td className="px-4 py-2.5 whitespace-nowrap">
-                        {getProviderDisplayName(log.provider)}
-                      </td>
-                      <td className="px-4 py-2.5 max-w-[200px] truncate" title={log.fileName}>
-                        {log.fileName}
-                      </td>
-                      <td className="px-4 py-2.5 text-[11px]">{log.uploadedByEmail}</td>
-                      <td className="px-4 py-2.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            log.status === 'success'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}
-                        >
-                          {log.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-[11px] max-w-[260px] truncate text-light-on-surface-variant" title={log.errorMessage || log.publicUrl || ''}>
-                        {log.errorMessage || log.publicUrl || '—'}
-                      </td>
-                    </tr>
-                  ))}
+                  {logs.map((log) => {
+                    const matchedRecord = log.publicUrl
+                      ? records.find((r) => r.publicUrl === log.publicUrl)
+                      : undefined;
+                    return (
+                      <tr key={log.id} className="hover:bg-[#fffaf4]">
+                        <td className="px-4 py-2.5 whitespace-nowrap text-[11px] text-light-on-surface-variant">
+                          {new Date(log.createdAtIso).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-2.5 capitalize font-semibold">{log.action}</td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          {getProviderDisplayName(log.provider)}
+                        </td>
+                        <td className="px-4 py-2.5 max-w-[200px] truncate" title={log.fileName}>
+                          {log.fileName}
+                        </td>
+                        <td className="px-4 py-2.5 text-[11px]">{log.uploadedByEmail}</td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              log.status === 'success'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-red-100 text-red-800'
+                            }`}
+                          >
+                            {log.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-[11px] max-w-[240px] truncate text-light-on-surface-variant" title={log.errorMessage || log.publicUrl || ''}>
+                          {log.errorMessage || log.publicUrl || '—'}
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {log.publicUrl && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyUrl(log.id, log.publicUrl!)}
+                                className="px-2 py-1 rounded-md border border-light-outline-variant text-[10.5px] font-semibold text-light-primary hover:bg-light-primary/5 cursor-pointer"
+                              >
+                                {copiedId === log.id ? 'Copied' : 'Copy'}
+                              </button>
+                            )}
+                            {matchedRecord && canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => openDeleteModal(matchedRecord)}
+                                title="Delete file from cloud & library"
+                                className="px-2 py-1 rounded-md border border-red-200 text-[10.5px] font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                              >
+                                Delete File
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!canDelete}
+                              onClick={() => setDeleteLogTarget(log)}
+                              title={canDelete ? 'Delete log entry' : 'Store Owner only'}
+                              className="p-1 rounded-md border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px] leading-none">
+                                delete
+                              </span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1607,6 +1845,47 @@ export function MediaLibraryScreen() {
                   {deleting ? 'Deleting...' : 'Delete Permanently'}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE LOG CONFIRMATION MODAL */}
+      {deleteLogTarget && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/55 p-4"
+          onClick={() => !deletingLog && setDeleteLogTarget(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 text-red-700">
+              <span className="material-symbols-outlined text-2xl">delete</span>
+              <h4 className="font-headline text-base font-bold">
+                Delete Upload Log Entry?
+              </h4>
+            </div>
+            <p className="text-xs text-light-on-surface-variant leading-relaxed">
+              This removes the log entry for <strong>{deleteLogTarget.fileName}</strong> from Upload Logs. It does <strong>not</strong> delete the actual file from {getProviderDisplayName(deleteLogTarget.provider)}.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingLog}
+                onClick={() => setDeleteLogTarget(null)}
+                className="px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingLog}
+                onClick={handleConfirmDeleteLog}
+                className="px-4 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 cursor-pointer"
+              >
+                {deletingLog ? 'Deleting...' : 'Delete Log'}
+              </button>
             </div>
           </div>
         </div>

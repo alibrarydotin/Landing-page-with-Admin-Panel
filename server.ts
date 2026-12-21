@@ -332,10 +332,53 @@ function sanitizeMediaFolder(raw: unknown): string {
   return parts.length > 0 ? `one-more-scoop/${parts.join('/')}` : 'one-more-scoop/general';
 }
 
+function getEnvCaseInsensitive(canonicalName: string): string {
+  const exact = (process.env[canonicalName] || '').trim();
+  if (exact) return exact;
+  const target = canonicalName.toLowerCase();
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.toLowerCase() === target && typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return '';
+}
+
 function getCloudinaryEnv() {
-  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
-  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+  let cloudName = getEnvCaseInsensitive('CLOUDINARY_CLOUD_NAME');
+  let apiKey = getEnvCaseInsensitive('CLOUDINARY_API_KEY');
+  let apiSecret = getEnvCaseInsensitive('CLOUDINARY_API_SECRET');
+
+  const rawRootKey = getEnvCaseInsensitive('CLOUDINARY_ROOT_KEY');
+  const rawSecretKey = getEnvCaseInsensitive('CLOUDINARY_SECRET_KEY');
+  const rawUrl = getEnvCaseInsensitive('CLOUDINARY_URL');
+
+  const urlCandidate = [rawUrl, rawRootKey, rawSecretKey].find((v) =>
+    v.startsWith('cloudinary://')
+  );
+  if (urlCandidate) {
+    try {
+      const parsed = new URL(urlCandidate);
+      if (!cloudName && parsed.hostname) cloudName = decodeURIComponent(parsed.hostname).trim();
+      if (!apiKey && parsed.username) apiKey = decodeURIComponent(parsed.username).trim();
+      if (!apiSecret && parsed.password) apiSecret = decodeURIComponent(parsed.password).trim();
+    } catch {
+      // ignore malformed URL; missing checks below will report it
+    }
+  }
+
+  if (!apiKey && rawRootKey && !rawRootKey.startsWith('cloudinary://')) {
+    apiKey = rawRootKey;
+  }
+  if (!apiSecret && rawSecretKey && !rawSecretKey.startsWith('cloudinary://')) {
+    apiSecret = rawSecretKey;
+  }
+
+  // Guard against accidental whitespace or path separators in cloudName
+  if (cloudName && !/^[a-zA-Z0-9_-]{2,80}$/.test(cloudName)) {
+    cloudName = '';
+  }
+
   const missing: string[] = [];
   if (!cloudName) missing.push('CLOUDINARY_CLOUD_NAME');
   if (!apiKey) missing.push('CLOUDINARY_API_KEY');
@@ -344,11 +387,11 @@ function getCloudinaryEnv() {
 }
 
 function getR2Env() {
-  const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
-  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
-  const bucketName = (process.env.R2_BUCKET_NAME || '').trim();
-  const publicBaseUrl = (process.env.R2_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  const accountId = getEnvCaseInsensitive('R2_ACCOUNT_ID');
+  const accessKeyId = getEnvCaseInsensitive('R2_ACCESS_KEY_ID');
+  const secretAccessKey = getEnvCaseInsensitive('R2_SECRET_ACCESS_KEY');
+  const bucketName = getEnvCaseInsensitive('R2_BUCKET_NAME');
+  const publicBaseUrl = getEnvCaseInsensitive('R2_PUBLIC_BASE_URL').replace(/\/+$/, '');
   const missing: string[] = [];
   if (!accountId) missing.push('R2_ACCOUNT_ID');
   if (!accessKeyId) missing.push('R2_ACCESS_KEY_ID');
@@ -367,9 +410,9 @@ function getR2Env() {
 }
 
 function getImageKitEnv() {
-  const publicKey = (process.env.IMAGEKIT_PUBLIC_KEY || '').trim();
-  const privateKey = (process.env.IMAGEKIT_PRIVATE_KEY || '').trim();
-  const urlEndpoint = (process.env.IMAGEKIT_URL_ENDPOINT || '').trim().replace(/\/+$/, '');
+  const publicKey = getEnvCaseInsensitive('IMAGEKIT_PUBLIC_KEY');
+  const privateKey = getEnvCaseInsensitive('IMAGEKIT_PRIVATE_KEY');
+  const urlEndpoint = getEnvCaseInsensitive('IMAGEKIT_URL_ENDPOINT').replace(/\/+$/, '');
   const missing: string[] = [];
   if (!publicKey) missing.push('IMAGEKIT_PUBLIC_KEY');
   if (!privateKey) missing.push('IMAGEKIT_PRIVATE_KEY');
@@ -1151,6 +1194,99 @@ async function startServer() {
         },
       ],
     });
+  });
+
+  app.get('/api/media/imagekit-files', async (req: Request, res: Response) => {
+    const authCheck = await verifyStaffRequest(req);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+      return;
+    }
+    const env = getImageKitEnv();
+    if (!env.configured) {
+      res.status(503).json({
+        ok: false,
+        error: 'ImageKit is not configured on the server.',
+      });
+      return;
+    }
+    try {
+      const basicAuth = Buffer.from(`${env.privateKey}:`).toString('base64');
+      const listRes = await fetch(
+        'https://api.imagekit.io/v1/files?sort=DESC_CREATED&limit=100',
+        { headers: { Authorization: `Basic ${basicAuth}` } }
+      );
+      const raw = (await listRes.json().catch(() => null)) as
+        | Array<{
+            fileId?: string;
+            name?: string;
+            filePath?: string;
+            url?: string;
+            size?: number;
+            mime?: string;
+            fileType?: string;
+            width?: number;
+            height?: number;
+            createdAt?: string;
+          }>
+        | { message?: string }
+        | null;
+
+      if (!listRes.ok || !Array.isArray(raw)) {
+        res.status(502).json({
+          ok: false,
+          error:
+            (raw && !Array.isArray(raw) && raw.message) ||
+            'Could not list files from ImageKit.',
+        });
+        return;
+      }
+
+      const files = raw
+        .filter((f) => f && f.fileId && f.url && String(f.url).startsWith('https://'))
+        .map((f) => {
+          const mime = (f.mime || '').toLowerCase();
+          const nameLower = (f.name || '').toLowerCase();
+          const fileKind: 'image' | 'video' | 'document' =
+            mime.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(nameLower)
+              ? 'video'
+              : mime === 'application/pdf' || nameLower.endsWith('.pdf')
+                ? 'document'
+                : 'image';
+          const folderParts = String(f.filePath || '').split('/').filter(Boolean);
+          const category =
+            folderParts.length >= 3 && folderParts[0] === 'one-more-scoop'
+              ? folderParts[1]
+              : 'general';
+          return {
+            providerFileId: String(f.fileId),
+            fileName: String(f.name || 'imagekit-file'),
+            publicUrl: String(f.url),
+            sizeBytes: Math.max(1, Number(f.size || 1)),
+            mimeType:
+              mime ||
+              (fileKind === 'video'
+                ? 'video/mp4'
+                : fileKind === 'document'
+                  ? 'application/pdf'
+                  : nameLower.endsWith('.png')
+                    ? 'image/png'
+                    : nameLower.endsWith('.webp')
+                      ? 'image/webp'
+                      : 'image/jpeg'),
+            fileKind,
+            category,
+            width: typeof f.width === 'number' && f.width > 0 ? f.width : undefined,
+            height: typeof f.height === 'number' && f.height > 0 ? f.height : undefined,
+            createdAtIso: f.createdAt || new Date().toISOString(),
+          };
+        });
+
+      res.json({ ok: true, files });
+    } catch (err) {
+      console.error('ImageKit list files error:', err);
+      res.status(500).json({ ok: false, error: 'Failed to fetch files from ImageKit.' });
+    }
   });
 
   app.post(
