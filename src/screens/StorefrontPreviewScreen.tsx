@@ -805,7 +805,7 @@ export function StorefrontPreviewScreen({
         priceDelta: 0,
       },
       selectedAddons: [],
-      giftNote: `Name: "${design.inscriptionText}" · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
+      giftNote: `Name: "${design.inscriptionText}" (${design.inscriptionStyle}) · Frosting: ${design.frostingColorHex.toUpperCase()} · Drip/Accent: ${design.accentColorHex.toUpperCase()} · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
       qty: 1,
       unitPrice: design.estimatedTotal,
       kind: 'custom-cake',
@@ -1348,6 +1348,7 @@ export function StorefrontPreviewScreen({
             prefillExample={prefillCakeExample}
             customerName={profile.name}
             customerPhone={profile.phone}
+            defaultMediaProvider={settings.defaultMediaProvider}
             isStoreOpen={
               storefrontOutletStatus.status.isOpen &&
               !menuPausedService &&

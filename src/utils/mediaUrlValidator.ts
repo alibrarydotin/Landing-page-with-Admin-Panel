@@ -90,8 +90,7 @@ export function validateExternalMediaUrl(
   if (isGoogleDriveUrl(trimmed)) {
     return {
       ok: false,
-      error:
-        'Google Drive link supported nahi hai (website me slow/block ho jata hai). Please Cloudinary, Cloudflare R2, ImageKit, ya ImgBB URL daalein.',
+      error: "Google Drive links aren't supported. Use Cloudinary, R2, ImageKit, or ImgBB.",
     };
   }
 
@@ -101,14 +100,14 @@ export function validateExternalMediaUrl(
   } catch {
     return {
       ok: false,
-      error: 'Valid https:// URL daalein (ya local /images/... path).',
+      error: 'Enter a valid https:// URL or a local /images/... path.',
     };
   }
 
   if (parsed.protocol !== 'https:') {
     return {
       ok: false,
-      error: 'Sirf secure https:// URL allow hai (http:// ya invalid link blocked hai).',
+      error: 'Only secure https:// URLs are allowed.',
     };
   }
 
@@ -125,8 +124,7 @@ export function validateExternalMediaUrl(
     ) {
       return {
         ok: false,
-        error:
-          'Slow-mo player ke liye direct video file URL (.mp4 / .webm) chahiye — Cloudinary, Cloudflare R2 ya ImageKit ka direct video link paste karein.',
+        error: 'Use a direct .mp4 / .webm video URL from Cloudinary, R2, or ImageKit.',
       };
     }
   }

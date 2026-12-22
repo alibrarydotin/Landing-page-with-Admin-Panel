@@ -929,32 +929,212 @@ async function startServer() {
     }
   };
 
+  const CAKE_ORDER_FOLDER = 'Cake Design Order';
+
+  const hasValidImageMagicBytes = (buf: Buffer, ext: 'png' | 'jpg' | 'webp'): boolean => {
+    if (buf.length < 12) return false;
+    if (ext === 'png') {
+      return (
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47
+      );
+    }
+    if (ext === 'jpg') {
+      return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    }
+    if (ext === 'webp') {
+      return (
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    }
+    return false;
+  };
+
   app.post(
     '/api/cake-designs/host-image',
     express.json({ limit: '4mb' }),
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       try {
-        const body = req.body as { dataUrl?: unknown; filename?: unknown };
+        const body = req.body as {
+          dataUrl?: unknown;
+          filename?: unknown;
+          preferredProvider?: unknown;
+        };
         const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl.trim() : '';
         const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
         if (!match) {
           res.status(400).json({ ok: false, error: 'Please upload a valid PNG, JPG, or WEBP cake image.' });
           return;
         }
-        const mime = match[1].toLowerCase();
-        const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+        const rawMime = match[1].toLowerCase();
+        const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+        const ext: 'png' | 'jpg' | 'webp' = mime.includes('png')
+          ? 'png'
+          : mime.includes('webp')
+            ? 'webp'
+            : 'jpg';
         const imgBuffer = Buffer.from(match[2], 'base64');
         if (imgBuffer.length < 100 || imgBuffer.length > 3 * 1024 * 1024) {
           res.status(400).json({ ok: false, error: 'Cake image size must be under 3 MB.' });
           return;
         }
+        if (!hasValidImageMagicBytes(imgBuffer, ext)) {
+          res.status(400).json({ ok: false, error: 'File contents do not match a valid PNG, JPG, or WEBP image.' });
+          return;
+        }
+
+        const rawStem = typeof body?.filename === 'string' ? body.filename : 'cake-ref';
+        const cleanStem = rawStem
+          .replace(/\.[^.]+$/, '')
+          .replace(/[^a-zA-Z0-9_-]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 36) || 'cake-ref';
+        const uniqueSuffix = `${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
+        const safeCloudFileName = `${cleanStem}-${uniqueSuffix}.${ext}`;
+
+        const requestedProvider =
+          typeof body?.preferredProvider === 'string'
+            ? body.preferredProvider.trim().toLowerCase()
+            : '';
+        const candidateOrder: Array<'imagekit' | 'cloudinary' | 'cloudflare-r2'> = [];
+        if (
+          requestedProvider === 'imagekit' ||
+          requestedProvider === 'cloudinary' ||
+          requestedProvider === 'cloudflare-r2'
+        ) {
+          candidateOrder.push(requestedProvider);
+        }
+        for (const p of ['imagekit', 'cloudinary', 'cloudflare-r2'] as const) {
+          if (!candidateOrder.includes(p)) candidateOrder.push(p);
+        }
+
+        for (const provider of candidateOrder) {
+          if (provider === 'imagekit') {
+            const env = getImageKitEnv();
+            if (!env.configured) continue;
+            try {
+              const form = new FormData();
+              form.append('file', new Blob([imgBuffer], { type: mime }), safeCloudFileName);
+              form.append('fileName', safeCloudFileName);
+              form.append('folder', `/${CAKE_ORDER_FOLDER}`);
+              form.append('useUniqueFileName', 'false');
+              const basicAuth = Buffer.from(`${env.privateKey}:`).toString('base64');
+              const upRes = await fetch('https://upload.imagekit.io/api/v1/files/upload', {
+                method: 'POST',
+                headers: { Authorization: `Basic ${basicAuth}` },
+                body: form,
+              });
+              const upJson = (await upRes.json().catch(() => ({}))) as { url?: string };
+              if (upRes.ok && typeof upJson.url === 'string' && upJson.url.startsWith('https://')) {
+                res.json({
+                  ok: true,
+                  imageUrl: upJson.url,
+                  provider: 'imagekit',
+                  folder: CAKE_ORDER_FOLDER,
+                });
+                return;
+              }
+            } catch (cloudErr) {
+              console.error('ImageKit cake order upload failed, trying fallback:', cloudErr);
+            }
+          }
+
+          if (provider === 'cloudinary') {
+            const env = getCloudinaryEnv();
+            if (!env.configured) continue;
+            try {
+              const timestamp = Math.floor(Date.now() / 1000);
+              const publicId = `${cleanStem}-${uniqueSuffix}`;
+              const signBase = `folder=${CAKE_ORDER_FOLDER}&public_id=${publicId}&timestamp=${timestamp}${env.apiSecret}`;
+              const signature = crypto.createHash('sha1').update(signBase).digest('hex');
+
+              const form = new FormData();
+              form.append('file', `data:${mime};base64,${match[2]}`);
+              form.append('api_key', env.apiKey);
+              form.append('timestamp', String(timestamp));
+              form.append('signature', signature);
+              form.append('folder', CAKE_ORDER_FOLDER);
+              form.append('public_id', publicId);
+
+              const upRes = await fetch(
+                `https://api.cloudinary.com/v1_1/${encodeURIComponent(env.cloudName)}/image/upload`,
+                { method: 'POST', body: form }
+              );
+              const upJson = (await upRes.json().catch(() => ({}))) as { secure_url?: string };
+              if (
+                upRes.ok &&
+                typeof upJson.secure_url === 'string' &&
+                upJson.secure_url.startsWith('https://')
+              ) {
+                res.json({
+                  ok: true,
+                  imageUrl: upJson.secure_url,
+                  provider: 'cloudinary',
+                  folder: CAKE_ORDER_FOLDER,
+                });
+                return;
+              }
+            } catch (cloudErr) {
+              console.error('Cloudinary cake order upload failed, trying fallback:', cloudErr);
+            }
+          }
+
+          if (provider === 'cloudflare-r2') {
+            const env = getR2Env();
+            if (!env.configured) continue;
+            try {
+              const objectKey = `${CAKE_ORDER_FOLDER}/${safeCloudFileName}`;
+              const signed = buildR2PresignedUrl({
+                method: 'PUT',
+                accountId: env.accountId,
+                accessKeyId: env.accessKeyId,
+                secretAccessKey: env.secretAccessKey,
+                bucketName: env.bucketName,
+                objectKey,
+                expiresInSec: 300,
+              });
+              const upRes = await fetch(signed.url, {
+                method: 'PUT',
+                headers: { 'Content-Type': mime },
+                body: imgBuffer,
+              });
+              if (upRes.ok) {
+                const publicUrl = `${env.publicBaseUrl}/${objectKey
+                  .split('/')
+                  .map(encodeURIComponent)
+                  .join('/')}`;
+                res.json({
+                  ok: true,
+                  imageUrl: publicUrl,
+                  provider: 'cloudflare-r2',
+                  folder: CAKE_ORDER_FOLDER,
+                });
+                return;
+              }
+            } catch (cloudErr) {
+              console.error('R2 cake order upload failed, trying fallback:', cloudErr);
+            }
+          }
+        }
+
+        // Fallback when no cloud provider credentials are configured
         ensureCakeDir();
         const token = crypto.randomBytes(16).toString('hex');
         const safeName = `cake_${token}.${ext}`;
-        fs.writeFileSync(path.join(CAKE_DIR, safeName), imgBuffer);
+        const destPath = path.resolve(CAKE_DIR, safeName);
+        if (!destPath.startsWith(CAKE_DIR + path.sep)) {
+          res.status(400).json({ ok: false, error: 'Invalid upload path.' });
+          return;
+        }
+        fs.writeFileSync(destPath, imgBuffer);
         res.json({
           ok: true,
           imageUrl: `/api/cake-designs/image/${safeName}`,
+          provider: 'local',
+          folder: CAKE_ORDER_FOLDER,
         });
       } catch (err) {
         console.error('Cake reference image upload error:', err);
@@ -969,8 +1149,8 @@ async function startServer() {
       res.status(400).send('Invalid cake image filename.');
       return;
     }
-    const filePath = path.join(CAKE_DIR, rawName);
-    if (!fs.existsSync(filePath)) {
+    const filePath = path.resolve(CAKE_DIR, rawName);
+    if (!filePath.startsWith(CAKE_DIR + path.sep) || !fs.existsSync(filePath)) {
       res.status(404).send('Cake image not found.');
       return;
     }

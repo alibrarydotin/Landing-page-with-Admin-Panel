@@ -3924,7 +3924,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
           name: `Custom Cake [${target.lockCode}] ${target.weightKg}kg ${target.tiers}-Tier (${target.shape})`,
           qty: 1,
           unitPrice: target.estimatedTotal,
-          notes: `Name: "${target.inscriptionText || 'None'}" · Brands: ${brandsSummary}${
+          notes: `Name: "${target.inscriptionText || 'None'}" (${target.inscriptionStyle}) · Frosting: ${target.frostingColorHex.toUpperCase()} · Drip/Accent: ${target.accentColorHex.toUpperCase()} · ${target.dietaryPreference} · Photo: ${
+            target.referenceImageUrl ? 'Attached' : 'None'
+          } · Brands: ${brandsSummary}${
             target.chefNotes ? ` · Chef: ${target.chefNotes}` : ''
           }`,
         },

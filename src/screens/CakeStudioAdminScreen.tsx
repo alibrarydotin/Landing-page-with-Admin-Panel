@@ -467,19 +467,23 @@ export function CakeStudioAdminScreen() {
                           <button
                             type="button"
                             onClick={() => setZoomPhotoUrl(design.referenceImageUrl ?? null)}
-                            className="w-20 h-20 rounded-md overflow-hidden border border-light-outline-variant/60 shrink-0 cursor-zoom-in bg-light-surface-container-low"
+                            className="relative w-20 h-20 rounded-md overflow-hidden border border-light-outline-variant/60 shrink-0 cursor-zoom-in bg-light-surface-container-low group"
                             title="Click to inspect full uploaded reference photo"
                           >
                             <img
                               src={design.referenceImageUrl}
                               alt={design.title}
+                              referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
+                            <span className="absolute bottom-0 inset-x-0 bg-black/65 text-[9px] font-semibold text-white text-center py-0.5">
+                              View Photo
+                            </span>
                           </button>
                         ) : (
-                          <div className="w-20 h-20 rounded-md border border-light-outline-variant/60 shrink-0 bg-light-surface-container-low flex flex-col items-center justify-center text-light-primary">
-                            <span className="material-symbols-outlined">cake</span>
-                            <span className="text-[10px] font-mono mt-0.5">{design.tiers}T</span>
+                          <div className="w-20 h-20 rounded-md border border-dashed border-amber-400 shrink-0 bg-amber-50 flex flex-col items-center justify-center text-amber-800 px-1 text-center">
+                            <span className="material-symbols-outlined text-[18px]">image_not_supported</span>
+                            <span className="text-[9px] font-semibold leading-tight mt-0.5">No Photo</span>
                           </div>
                         )}
                         <div className="min-w-0">
@@ -507,6 +511,63 @@ export function CakeStudioAdminScreen() {
                         <span className="font-mono text-[11px] text-light-on-surface-variant">
                           Event: {design.eventDate}
                         </span>
+                      </div>
+                    </div>
+
+                    {/* Exact Colour Formula Bar (with HEX Swatches) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-md border border-light-outline-variant/60 bg-white p-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-7 h-7 rounded-full border-2 border-black/15 shrink-0 shadow-inner"
+                            style={{ backgroundColor: design.frostingColorHex || '#FFF4E6' }}
+                          />
+                          <div className="min-w-0">
+                            <span className="font-label text-[10px] uppercase tracking-wider text-light-on-surface-variant block">
+                              Outer Frosting Colour
+                            </span>
+                            <span className="font-mono text-xs font-bold text-light-on-surface uppercase">
+                              {design.frostingColorHex || 'Not set'}
+                            </span>
+                          </div>
+                        </div>
+                        {design.frostingColorHex && (
+                          <button
+                            type="button"
+                            onClick={() => navigator.clipboard?.writeText(design.frostingColorHex.toUpperCase())}
+                            title="Copy Frosting HEX code"
+                            className="px-2 py-1 rounded border border-light-outline-variant text-[10px] font-label hover:bg-light-surface-container-low cursor-pointer shrink-0"
+                          >
+                            Copy
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 sm:border-l sm:border-light-outline-variant/50 sm:pl-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-7 h-7 rounded-full border-2 border-black/15 shrink-0 shadow-inner"
+                            style={{ backgroundColor: design.accentColorHex || '#C98A1A' }}
+                          />
+                          <div className="min-w-0">
+                            <span className="font-label text-[10px] uppercase tracking-wider text-light-on-surface-variant block">
+                              Drip &amp; Piping Accent
+                            </span>
+                            <span className="font-mono text-xs font-bold text-light-on-surface uppercase">
+                              {design.accentColorHex || 'Not set'}
+                            </span>
+                          </div>
+                        </div>
+                        {design.accentColorHex && (
+                          <button
+                            type="button"
+                            onClick={() => navigator.clipboard?.writeText(design.accentColorHex.toUpperCase())}
+                            title="Copy Accent HEX code"
+                            className="px-2 py-1 rounded border border-light-outline-variant text-[10px] font-label hover:bg-light-surface-container-low cursor-pointer shrink-0"
+                          >
+                            Copy
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -866,6 +927,7 @@ export function CakeStudioAdminScreen() {
           theme={settings.theme}
           materials={cakeMaterials}
           examples={cakeExamples}
+          defaultMediaProvider={settings.defaultMediaProvider}
           isStoreOpen
           onLockDesign={(design) => {
             saveLockedCakeDesign(design);
@@ -1071,9 +1133,37 @@ export function CakeStudioAdminScreen() {
               <img
                 src={specSheetDesign.referenceImageUrl}
                 alt={specSheetDesign.title}
+                referrerPolicy="no-referrer"
                 className="w-full max-h-60 object-contain rounded-lg bg-amber-50/40 border border-gray-200"
               />
             )}
+
+            <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-gray-200 bg-gray-50 p-3 text-xs">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="w-8 h-8 rounded-full border-2 border-black/15 shrink-0"
+                  style={{ backgroundColor: specSheetDesign.frostingColorHex || '#FFF4E6' }}
+                />
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-gray-500">Outer Frosting</p>
+                  <p className="font-mono font-bold text-gray-900 uppercase">
+                    {specSheetDesign.frostingColorHex || 'Not set'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="w-8 h-8 rounded-full border-2 border-black/15 shrink-0"
+                  style={{ backgroundColor: specSheetDesign.accentColorHex || '#C98A1A' }}
+                />
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-gray-500">Drip &amp; Piping</p>
+                  <p className="font-mono font-bold text-gray-900 uppercase">
+                    {specSheetDesign.accentColorHex || 'Not set'}
+                  </p>
+                </div>
+              </div>
+            </div>
 
             <div className="rounded-lg bg-amber-50/70 border border-amber-200 p-3">
               <p className="text-[11px] font-bold uppercase text-amber-900">
@@ -1428,6 +1518,7 @@ export function CakeStudioAdminScreen() {
           <img
             src={zoomPhotoUrl}
             alt="Zoomed cake reference"
+            referrerPolicy="no-referrer"
             className="max-w-2xl max-h-[82vh] rounded-2xl bg-white p-2 object-contain shadow-2xl"
           />
         </div>

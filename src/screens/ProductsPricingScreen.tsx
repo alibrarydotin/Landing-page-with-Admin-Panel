@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { MenuThumbnail } from '../components/MenuThumbnail';
+import { CentralMediaUploadDrawer } from '../components/media/CentralMediaUploadDrawer';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { IMG_CAKE, IMG_COFFEE, IMG_PASTA, IMG_TRUFFLE, IMG_WAFFLE } from '../data/seedData';
@@ -115,6 +116,7 @@ export function ProductsPricingScreen() {
   const [imageError, setImageError] = useState<string | null>(null);
   const [isProcessingModalImage, setIsProcessingModalImage] = useState(false);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [mediaLibraryOpen, setMediaLibraryOpen] = useState(false);
 
   const [quickUploadItemId, setQuickUploadItemId] = useState<string | null>(null);
   const [processingCardId, setProcessingCardId] = useState<string | null>(null);
@@ -895,6 +897,17 @@ export function ProductsPricingScreen() {
                   >
                     Use URL
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setMediaLibraryOpen(true)}
+                    title="Pick from Central Cloud Media Library"
+                    className="h-9 px-3 rounded-md border border-light-outline-variant bg-[#fffaf4] text-light-on-surface font-label text-label-sm font-semibold inline-flex items-center justify-center gap-1 hover:border-light-primary hover:text-light-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                      perm_media
+                    </span>
+                    <span>Library</span>
+                  </button>
                 </div>
 
                 {imageError && (
@@ -1123,6 +1136,19 @@ export function ProductsPricingScreen() {
           </div>
         </div>
       )}
+
+      <CentralMediaUploadDrawer
+        open={mediaLibraryOpen}
+        onClose={() => setMediaLibraryOpen(false)}
+        kindFilter="image"
+        onSelectUrl={(url, rec) => {
+          setFormImage(url);
+          setFormImageUrlDraft(url);
+          setFormImageMeta(`Media Library (${rec.provider})`);
+          setImageError(null);
+          showToast(`Product image picked from Media Library (${rec.provider})`);
+        }}
+      />
     </div>
   );
 }

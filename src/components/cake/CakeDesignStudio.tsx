@@ -17,8 +17,6 @@ import {
   ZoomIn,
   X,
 } from 'lucide-react';
-import berryGanacheCakeImg from '../../assets/images/product_berry_ganache_cake_1797087066044.jpg';
-import redVelvetBiscoffImg from '../../assets/images/product_redvelvet_biscoff_cake_1797146817034.jpg';
 import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import {
   CakeDesignExample,
@@ -46,6 +44,28 @@ interface CakeDesignStudioProps {
   onNavigateGiftsDecor?: (tab?: 'decor' | 'gifts') => void;
   onNavigateCatering?: () => void;
   onNotify?: (msg: string) => void;
+  defaultMediaProvider?: string;
+}
+
+const MY_SUBMITTED_CAKES_KEY = 'oms_customer_cake_designs_v1';
+
+function readMySubmittedCakes(): LockedCakeDesign[] {
+  try {
+    const raw = window.localStorage.getItem(MY_SUBMITTED_CAKES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as LockedCakeDesign[]).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMySubmittedCakes(items: LockedCakeDesign[]): void {
+  try {
+    window.localStorage.setItem(MY_SUBMITTED_CAKES_KEY, JSON.stringify(items.slice(0, 10)));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 const OCCASIONS = [
@@ -95,20 +115,19 @@ const ACCENT_SWATCHES = [
   { name: 'Ruby Berry', hex: '#A5374F' },
   { name: 'Lotus Caramel', hex: '#C57B42' },
   { name: 'Emerald Leaf', hex: '#1E6B43' },
+  { name: 'Royal Sapphire Blue', hex: '#1D4ED8' },
 ];
 
-const CURATED_INSPIRATIONS = [
-  {
-    label: 'Royal Biscoff & Velvet Tier',
-    url: redVelvetBiscoffImg,
-    fileName: 'royal-biscoff-inspiration.jpg',
-  },
-  {
-    label: 'Belgian Berry Ganache Silk',
-    url: berryGanacheCakeImg,
-    fileName: 'berry-ganache-inspiration.jpg',
-  },
+const SIGNATURE_MOOD_PALETTES = [
+  { label: 'Ivory & Gold', frost: '#FAF0E6', accent: '#C98A1A' },
+  { label: 'Sapphire Royale', frost: '#EFF6FF', accent: '#1D4ED8' },
+  { label: 'Damask Rose', frost: '#F3C6CF', accent: '#A5374F' },
+  { label: 'Belgian Noir', frost: '#3D1E13', accent: '#D8A133' },
+  { label: 'Pistachio Mint', frost: '#DCE5C8', accent: '#1E6B43' },
+  { label: 'Lotus Caramel', frost: '#ECCB98', accent: '#411902' },
 ];
+
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 const BASE_RATE_PER_KG = 1150;
 const EXTRA_TIER_FEE = 320;
@@ -129,6 +148,7 @@ export function CakeDesignStudio({
   onNavigateGiftsDecor,
   onNavigateCatering,
   onNotify,
+  defaultMediaProvider,
 }: CakeDesignStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const studioWorkbenchRef = useRef<HTMLDivElement | null>(null);
@@ -223,6 +243,10 @@ export function CakeDesignStudio({
 
   const [lockedDesign, setLockedDesign] = useState<LockedCakeDesign | null>(null);
   const [deskSentNotice, setDeskSentNotice] = useState<string | null>(null);
+  const [mySubmittedDesigns, setMySubmittedDesigns] = useState<LockedCakeDesign[]>(() =>
+    mode === 'storefront' && typeof window !== 'undefined' ? readMySubmittedCakes() : []
+  );
+  const [zoomSubmitted, setZoomSubmitted] = useState<LockedCakeDesign | null>(null);
 
   const applyExampleToStudio = (ex: CakeDesignExample, scrollIntoView = true) => {
     setLockedDesign(null);
@@ -326,6 +350,7 @@ export function CakeDesignStudio({
       });
 
       let hostedUrl = optimized.dataUrl;
+      let savedInFolder = false;
       try {
         const res = await fetch('/api/cake-designs/host-image', {
           method: 'POST',
@@ -333,12 +358,21 @@ export function CakeDesignStudio({
           body: JSON.stringify({
             dataUrl: optimized.dataUrl,
             filename: file.name,
+            preferredProvider: defaultMediaProvider || undefined,
           }),
         });
         if (res.ok) {
-          const json = (await res.json()) as { ok?: boolean; imageUrl?: string };
+          const json = (await res.json()) as {
+            ok?: boolean;
+            imageUrl?: string;
+            provider?: string;
+            folder?: string;
+          };
           if (json.ok && json.imageUrl) {
             hostedUrl = json.imageUrl;
+            if (json.folder) {
+              savedInFolder = true;
+            }
           }
         }
       } catch {
@@ -347,7 +381,11 @@ export function CakeDesignStudio({
 
       setReferenceImageUrl(hostedUrl);
       setReferenceImageName(file.name);
-      onNotify?.('Cake reference design uploaded & attached to blueprint.');
+      onNotify?.(
+        savedInFolder
+          ? 'Cake photo uploaded to Cake Design Order folder.'
+          : 'Cake reference design uploaded & attached to blueprint.'
+      );
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Please select a valid PNG, JPG, or WEBP cake image.';
@@ -401,16 +439,122 @@ export function CakeDesignStudio({
     );
   };
 
+  const scrollToStep = (elementId: string) => {
+    const el = document.getElementById(elementId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const phoneDigits = guestPhone.replace(/\D/g, '');
+  const hasCoreBrands = Boolean(
+    selectedMaterials.some((m) => m.category === 'base') &&
+      selectedMaterials.some((m) => m.category === 'filling') &&
+      selectedMaterials.some((m) => m.category === 'frosting')
+  );
+  const validationChecks = useMemo(
+    () => [
+      {
+        key: 'photo',
+        label: 'Reference Photo',
+        stepId: 'cake-step-01',
+        ok: Boolean(referenceImageUrl.trim()),
+        error: 'Step 01: Please upload a reference cake photo, paste a URL, or pick an example.',
+      },
+      {
+        key: 'title',
+        label: 'Cake Title',
+        stepId: 'cake-step-02',
+        ok: title.trim().length >= 3,
+        error: 'Step 02: Please enter a Cake Title (minimum 3 characters).',
+      },
+      {
+        key: 'colors',
+        label: 'Frosting & Accent HEX',
+        stepId: 'cake-step-02',
+        ok: HEX_COLOR_RE.test(frostingColorHex) && HEX_COLOR_RE.test(accentColorHex),
+        error: 'Step 02: Please pick valid 6-digit HEX colours for Frosting and Drip & Piping Accent.',
+      },
+      {
+        key: 'plaque',
+        label: 'Plaque Name',
+        stepId: 'cake-step-02',
+        ok: inscriptionText.trim().length >= 2,
+        error: 'Step 02: Please write the Name / Message for the Cake Plaque.',
+      },
+      {
+        key: 'date',
+        label: 'Event Date',
+        stepId: 'cake-step-02',
+        ok: Boolean(eventDate) && eventDate >= todayIso,
+        error: 'Step 02: Please choose today or a future Celebration Date.',
+      },
+      {
+        key: 'brands',
+        label: 'Ingredient Brands',
+        stepId: 'cake-step-03',
+        ok: hasCoreBrands,
+        error: 'Step 03: Please select Sponge Base, Filling, and Outer Frosting brands.',
+      },
+      {
+        key: 'guest',
+        label: mode === 'storefront' ? 'Name & 10-Digit Mobile' : 'Guest Name & Mobile',
+        stepId: 'cake-step-04',
+        ok:
+          mode === 'storefront'
+            ? guestName.trim().length >= 2 && phoneDigits.length >= 10
+            : guestName.trim().length >= 2 && phoneDigits.length >= 10,
+        error: 'Please enter Guest Name and a valid 10-digit WhatsApp mobile number before locking.',
+      },
+    ],
+    [
+      referenceImageUrl,
+      title,
+      frostingColorHex,
+      accentColorHex,
+      inscriptionText,
+      eventDate,
+      todayIso,
+      hasCoreBrands,
+      guestName,
+      phoneDigits,
+      mode,
+    ]
+  );
+
+  const missingChecks = validationChecks.filter((c) => !c.ok);
+  const completedChecksCount = validationChecks.length - missingChecks.length;
+  const isDesignComplete = missingChecks.length === 0;
+  const readinessPercent = Math.round((completedChecksCount / validationChecks.length) * 100);
+  const minServings = Math.max(4, Math.round(weightKg * 8));
+  const maxServings = Math.max(6, Math.round(weightKg * 10));
+
+  const stepStatuses = {
+    s1: Boolean(referenceImageUrl.trim()),
+    s2:
+      title.trim().length >= 3 &&
+      HEX_COLOR_RE.test(frostingColorHex) &&
+      HEX_COLOR_RE.test(accentColorHex) &&
+      inscriptionText.trim().length >= 2 &&
+      Boolean(eventDate) &&
+      eventDate >= todayIso,
+    s3: hasCoreBrands,
+    s4: isLocked,
+  };
+
   const handleLockBlueprint = (sendToDeskAfter = false) => {
+    if (missingChecks.length > 0) {
+      const firstMissing = missingChecks[0];
+      onNotify?.(firstMissing.error);
+      scrollToStep(firstMissing.stepId);
+      return;
+    }
+
     const codeSuffix = String(Math.floor(1000 + Math.random() * 9000));
     const lockCode = `#OMS-CAKE-${codeSuffix}`;
     const trimmedName = guestName.trim();
     const trimmedPhone = guestPhone.trim();
-
-    if (sendToDeskAfter && mode === 'storefront' && (!trimmedName || !trimmedPhone)) {
-      onNotify?.('Please enter your Name & WhatsApp Phone before sending to our Bakery Desk.');
-      return;
-    }
 
     const baseMat = selectedMaterials.find((m) => m.category === 'base');
     const fillMat = selectedMaterials.find((m) => m.category === 'filling');
@@ -420,7 +564,7 @@ export function CakeDesignStudio({
     const saved: LockedCakeDesign = {
       id: `cake-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       lockCode,
-      title: title.trim() || `${occasion} Bespoke Cake`,
+      title: title.trim(),
       occasion,
       weightKg,
       shape,
@@ -431,11 +575,11 @@ export function CakeDesignStudio({
       decorMaterialIds: decorIds,
       topperMaterialId: topperMat?.id,
       materialsSnapshot: selectedMaterials,
-      frostingColorHex,
-      accentColorHex,
-      inscriptionText: inscriptionText.trim() || 'Celebrate!',
+      frostingColorHex: frostingColorHex.toUpperCase(),
+      accentColorHex: accentColorHex.toUpperCase(),
+      inscriptionText: inscriptionText.trim(),
       inscriptionStyle,
-      referenceImageUrl: referenceImageUrl || undefined,
+      referenceImageUrl: referenceImageUrl.trim(),
       referenceImageName: referenceImageName || undefined,
       dietaryPreference,
       eventDate,
@@ -446,16 +590,27 @@ export function CakeDesignStudio({
       lockedAtIso: new Date().toISOString(),
       status: mode === 'admin' ? 'Chef Approved' : 'Locked by Guest',
       source: mode === 'admin' ? 'Admin Studio' : 'Website',
-      customerName: trimmedName || undefined,
-      customerPhone: trimmedPhone || undefined,
+      customerName: trimmedName,
+      customerPhone: trimmedPhone,
     };
 
     onLockDesign(saved);
 
+    if (mode === 'storefront') {
+      setMySubmittedDesigns((prev) => {
+        const next = [
+          saved,
+          ...prev.filter((d) => d.id !== saved.id && d.lockCode !== saved.lockCode),
+        ].slice(0, 10);
+        writeMySubmittedCakes(next);
+        return next;
+      });
+    }
+
     setLockedDesign(saved);
     if (sendToDeskAfter) {
       setDeskSentNotice(
-        `Locked Design ${saved.lockCode} sent directly to our Pastry Chef Desk! Show this code at our parlour or WhatsApp us anytime.`
+        `Locked Design ${saved.lockCode} sent directly to our Pastry Chef Desk! Exact colour codes (${saved.frostingColorHex} / ${saved.accentColorHex}) & reference photo are attached.`
       );
       onNotify?.(`Design ${saved.lockCode} locked & sent to Bakery Desk!`);
     } else {
@@ -464,24 +619,86 @@ export function CakeDesignStudio({
     }
   };
 
+  const loadSubmittedIntoStudio = (saved: LockedCakeDesign) => {
+    setLockedDesign(null);
+    setDeskSentNotice(null);
+    setSelectedExampleId(null);
+    setTitle(saved.title);
+    if (OCCASIONS.includes(saved.occasion)) setOccasion(saved.occasion);
+    setWeightKg(saved.weightKg);
+    setShape(saved.shape);
+    setTiers(saved.tiers);
+    setFrostingColorHex(saved.frostingColorHex);
+    setAccentColorHex(saved.accentColorHex);
+    setInscriptionText(saved.inscriptionText);
+    setInscriptionStyle(saved.inscriptionStyle);
+    setReferenceImageUrl(saved.referenceImageUrl || '');
+    setReferenceImageName(saved.referenceImageName || '');
+    if (saved.dietaryPreference) setDietaryPreference(saved.dietaryPreference);
+    setChefNotes(saved.chefNotes || '');
+    if (saved.eventDate && saved.eventDate >= todayIso) setEventDate(saved.eventDate);
+    if (DELIVERY_SLOTS.includes(saved.eventSlot)) setEventSlot(saved.eventSlot);
+    if (availableMaterials.some((m) => m.id === saved.baseMaterialId)) {
+      setBaseId(saved.baseMaterialId);
+    }
+    if (availableMaterials.some((m) => m.id === saved.fillingMaterialId)) {
+      setFillingId(saved.fillingMaterialId);
+    }
+    if (availableMaterials.some((m) => m.id === saved.frostingMaterialId)) {
+      setFrostingId(saved.frostingMaterialId);
+    }
+    const validDecors = (saved.decorMaterialIds || []).filter((id) =>
+      availableMaterials.some((m) => m.id === id)
+    );
+    if (validDecors.length > 0) setDecorIds(validDecors);
+    if (saved.topperMaterialId && availableMaterials.some((m) => m.id === saved.topperMaterialId)) {
+      setTopperId(saved.topperMaterialId);
+    }
+    onNotify?.(`Loaded ${saved.lockCode} back into studio for editing.`);
+    window.setTimeout(() => {
+      studioWorkbenchRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const removeMySubmittedDesign = (id: string) => {
+    setMySubmittedDesigns((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      writeMySubmittedCakes(next);
+      return next;
+    });
+  };
+
   return (
     <div className="py-8 sm:py-10 relative z-[1]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-7">
-        {/* Studio Header */}
+        {/* Luxury Bespoke Studio Hero Header */}
         <div
-          className="rounded-3xl p-6 sm:p-8 text-white relative overflow-hidden shadow-md"
+          className="rounded-3xl p-6 sm:p-9 text-white relative overflow-hidden shadow-[0_24px_60px_-28px_rgba(36,9,20,0.65)] border border-white/10"
           style={{
-            background: `linear-gradient(135deg, ${primary} 0%, #240914 62%, #140509 100%)`,
+            background: `linear-gradient(135deg, ${primary} 0%, #240914 58%, #140509 100%)`,
           }}
         >
-          <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-[#F2C978]/85 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-[#F2C978]/14 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 left-1/3 w-64 h-64 rounded-full bg-[#A5374F]/22 blur-3xl"
+          />
+
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div className="max-w-2xl">
               <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FEB693]">
                 <Award className="w-3.5 h-3.5" />
                 <span>Bespoke Patisserie &amp; Pre-Booking Studio</span>
               </p>
               <h1
-                className="font-display text-2xl sm:text-4xl font-bold mt-1.5 leading-tight"
+                className="font-display text-2xl sm:text-4xl lg:text-[42px] font-bold mt-1.5 leading-[1.12]"
                 style={{
                   textWrap: 'balance',
                   ...(theme?.displayFont
@@ -489,18 +706,73 @@ export function CakeDesignStudio({
                     : {}),
                 }}
               >
-                Pick an Admin-Marked Design or Upload Yours &amp; Lock Blueprint
+                Design Your Dream Cake &amp; Lock Every Colour Detail
               </h1>
-              <p className="text-xs sm:text-sm text-white/80 mt-2 leading-relaxed">
-                Start from our chef-curated signature cakes or upload any birthday &amp; celebration photo, customise tiers, write the exact piped name, choose luxury chocolate brands, and lock your #OMS-CAKE code.
+              <p className="text-xs sm:text-sm text-white/80 mt-2.5 leading-relaxed max-w-xl">
+                Upload any inspiration photo or tap a chef-approved signature cake, fine-tune exact frosting &amp; drip HEX colours, preview your piped plaque live, and lock your complete #OMS-CAKE blueprint for zero confusion.
               </p>
             </div>
-            <div className="rounded-2xl bg-white/10 border border-white/15 px-4 py-3 text-xs shrink-0">
-              <p className="text-[#FEB693] font-semibold">100% Pure Veg · Eggless Kitchen</p>
-              <p className="font-mono text-white/85 mt-0.5 tabular-nums">
-                Estimated Quote: ₹{estimatedTotal.toLocaleString('en-IN')}
-              </p>
+
+            <div className="grid grid-cols-3 gap-2.5 shrink-0 w-full sm:w-auto">
+              <div className="rounded-2xl bg-white/10 backdrop-blur-xs border border-white/15 px-3.5 py-3 text-center">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#FEB693]">
+                  Serves
+                </p>
+                <p className="font-mono text-sm sm:text-base font-bold text-white mt-0.5 tabular-nums">
+                  {minServings}–{maxServings}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/10 backdrop-blur-xs border border-white/15 px-3.5 py-3 text-center">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#FEB693]">
+                  Ready
+                </p>
+                <p
+                  className={`font-mono text-sm sm:text-base font-bold mt-0.5 tabular-nums ${
+                    readinessPercent === 100 ? 'text-emerald-300' : 'text-white'
+                  }`}
+                >
+                  {readinessPercent}%
+                </p>
+              </div>
+              <div className="rounded-2xl bg-white/10 backdrop-blur-xs border border-white/15 px-3.5 py-3 text-center">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#FEB693]">
+                  Estimate
+                </p>
+                <p className="font-mono text-sm sm:text-base font-bold text-white mt-0.5 tabular-nums">
+                  ₹{estimatedTotal.toLocaleString('en-IN')}
+                </p>
+              </div>
             </div>
+          </div>
+
+          {/* Interactive Step Journey Strip */}
+          <div className="relative z-10 mt-6 pt-4 border-t border-white/12 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[
+              { id: 'cake-step-01', num: '01', label: 'Reference Photo', done: stepStatuses.s1 },
+              { id: 'cake-step-02', num: '02', label: 'Size, Colours & Plaque', done: stepStatuses.s2 },
+              { id: 'cake-step-03', num: '03', label: 'Luxury Brands', done: stepStatuses.s3 },
+              { id: 'cake-step-04', num: '04', label: 'Lock & Book', done: stepStatuses.s4 },
+            ].map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => scrollToStep(st.id)}
+                className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                  st.done
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-100'
+                    : 'bg-white/8 border-white/15 text-white/85 hover:bg-white/15'
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shrink-0 ${
+                    st.done ? 'bg-emerald-400 text-[#052E16]' : 'bg-white/20 text-white'
+                  }`}
+                >
+                  {st.done ? <Check className="w-3 h-3" /> : st.num}
+                </span>
+                <span className="text-[11px] font-semibold truncate">{st.label}</span>
+              </button>
+            ))}
           </div>
         </div>
 
@@ -672,7 +944,8 @@ export function CakeDesignStudio({
 
             {/* SECTION 1: Upload Customer Reference Design Photo */}
             <section
-              className={`rounded-3xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex flex-col gap-4 ${
+              id="cake-step-01"
+              className={`scroll-mt-24 rounded-3xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex flex-col gap-4 shadow-xs ${
                 isLocked ? 'opacity-75 pointer-events-none select-none' : ''
               }`}
             >
@@ -761,6 +1034,7 @@ export function CakeDesignStudio({
               <ImageUrlInputBar
                 compact
                 className="mt-1"
+                showLibraryButton={mode === 'admin'}
                 label="Or Paste Reference Photo URL"
                 placeholder="https://... (Cloudinary, R2, ImageKit, ImgBB or /images/...)"
                 initialValue={
@@ -776,39 +1050,45 @@ export function CakeDesignStudio({
                 onError={(msg) => onNotify?.(msg)}
               />
 
-              {/* Quick Parlour Style Inspirations */}
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-semibold text-[#85746C]">
-                  Or pick a studio base look:
-                </span>
-                {CURATED_INSPIRATIONS.map((sample) => (
-                  <button
-                    key={sample.label}
-                    type="button"
-                    onClick={() => {
-                      setReferenceImageUrl(sample.url);
-                      setReferenceImageName(sample.fileName);
-                    }}
-                    className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
-                      referenceImageUrl === sample.url
-                        ? 'border-[#411902] bg-[#411902] text-white'
-                        : 'border-[#D7C2B9] bg-[#FFF8F0] text-[#411902] hover:bg-[#F3EDE5]'
-                    }`}
-                  >
-                    <img
-                      src={sample.url}
-                      alt={sample.label}
-                      className="w-5 h-5 rounded-full object-cover"
-                    />
-                    <span>{sample.label}</span>
-                  </button>
-                ))}
-              </div>
+              {/* Quick Parlour Style Inspirations (synced live from Admin Cake Examples) */}
+              {activeExamples.some((ex) => Boolean(ex.imageUrl?.trim())) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-[#85746C]">
+                    Or pick a studio base look:
+                  </span>
+                  {activeExamples
+                    .filter((ex) => Boolean(ex.imageUrl?.trim()))
+                    .map((ex) => (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => {
+                          setReferenceImageUrl(ex.imageUrl);
+                          setReferenceImageName(ex.title);
+                        }}
+                        className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
+                          referenceImageUrl === ex.imageUrl
+                            ? 'border-[#411902] bg-[#411902] text-white'
+                            : 'border-[#D7C2B9] bg-[#FFF8F0] text-[#411902] hover:bg-[#F3EDE5]'
+                        }`}
+                      >
+                        <img
+                          src={ex.imageUrl}
+                          alt={ex.title}
+                          referrerPolicy="no-referrer"
+                          className="w-5 h-5 rounded-full object-cover"
+                        />
+                        <span>{ex.title}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
             </section>
 
             {/* SECTION 2: Cake Dimensions, Tiers, Colours & Name Plaque */}
             <section
-              className={`rounded-3xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex flex-col gap-4 ${
+              id="cake-step-02"
+              className={`scroll-mt-24 rounded-3xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex flex-col gap-4 shadow-xs ${
                 isLocked ? 'opacity-75 pointer-events-none select-none' : ''
               }`}
             >
@@ -921,49 +1201,178 @@ export function CakeDesignStudio({
                 </div>
               </div>
 
-              {/* Color Swatches */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                <div>
-                  <span className="block text-xs font-semibold text-[#52443D] mb-1.5">
-                    Outer Frosting Tone
+              {/* 1-Tap Signature Mood Palettes */}
+              <div className="rounded-2xl bg-[#FAF3EA] border border-[#E6D5C3] p-3 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#411902] inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#C98A1A]" />
+                    <span>1-Tap Signature Colour Palettes</span>
                   </span>
-                  <div className="flex flex-wrap gap-2">
-                    {FROSTING_SWATCHES.map((sw) => (
+                  <span className="text-[10.5px] text-[#6E5C53]">Or customise any colour below</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {SIGNATURE_MOOD_PALETTES.map((pal) => {
+                    const active =
+                      frostingColorHex.toUpperCase() === pal.frost.toUpperCase() &&
+                      accentColorHex.toUpperCase() === pal.accent.toUpperCase();
+                    return (
                       <button
-                        key={sw.hex}
+                        key={pal.label}
                         type="button"
-                        title={sw.name}
-                        onClick={() => setFrostingColorHex(sw.hex)}
-                        className={`w-8 h-8 rounded-full border-2 cursor-pointer transition-transform ${
-                          frostingColorHex === sw.hex
-                            ? 'border-[#411902] scale-110 ring-2 ring-[#411902]/25'
-                            : 'border-[#D7C2B9]'
+                        onClick={() => {
+                          setFrostingColorHex(pal.frost.toUpperCase());
+                          setAccentColorHex(pal.accent.toUpperCase());
+                        }}
+                        className={`inline-flex items-center gap-1.5 pl-1.5 pr-3 py-1 rounded-full border text-[11px] font-semibold transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#411902] text-white border-[#411902] shadow-xs'
+                            : 'bg-white text-[#411902] border-[#D7C2B9] hover:border-[#411902]'
                         }`}
-                        style={{ backgroundColor: sw.hex }}
+                      >
+                        <span className="inline-flex items-center -space-x-1.5">
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/15"
+                            style={{ backgroundColor: pal.frost }}
+                          />
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/15"
+                            style={{ backgroundColor: pal.accent }}
+                          />
+                        </span>
+                        <span>{pal.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Color Swatches + Theme-Style Custom Color Pickers */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#52443D]">
+                      Outer Frosting Tone
+                    </span>
+                    <span className="font-mono text-[10.5px] font-semibold text-[#6E5C53] uppercase">
+                      {frostingColorHex}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {FROSTING_SWATCHES.map((sw) => {
+                      const isSelected =
+                        frostingColorHex.toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={sw.name}
+                          onClick={() => setFrostingColorHex(sw.hex.toUpperCase())}
+                          className={`w-8 h-8 rounded-full border-2 cursor-pointer transition-transform ${
+                            isSelected
+                              ? 'border-[#411902] scale-110 ring-2 ring-[#411902]/25'
+                              : 'border-[#D7C2B9]'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2 p-1.5 rounded-xl border border-[#D7C2B9]/80 bg-[#FFF8F0]/50">
+                    <label
+                      title="Click to pick any Outer Frosting colour"
+                      className="relative w-7 h-7 rounded-full border-2 border-[#D7C2B9] hover:border-[#411902] shadow-inner shrink-0 cursor-pointer overflow-hidden transition-colors"
+                      style={{
+                        backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(frostingColorHex)
+                          ? frostingColorHex
+                          : '#FFF4E6',
+                      }}
+                    >
+                      <input
+                        type="color"
+                        value={/^#[0-9A-Fa-f]{6}$/.test(frostingColorHex) ? frostingColorHex : '#FFF4E6'}
+                        onChange={(e) => setFrostingColorHex(e.target.value.toUpperCase())}
+                        aria-label="Outer Frosting Tone color picker"
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                       />
-                    ))}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={7}
+                      value={frostingColorHex}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        if (/^#?[0-9A-Fa-f]{0,6}$/.test(val)) {
+                          setFrostingColorHex(val.startsWith('#') ? val.toUpperCase() : `#${val.toUpperCase()}`);
+                        }
+                      }}
+                      placeholder="#FFF4E6"
+                      aria-label="Outer Frosting Tone hex code"
+                      className="w-full bg-transparent font-mono text-xs font-semibold text-[#1D1B17] focus:outline-none uppercase"
+                    />
                   </div>
                 </div>
 
-                <div>
-                  <span className="block text-xs font-semibold text-[#52443D] mb-1.5">
-                    Drip &amp; Piping Accent Colour
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {ACCENT_SWATCHES.map((sw) => (
-                      <button
-                        key={sw.hex}
-                        type="button"
-                        title={sw.name}
-                        onClick={() => setAccentColorHex(sw.hex)}
-                        className={`w-8 h-8 rounded-full border-2 cursor-pointer transition-transform ${
-                          accentColorHex === sw.hex
-                            ? 'border-[#411902] scale-110 ring-2 ring-[#411902]/25'
-                            : 'border-[#D7C2B9]'
-                        }`}
-                        style={{ backgroundColor: sw.hex }}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#52443D]">
+                      Drip &amp; Piping Accent Colour
+                    </span>
+                    <span className="font-mono text-[10.5px] font-semibold text-[#6E5C53] uppercase">
+                      {accentColorHex}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {ACCENT_SWATCHES.map((sw) => {
+                      const isSelected =
+                        accentColorHex.toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={sw.name}
+                          onClick={() => setAccentColorHex(sw.hex.toUpperCase())}
+                          className={`w-8 h-8 rounded-full border-2 cursor-pointer transition-transform ${
+                            isSelected
+                              ? 'border-[#411902] scale-110 ring-2 ring-[#411902]/25'
+                              : 'border-[#D7C2B9]'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2 p-1.5 rounded-xl border border-[#D7C2B9]/80 bg-[#FFF8F0]/50">
+                    <label
+                      title="Click to pick any Drip & Piping Accent colour"
+                      className="relative w-7 h-7 rounded-full border-2 border-[#D7C2B9] hover:border-[#411902] shadow-inner shrink-0 cursor-pointer overflow-hidden transition-colors"
+                      style={{
+                        backgroundColor: /^#[0-9A-Fa-f]{6}$/.test(accentColorHex)
+                          ? accentColorHex
+                          : '#C98A1A',
+                      }}
+                    >
+                      <input
+                        type="color"
+                        value={/^#[0-9A-Fa-f]{6}$/.test(accentColorHex) ? accentColorHex : '#C98A1A'}
+                        onChange={(e) => setAccentColorHex(e.target.value.toUpperCase())}
+                        aria-label="Drip & Piping Accent Colour color picker"
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                       />
-                    ))}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={7}
+                      value={accentColorHex}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        if (/^#?[0-9A-Fa-f]{0,6}$/.test(val)) {
+                          setAccentColorHex(val.startsWith('#') ? val.toUpperCase() : `#${val.toUpperCase()}`);
+                        }
+                      }}
+                      placeholder="#C98A1A"
+                      aria-label="Drip & Piping Accent Colour hex code"
+                      className="w-full bg-transparent font-mono text-xs font-semibold text-[#1D1B17] focus:outline-none uppercase"
+                    />
                   </div>
                 </div>
               </div>
@@ -1055,7 +1464,8 @@ export function CakeDesignStudio({
 
             {/* SECTION 3: Verified Luxury Ingredient Brands & Special Materials */}
             <section
-              className={`rounded-3xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex flex-col gap-5 ${
+              id="cake-step-03"
+              className={`scroll-mt-24 rounded-3xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex flex-col gap-5 shadow-xs ${
                 isLocked ? 'opacity-75 pointer-events-none select-none' : ''
               }`}
             >
@@ -1198,10 +1608,15 @@ export function CakeDesignStudio({
               lockCode={lockedDesign?.lockCode}
               primaryColor={primary}
               secondaryColor={secondary}
+              readinessDone={completedChecksCount}
+              readinessTotal={validationChecks.length}
             />
 
             {/* Lock & Action Console */}
-            <div className="rounded-3xl bg-white border border-[#D7C2B9]/85 p-5 flex flex-col gap-3.5 shadow-sm">
+            <div
+              id="cake-step-04"
+              className="scroll-mt-24 rounded-3xl bg-white border border-[#D7C2B9]/85 p-5 flex flex-col gap-3.5 shadow-sm"
+            >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
@@ -1216,21 +1631,63 @@ export function CakeDesignStudio({
                   disabled={isLocked}
                   value={guestPhone}
                   onChange={(e) => setGuestPhone(e.target.value)}
-                  placeholder="WhatsApp Mobile *"
+                  placeholder="WhatsApp Mobile (10 digits) *"
                   className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 font-mono text-xs text-[#1D1B17] disabled:opacity-65"
                 />
               </div>
+
+              {/* Strict Completeness Checklist */}
+              {!isLocked && (
+                <div
+                  className={`rounded-2xl border p-3 flex flex-col gap-2 text-xs ${
+                    isDesignComplete
+                      ? 'bg-[#ECFDF5] border-[#1E6B43]/30 text-[#1E6B43]'
+                      : 'bg-[#FFF7ED] border-[#C98A1A]/35 text-[#7C2D12]'
+                  }`}
+                >
+                  <p className="font-semibold flex items-center justify-between gap-2">
+                    <span>
+                      {isDesignComplete
+                        ? 'All required cake details complete — ready to lock!'
+                        : `Complete ${missingChecks.length} required detail${missingChecks.length === 1 ? '' : 's'} before locking:`}
+                    </span>
+                    <span className="font-mono text-[11px] font-bold">
+                      {completedChecksCount}/{validationChecks.length}
+                    </span>
+                  </p>
+                  {!isDesignComplete && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {missingChecks.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => scrollToStep(item.stepId)}
+                          className="px-2.5 py-1 rounded-full bg-white border border-[#C98A1A]/45 text-[#9A3412] text-[10.5px] font-semibold hover:bg-[#FFEDD5] transition-colors cursor-pointer"
+                        >
+                          + {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {!isLocked ? (
                 <div className="flex flex-col gap-2">
                   <button
                     type="button"
                     onClick={() => handleLockBlueprint(false)}
-                    className="w-full py-3.5 px-5 rounded-full text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm hover:opacity-95 transition-opacity cursor-pointer"
-                    style={{ backgroundColor: primary }}
+                    className={`w-full py-3.5 px-5 rounded-full text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer ${
+                      isDesignComplete ? 'hover:opacity-95' : 'opacity-75 hover:opacity-90'
+                    }`}
+                    style={{ backgroundColor: isDesignComplete ? primary : '#85746C' }}
                   >
                     <Lock className="w-4 h-4" />
-                    <span>Lock Cake Design &amp; Generate #OMS Code</span>
+                    <span>
+                      {isDesignComplete
+                        ? 'Lock Cake Design & Generate #OMS Code'
+                        : 'Complete Details to Lock Cake Design'}
+                    </span>
                   </button>
                   {mode === 'storefront' && (
                     <button
@@ -1308,6 +1765,132 @@ export function CakeDesignStudio({
             </div>
           </div>
         </div>
+
+        {mode === 'storefront' && mySubmittedDesigns.length > 0 && (
+          <section className="rounded-3xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-7 flex flex-col gap-5 shadow-xs">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-[0.18em]"
+                  style={{ color: secondary }}
+                >
+                  Saved on This Device
+                </p>
+                <h2
+                  className="font-display text-xl sm:text-2xl font-bold text-[#1D1B17] mt-0.5"
+                  style={
+                    theme?.displayFont
+                      ? { fontFamily: `"${theme.displayFont}", Georgia, serif` }
+                      : undefined
+                  }
+                >
+                  Your Submitted Cake Designs ({mySubmittedDesigns.length})
+                </h2>
+                <p className="text-xs sm:text-sm text-[#52443D] mt-0.5">
+                  Revisit the exact photo, lock code, and frosting colours you sent to our bakery desk.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {mySubmittedDesigns.map((d) => (
+                <article
+                  key={d.id}
+                  className="rounded-2xl border border-[#D7C2B9]/80 bg-[#FFFBF6] overflow-hidden flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="relative aspect-[16/10] w-full bg-[#F5EDE3] overflow-hidden">
+                      {d.referenceImageUrl ? (
+                        <img
+                          src={d.referenceImageUrl}
+                          alt={d.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[#85746C]">
+                          <Sparkles className="w-8 h-8" />
+                        </div>
+                      )}
+                      <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/70 text-white font-mono text-[10px] font-bold">
+                        {d.lockCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setZoomSubmitted(d)}
+                        aria-label={`View submitted cake ${d.lockCode}`}
+                        className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <ZoomIn className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="p-4 flex flex-col gap-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-display text-base font-bold text-[#1D1B17] leading-snug line-clamp-1">
+                          {d.title}
+                        </h3>
+                        <span className="font-mono text-xs font-bold text-[#411902] shrink-0 tabular-nums">
+                          ₹{d.estimatedTotal.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#6E5C53]">
+                        {d.weightKg} kg · {d.tiers} {d.tiers === 1 ? 'Tier' : 'Tiers'} · {d.shape} · {d.eventDate}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold text-[#411902]">
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/15 shrink-0"
+                            style={{ backgroundColor: d.frostingColorHex }}
+                          />
+                          {d.frostingColorHex}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold text-[#411902]">
+                          <span
+                            className="w-4 h-4 rounded-full border border-black/15 shrink-0"
+                            style={{ backgroundColor: d.accentColorHex }}
+                          />
+                          {d.accentColorHex}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#52443D] line-clamp-1">
+                        Plaque: <strong>&ldquo;{d.inscriptionText}&rdquo;</strong>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mx-4 pb-3.5 pt-2.5 border-t border-[#E6D5C3]/70 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadSubmittedIntoStudio(d)}
+                      className="px-3.5 py-1.5 rounded-full text-white text-[11px] font-semibold cursor-pointer hover:opacity-95"
+                      style={{ backgroundColor: primary }}
+                    >
+                      Load Again
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setZoomSubmitted(d)}
+                        className="px-3 py-1.5 rounded-full border border-[#D7C2B9] bg-white text-[11px] font-semibold text-[#411902] hover:bg-[#FFF8F0] cursor-pointer"
+                      >
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeMySubmittedDesign(d.id)}
+                        aria-label={`Remove ${d.lockCode} from saved list`}
+                        className="w-7 h-7 rounded-full border border-[#D7C2B9] bg-white text-[#85746C] hover:text-[#B91C1C] hover:border-[#B91C1C]/40 flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
         {mode === 'storefront' && (onNavigateGiftsDecor || onNavigateCatering) && (
           <section className="rounded-3xl bg-white border border-[#D7C2B9]/80 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-sm">
@@ -1463,6 +2046,129 @@ export function CakeDesignStudio({
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Load This Design into Studio</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {zoomSubmitted && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Submitted design ${zoomSubmitted.lockCode}`}
+          onClick={() => setZoomSubmitted(null)}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl rounded-3xl bg-white overflow-hidden shadow-2xl border border-[#D7C2B9]"
+          >
+            <div className="relative aspect-[4/3] w-full bg-[#F9F3EB]">
+              {zoomSubmitted.referenceImageUrl ? (
+                <img
+                  src={zoomSubmitted.referenceImageUrl}
+                  alt={zoomSubmitted.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain bg-[#F9F3EB]"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[#411902]">
+                  <Sparkles className="w-12 h-12" />
+                </div>
+              )}
+              <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/75 text-white font-mono text-xs font-bold">
+                {zoomSubmitted.lockCode}
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomSubmitted(null)}
+                aria-label="Close submitted cake preview"
+                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 flex flex-col gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-xl sm:text-2xl font-bold text-[#1D1B17]">
+                    {zoomSubmitted.title}
+                  </h3>
+                  <p className="text-xs text-[#6E5C53] mt-0.5">
+                    {zoomSubmitted.occasion} · {zoomSubmitted.weightKg} kg · {zoomSubmitted.tiers}{' '}
+                    {zoomSubmitted.tiers === 1 ? 'Tier' : 'Tiers'} · {zoomSubmitted.shape} · {zoomSubmitted.dietaryPreference}
+                  </p>
+                </div>
+                <span className="font-mono text-lg font-bold text-[#411902] tabular-nums">
+                  ₹{zoomSubmitted.estimatedTotal.toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="rounded-xl bg-[#FFF8F0] border border-[#E6D5C3] p-3 flex items-center gap-2.5">
+                  <span
+                    className="w-7 h-7 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: zoomSubmitted.frostingColorHex }}
+                  />
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-[#6E5C53] font-semibold">
+                      Outer Frosting
+                    </p>
+                    <p className="font-mono font-bold text-[#1D1B17]">
+                      {zoomSubmitted.frostingColorHex}
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#FFF8F0] border border-[#E6D5C3] p-3 flex items-center gap-2.5">
+                  <span
+                    className="w-7 h-7 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: zoomSubmitted.accentColorHex }}
+                  />
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-[#6E5C53] font-semibold">
+                      Drip &amp; Piping
+                    </p>
+                    <p className="font-mono font-bold text-[#1D1B17]">
+                      {zoomSubmitted.accentColorHex}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#FAF3EA] border border-[#E6D5C3] px-4 py-3 text-xs text-[#411902] space-y-1">
+                <p>
+                  <strong>Plaque:</strong> &ldquo;{zoomSubmitted.inscriptionText}&rdquo; ({zoomSubmitted.inscriptionStyle})
+                </p>
+                <p>
+                  <strong>Event Slot:</strong> {zoomSubmitted.eventDate} · {zoomSubmitted.eventSlot}
+                </p>
+                {zoomSubmitted.chefNotes && (
+                  <p>
+                    <strong>Chef Notes:</strong> {zoomSubmitted.chefNotes}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setZoomSubmitted(null)}
+                  className="px-4 py-2 rounded-full border border-[#D7C2B9] text-xs font-semibold text-[#52443D] cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = zoomSubmitted;
+                    setZoomSubmitted(null);
+                    loadSubmittedIntoStudio(target);
+                  }}
+                  className="px-5 py-2 rounded-full text-white text-xs font-bold cursor-pointer"
+                  style={{ backgroundColor: primary }}
+                >
+                  Load Into Studio
                 </button>
               </div>
             </div>

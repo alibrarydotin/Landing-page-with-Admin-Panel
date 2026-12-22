@@ -58,6 +58,8 @@ export interface CakeBlueprintPreviewProps {
   lockCode?: string;
   primaryColor?: string;
   secondaryColor?: string;
+  readinessDone?: number;
+  readinessTotal?: number;
 }
 
 const CATEGORY_TITLES: Record<CakeMaterialCategory, string> = {
@@ -89,6 +91,8 @@ export function CakeBlueprintPreview({
   lockCode,
   primaryColor = '#411902',
   secondaryColor = '#A5374F',
+  readinessDone,
+  readinessTotal,
 }: CakeBlueprintPreviewProps) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -103,10 +107,18 @@ export function CakeBlueprintPreview({
   const hasFloralOrBerry = selectedMaterials.some(
     (m) => m.id.includes('rose') || m.id.includes('berr')
   );
+  const minServings = Math.max(4, Math.round(weightKg * 8));
+  const maxServings = Math.max(6, Math.round(weightKg * 10));
+  const safeFrost = /^#[0-9A-Fa-f]{6}$/.test(frostingColorHex) ? frostingColorHex : '#FFF4E6';
+  const safeAccent = /^#[0-9A-Fa-f]{6}$/.test(accentColorHex) ? accentColorHex : '#C98A1A';
+  const readinessPct =
+    readinessTotal && readinessTotal > 0
+      ? Math.round(((readinessDone ?? 0) / readinessTotal) * 100)
+      : null;
 
   return (
     <div
-      className="rounded-3xl bg-white border border-[#D7C2B9]/85 shadow-sm overflow-hidden flex flex-col"
+      className="rounded-3xl bg-white border border-[#D7C2B9]/85 shadow-[0_20px_50px_-30px_rgba(65,25,2,0.35)] overflow-hidden flex flex-col"
       aria-label="Live bespoke cake blueprint preview"
     >
       {/* Blueprint Header */}
@@ -138,8 +150,36 @@ export function CakeBlueprintPreview({
         )}
       </div>
 
+      {/* Live Blueprint Readiness Meter (when not yet locked) */}
+      {!locked && readinessPct !== null && (
+        <div className="px-5 py-2.5 bg-[#FAF3EA] border-b border-[#E7D8C9] flex items-center justify-between gap-3">
+          <span className="text-[11px] font-semibold text-[#52443D] shrink-0">
+            Design Readiness:{' '}
+            <strong className={readinessPct === 100 ? 'text-[#1E6B43]' : 'text-[#A5374F]'}>
+              {readinessDone}/{readinessTotal} Complete
+            </strong>
+          </span>
+          <div className="flex-1 max-w-[160px] h-2 rounded-full bg-[#E5D5C4] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${readinessPct}%`,
+                backgroundColor: readinessPct === 100 ? '#1E6B43' : '#C98A1A',
+              }}
+            />
+          </div>
+          <span
+            className={`font-mono text-[10.5px] font-bold shrink-0 ${
+              readinessPct === 100 ? 'text-[#1E6B43]' : 'text-[#6E5C53]'
+            }`}
+          >
+            {readinessPct}%
+          </span>
+        </div>
+      )}
+
       {/* Reference Photo + Interactive Tier & Name Blueprint */}
-      <div className="p-5 flex flex-col gap-5">
+      <div className="p-5 flex flex-col gap-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
           {/* Reference Photo Box */}
           <div className="rounded-2xl border border-[#D7C2B9]/75 bg-[#FFF8F0] overflow-hidden flex flex-col justify-between">
@@ -162,6 +202,7 @@ export function CakeBlueprintPreview({
                 <img
                   src={referenceImageUrl}
                   alt={referenceImageName || 'Uploaded cake design reference'}
+                  referrerPolicy="no-referrer"
                   className="w-full h-full max-h-56 object-cover"
                 />
                 {referenceImageName && (
@@ -199,14 +240,36 @@ export function CakeBlueprintPreview({
 
             {/* Layered Cake Vector Elevation */}
             <svg
-              viewBox="0 0 240 165"
-              className="w-full max-w-[215px] h-36 my-1"
+              viewBox="0 0 240 168"
+              className="w-full max-w-[225px] h-40 my-1 drop-shadow-[0_10px_14px_rgba(65,25,2,0.12)]"
               aria-label={`${tiers}-tier ${shape} bespoke cake silhouette`}
             >
+              <defs>
+                <linearGradient id="cakeGloss" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#000000" stopOpacity="0.06" />
+                  <stop offset="28%" stopColor="#FFFFFF" stopOpacity="0.22" />
+                  <stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.05" />
+                  <stop offset="100%" stopColor="#000000" stopOpacity="0.1" />
+                </linearGradient>
+                <linearGradient id="standGold" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#D6BA98" />
+                  <stop offset="50%" stopColor="#F5E5CF" />
+                  <stop offset="100%" stopColor="#C49F78" />
+                </linearGradient>
+              </defs>
+
+              {/* Soft ambient sparkle stars */}
+              <g fill="#D8A133" opacity="0.65">
+                <circle cx="42" cy="48" r="1.8" />
+                <circle cx="198" cy="64" r="1.6" />
+                <circle cx="34" cy="112" r="1.3" />
+                <circle cx="206" cy="118" r="2" />
+              </g>
+
               {/* Pedestal Stand */}
-              <ellipse cx="120" cy="147" rx="78" ry="8" fill="#E3D2BF" stroke="#B79E85" strokeWidth="1" />
-              <rect x="110" y="149" width="20" height="10" rx="3" fill="#C9B39B" />
-              <ellipse cx="120" cy="159" rx="36" ry="4" fill="#D6C3AE" />
+              <ellipse cx="120" cy="147" rx="80" ry="8" fill="url(#standGold)" stroke="#B79E85" strokeWidth="1" />
+              <rect x="110" y="149" width="20" height="10" rx="3" fill="url(#standGold)" />
+              <ellipse cx="120" cy="159" rx="38" ry="4" fill="#D6C3AE" />
 
               {/* Bottom Tier (always visible) */}
               <g>
@@ -216,16 +279,30 @@ export function CakeBlueprintPreview({
                   width="140"
                   height={tiers === 1 ? 62 : 40}
                   rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 5 : shape === 'Heart' ? 14 : 10}
-                  fill={frostingColorHex}
+                  fill={safeFrost}
                   stroke="#D7C2B9"
                   strokeWidth="1.2"
                 />
+                <rect
+                  x="50"
+                  y={tiers === 1 ? 82 : 104}
+                  width="140"
+                  height={tiers === 1 ? 62 : 40}
+                  rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 5 : shape === 'Heart' ? 14 : 10}
+                  fill="url(#cakeGloss)"
+                />
                 {/* Accent Drip / Sash */}
                 <path
-                  d={`M50 ${tiers === 1 ? 88 : 110} Q67 ${tiers === 1 ? 104 : 122} 84 ${tiers === 1 ? 90 : 112} T118 ${tiers === 1 ? 94 : 114} T155 ${tiers === 1 ? 89 : 111} T190 ${tiers === 1 ? 92 : 112} L190 ${tiers === 1 ? 82 : 104} L50 ${tiers === 1 ? 82 : 104} Z`}
-                  fill={accentColorHex}
-                  opacity="0.88"
+                  d={`M50 ${tiers === 1 ? 88 : 110} Q67 ${tiers === 1 ? 105 : 123} 84 ${tiers === 1 ? 90 : 112} T118 ${tiers === 1 ? 95 : 115} T155 ${tiers === 1 ? 89 : 111} T190 ${tiers === 1 ? 92 : 112} L190 ${tiers === 1 ? 82 : 104} L50 ${tiers === 1 ? 82 : 104} Z`}
+                  fill={safeAccent}
+                  opacity="0.9"
                 />
+                {/* Pearl piping base trim */}
+                <g fill="#FFFDF8" stroke="#D9C5B2" strokeWidth="0.6">
+                  {[60, 72, 84, 96, 108, 120, 132, 144, 156, 168, 180].map((cx) => (
+                    <circle key={`b-${cx}`} cx={cx} cy={142} r="2.7" />
+                  ))}
+                </g>
                 {shape === 'Hexagon' && (
                   <g stroke="#CBB39B" strokeWidth="1" opacity="0.75">
                     <line x1="86" y1={tiers === 1 ? 84 : 106} x2="86" y2="143" />
@@ -243,14 +320,22 @@ export function CakeBlueprintPreview({
                     width="100"
                     height="36"
                     rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 4 : shape === 'Heart' ? 12 : 9}
-                    fill={frostingColorHex}
+                    fill={safeFrost}
                     stroke="#D7C2B9"
                     strokeWidth="1.2"
                   />
+                  <rect
+                    x="70"
+                    y="68"
+                    width="100"
+                    height="36"
+                    rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 4 : shape === 'Heart' ? 12 : 9}
+                    fill="url(#cakeGloss)"
+                  />
                   <path
                     d="M70 74 Q88 86 105 74 T140 76 T170 74 L170 68 L70 68 Z"
-                    fill={accentColorHex}
-                    opacity="0.88"
+                    fill={safeAccent}
+                    opacity="0.9"
                   />
                   {shape === 'Hexagon' && (
                     <g stroke="#CBB39B" strokeWidth="1" opacity="0.75">
@@ -270,14 +355,14 @@ export function CakeBlueprintPreview({
                     width="64"
                     height="30"
                     rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 4 : shape === 'Heart' ? 10 : 8}
-                    fill={frostingColorHex}
+                    fill={safeFrost}
                     stroke="#D7C2B9"
                     strokeWidth="1.2"
                   />
                   <path
                     d="M88 43 Q104 53 120 43 T152 44 L152 38 L88 38 Z"
-                    fill={accentColorHex}
-                    opacity="0.9"
+                    fill={safeAccent}
+                    opacity="0.92"
                   />
                 </g>
               )}
@@ -350,15 +435,49 @@ export function CakeBlueprintPreview({
           </div>
         </div>
 
+        {/* Exact Colour Formula Strip (visible to both Guest & Pastry Chef) */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-xl border border-[#D7C2B9]/75 bg-[#FFFBF5] px-3 py-2 flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-7 h-7 rounded-full border-2 border-black/10 shadow-inner shrink-0"
+              style={{ backgroundColor: safeFrost }}
+            />
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#85746C] truncate">
+                Outer Frosting
+              </p>
+              <p className="font-mono text-xs font-bold text-[#1D1B17] uppercase truncate">
+                {safeFrost}
+              </p>
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#D7C2B9]/75 bg-[#FFFBF5] px-3 py-2 flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-7 h-7 rounded-full border-2 border-black/10 shadow-inner shrink-0"
+              style={{ backgroundColor: safeAccent }}
+            />
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#85746C] truncate">
+                Drip &amp; Piping
+              </p>
+              <p className="font-mono text-xs font-bold text-[#1D1B17] uppercase truncate">
+                {safeAccent}
+              </p>
+            </div>
+          </div>
+        </div>
+
         {/* Event Booking & Selected Brands Bill of Materials */}
         <div className="rounded-2xl border border-[#D7C2B9]/75 bg-[#FFFBF5] p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#D7C2B9]/55 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[#411902]">
               <Calendar className="w-3.5 h-3.5 text-[#A5374F]" />
-              <span>Pre-Book Date:</span>
+              <span>Event:</span>
               <span className="font-mono font-bold tabular-nums">{eventDate || 'Select date'}</span>
             </span>
-            <span className="font-mono text-[11px] text-[#52443D]">{eventSlot}</span>
+            <span className="font-mono text-[11px] font-semibold text-[#1E6B43] tabular-nums">
+              Serves ~{minServings}–{maxServings} Guests
+            </span>
           </div>
 
           <div className="flex flex-col gap-2">
@@ -439,6 +558,7 @@ export function CakeBlueprintPreview({
             <img
               src={referenceImageUrl}
               alt={referenceImageName || 'Reference cake photo'}
+              referrerPolicy="no-referrer"
               className="w-full max-h-[75vh] object-contain rounded-2xl bg-[#FFF8F0]"
             />
           </div>
