@@ -72,6 +72,47 @@ export async function listCloudMediaRecords(maxCount = 50): Promise<CloudMediaRe
   }
 }
 
+export function normalizeMediaUrlKey(raw: string): string {
+  const cleaned = raw.trim().split('?')[0].split('#')[0];
+  return cleaned.replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * Separates unique cloud media records from duplicate Firestore metadata entries
+ * pointing to the same provider file ID or normalized HTTPS URL (keeps newest).
+ */
+export function partitionUniqueAndDuplicateMedia(records: CloudMediaRecord[]): {
+  uniqueRecords: CloudMediaRecord[];
+  duplicateRecords: CloudMediaRecord[];
+} {
+  const sorted = [...records].sort((a, b) =>
+    String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))
+  );
+  const seenFileIds = new Set<string>();
+  const seenUrls = new Set<string>();
+  const uniqueRecords: CloudMediaRecord[] = [];
+  const duplicateRecords: CloudMediaRecord[] = [];
+
+  for (const rec of sorted) {
+    const idKey = rec.providerFileId
+      ? `${rec.provider}:${rec.providerFileId.trim().toLowerCase()}`
+      : '';
+    const urlKey = rec.publicUrl ? normalizeMediaUrlKey(rec.publicUrl) : '';
+
+    const isDup =
+      (idKey && seenFileIds.has(idKey)) || (urlKey && seenUrls.has(urlKey));
+    if (isDup) {
+      duplicateRecords.push(rec);
+      continue;
+    }
+    if (idKey) seenFileIds.add(idKey);
+    if (urlKey) seenUrls.add(urlKey);
+    uniqueRecords.push(rec);
+  }
+
+  return { uniqueRecords, duplicateRecords };
+}
+
 export interface SaveCloudMediaInput {
   fileName: string;
   publicUrl: string;

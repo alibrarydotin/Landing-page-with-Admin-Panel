@@ -15,6 +15,8 @@ import {
   findMediaUrlUsagesFull,
   listCloudMediaRecords,
   listMediaUploadLogs,
+  normalizeMediaUrlKey,
+  partitionUniqueAndDuplicateMedia,
   saveCloudMediaRecord,
   updateCloudMediaRecord,
 } from '../services/cloudMediaLibraryService';
@@ -28,6 +30,7 @@ import {
   ALLOWED_MEDIA_ACCEPT,
   CLOUD_MEDIA_CATEGORIES,
   deleteFileFromCloudProvider,
+  fetchCloudinaryRemoteFiles,
   fetchCloudProviderStatus,
   fetchImageKitRemoteFiles,
   formatFileBytes,
@@ -92,6 +95,8 @@ export function MediaLibraryScreen() {
   const [quotaBlocked, setQuotaBlocked] = useState(false);
   const [deleteLogTarget, setDeleteLogTarget] = useState<MediaUploadLogEntry | null>(null);
   const [deletingLog, setDeletingLog] = useState(false);
+  const [cleanDupModalOpen, setCleanDupModalOpen] = useState(false);
+  const [cleaningDuplicates, setCleaningDuplicates] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterProvider, setFilterProvider] = useState<CloudStorageProviderId | 'all'>('all');
@@ -177,7 +182,7 @@ export function MediaLibraryScreen() {
     if (showSpinner) setRecordsLoading(true);
     setLibraryError(null);
     try {
-      const list = await listCloudMediaRecords(50);
+      const list = await listCloudMediaRecords(150);
       setRecords(list);
       setRulesBlocked(false);
       setQuotaBlocked(false);
@@ -198,49 +203,105 @@ export function MediaLibraryScreen() {
     }
   }, []);
 
-  const handleSyncFromImageKit = async () => {
+  const handleSyncFromProvider = async (
+    target: 'cloudinary' | 'imagekit' | 'all'
+  ) => {
     if (!canUpload) {
       showToast('Only Store Owner or Outlet Manager can sync files.');
       return;
     }
+    if (quotaBlocked) {
+      showToast('Firestore daily quota is reached. Retry after reset before syncing.');
+      return;
+    }
+    if (rulesBlocked) {
+      showToast('Publish firestore.rules before syncing cloud files.');
+      return;
+    }
+
+    const targets: Array<'cloudinary' | 'imagekit'> =
+      target === 'all'
+        ? (['cloudinary', 'imagekit'] as const).filter((id) =>
+            providers.some((p) => p.id === id && p.configured)
+          )
+        : [target];
+
+    if (targets.length === 0) {
+      showToast('No connected cloud provider selected to sync.');
+      return;
+    }
+
     setSyncingImageKit(true);
     setLibraryError(null);
     try {
-      const remoteFiles = await fetchImageKitRemoteFiles();
-      const existingById = new Set(records.map((r) => r.providerFileId));
-      const existingByUrl = new Set(records.map((r) => r.publicUrl));
-      let added = 0;
+      const latestRecords = await listCloudMediaRecords(200);
+      const existingById = new Set(
+        latestRecords.map((r) => `${r.provider}:${r.providerFileId.trim().toLowerCase()}`)
+      );
+      const existingByUrl = new Set(
+        latestRecords.map((r) => normalizeMediaUrlKey(r.publicUrl))
+      );
 
-      for (const f of remoteFiles) {
-        if (existingById.has(f.providerFileId) || existingByUrl.has(f.publicUrl)) continue;
-        await saveCloudMediaRecord({
-          fileName: f.fileName,
-          publicUrl: f.publicUrl,
-          provider: 'imagekit',
-          providerFileId: f.providerFileId,
-          resourceType: f.fileKind === 'video' ? 'video' : f.fileKind === 'document' ? 'raw' : 'image',
-          mimeType: f.mimeType,
-          fileKind: f.fileKind,
-          category: f.category,
-          sizeBytes: f.sizeBytes,
-          width: f.width,
-          height: f.height,
-          verified: true,
-          uploadedByUid: uploaderUid,
-          uploadedByEmail: uploaderEmail,
-        });
-        added += 1;
+      let added = 0;
+      let totalRemote = 0;
+      const syncedNames: string[] = [];
+
+      for (const providerId of targets) {
+        const remoteFiles =
+          providerId === 'cloudinary'
+            ? await fetchCloudinaryRemoteFiles()
+            : await fetchImageKitRemoteFiles();
+        totalRemote += remoteFiles.length;
+        syncedNames.push(getProviderDisplayName(providerId));
+
+        for (const f of remoteFiles) {
+          const idKey = `${providerId}:${f.providerFileId.trim().toLowerCase()}`;
+          const urlKey = normalizeMediaUrlKey(f.publicUrl);
+          if (existingById.has(idKey) || existingByUrl.has(urlKey)) continue;
+          existingById.add(idKey);
+          existingByUrl.add(urlKey);
+          await saveCloudMediaRecord({
+            fileName: f.fileName,
+            publicUrl: f.publicUrl,
+            provider: providerId,
+            providerFileId: f.providerFileId,
+            resourceType:
+              f.resourceType ||
+              (f.fileKind === 'video' ? 'video' : f.fileKind === 'document' ? 'raw' : 'image'),
+            mimeType: f.mimeType,
+            fileKind: f.fileKind,
+            category: f.category,
+            sizeBytes: f.sizeBytes,
+            width: f.width,
+            height: f.height,
+            verified: true,
+            uploadedByUid: uploaderUid,
+            uploadedByEmail: uploaderEmail,
+          });
+          added += 1;
+        }
       }
 
+      setRulesBlocked(false);
+      setQuotaBlocked(false);
       await refreshLibrary(true);
+      const label = syncedNames.join(' & ');
       showToast(
         added > 0
-          ? `Synced ${added} ImageKit file(s) into Media Library.`
-          : `All ${remoteFiles.length} ImageKit file(s) are already synced.`
+          ? `Synced ${added} new file(s) from ${label} into Media Library.`
+          : totalRemote === 0
+            ? `No custom files found in ${label} yet (built-in demo samples are skipped).`
+            : `All ${totalRemote} file(s) from ${label} are already synced.`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'ImageKit sync failed.';
-      if (isPermissionOrSetupError(err)) {
+      const msg = isQuotaExceededError(err)
+        ? 'Firestore free-tier daily quota reached. Retry after midnight Pacific Time reset.'
+        : err instanceof Error
+          ? err.message
+          : 'Cloud sync failed.';
+      if (isQuotaExceededError(err)) {
+        setQuotaBlocked(true);
+      } else if (isPermissionOrSetupError(err)) {
         setRulesBlocked(true);
       }
       setLibraryError(msg);
@@ -313,14 +374,41 @@ export function MediaLibraryScreen() {
     [providers, selectedProvider]
   );
 
-  const totalSizeBytes = useMemo(
-    () => records.reduce((sum, rec) => sum + (rec.sizeBytes || 0), 0),
+  const { uniqueRecords, duplicateRecords } = useMemo(
+    () => partitionUniqueAndDuplicateMedia(records),
     [records]
+  );
+
+  const handleConfirmCleanDuplicates = async () => {
+    if (!canDelete || duplicateRecords.length === 0) return;
+    setCleaningDuplicates(true);
+    try {
+      let removed = 0;
+      for (const dup of duplicateRecords) {
+        await deleteCloudMediaRecord(dup.id);
+        removed += 1;
+      }
+      setRecords((prev) => {
+        const removedIds = new Set(duplicateRecords.map((d) => d.id));
+        return prev.filter((r) => !removedIds.has(r.id));
+      });
+      setCleanDupModalOpen(false);
+      showToast(`Removed ${removed} duplicate library entr${removed === 1 ? 'y' : 'ies'}. Cloud files are untouched.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not remove duplicate entries.');
+    } finally {
+      setCleaningDuplicates(false);
+    }
+  };
+
+  const totalSizeBytes = useMemo(
+    () => uniqueRecords.reduce((sum, rec) => sum + (rec.sizeBytes || 0), 0),
+    [uniqueRecords]
   );
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return records.filter((rec) => {
+    return uniqueRecords.filter((rec) => {
       if (filterProvider !== 'all' && rec.provider !== filterProvider) return false;
       if (filterKind !== 'all' && rec.fileKind !== filterKind) return false;
       if (filterCategory !== 'all' && rec.category !== filterCategory) return false;
@@ -334,7 +422,7 @@ export function MediaLibraryScreen() {
         (rec.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [records, searchQuery, filterProvider, filterKind, filterCategory]);
+  }, [uniqueRecords, searchQuery, filterProvider, filterKind, filterCategory]);
 
   const enqueueFiles = (fileList: FileList | File[]) => {
     const incomingFiles = Array.from(fileList);
@@ -482,14 +570,19 @@ export function MediaLibraryScreen() {
         );
       } catch (err) {
         const isPermError = isPermissionOrSetupError(err);
-        const msg = isPermError && cloudUploadedUrl
-          ? 'Uploaded to cloud provider successfully, but Firestore rules (sections 27 & 28) are not published yet. Copy the URL now, then publish firestore.rules in Firebase Console.'
-          : err instanceof Error
-            ? err.message
-            : 'Upload failed.';
+        const isQuotaErr = isQuotaExceededError(err);
+        const msg = isQuotaErr && cloudUploadedUrl
+          ? 'Uploaded to cloud provider successfully, but Firestore daily quota is reached. Copy the URL now — sync it to Media Library after quota resets.'
+          : isPermError && cloudUploadedUrl
+            ? 'Uploaded to cloud provider successfully, but Firestore rules (sections 27 & 28) are not published yet. Copy the URL now, then publish firestore.rules in Firebase Console.'
+            : err instanceof Error
+              ? err.message
+              : 'Upload failed.';
         failCount += 1;
 
-        if (isPermError) {
+        if (isQuotaErr) {
+          setQuotaBlocked(true);
+        } else if (isPermError) {
           setRulesBlocked(true);
         } else {
           await appendMediaUploadLog({
@@ -727,7 +820,7 @@ export function MediaLibraryScreen() {
         </div>
         <div className="grid grid-cols-3 gap-2.5 shrink-0">
           <div className="rounded-xl bg-[#fffaf4] border border-light-outline-variant px-3.5 py-2 text-center">
-            <p className="text-lg font-headline font-bold text-light-primary">{records.length}</p>
+            <p className="text-lg font-headline font-bold text-light-primary">{uniqueRecords.length}</p>
             <p className="text-[10px] font-label uppercase tracking-wide text-light-on-surface-variant">
               Saved Files
             </p>
@@ -767,14 +860,26 @@ export function MediaLibraryScreen() {
               </p>
             </div>
           </div>
-          <a
-            href={FIRESTORE_UPGRADE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="shrink-0 px-3 py-1.5 rounded-lg bg-rose-700 text-white font-semibold hover:bg-rose-800 whitespace-nowrap"
-          >
-            Open Database Console
-          </a>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={FIRESTORE_UPGRADE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-rose-700 text-white font-semibold hover:bg-rose-800 whitespace-nowrap"
+            >
+              Open Database Console
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshLibrary(true);
+                void refreshLogs(true);
+              }}
+              className="px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-rose-900 font-semibold hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       )}
 
@@ -823,7 +928,7 @@ export function MediaLibraryScreen() {
           {(
             [
               { id: 'upload', label: 'Upload Files', icon: 'cloud_upload' },
-              { id: 'library', label: `Media Library (${records.length})`, icon: 'perm_media' },
+              { id: 'library', label: `Media Library (${uniqueRecords.length})`, icon: 'perm_media' },
               { id: 'logs', label: `Upload Logs (${logs.length})`, icon: 'history' },
             ] as Array<{ id: ActiveTab; label: string; icon: string }>
           ).map((tab) => (
@@ -1308,19 +1413,64 @@ export function MediaLibraryScreen() {
               ))}
             </select>
 
-            {providers.some((p) => p.id === 'imagekit' && p.configured) && (
+            {canDelete && duplicateRecords.length > 0 && (
               <button
                 type="button"
-                disabled={syncingImageKit || !canUpload}
-                onClick={handleSyncFromImageKit}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-label font-semibold hover:bg-light-primary-container disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                disabled={cleaningDuplicates || quotaBlocked || rulesBlocked}
+                onClick={() => setCleanDupModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-label font-semibold hover:bg-amber-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
                 <span className="material-symbols-outlined text-[16px]">
-                  {syncingImageKit ? 'progress_activity' : 'sync'}
+                  auto_fix_high
                 </span>
-                {syncingImageKit ? 'Syncing...' : 'Sync from ImageKit'}
+                Clean Duplicates ({duplicateRecords.length})
               </button>
             )}
+
+            {(() => {
+              const isCloudinaryReady = providers.some(
+                (p) => p.id === 'cloudinary' && p.configured
+              );
+              const isImageKitReady = providers.some(
+                (p) => p.id === 'imagekit' && p.configured
+              );
+
+              let syncTarget: 'cloudinary' | 'imagekit' | 'all' | null = null;
+              let syncLabel = '';
+              if (filterProvider === 'cloudinary' && isCloudinaryReady) {
+                syncTarget = 'cloudinary';
+                syncLabel = 'Sync from Cloudinary';
+              } else if (filterProvider === 'imagekit' && isImageKitReady) {
+                syncTarget = 'imagekit';
+                syncLabel = 'Sync from ImageKit';
+              } else if (filterProvider === 'all') {
+                if (isCloudinaryReady && isImageKitReady) {
+                  syncTarget = 'all';
+                  syncLabel = 'Sync Connected Cloud';
+                } else if (isCloudinaryReady) {
+                  syncTarget = 'cloudinary';
+                  syncLabel = 'Sync from Cloudinary';
+                } else if (isImageKitReady) {
+                  syncTarget = 'imagekit';
+                  syncLabel = 'Sync from ImageKit';
+                }
+              }
+
+              if (!syncTarget) return null;
+              return (
+                <button
+                  type="button"
+                  disabled={syncingImageKit || !canUpload || quotaBlocked || rulesBlocked}
+                  onClick={() => void handleSyncFromProvider(syncTarget!)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-label font-semibold hover:bg-light-primary-container disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-[16px]">
+                    {syncingImageKit ? 'progress_activity' : 'sync'}
+                  </span>
+                  {syncingImageKit ? 'Syncing...' : syncLabel}
+                </button>
+              );
+            })()}
           </div>
 
           {libraryError && (
@@ -1346,7 +1496,61 @@ export function MediaLibraryScreen() {
                 No files match your filters
               </p>
               <p className="text-xs text-light-on-surface-variant max-w-md">
-                Upload files in the &ldquo;Upload Files&rdquo; tab or click <strong>Sync from ImageKit</strong> to import existing files from your ImageKit account with Preview &amp; Delete controls.
+                {(() => {
+                  const selectedMeta =
+                    filterProvider !== 'all'
+                      ? providers.find((p) => p.id === filterProvider)
+                      : null;
+                  if (filterProvider === 'cloudinary') {
+                    return selectedMeta?.configured ? (
+                      <>
+                        Upload files in the &ldquo;Upload Files&rdquo; tab or click <strong>Sync from Cloudinary</strong> to import existing files from your Cloudinary account with Preview &amp; Delete controls.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Cloudinary</strong> is not configured yet. Add its secrets in AI Studio <strong>Settings → Secrets</strong> and click <strong>Refresh Status</strong>.
+                      </>
+                    );
+                  }
+                  if (filterProvider === 'imagekit') {
+                    return selectedMeta?.configured ? (
+                      <>
+                        Upload files in the &ldquo;Upload Files&rdquo; tab or click <strong>Sync from ImageKit</strong> to import existing files from your ImageKit account with Preview &amp; Delete controls.
+                      </>
+                    ) : (
+                      <>
+                        <strong>ImageKit</strong> is not configured yet. Add its secrets in AI Studio <strong>Settings → Secrets</strong> and click <strong>Refresh Status</strong>.
+                      </>
+                    );
+                  }
+                  if (filterProvider === 'cloudflare-r2') {
+                    return selectedMeta?.configured ? (
+                      <>
+                        No files saved from <strong>Cloudflare R2</strong> yet. Upload files directly in the &ldquo;Upload Files&rdquo; tab.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Cloudflare R2</strong> is not configured yet. Add R2 secrets in AI Studio <strong>Settings → Secrets</strong> to connect.
+                      </>
+                    );
+                  }
+                  if (filterProvider === 'google-bucket') {
+                    return selectedMeta?.configured ? (
+                      <>
+                        No files saved from <strong>Google Cloud Storage Bucket</strong> yet. Upload manually in the &ldquo;Upload Files&rdquo; tab.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Google Cloud Storage Bucket</strong> is optional and currently disabled in Settings → Google Bucket card.
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      Upload files in the &ldquo;Upload Files&rdquo; tab or click <strong>Sync Connected Cloud</strong> to import existing files from your connected cloud accounts with Preview &amp; Delete controls.
+                    </>
+                  );
+                })()}
               </p>
             </div>
           ) : (
@@ -1885,6 +2089,46 @@ export function MediaLibraryScreen() {
                 className="px-4 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50 cursor-pointer"
               >
                 {deletingLog ? 'Deleting...' : 'Delete Log'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* CLEAN DUPLICATE METADATA CONFIRMATION MODAL */}
+      {cleanDupModalOpen && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/55 p-4"
+          onClick={() => !cleaningDuplicates && setCleanDupModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 text-amber-800">
+              <span className="material-symbols-outlined text-2xl">auto_fix_high</span>
+              <h4 className="font-headline text-base font-bold">
+                Remove {duplicateRecords.length} Duplicate Metadata Entr{duplicateRecords.length === 1 ? 'y' : 'ies'}?
+              </h4>
+            </div>
+            <p className="text-xs text-light-on-surface-variant leading-relaxed">
+              This keeps the newest record for each image and deletes only the extra duplicate entries from Firestore. It does <strong>not</strong> delete any real files from ImageKit or Cloudinary.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={cleaningDuplicates}
+                onClick={() => setCleanDupModalOpen(false)}
+                className="px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={cleaningDuplicates}
+                onClick={handleConfirmCleanDuplicates}
+                className="px-4 py-2 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 disabled:opacity-50 cursor-pointer"
+              >
+                {cleaningDuplicates ? 'Cleaning...' : 'Remove Duplicates'}
               </button>
             </div>
           </div>

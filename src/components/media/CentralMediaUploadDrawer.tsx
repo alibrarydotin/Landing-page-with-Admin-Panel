@@ -1,8 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { useOms } from '../../context/OmsContext';
-import { listCloudMediaRecords } from '../../services/cloudMediaLibraryService';
+import {
+  appendMediaUploadLog,
+  listCloudMediaRecords,
+  partitionUniqueAndDuplicateMedia,
+  saveCloudMediaRecord,
+} from '../../services/cloudMediaLibraryService';
 import type { CloudMediaFileKind, CloudMediaRecord, CloudStorageProviderId } from '../../types/oms';
-import { formatFileBytes, getProviderDisplayName } from '../../utils/cloudMediaRouter';
+import {
+  ALLOWED_MEDIA_ACCEPT,
+  fetchCloudProviderStatus,
+  formatFileBytes,
+  getProviderDisplayName,
+  uploadFileToCloudProvider,
+  validateMediaFileClient,
+} from '../../utils/cloudMediaRouter';
 
 interface CentralMediaUploadDrawerProps {
   open: boolean;
@@ -17,15 +30,27 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
   onClose,
   onSelectUrl,
   kindFilter = 'all',
-  title = 'Select from Central Media Library',
+  title = 'Select or Upload from PC',
 }) => {
-  const { setActiveModule } = useOms();
+  const { userProfile, firebaseUser } = useAuth();
+  const { setActiveModule, settings, showToast } = useOms();
   const [records, setRecords] = useState<CloudMediaRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [selectedKind, setSelectedKind] = useState<CloudMediaFileKind | 'all'>(kindFilter);
   const [selectedProvider, setSelectedProvider] = useState<CloudStorageProviderId | 'all'>('all');
+
+  const [uploadProvider, setUploadProvider] = useState<CloudStorageProviderId | ''>('');
+  const [canUpload, setCanUpload] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStage, setUploadStage] = useState('');
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const uploaderUid = userProfile?.uid || firebaseUser?.uid || '';
+  const uploaderEmail = userProfile?.email || firebaseUser?.email || '';
 
   useEffect(() => {
     setSelectedKind(kindFilter);
@@ -36,7 +61,20 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
     let active = true;
     setLoading(true);
     setError(null);
-    listCloudMediaRecords(150)
+    setUploadError(null);
+
+    void fetchCloudProviderStatus().then((res) => {
+      if (!active || !res.ok) return;
+      setCanUpload(res.canUpload);
+      const preferred = settings.defaultMediaProvider;
+      const validPreferred = preferred
+        ? res.providers.find((p) => p.id === preferred && p.configured)
+        : undefined;
+      const firstExternal = res.providers.find((p) => !p.optional && p.configured);
+      setUploadProvider(validPreferred?.id || firstExternal?.id || '');
+    });
+
+    listCloudMediaRecords(100)
       .then((list) => {
         if (active) setRecords(list);
       })
@@ -51,11 +89,114 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, settings.defaultMediaProvider]);
+
+  const handlePcFileSelected = async (file: File) => {
+    if (!canUpload) {
+      setUploadError('Only Store Owner or Outlet Manager can upload files.');
+      return;
+    }
+    if (!uploadProvider) {
+      setUploadError('No cloud storage provider is connected yet. Open Full Media Library to check status.');
+      return;
+    }
+    const check = validateMediaFileClient(file);
+    if (!check.ok) {
+      setUploadError(check.error);
+      return;
+    }
+
+    setUploading(true);
+    setUploadProgress(5);
+    setUploadStage('Starting upload...');
+    setUploadError(null);
+
+    let cloudUrl = '';
+    try {
+      const result = await uploadFileToCloudProvider(file, {
+        provider: uploadProvider,
+        category: check.fileKind === 'video' ? 'hero-banners' : 'products',
+        onProgress: (pct, label) => {
+          setUploadProgress(pct);
+          setUploadStage(label);
+        },
+      });
+      cloudUrl = result.publicUrl;
+
+      let savedRecord: CloudMediaRecord = {
+        id: `temp_${Date.now().toString(36)}`,
+        fileName: file.name,
+        publicUrl: result.publicUrl,
+        provider: result.provider,
+        providerFileId: result.providerFileId,
+        resourceType: result.resourceType,
+        mimeType: result.mimeType,
+        fileKind: result.fileKind,
+        category: check.fileKind === 'video' ? 'hero-banners' : 'products',
+        sizeBytes: result.sizeBytes,
+        width: result.width,
+        height: result.height,
+        verified: result.verified,
+        uploadedByUid: uploaderUid,
+        uploadedByEmail: uploaderEmail,
+        createdAtIso: new Date().toISOString(),
+        updatedAtIso: new Date().toISOString(),
+      };
+
+      try {
+        savedRecord = await saveCloudMediaRecord({
+          fileName: file.name,
+          publicUrl: result.publicUrl,
+          provider: result.provider,
+          providerFileId: result.providerFileId,
+          resourceType: result.resourceType,
+          mimeType: result.mimeType,
+          fileKind: result.fileKind,
+          category: savedRecord.category,
+          sizeBytes: result.sizeBytes,
+          width: result.width,
+          height: result.height,
+          verified: result.verified,
+          uploadedByUid: uploaderUid,
+          uploadedByEmail: uploaderEmail,
+        });
+        await appendMediaUploadLog({
+          action: 'upload',
+          provider: result.provider,
+          fileName: file.name,
+          publicUrl: result.publicUrl,
+          status: 'success',
+          errorMessage: result.verificationWarning,
+          uploadedByUid: uploaderUid,
+          uploadedByEmail: uploaderEmail,
+        });
+        setRecords((prev) => [savedRecord, ...prev]);
+        showToast(`Uploaded directly to ${getProviderDisplayName(result.provider)} & applied!`);
+      } catch {
+        showToast(
+          `Uploaded to ${getProviderDisplayName(result.provider)}! URL applied (Firestore library save skipped).`
+        );
+      }
+
+      onSelectUrl(cloudUrl, savedRecord);
+      onClose();
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Upload failed. Please try again.'
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const uniqueRecords = useMemo(
+    () => partitionUniqueAndDuplicateMedia(records).uniqueRecords,
+    [records]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return records.filter((rec) => {
+    return uniqueRecords.filter((rec) => {
       if (selectedKind !== 'all' && rec.fileKind !== selectedKind) return false;
       if (selectedProvider !== 'all' && rec.provider !== selectedProvider) return false;
       if (!q) return true;
@@ -66,14 +207,14 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
         (rec.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [records, search, selectedKind, selectedProvider]);
+  }, [uniqueRecords, search, selectedKind, selectedProvider]);
 
   if (!open) return null;
 
   return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-5"
-      onClick={onClose}
+      onClick={() => !uploading && onClose()}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -93,24 +234,52 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
                 {title}
               </h3>
               <p className="text-[11px] text-light-on-surface-variant truncate">
-                Verified cloud-hosted HTTPS URLs stored in Firestore metadata
+                {uploadProvider
+                  ? `Direct PC upload routes to ${getProviderDisplayName(uploadProvider)} (HTTPS verified)`
+                  : 'Verified cloud-hosted HTTPS URLs stored in Firestore metadata'}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={ALLOWED_MEDIA_ACCEPT}
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handlePcFileSelected(file);
+                e.target.value = '';
+              }}
+            />
+            {uploadProvider && canUpload && (
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-light-primary text-light-on-primary text-xs font-label font-semibold hover:bg-light-primary-container disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[15px]">
+                  {uploading ? 'progress_activity' : 'upload_file'}
+                </span>
+                {uploading ? 'Uploading...' : 'Upload from PC'}
+              </button>
+            )}
             <button
               type="button"
+              disabled={uploading}
               onClick={() => {
                 onClose();
                 setActiveModule('media-library');
               }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-light-primary text-light-on-primary text-xs font-label font-semibold hover:bg-light-primary-container transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-light-outline-variant bg-white text-light-on-surface text-xs font-label font-semibold hover:border-light-primary transition-colors cursor-pointer whitespace-nowrap"
             >
-              <span className="material-symbols-outlined text-[15px]">cloud_upload</span>
-              Upload New
+              <span className="material-symbols-outlined text-[15px]">open_in_new</span>
+              Full Library
             </button>
             <button
               type="button"
+              disabled={uploading}
               onClick={onClose}
               className="p-1.5 rounded-lg hover:bg-light-surface-container-high text-light-on-surface-variant cursor-pointer"
               aria-label="Close media library picker"
@@ -119,6 +288,27 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
             </button>
           </div>
         </div>
+
+        {(uploading || uploadError) && (
+          <div className="px-5 py-2.5 border-b border-light-outline-variant bg-white">
+            {uploading ? (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-light-primary">
+                  <span>{uploadStage}</span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-light-surface-container-high overflow-hidden">
+                  <div
+                    className="h-full bg-light-primary transition-all duration-200"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            ) : uploadError ? (
+              <p className="text-xs text-red-700 font-medium">{uploadError}</p>
+            ) : null}
+          </div>
+        )}
 
         {/* Filters */}
         <div className="flex flex-wrap items-center gap-2.5 px-5 py-3 border-b border-light-outline-variant bg-white">
@@ -181,7 +371,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
                 No matching cloud files yet
               </p>
               <p className="text-xs text-light-on-surface-variant max-w-sm">
-                Upload images, videos, or PDFs inside the Central Media Library to reuse their verified public URLs across all sections.
+                Click <strong>Upload from PC</strong> above to push directly to {uploadProvider ? getProviderDisplayName(uploadProvider) : 'your connected cloud storage'} and apply the verified URL here.
               </p>
               <button
                 type="button"

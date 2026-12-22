@@ -489,6 +489,7 @@ export async function deleteFileFromCloudProvider(record: CloudMediaRecord): Pro
 
 export interface ImageKitRemoteFile {
   providerFileId: string;
+  resourceType?: 'image' | 'video' | 'raw';
   fileName: string;
   publicUrl: string;
   sizeBytes: number;
@@ -514,6 +515,24 @@ export async function fetchImageKitRemoteFiles(): Promise<ImageKitRemoteFile[]> 
   };
   if (!res.ok || !json.ok) {
     throw new Error(json.error || 'Could not fetch files from ImageKit.');
+  }
+  return Array.isArray(json.files) ? json.files : [];
+}
+
+export async function fetchCloudinaryRemoteFiles(): Promise<ImageKitRemoteFile[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/media/cloudinary-files', {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    files?: ImageKitRemoteFile[];
+    error?: string;
+  };
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || 'Could not fetch files from Cloudinary.');
   }
   return Array.isArray(json.files) ? json.files : [];
 }
