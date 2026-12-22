@@ -585,7 +585,7 @@ export function BulkEventsScreen() {
   const [evtRating, setEvtRating] = useState('5');
   const [evtImage, setEvtImage] = useState<string>(IMG_EVENT_CART);
   const [evtVideoUrl, setEvtVideoUrl] = useState<string | undefined>(undefined);
-  const [evtVideoRate, setEvtVideoRate] = useState<number>(0.65);
+  const [evtVideoRate, setEvtVideoRate] = useState<number>(1.0);
   const [evtVideoMeta, setEvtVideoMeta] = useState<string | undefined>(undefined);
   const evtFileRef = useRef<HTMLInputElement | null>(null);
   const evtVideoFileRef = useRef<HTMLInputElement | null>(null);
@@ -932,7 +932,7 @@ export function BulkEventsScreen() {
     setEvtRating(String(evt.rating ?? 5));
     setEvtImage(evt.image);
     setEvtVideoUrl(evt.videoUrl);
-    setEvtVideoRate(evt.videoSlowMoRate ?? 0.65);
+    setEvtVideoRate(1.0);
     setEvtVideoMeta(evt.videoMeta);
     setShowEventModal(true);
   };
@@ -957,8 +957,8 @@ export function BulkEventsScreen() {
     try {
       const processed = await validateAndProcessEventVideo(file);
       setEvtVideoUrl(processed.videoUrl);
-      setEvtVideoMeta(`${processed.format} · ${processed.sizeMb} MB · ${evtVideoRate}× Slow-Mo`);
-      showToast(`Slow-motion event clip attached (${processed.sizeMb} MB)`);
+      setEvtVideoMeta(`${processed.format} · ${processed.sizeMb} MB`);
+      showToast(`Event video clip attached (${processed.sizeMb} MB)`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Invalid video file');
     }
@@ -4072,7 +4072,7 @@ export function BulkEventsScreen() {
                     <SlowMoVideoPlayer
                       src={evt.videoUrl}
                       poster={evt.image}
-                      playbackRate={evt.videoSlowMoRate ?? 0.65}
+                      playbackRate={1.0}
                       className={`w-full h-full ${evt.published ? '' : 'opacity-45 grayscale'}`}
                     />
                   ) : evt.image?.trim() ? (
@@ -5194,31 +5194,15 @@ export function BulkEventsScreen() {
                 />
               </div>
 
-              {/* Slow-Motion Short Video Clip Uploader */}
+              {/* Event Video Clip Uploader */}
               <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-low p-3 flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-label text-label-sm flex items-center gap-1.5 text-light-on-surface">
                     <span className="material-symbols-outlined text-[16px] text-light-secondary">
-                      slow_motion_video
+                      videocam
                     </span>
-                    Slow-Motion Event Video Clip (Optional)
+                    Event Video Clip (Optional)
                   </span>
-                  <div className="flex items-center gap-1">
-                    {[0.5, 0.65, 0.75, 1.0].map((sp) => (
-                      <button
-                        key={sp}
-                        type="button"
-                        onClick={() => setEvtVideoRate(sp)}
-                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] border cursor-pointer ${
-                          evtVideoRate === sp
-                            ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
-                            : 'bg-light-surface-container-lowest border-light-outline-variant'
-                        }`}
-                      >
-                        {sp}×
-                      </button>
-                    ))}
-                  </div>
                 </div>
 
                 {evtVideoUrl ? (
@@ -5226,13 +5210,13 @@ export function BulkEventsScreen() {
                     <SlowMoVideoPlayer
                       src={evtVideoUrl}
                       poster={evtImage}
-                      playbackRate={evtVideoRate}
+                      playbackRate={1.0}
                       className="h-32 w-full rounded"
                       compact
                     />
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-mono text-success truncate">
-                        {evtVideoMeta || 'Slow-motion video attached'}
+                        {evtVideoMeta || 'Event video attached'}
                       </span>
                       <div className="flex items-center gap-2">
                         <button
@@ -5262,7 +5246,7 @@ export function BulkEventsScreen() {
                     className="py-2 px-3 rounded-md border border-dashed border-light-secondary/60 text-light-secondary font-label text-label-sm hover:bg-light-secondary-container/25 flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-[16px]">video_call</span>
-                    Upload Short Slow-Mo Video Clip (MP4 / WebM)
+                    Upload Event Video Clip (MP4 / WebM)
                   </button>
                 )}
                 <ImageUrlInputBar
@@ -5272,7 +5256,7 @@ export function BulkEventsScreen() {
                   initialValue={evtVideoUrl && !evtVideoUrl.startsWith('data:') ? evtVideoUrl : ''}
                   onApply={(url, provider) => {
                     setEvtVideoUrl(url);
-                    setEvtVideoMeta(`${provider} · Direct URL · ${evtVideoRate}× Slow-Mo`);
+                    setEvtVideoMeta(`${provider} · Direct URL`);
                     showToast(`Event video URL applied (${provider})`);
                   }}
                   onError={(msg) => showToast(msg)}

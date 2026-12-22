@@ -340,48 +340,62 @@ interface SlowMoVideoPlayerProps {
   playbackRate?: number;
   className?: string;
   compact?: boolean;
+  loop?: boolean;
+  pausedExternally?: boolean;
+  controlsPosition?: 'bottom-right' | 'top-right';
+  onEnded?: () => void;
+  onError?: () => void;
 }
 
 export function SlowMoVideoPlayer({
   src,
   poster,
-  playbackRate = 0.65,
   className = 'h-48 w-full',
-  compact = false,
+  loop = true,
+  pausedExternally = false,
+  controlsPosition = 'bottom-right',
+  onEnded,
+  onError,
 }: SlowMoVideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [rate, setRate] = useState<number>(playbackRate);
   const [paused, setPaused] = useState(false);
 
-  useEffect(() => {
-    setRate(playbackRate);
-  }, [playbackRate]);
+  const cleanSrc = src?.trim() || '';
 
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = rate;
+    const v = videoRef.current;
+    if (!v || !cleanSrc) return;
+    v.playbackRate = 1.0;
+    if (pausedExternally) {
+      v.pause();
+      setPaused(true);
+    } else {
+      v.currentTime = 0;
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise
+          .then(() => setPaused(false))
+          .catch(() => {
+            // Autoplay blocked by browser policy; user can tap play
+            setPaused(true);
+          });
+      }
     }
-  }, [rate, src]);
+  }, [cleanSrc, pausedExternally]);
 
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) {
-      v.play().catch(() => {});
-      setPaused(false);
+      v.play()
+        .then(() => setPaused(false))
+        .catch(() => {});
     } else {
       v.pause();
       setPaused(true);
     }
   };
 
-  const cycleRate = () => {
-    const speeds = [0.5, 0.65, 0.75, 1.0];
-    const next = speeds[(speeds.indexOf(rate) + 1) % speeds.length];
-    setRate(next);
-  };
-
-  const cleanSrc = src?.trim() || '';
   if (!cleanSrc) return null;
 
   return (
@@ -390,15 +404,20 @@ export function SlowMoVideoPlayer({
         ref={videoRef}
         src={cleanSrc}
         poster={poster?.trim() || undefined}
-        autoPlay
+        autoPlay={!pausedExternally}
         muted
-        loop
+        loop={loop}
         playsInline
+        preload="auto"
         onLoadedMetadata={() => {
           if (videoRef.current) {
-            videoRef.current.playbackRate = rate;
+            videoRef.current.playbackRate = 1.0;
           }
         }}
+        onPlay={() => setPaused(false)}
+        onPause={() => setPaused(true)}
+        onEnded={onEnded}
+        onError={onError}
         className="w-full h-full object-cover"
       />
       {/* Subtle cinematic vignette overlay */}
@@ -406,37 +425,25 @@ export function SlowMoVideoPlayer({
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'linear-gradient(180deg, rgba(20,10,5,0.22) 0%, transparent 40%, rgba(20,10,5,0.68) 100%)',
+            'linear-gradient(180deg, rgba(20,10,5,0.2) 0%, transparent 40%, rgba(20,10,5,0.58) 100%)',
         }}
       />
-      {/* Slow-motion badge + quick controls */}
-      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 z-10">
-        <span
-          className={`inline-flex items-center gap-1 rounded-full backdrop-blur-md bg-black/55 border border-white/25 text-white font-semibold ${
-            compact ? 'px-2 py-0.5 text-[9px]' : 'px-2.5 py-0.5 text-[10px]'
-          }`}
-        >
-          <span className="material-symbols-outlined text-[13px] text-amber-300">slow_motion_video</span>
-          {rate < 1 ? `Slow-Mo ${rate}×` : 'Reel 1.0×'}
-        </span>
-      </div>
 
-      <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 z-10">
+      <div
+        className={`absolute flex items-center gap-1.5 z-10 ${
+          controlsPosition === 'top-right' ? 'top-3.5 right-3.5' : 'bottom-2.5 right-2.5'
+        }`}
+      >
         <button
           type="button"
-          onClick={cycleRate}
-          title="Change slow-motion playback speed"
-          className="px-2 py-0.5 rounded-full backdrop-blur-md bg-black/55 hover:bg-black/75 border border-white/25 text-white text-[10px] font-mono font-semibold transition-colors"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlay();
+          }}
+          title={paused ? 'Play video' : 'Pause video'}
+          className="w-8 h-8 rounded-full backdrop-blur-md bg-black/60 hover:bg-black/80 border border-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
         >
-          {rate}×
-        </button>
-        <button
-          type="button"
-          onClick={togglePlay}
-          title={paused ? 'Play clip' : 'Pause clip'}
-          className="w-7 h-7 rounded-full backdrop-blur-md bg-black/55 hover:bg-black/75 border border-white/25 text-white flex items-center justify-center transition-colors"
-        >
-          <span className="material-symbols-outlined text-[15px]">
+          <span className="material-symbols-outlined text-[16px]">
             {paused ? 'play_arrow' : 'pause'}
           </span>
         </button>

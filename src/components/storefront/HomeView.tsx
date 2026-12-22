@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseYouTubeVideo } from '../../utils/youtube';
 import {
   ArrowRight,
   Award,
   Cake,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Crown,
   ExternalLink,
   Gift,
@@ -53,6 +55,7 @@ import { CinematicHeroCarousel } from '../CinematicHeroCarousel';
 import { MenuThumbnail } from '../MenuThumbnail';
 import { PdfThumbnailPreview } from '../PdfThumbnailPreview';
 import { StoreLocationMap, buildDirectionsUrl } from '../StoreLocationMap';
+import { AdvertisementVideoSection } from './AdvertisementVideoSection';
 import { ComingSoonPreBookPayload, ComingSoonShowcase } from './ComingSoonShowcase';
 import { PartnerVenuesShowcase } from './PartnerVenuesShowcase';
 import { ProductCard } from './ProductCard';
@@ -136,8 +139,36 @@ export function HomeView({
     nowMs
   );
 
-  const publishedEvents = organizedEvents.filter((e) => e.published).slice(0, 3);
-  const activeEvent = publishedEvents[activeEventIdx % Math.max(1, publishedEvents.length)] ?? null;
+  const publishedEvents = organizedEvents.filter((e) => e.published);
+  const safeHomeEventIdx =
+    publishedEvents.length > 0 ? activeEventIdx % publishedEvents.length : 0;
+  const activeEvent = publishedEvents[safeHomeEventIdx] ?? null;
+  const homeEventStripRef = useRef<HTMLDivElement | null>(null);
+  const homeEventBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const advanceHomeEvent = useCallback(() => {
+    if (publishedEvents.length <= 1) return;
+    setActiveEventIdx((prev) => (prev + 1) % publishedEvents.length);
+  }, [publishedEvents.length]);
+
+  const prevHomeEvent = useCallback(() => {
+    if (publishedEvents.length <= 1) return;
+    setActiveEventIdx((prev) => (prev - 1 + publishedEvents.length) % publishedEvents.length);
+  }, [publishedEvents.length]);
+
+  useEffect(() => {
+    if (publishedEvents.length <= 1) return;
+    const timer = window.setTimeout(advanceHomeEvent, 5500);
+    return () => window.clearTimeout(timer);
+  }, [publishedEvents.length, safeHomeEventIdx, advanceHomeEvent]);
+
+  useEffect(() => {
+    const strip = homeEventStripRef.current;
+    const btn = homeEventBtnRefs.current[safeHomeEventIdx];
+    if (!strip || !btn) return;
+    const targetLeft = btn.offsetLeft - strip.clientWidth / 2 + btn.clientWidth / 2;
+    strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+  }, [safeHomeEventIdx, publishedEvents.length]);
 
   const activePackages = bulkPackages.filter((p) => p.active).slice(0, 3);
   const fallbackTiers = [
@@ -764,7 +795,7 @@ export function HomeView({
               {/* Live Published Event Showcase Reel */}
               {activeEvent && (
                 <div className="rounded-[14px] overflow-hidden border border-white/15 bg-black/25">
-                  <div className="relative h-44 sm:h-48 w-full overflow-hidden">
+                  <div className="relative h-48 sm:h-56 w-full overflow-hidden bg-black">
                     {activeEvent.image?.trim() ? (
                       <img
                         src={activeEvent.image}
@@ -775,9 +806,9 @@ export function HomeView({
                     ) : null}
                     <div
                       aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent"
                     />
-                    <div className="absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-3">
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 p-4 pr-12 flex items-end justify-between gap-3">
                       <div className="min-w-0">
                         <p className="font-mono text-[11px] text-[#F5CD7A] tabular-nums">
                           {activeEvent.categoryTag} · {activeEvent.guestCount}
@@ -799,28 +830,51 @@ export function HomeView({
                   </div>
 
                   {publishedEvents.length > 1 && (
-                    <div className="px-3 py-2 bg-black/30 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <div className="px-2.5 py-2 bg-black/35 border-t border-white/10 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={prevHomeEvent}
+                        aria-label="Previous event story"
+                        className="shrink-0 w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <div
+                        ref={homeEventStripRef}
+                        className="flex-1 flex items-center gap-1.5 overflow-x-auto scroll-smooth min-w-0"
+                        style={{ scrollbarWidth: 'none' }}
+                      >
                         {publishedEvents.map((ev, idx) => {
-                          const isSelected = idx === activeEventIdx % publishedEvents.length;
+                          const isSelected = idx === safeHomeEventIdx;
                           return (
                             <button
                               key={ev.id}
+                              ref={(el) => {
+                                homeEventBtnRefs.current[idx] = el;
+                              }}
                               type="button"
                               onClick={() => setActiveEventIdx(idx)}
-                              className={`px-2.5 py-1 rounded-[8px] text-[10.5px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] text-[10.5px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                                 isSelected
                                   ? 'bg-[#F2C978] text-[#240D04]'
                                   : 'bg-white/10 text-white/80 hover:bg-white/20'
                               }`}
                             >
-                              {ev.categoryTag}
+                              <span>{ev.categoryTag}</span>
                             </button>
                           );
                         })}
                       </div>
-                      <span className="text-[11px] text-white/65 whitespace-nowrap shrink-0 tabular-nums">
-                        {publishedEvents.length} Live Stories
+                      <button
+                        type="button"
+                        onClick={advanceHomeEvent}
+                        aria-label="Next event story"
+                        className="shrink-0 w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="hidden sm:inline text-[11px] text-white/65 whitespace-nowrap shrink-0 tabular-nums pl-1">
+                        {publishedEvents.length} Live
                       </span>
                     </div>
                   )}
@@ -1122,6 +1176,14 @@ export function HomeView({
           </article>
         </div>
       </section>
+
+      {/* DEDICATED ADVERTISEMENT & PROMO VIDEOS (right below Events section) */}
+      <AdvertisementVideoSection
+        ads={settings.advertisementVideos ?? []}
+        settings={settings}
+        variant="dark"
+        onNavigate={onNavigate}
+      />
 
       {/* PARTNER VENUES & BANQUET HALLS */}
       <PartnerVenuesShowcase

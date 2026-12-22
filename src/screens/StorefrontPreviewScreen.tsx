@@ -1476,6 +1476,7 @@ export function StorefrontPreviewScreen({
               setBulkPrefill(prefill);
               navigateRoute('catering');
             }}
+            onNavigate={navigateRoute}
           />
         )}
 

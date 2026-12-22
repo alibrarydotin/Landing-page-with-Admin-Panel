@@ -1021,6 +1021,20 @@ export interface StorefrontCraftPillar {
   text: string;
 }
 
+export interface AdvertisementVideoItem {
+  id: string;
+  title: string;
+  badge?: string;
+  description?: string;
+  videoUrl: string;
+  posterUrl?: string;
+  ctaLabel?: string;
+  ctaHref?: string;
+  videoMeta?: string;
+  published: boolean;
+  createdAtIso: string;
+}
+
 export interface StoreSettings {
   gstRatePercent: number;
   kdsAlertMinutes: number;
@@ -1062,6 +1076,7 @@ export interface StoreSettings {
   pickupSlots?: string[];
   reviewHighlights?: StorefrontReviewHighlight[];
   craftPillars?: StorefrontCraftPillar[];
+  advertisementVideos?: AdvertisementVideoItem[];
   theme: LandingThemeSettings;
 }
 

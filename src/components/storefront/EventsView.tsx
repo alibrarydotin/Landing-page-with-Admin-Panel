@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CalendarCheck,
   ChevronLeft,
@@ -10,14 +10,15 @@ import {
   X,
 } from 'lucide-react';
 import { OrganizedEvent, StoreSettings } from '../../types/oms';
-import { BulkPrefillState } from '../../types/storefront';
+import { BulkPrefillState, StorefrontRoute } from '../../types/storefront';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
-import { SlowMoVideoPlayer } from '../CinematicHeroCarousel';
+import { AdvertisementVideoSection } from './AdvertisementVideoSection';
 
 interface EventsViewProps {
   events: OrganizedEvent[];
   settings: StoreSettings;
   onBookSetup: (prefill: BulkPrefillState) => void;
+  onNavigate?: (route: StorefrontRoute) => void;
 }
 
 function mapEventTagToType(tag: string): string {
@@ -29,11 +30,13 @@ function mapEventTagToType(tag: string): string {
   return 'Birthday Party';
 }
 
-export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
+export function EventsView({ events, settings, onBookSetup, onNavigate }: EventsViewProps) {
   const publishedEvents = events.filter((e) => e.published);
   const [reelIdx, setReelIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const thumbRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const resolvedEventsLogo = resolveSlotLogoInfo(settings.theme, 'eventsPage');
   const logoSrc = resolvedEventsLogo.src;
@@ -41,13 +44,34 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
   const safeReelIdx = publishedEvents.length > 0 ? reelIdx % publishedEvents.length : 0;
   const activeEvent = publishedEvents[safeReelIdx];
 
+  const advanceReel = useCallback(() => {
+    if (publishedEvents.length <= 1) return;
+    setReelIdx((prev) => (prev + 1) % publishedEvents.length);
+  }, [publishedEvents.length]);
+
+  const prevReel = useCallback(() => {
+    if (publishedEvents.length <= 1) return;
+    setReelIdx((prev) => (prev - 1 + publishedEvents.length) % publishedEvents.length);
+  }, [publishedEvents.length]);
+
+  // Smooth auto-advance across photo slides every 5.5s
   useEffect(() => {
     if (!isPlaying || publishedEvents.length <= 1 || lightboxIdx !== null) return;
-    const timer = window.setInterval(() => {
-      setReelIdx((prev) => (prev + 1) % publishedEvents.length);
+    const timer = window.setTimeout(() => {
+      advanceReel();
     }, 5500);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, publishedEvents.length, lightboxIdx]);
+    return () => window.clearTimeout(timer);
+  }, [isPlaying, publishedEvents.length, lightboxIdx, safeReelIdx, advanceReel]);
+
+  // Smoothly slide the bottom thumbnail strip horizontally to keep active event centered
+  useEffect(() => {
+    const strip = stripRef.current;
+    const activeThumb = thumbRefs.current[safeReelIdx];
+    if (!strip || !activeThumb) return;
+    const targetLeft =
+      activeThumb.offsetLeft - strip.clientWidth / 2 + activeThumb.clientWidth / 2;
+    strip.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+  }, [safeReelIdx, publishedEvents.length]);
 
   useEffect(() => {
     if (lightboxIdx === null || publishedEvents.length === 0) return;
@@ -132,14 +156,7 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
 
           {activeEvent && (
             <div className="relative rounded-3xl overflow-hidden border border-white/12 bg-[#0D0B09] aspect-[16/9] max-h-[520px] w-full">
-              {activeEvent.videoUrl?.trim() ? (
-                <SlowMoVideoPlayer
-                  src={activeEvent.videoUrl}
-                  poster={activeEvent.image}
-                  playbackRate={activeEvent.videoSlowMoRate ?? 0.65}
-                  className="w-full h-full"
-                />
-              ) : activeEvent.image?.trim() ? (
+              {activeEvent.image?.trim() ? (
                 <img
                   key={activeEvent.id}
                   src={activeEvent.image}
@@ -189,45 +206,84 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
             </div>
           )}
 
-          {/* 6-Thumbnail Filmstrip */}
+          {/* Horizontally Sliding Thumbnail Filmstrip (all published events) */}
           {publishedEvents.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {publishedEvents.slice(0, 6).map((evt, idx) => {
-                const selected = idx === safeReelIdx;
-                return (
-                  <button
-                    key={evt.id}
-                    type="button"
-                    onClick={() => setReelIdx(idx)}
-                    className={`group rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${
-                      selected
-                        ? 'border-[#FEB693] ring-2 ring-[#FEB693]/50'
-                        : 'border-white/15 opacity-75 hover:opacity-100'
-                    }`}
-                  >
-                    <div className="aspect-[16/10] bg-black overflow-hidden">
-                      {evt.image?.trim() ? (
-                        <img
-                          src={evt.image}
-                          alt={evt.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : null}
-                    </div>
-                    <div className="p-2 bg-[#1D1A15]">
-                      <p className="text-[11px] font-semibold text-white truncate">
-                        {evt.categoryTag}
-                      </p>
-                      <p className="text-[10px] text-white/60 truncate">{evt.guestCount}</p>
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="relative flex items-center gap-2">
+              {publishedEvents.length > 1 && (
+                <button
+                  type="button"
+                  onClick={prevReel}
+                  aria-label="Previous event"
+                  className="shrink-0 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              )}
+
+              <div
+                ref={stripRef}
+                className="flex-1 flex gap-3 overflow-x-auto scroll-smooth pb-1 no-scrollbar"
+                style={{ scrollbarWidth: 'none' }}
+              >
+                {publishedEvents.map((evt, idx) => {
+                  const selected = idx === safeReelIdx;
+                  return (
+                    <button
+                      key={evt.id}
+                      ref={(el) => {
+                        thumbRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      onClick={() => setReelIdx(idx)}
+                      className={`group shrink-0 w-[165px] sm:w-[190px] rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${
+                        selected
+                          ? 'border-[#FEB693] ring-2 ring-[#FEB693]/55 scale-[1.01]'
+                          : 'border-white/15 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <div className="relative aspect-[16/10] bg-black overflow-hidden">
+                        {evt.image?.trim() ? (
+                          <img
+                            src={evt.image}
+                            alt={evt.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : null}
+                      </div>
+                      <div className="p-2 bg-[#1D1A15]">
+                        <p className="text-[11px] font-semibold text-white truncate">
+                          {evt.categoryTag}
+                        </p>
+                        <p className="text-[10px] text-white/60 truncate">{evt.guestCount}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {publishedEvents.length > 1 && (
+                <button
+                  type="button"
+                  onClick={advanceReel}
+                  aria-label="Next event"
+                  className="shrink-0 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
             </div>
           )}
         </div>
       </section>
+
+      {/* DEDICATED ADVERTISEMENT & PROMO VIDEOS (right below Events showcase) */}
+      <AdvertisementVideoSection
+        ads={settings.advertisementVideos ?? []}
+        settings={settings}
+        variant="warm"
+        onNavigate={onNavigate}
+      />
 
       {/* 3-COLUMN EVENT GALLERY GRID (#FFF8F0) */}
       <section className="py-14 sm:py-16 relative z-[1]">
@@ -260,14 +316,7 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
                     }}
                     className="relative aspect-[4/3] overflow-hidden bg-[#15130F] cursor-pointer"
                   >
-                    {evt.videoUrl?.trim() ? (
-                      <SlowMoVideoPlayer
-                        src={evt.videoUrl}
-                        poster={evt.image}
-                        playbackRate={evt.videoSlowMoRate ?? 0.65}
-                        className="w-full h-full"
-                      />
-                    ) : evt.image?.trim() ? (
+                    {evt.image?.trim() ? (
                       <img
                         src={evt.image}
                         alt={evt.title}
@@ -371,7 +420,7 @@ export function EventsView({ events, settings, onBookSetup }: EventsViewProps) {
           )}
 
           <div className="max-w-4xl w-full flex flex-col gap-4">
-            <div className="rounded-2xl overflow-hidden bg-black aspect-[16/10]">
+            <div className="rounded-2xl overflow-hidden bg-black aspect-[16/10] flex items-center justify-center">
               {lightboxEvent.image?.trim() ? (
                 <img
                   src={lightboxEvent.image}

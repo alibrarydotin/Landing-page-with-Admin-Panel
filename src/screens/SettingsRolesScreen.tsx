@@ -7,6 +7,7 @@ import {
   SlowMoVideoPlayer,
 } from '../components/CinematicHeroCarousel';
 import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
+import { CentralMediaUploadDrawer } from '../components/media/CentralMediaUploadDrawer';
 import { GoogleBucketSettingsCard } from '../components/GoogleBucketSettingsCard';
 import { parseGoogleMapEmbedInput } from '../components/StoreLocationMap';
 import { AdminStorefrontListsCard } from '../components/settings/AdminStorefrontListsCard';
@@ -17,6 +18,7 @@ import { ALL_MODULE_IDS, FLAGSHIP_GOOGLE_MAPS_URL } from '../data/extendedSeedDa
 import { STITCH_LOGO_URL } from '../data/seedData';
 import { FIREBASE_PROJECT_ID } from '../firebase';
 import {
+  AdvertisementVideoItem,
   HeroBannerSlide,
   HeroOverlayPreset,
   LandingThemeSettings,
@@ -194,7 +196,7 @@ export function SettingsRolesScreen() {
     return () => clearInterval(t);
   }, []);
 
-  // Event Page Media (Slow-Mo Video Clip + Photo) uploader state
+  // Event Page Photos & Gallery (photo-only) state
   const [evtTitle, setEvtTitle] = useState('');
   const [evtVenue, setEvtVenue] = useState('');
   const [evtGuestCount, setEvtGuestCount] = useState('150 Guests');
@@ -203,19 +205,44 @@ export function SettingsRolesScreen() {
   const [evtPhotoUrl, setEvtPhotoUrl] = useState<string>('');
   const [evtPhotoMeta, setEvtPhotoMeta] = useState<string>('');
   const [evtPhotoUrlDraft, setEvtPhotoUrlDraft] = useState<string>('');
-  const [evtVideoUrl, setEvtVideoUrl] = useState<string>('');
-  const [evtVideoMeta, setEvtVideoMeta] = useState<string>('');
-  const [evtVideoUrlDraft, setEvtVideoUrlDraft] = useState<string>('');
-  const [evtSlowMoRate, setEvtSlowMoRate] = useState<number>(0.65);
   const [isUploadingEvtMedia, setIsUploadingEvtMedia] = useState(false);
   const evtPhotoInputRef = useRef<HTMLInputElement | null>(null);
-  const evtVideoInputRef = useRef<HTMLInputElement | null>(null);
   const existingEvtPhotoRef = useRef<HTMLInputElement | null>(null);
-  const existingEvtVideoRef = useRef<HTMLInputElement | null>(null);
+  const editEvtPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const [targetEventIdForMedia, setTargetEventIdForMedia] = useState<string | null>(null);
-  const [editingEventUrlId, setEditingEventUrlId] = useState<string | null>(null);
-  const [existingEvtPhotoUrlDraft, setExistingEvtPhotoUrlDraft] = useState<string>('');
-  const [existingEvtVideoUrlDraft, setExistingEvtVideoUrlDraft] = useState<string>('');
+
+  // Inline re-edit state for existing Event Gallery entries
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [editEvtTitle, setEditEvtTitle] = useState('');
+  const [editEvtVenue, setEditEvtVenue] = useState('');
+  const [editEvtCategoryTag, setEditEvtCategoryTag] = useState('Wedding');
+  const [editEvtGuestCount, setEditEvtGuestCount] = useState('');
+  const [editEvtHighlights, setEditEvtHighlights] = useState('');
+  const [editEvtPhotoUrl, setEditEvtPhotoUrl] = useState('');
+  const [editEvtPhotoMeta, setEditEvtPhotoMeta] = useState('');
+  const [editEvtPhotoUrlDraft, setEditEvtPhotoUrlDraft] = useState('');
+
+  // Dedicated Advertisement Videos & Promo Reels state (shown below Events on Home & Events pages)
+  const [adEditingId, setAdEditingId] = useState<string | null>(null);
+  const [adTitle, setAdTitle] = useState('');
+  const [adBadge, setAdBadge] = useState('Featured Ad');
+  const [adDescription, setAdDescription] = useState('');
+  const [adVideoUrl, setAdVideoUrl] = useState('');
+  const [adVideoMeta, setAdVideoMeta] = useState('');
+  const [adVideoUrlDraft, setAdVideoUrlDraft] = useState('');
+  const [adPosterUrl, setAdPosterUrl] = useState('');
+  const [adPosterMeta, setAdPosterMeta] = useState('');
+  const [adPosterUrlDraft, setAdPosterUrlDraft] = useState('');
+  const [adCtaLabel, setAdCtaLabel] = useState('');
+  const [adCtaHref, setAdCtaHref] = useState('');
+  const [isUploadingAdMedia, setIsUploadingAdMedia] = useState(false);
+  const adVideoInputRef = useRef<HTMLInputElement | null>(null);
+  const adPosterInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Shared Cloud Media Library picker target
+  const [mediaPickerTarget, setMediaPickerTarget] = useState<
+    'event-create-photo' | 'event-edit-photo' | 'ad-video' | 'ad-poster' | null
+  >(null);
 
   // Store & POS state
   const billModifyFloor = getBillModifyFloorMinutes(settings.billModifyTimerMinutes);
@@ -719,59 +746,6 @@ export function SettingsRolesScreen() {
     showToast(`Event photo attached via ${check.providerLabel} URL`);
   };
 
-  const handleApplyNewEventVideoUrl = () => {
-    const check = validateExternalMediaUrl(evtVideoUrlDraft, 'video');
-    if (!check.ok) {
-      showToast(check.error);
-      return;
-    }
-    setEvtVideoUrl(check.url);
-    setEvtVideoMeta(`${check.providerLabel} · Direct Video URL · ${evtSlowMoRate}× Slow-Mo`);
-    setEvtVideoUrlDraft('');
-    showToast(`Slow-mo video attached via ${check.providerLabel} URL`);
-  };
-
-  const handleSaveExistingEventUrls = (ev: OrganizedEvent) => {
-    const photoDraft = existingEvtPhotoUrlDraft.trim();
-    const videoDraft = existingEvtVideoUrlDraft.trim();
-    let nextImage = ev.image;
-    let nextVideo = ev.videoUrl;
-    let nextVideoMeta = ev.videoMeta;
-
-    if (photoDraft) {
-      const checkPhoto = validateExternalMediaUrl(photoDraft, 'image');
-      if (!checkPhoto.ok) {
-        showToast(checkPhoto.error);
-        return;
-      }
-      nextImage = checkPhoto.url;
-    }
-    if (videoDraft) {
-      const checkVideo = validateExternalMediaUrl(videoDraft, 'video');
-      if (!checkVideo.ok) {
-        showToast(checkVideo.error);
-        return;
-      }
-      const speed = ev.videoSlowMoRate ?? 0.65;
-      nextVideo = checkVideo.url;
-      nextVideoMeta = `${checkVideo.providerLabel} · Direct Video URL · ${speed}× Slow-Mo`;
-    }
-    if (!photoDraft && !videoDraft) {
-      showToast('Paste a Photo URL or Video URL first.');
-      return;
-    }
-    updateOrganizedEvent({
-      ...ev,
-      image: nextImage,
-      videoUrl: nextVideo,
-      videoMeta: nextVideoMeta,
-    });
-    setEditingEventUrlId(null);
-    setExistingEvtPhotoUrlDraft('');
-    setExistingEvtVideoUrlDraft('');
-    showToast(`Updated external URL media for "${ev.title}"`);
-  };
-
   const handleNewEventPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -781,30 +755,9 @@ export function SettingsRolesScreen() {
       const res = await validateAndProcessHeroImage(file);
       setEvtPhotoUrl(res.dataUrl);
       setEvtPhotoMeta(`${res.format} · ${res.width}×${res.height}px · ${res.sizeKb} KB`);
-      showToast('Event photo ready — add Slow-Mo Video or click Publish Event Media');
+      showToast('Event photo ready — click Publish Event Photo to Gallery');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG event photo');
-    } finally {
-      setIsUploadingEvtMedia(false);
-    }
-  };
-
-  const handleNewEventVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setIsUploadingEvtMedia(true);
-    try {
-      const res = await validateAndProcessEventVideo(file);
-      setEvtVideoUrl(res.videoUrl);
-      setEvtVideoMeta(`${res.format} · ${res.sizeMb} MB · ${evtSlowMoRate}× Slow-Mo`);
-      showToast(
-        res.persistedInStorage
-          ? `Slow-mo video clip attached (${res.sizeMb} MB)`
-          : `Slow-mo video clip attached (${res.sizeMb} MB — live session playback)`
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Invalid video clip');
     } finally {
       setIsUploadingEvtMedia(false);
     }
@@ -816,23 +769,18 @@ export function SettingsRolesScreen() {
       showToast('Please enter an Event Title first');
       return;
     }
-    if (!evtPhotoUrl && !evtVideoUrl) {
-      showToast('Please upload at least an Event Photo or a Slow-Mo Video Clip');
+    if (!evtPhotoUrl) {
+      showToast('Please upload or paste an Event Photo first');
       return;
     }
     addOrganizedEvent({
       title: evtTitle.trim(),
-      subtitle: evtVideoUrl
-        ? `Slow-Motion Reel (${evtSlowMoRate}×) · ${evtCategoryTag}`
-        : `${evtCategoryTag} Celebration Showcase`,
+      subtitle: `${evtCategoryTag} Celebration Showcase`,
       venue: evtVenue.trim() || 'Renukoot, Sonbhadra',
       guestCount: evtGuestCount.trim() || '120 Guests',
       setupHighlights:
         evtHighlights.trim() || 'Live Artisanal Gelato Cart, Eggless Cakes & Event Decor Setup',
-      image: evtPhotoUrl || '/src/assets/images/event_gelato_cart_1797092463947.jpg',
-      videoUrl: evtVideoUrl || undefined,
-      videoSlowMoRate: evtVideoUrl ? evtSlowMoRate : undefined,
-      videoMeta: evtVideoUrl ? evtVideoMeta : undefined,
+      image: evtPhotoUrl,
       categoryTag: evtCategoryTag,
       rating: 5,
     });
@@ -841,9 +789,8 @@ export function SettingsRolesScreen() {
     setEvtHighlights('');
     setEvtPhotoUrl('');
     setEvtPhotoMeta('');
-    setEvtVideoUrl('');
-    setEvtVideoMeta('');
-    showToast('Event Slow-Mo Media published to Landing Page Event Showcase');
+    setEvtPhotoUrlDraft('');
+    showToast('Event photo published to Event Page Gallery');
   };
 
   const handleReplaceExistingEventPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -863,27 +810,294 @@ export function SettingsRolesScreen() {
     }
   };
 
-  const handleReplaceExistingEventVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const openEditEvent = (ev: OrganizedEvent) => {
+    setEditingEventId(ev.id);
+    setEditEvtTitle(ev.title);
+    setEditEvtVenue(ev.venue);
+    setEditEvtCategoryTag(ev.categoryTag);
+    setEditEvtGuestCount(ev.guestCount);
+    setEditEvtHighlights(ev.setupHighlights);
+    setEditEvtPhotoUrl(ev.image);
+    setEditEvtPhotoMeta(ev.image && !ev.image.startsWith('data:') ? 'Current Photo URL' : 'Current Photo');
+    setEditEvtPhotoUrlDraft('');
+  };
+
+  const cancelEditEvent = () => {
+    setEditingEventId(null);
+    setEditEvtPhotoUrlDraft('');
+  };
+
+  const handleEditEventPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !targetEventIdForMedia) return;
-    const evt = organizedEvents.find((ev) => ev.id === targetEventIdForMedia);
-    if (!evt) return;
+    if (!file) return;
+    try {
+      const res = await validateAndProcessHeroImage(file);
+      setEditEvtPhotoUrl(res.dataUrl);
+      setEditEvtPhotoMeta(`${res.format} · ${res.width}×${res.height}px · ${res.sizeKb} KB`);
+      showToast('New photo ready — click Save Changes');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+    }
+  };
+
+  const handleApplyEditEventPhotoUrl = () => {
+    const check = validateExternalMediaUrl(editEvtPhotoUrlDraft, 'image');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    setEditEvtPhotoUrl(check.url);
+    setEditEvtPhotoMeta(`${check.providerLabel} · External Image URL`);
+    setEditEvtPhotoUrlDraft('');
+    showToast(`Updated draft photo via ${check.providerLabel} URL`);
+  };
+
+  const handleSaveEditedEvent = (ev: OrganizedEvent) => {
+    if (!editEvtTitle.trim()) {
+      showToast('Event Title cannot be empty');
+      return;
+    }
+    let nextImage = editEvtPhotoUrl.trim() || ev.image;
+    const urlDraft = editEvtPhotoUrlDraft.trim();
+    if (urlDraft) {
+      const check = validateExternalMediaUrl(urlDraft, 'image');
+      if (!check.ok) {
+        showToast(check.error);
+        return;
+      }
+      nextImage = check.url;
+    }
+    updateOrganizedEvent({
+      ...ev,
+      title: editEvtTitle.trim(),
+      subtitle: `${editEvtCategoryTag} Celebration Showcase`,
+      venue: editEvtVenue.trim() || 'Renukoot, Sonbhadra',
+      categoryTag: editEvtCategoryTag,
+      guestCount: editEvtGuestCount.trim() || '120 Guests',
+      setupHighlights:
+        editEvtHighlights.trim() || 'Live Artisanal Gelato Cart, Eggless Cakes & Event Decor Setup',
+      image: nextImage,
+    });
+    setEditingEventId(null);
+    setEditEvtPhotoUrlDraft('');
+    showToast(`Saved changes for "${editEvtTitle.trim()}"`);
+  };
+
+  // Dedicated Advertisement Videos & Promo Reels CRUD (persisted in StoreSettings)
+  const adVideos: AdvertisementVideoItem[] = settings.advertisementVideos ?? [];
+
+  const resetAdForm = () => {
+    setAdEditingId(null);
+    setAdTitle('');
+    setAdBadge('Featured Ad');
+    setAdDescription('');
+    setAdVideoUrl('');
+    setAdVideoMeta('');
+    setAdVideoUrlDraft('');
+    setAdPosterUrl('');
+    setAdPosterMeta('');
+    setAdPosterUrlDraft('');
+    setAdCtaLabel('');
+    setAdCtaHref('');
+  };
+
+  const openEditAd = (ad: AdvertisementVideoItem) => {
+    setAdEditingId(ad.id);
+    setAdTitle(ad.title);
+    setAdBadge(ad.badge ?? 'Featured Ad');
+    setAdDescription(ad.description ?? '');
+    setAdVideoUrl(ad.videoUrl);
+    setAdVideoMeta(ad.videoMeta ?? 'Saved Video');
+    setAdVideoUrlDraft('');
+    setAdPosterUrl(ad.posterUrl ?? '');
+    setAdPosterMeta(ad.posterUrl ? 'Saved Cover Image' : '');
+    setAdPosterUrlDraft('');
+    setAdCtaLabel(ad.ctaLabel ?? '');
+    setAdCtaHref(ad.ctaHref ?? '');
+  };
+
+  const handleApplyAdVideoUrl = () => {
+    const check = validateExternalMediaUrl(adVideoUrlDraft, 'video');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    setAdVideoUrl(check.url);
+    setAdVideoMeta(`${check.providerLabel} · Direct Video URL`);
+    setAdVideoUrlDraft('');
+    showToast(`Advertisement video attached via ${check.providerLabel} URL`);
+  };
+
+  const handleApplyAdPosterUrl = () => {
+    const check = validateExternalMediaUrl(adPosterUrlDraft, 'image');
+    if (!check.ok) {
+      showToast(check.error);
+      return;
+    }
+    setAdPosterUrl(check.url);
+    setAdPosterMeta(`${check.providerLabel} · Cover Image URL`);
+    setAdPosterUrlDraft('');
+    showToast(`Cover poster attached via ${check.providerLabel} URL`);
+  };
+
+  const handleAdVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingAdMedia(true);
     try {
       const res = await validateAndProcessEventVideo(file);
-      const speed = evt.videoSlowMoRate ?? 0.65;
-      updateOrganizedEvent({
-        ...evt,
-        videoUrl: res.videoUrl,
-        videoSlowMoRate: speed,
-        videoMeta: `${res.format} · ${res.sizeMb} MB · ${speed}× Slow-Mo`,
-      });
-      showToast(`Slow-mo video clip updated for "${evt.title}"`);
+      setAdVideoUrl(res.videoUrl);
+      setAdVideoMeta(`${res.format} · ${res.sizeMb} MB`);
+      showToast(
+        res.persistedInStorage
+          ? `Advertisement video uploaded (${res.sizeMb} MB)`
+          : `Advertisement video ready (${res.sizeMb} MB — live session playback)`
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Invalid video clip');
     } finally {
-      setTargetEventIdForMedia(null);
+      setIsUploadingAdMedia(false);
     }
+  };
+
+  const handleAdPosterUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingAdMedia(true);
+    try {
+      const res = await validateAndProcessHeroImage(file);
+      setAdPosterUrl(res.dataUrl);
+      setAdPosterMeta(`${res.format} · ${res.width}×${res.height}px · ${res.sizeKb} KB`);
+      showToast('Cover poster ready');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+    } finally {
+      setIsUploadingAdMedia(false);
+    }
+  };
+
+  const isSafeAdCtaHref = (raw: string): boolean => {
+    const trimmed = raw.trim();
+    if (!trimmed) return true;
+    const allowedRoutes = new Set([
+      'home',
+      'menu',
+      'cake-studio',
+      'gifts-decor',
+      'top-picks',
+      'catering',
+      'food-exhibition',
+      'events',
+      'offers',
+      'reviews',
+      'about',
+      'contact',
+      'tracking',
+      'certifications',
+      'catalogue-hub',
+    ]);
+    if (allowedRoutes.has(trimmed.replace(/^\/+/, '').toLowerCase())) return true;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  };
+
+  const handleSaveAdvertisement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adTitle.trim()) {
+      showToast('Please enter an Advertisement Title first');
+      return;
+    }
+    let resolvedVideoUrl = adVideoUrl.trim();
+    let resolvedVideoMeta = adVideoMeta;
+    if (adVideoUrlDraft.trim()) {
+      const check = validateExternalMediaUrl(adVideoUrlDraft, 'video');
+      if (!check.ok) {
+        showToast(check.error);
+        return;
+      }
+      resolvedVideoUrl = check.url;
+      resolvedVideoMeta = `${check.providerLabel} · Direct Video URL`;
+    }
+    if (!resolvedVideoUrl) {
+      showToast('Please upload a Video file, pick from Library, or paste a direct Video URL');
+      return;
+    }
+
+    let resolvedPosterUrl = adPosterUrl.trim();
+    if (adPosterUrlDraft.trim()) {
+      const checkPoster = validateExternalMediaUrl(adPosterUrlDraft, 'image');
+      if (!checkPoster.ok) {
+        showToast(checkPoster.error);
+        return;
+      }
+      resolvedPosterUrl = checkPoster.url;
+    }
+
+    if (!isSafeAdCtaHref(adCtaHref)) {
+      showToast('CTA Link must be an https:// URL or page slug (e.g. /catering, /offers, /menu)');
+      return;
+    }
+
+    const currentAds = settingsRef.current.advertisementVideos ?? [];
+    if (adEditingId) {
+      const nextAds = currentAds.map((ad) =>
+        ad.id === adEditingId
+          ? {
+              ...ad,
+              title: adTitle.trim(),
+              badge: adBadge.trim() || 'Featured Ad',
+              description: adDescription.trim() || undefined,
+              videoUrl: resolvedVideoUrl,
+              posterUrl: resolvedPosterUrl || undefined,
+              ctaLabel: adCtaLabel.trim() || undefined,
+              ctaHref: adCtaHref.trim() || undefined,
+              videoMeta: resolvedVideoMeta || ad.videoMeta,
+            }
+          : ad
+      );
+      updateSettings({ ...settingsRef.current, advertisementVideos: nextAds });
+      showToast(`Updated advertisement "${adTitle.trim()}"`);
+    } else {
+      const newAd: AdvertisementVideoItem = {
+        id: `ad-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: adTitle.trim(),
+        badge: adBadge.trim() || 'Featured Ad',
+        description: adDescription.trim() || undefined,
+        videoUrl: resolvedVideoUrl,
+        posterUrl: resolvedPosterUrl || undefined,
+        ctaLabel: adCtaLabel.trim() || undefined,
+        ctaHref: adCtaHref.trim() || undefined,
+        videoMeta: resolvedVideoMeta || 'Direct Video',
+        published: true,
+        createdAtIso: new Date().toISOString(),
+      };
+      updateSettings({ ...settingsRef.current, advertisementVideos: [newAd, ...currentAds] });
+      showToast('Advertisement video published to Home & Events pages');
+    }
+    resetAdForm();
+  };
+
+  const handleToggleAdPublished = (adId: string) => {
+    const currentAds = settingsRef.current.advertisementVideos ?? [];
+    const nextAds = currentAds.map((ad) =>
+      ad.id === adId ? { ...ad, published: !ad.published } : ad
+    );
+    updateSettings({ ...settingsRef.current, advertisementVideos: nextAds });
+  };
+
+  const handleDeleteAdvertisement = (adId: string) => {
+    const currentAds = settingsRef.current.advertisementVideos ?? [];
+    const nextAds = currentAds.filter((ad) => ad.id !== adId);
+    updateSettings({ ...settingsRef.current, advertisementVideos: nextAds });
+    if (adEditingId === adId) resetAdForm();
+    showToast('Advertisement video removed');
   };
 
   const liveSlideCount = heroSlides.filter(
@@ -892,8 +1106,8 @@ export function SettingsRolesScreen() {
   const scheduledSlideCount = heroSlides.filter(
     (s) => getSlideScheduleStatus(s, scheduleClock) === 'scheduled'
   ).length;
-  const featuredSlowMoEvent: OrganizedEvent | undefined = organizedEvents.find(
-    (ev) => ev.published && Boolean(ev.videoUrl)
+  const featuredAdvertisementVideo: AdvertisementVideoItem | undefined = adVideos.find(
+    (ad) => ad.published && Boolean(ad.videoUrl?.trim())
   );
 
   const canConfigureBillTimer = isStoreOwner && activeRole === 'Store Owner';
@@ -1705,20 +1919,20 @@ export function SettingsRolesScreen() {
               </div>
             </section>
 
-            {/* LANDING PAGE EVENT MEDIA: SLOW-MOTION VIDEO CLIPS & PHOTOS */}
+            {/* EVENT PAGE PHOTOS & GALLERY (PHOTO-ONLY WITH FULL RE-EDIT) */}
             <section className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-outline-variant/60 shadow-sm flex flex-col gap-gutter-lg">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-md bg-light-secondary text-light-on-secondary flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-md bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                    slow_motion_video
+                    photo_library
                   </span>
                 </div>
                 <div>
                   <h2 className="font-title text-title-lg text-light-on-surface">
-                    Event Page Media — Slow-Motion Video Clips &amp; Photos
+                    Event Page Photos &amp; Gallery
                   </h2>
                   <p className="font-body text-body-sm text-light-on-surface-variant">
-                    Upload short slow-motion video clips (5–15 sec MP4/WebM) and photos for the Landing Page Event &amp; Catering Gallery.
+                    Add and edit high-resolution event photos for the Landing Page &amp; Events Gallery. Promo videos are managed separately in the Advertisement section below.
                   </p>
                 </div>
               </div>
@@ -1751,6 +1965,8 @@ export function SettingsRolesScreen() {
                     <option value="Birthday">Birthday Party</option>
                     <option value="Anniversary">Anniversary Celebration</option>
                     <option value="Corporate">Corporate Event</option>
+                    <option value="Carnival & School Fest">Carnival &amp; School Fest</option>
+                    <option value="Mall Festival">Mall Festival</option>
                   </select>
                   <input
                     type="text"
@@ -1768,49 +1984,439 @@ export function SettingsRolesScreen() {
                   className="px-3 py-2 rounded-md border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm"
                 />
 
-                {/* Dual Upload Buttons: Event Photo + Slow-Mo Video */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-lowest p-3 flex flex-col gap-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-label text-label-sm flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[16px] text-light-primary">
-                          image
-                        </span>
-                        Event Photo (PNG/JPEG)
+                {/* Event Photo Upload / URL / Library */}
+                <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-lowest p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-label text-label-sm flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[16px] text-light-primary">
+                        image
                       </span>
-                      <span className="text-[10px] text-light-on-surface-variant">1200×900 px</span>
+                      Event Photo (PNG/JPEG)
+                    </span>
+                    <span className="text-[10px] text-light-on-surface-variant">1200×900 px recommended</span>
+                  </div>
+                  <input
+                    ref={evtPhotoInputRef}
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                    onChange={handleNewEventPhotoUpload}
+                    className="hidden"
+                  />
+                  {evtPhotoUrl ? (
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={evtPhotoUrl}
+                        alt="Event preview"
+                        className="w-24 h-16 rounded object-cover border border-light-outline-variant"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[10.5px] font-mono text-success truncate">{evtPhotoMeta}</p>
+                        <div className="flex items-center gap-3 mt-1">
+                          <button
+                            type="button"
+                            onClick={() => evtPhotoInputRef.current?.click()}
+                            className="text-[11px] font-label text-light-primary hover:underline cursor-pointer"
+                          >
+                            Re-upload
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEvtPhotoUrl('');
+                              setEvtPhotoMeta('');
+                            }}
+                            className="text-[11px] font-label text-light-error hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isUploadingEvtMedia}
+                      onClick={() => evtPhotoInputRef.current?.click()}
+                      className="py-2.5 px-3 rounded-md border border-dashed border-light-outline-variant text-label-sm font-label hover:border-light-primary flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">add_a_photo</span>
+                      Upload Event Photo
+                    </button>
+                  )}
+                  <div className="flex items-center gap-1.5 pt-1 border-t border-light-outline-variant/50">
                     <input
-                      ref={evtPhotoInputRef}
-                      type="file"
-                      accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-                      onChange={handleNewEventPhotoUpload}
-                      className="hidden"
+                      type="url"
+                      value={evtPhotoUrlDraft}
+                      onChange={(e) => setEvtPhotoUrlDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleApplyNewEventPhotoUrl();
+                        }
+                      }}
+                      placeholder="Or Image URL (Cloudinary / ImageKit / R2)"
+                      className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10.5px] focus:outline-none focus:border-light-primary"
                     />
-                    {evtPhotoUrl ? (
-                      <div className="flex items-center gap-2">
-                        <img
-                          src={evtPhotoUrl}
-                          alt="Event confirmation"
-                          className="w-16 h-12 rounded object-cover border border-light-outline-variant"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-[10px] font-mono text-success truncate">{evtPhotoMeta}</p>
-                          <div className="flex items-center gap-2 mt-1">
+                    <button
+                      type="button"
+                      onClick={handleApplyNewEventPhotoUrl}
+                      className="h-8 px-2.5 rounded border border-light-primary text-[10.5px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
+                    >
+                      Use URL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMediaPickerTarget('event-create-photo')}
+                      title="Pick or upload Event Photo from Cloud Library"
+                      className="h-8 px-2.5 rounded border border-light-outline-variant bg-[#fffaf4] text-[10.5px] font-label font-semibold text-light-on-surface hover:border-light-primary hover:text-light-primary transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">perm_media</span>
+                      <span>Library</span>
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="py-2.5 px-4 rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:opacity-90 flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-body-lg">publish</span>
+                  Publish Event Photo to Gallery
+                </button>
+              </form>
+
+              {/* Photo-Only Live Event Page Gallery with Full Inline Edit */}
+              <input
+                ref={existingEvtPhotoRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                onChange={handleReplaceExistingEventPhoto}
+                className="hidden"
+              />
+              <input
+                ref={editEvtPhotoInputRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                onChange={handleEditEventPhotoUpload}
+                className="hidden"
+              />
+              <div className="flex flex-col gap-2">
+                <p className="font-label text-label-sm text-light-on-surface-variant">
+                  Live Event Page Gallery ({organizedEvents.length})
+                </p>
+                {organizedEvents.map((ev) => {
+                  const isEditing = editingEventId === ev.id;
+                  return (
+                    <div
+                      key={ev.id}
+                      className={`rounded-md border p-2.5 flex flex-col gap-2.5 transition-colors ${
+                        isEditing
+                          ? 'border-light-primary bg-[#fffaf5]'
+                          : 'border-light-outline-variant/60 bg-light-surface-bright'
+                      }`}
+                    >
+                      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="relative w-16 h-12 rounded overflow-hidden shrink-0 border border-light-outline-variant/60 bg-[#15130F]">
+                            {ev.image?.trim() ? (
+                              <img
+                                src={ev.image}
+                                alt={ev.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : null}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-title text-body-sm text-light-on-surface truncate">
+                              {ev.title}
+                            </p>
+                            <p className="text-[11px] text-light-on-surface-variant truncate">
+                              {ev.categoryTag} · {ev.venue} · {ev.guestCount}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => toggleEventPublished(ev.id)}
+                            className={`px-2 py-1 rounded-full text-[10px] font-semibold cursor-pointer ${
+                              ev.published
+                                ? 'bg-success-container text-on-success-container'
+                                : 'bg-light-surface-container-high text-light-on-surface-variant'
+                            }`}
+                          >
+                            {ev.published ? 'Live' : 'Hidden'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => (isEditing ? cancelEditEvent() : openEditEvent(ev))}
+                            className={`px-2.5 py-1 rounded border text-[11px] font-label font-semibold transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                              isEditing
+                                ? 'border-light-primary bg-light-primary text-light-on-primary'
+                                : 'border-light-primary/60 text-light-primary hover:bg-light-primary/10'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[13px]">
+                              {isEditing ? 'close' : 'edit'}
+                            </span>
+                            <span>{isEditing ? 'Cancel' : 'Edit'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTargetEventIdForMedia(ev.id);
+                              existingEvtPhotoRef.current?.click();
+                            }}
+                            className="px-2 py-1 rounded border border-light-outline-variant text-[11px] font-label hover:border-light-primary cursor-pointer"
+                          >
+                            Re-upload Photo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteOrganizedEvent(ev.id)}
+                            className="p-1 rounded text-light-error hover:bg-light-error-container/40 cursor-pointer"
+                            title="Delete event"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">delete</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div className="pt-3 border-t border-light-outline-variant/60 flex flex-col gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={editEvtTitle}
+                              onChange={(e) => setEditEvtTitle(e.target.value)}
+                              placeholder="Event Title"
+                              className="h-9 px-2.5 rounded border border-light-outline-variant bg-white font-body text-body-sm"
+                            />
+                            <input
+                              type="text"
+                              value={editEvtVenue}
+                              onChange={(e) => setEditEvtVenue(e.target.value)}
+                              placeholder="Venue"
+                              className="h-9 px-2.5 rounded border border-light-outline-variant bg-white font-body text-body-sm"
+                            />
+                            <select
+                              value={editEvtCategoryTag}
+                              onChange={(e) => setEditEvtCategoryTag(e.target.value)}
+                              className="h-9 px-2.5 rounded border border-light-outline-variant bg-white font-body text-body-sm"
+                            >
+                              <option value="Wedding">Wedding &amp; Reception</option>
+                              <option value="Wedding Reception">Wedding Reception</option>
+                              <option value="Birthday">Birthday Party</option>
+                              <option value="Anniversary">Anniversary Celebration</option>
+                              <option value="Anniversary Soirée">Anniversary Soirée</option>
+                              <option value="Corporate">Corporate Event</option>
+                              <option value="Corporate Event">Corporate Event</option>
+                              <option value="Carnival & School Fest">Carnival &amp; School Fest</option>
+                              <option value="Mall Festival">Mall Festival</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={editEvtGuestCount}
+                              onChange={(e) => setEditEvtGuestCount(e.target.value)}
+                              placeholder="Guests (e.g. 250 Guests)"
+                              className="h-9 px-2.5 rounded border border-light-outline-variant bg-white font-body text-body-sm"
+                            />
+                          </div>
+                          <input
+                            type="text"
+                            value={editEvtHighlights}
+                            onChange={(e) => setEditEvtHighlights(e.target.value)}
+                            placeholder="Setup Highlights"
+                            className="h-9 px-2.5 rounded border border-light-outline-variant bg-white font-body text-body-sm"
+                          />
+
+                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded border border-light-outline-variant/70 bg-white p-2">
+                            {editEvtPhotoUrl && (
+                              <img
+                                src={editEvtPhotoUrl}
+                                alt="Edit preview"
+                                referrerPolicy="no-referrer"
+                                className="w-16 h-11 rounded object-cover border border-light-outline-variant shrink-0"
+                              />
+                            )}
+                            <div className="flex-1 min-w-[180px] flex flex-col gap-1">
+                              <span className="text-[10px] font-mono text-light-on-surface-variant truncate">
+                                {editEvtPhotoMeta || 'Event Photo'}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="url"
+                                  value={editEvtPhotoUrlDraft}
+                                  onChange={(e) => setEditEvtPhotoUrlDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleApplyEditEventPhotoUrl();
+                                    }
+                                  }}
+                                  placeholder="Paste new Photo URL (Cloudinary / ImageKit)"
+                                  className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10.5px]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleApplyEditEventPhotoUrl}
+                                  className="h-8 px-2 rounded border border-light-primary text-[10.5px] font-label font-semibold text-light-primary hover:bg-light-primary/10 cursor-pointer shrink-0"
+                                >
+                                  Use URL
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => editEvtPhotoInputRef.current?.click()}
+                                  className="h-8 px-2 rounded border border-light-outline-variant text-[10.5px] font-label hover:border-light-primary cursor-pointer shrink-0"
+                                >
+                                  Upload
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setMediaPickerTarget('event-edit-photo')}
+                                  className="h-8 px-2 rounded border border-light-outline-variant bg-[#fffaf4] text-[10.5px] font-label font-semibold hover:border-light-primary cursor-pointer shrink-0 inline-flex items-center gap-1"
+                                >
+                                  <span className="material-symbols-outlined text-[13px]">perm_media</span>
+                                  Library
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
-                              onClick={() => evtPhotoInputRef.current?.click()}
-                              className="text-[11px] font-label text-light-primary hover:underline"
+                              onClick={cancelEditEvent}
+                              className="px-3.5 py-1.5 rounded-full border border-light-outline-variant text-[11px] font-label hover:bg-light-surface-container-low cursor-pointer"
                             >
-                              Re-upload
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditedEvent(ev)}
+                              className="px-4 py-1.5 rounded-full bg-light-primary text-light-on-primary text-[11px] font-label font-semibold hover:opacity-90 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">check</span>
+                              Save Changes
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* DEDICATED ADVERTISEMENT VIDEOS & PROMO REELS */}
+            <section className="rounded-lg bg-light-surface-container-lowest p-gutter-xl border border-light-secondary/35 shadow-sm flex flex-col gap-gutter-lg">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-md bg-light-secondary text-light-on-secondary flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                      movie
+                    </span>
+                  </div>
+                  <div>
+                    <h2 className="font-title text-title-lg text-light-on-surface">
+                      Advertisement Videos &amp; Promo Reels
+                    </h2>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      Showcase featured video ads with full details &amp; CTA buttons in a dedicated cinema band right below the Events section on both the Home Page and Events Page.
+                    </p>
+                  </div>
+                </div>
+                {adEditingId && (
+                  <button
+                    type="button"
+                    onClick={resetAdForm}
+                    className="px-3 py-1.5 rounded-full border border-light-outline-variant text-[11px] font-label hover:bg-light-surface-container-low cursor-pointer"
+                  >
+                    Cancel Editing
+                  </button>
+                )}
+              </div>
+
+              <form
+                onSubmit={handleSaveAdvertisement}
+                className="rounded-md bg-[#faf3ec] border border-light-secondary/25 p-gutter-md flex flex-col gap-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-2">
+                  <input
+                    type="text"
+                    value={adTitle}
+                    onChange={(e) => setAdTitle(e.target.value)}
+                    placeholder="Advertisement Title (e.g. Grand Summer Gelato Carnival)"
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-white font-body text-body-sm"
+                  />
+                  <select
+                    value={adBadge}
+                    onChange={(e) => setAdBadge(e.target.value)}
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-white font-body text-body-sm"
+                  >
+                    <option value="Featured Ad">Featured Ad</option>
+                    <option value="Event Promo">Event Promo</option>
+                    <option value="New Launch">New Launch</option>
+                    <option value="Seasonal Offer">Seasonal Offer</option>
+                    <option value="Grand Celebration">Grand Celebration</option>
+                  </select>
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={adDescription}
+                  onChange={(e) => setAdDescription(e.target.value)}
+                  placeholder="Advertisement Details / Subtitle (shown beside the video on Home & Events pages)"
+                  className="px-3 py-2 rounded-md border border-light-outline-variant bg-white font-body text-body-sm"
+                />
+
+                {/* Dual Upload Boxes: Main Ad Video + Optional Poster/Cover Image */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-md border border-light-outline-variant/80 bg-white p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-label text-label-sm flex items-center gap-1">
+                        <span className="material-symbols-outlined text-[16px] text-light-secondary">
+                          videocam
+                        </span>
+                        Advertisement Video (Required)
+                      </span>
+                      <span className="text-[10px] text-light-on-surface-variant">MP4/WebM · Normal Speed</span>
+                    </div>
+                    <input
+                      ref={adVideoInputRef}
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                      onChange={handleAdVideoUpload}
+                      className="hidden"
+                    />
+                    {adVideoUrl ? (
+                      <div className="flex flex-col gap-1.5">
+                        <SlowMoVideoPlayer
+                          src={adVideoUrl}
+                          poster={adPosterUrl || undefined}
+                          playbackRate={1.0}
+                          className="h-24 w-full rounded"
+                          compact
+                        />
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="font-mono text-success truncate">{adVideoMeta}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => adVideoInputRef.current?.click()}
+                              className="font-label text-light-primary hover:underline cursor-pointer"
+                            >
+                              Replace
                             </button>
                             <button
                               type="button"
                               onClick={() => {
-                                setEvtPhotoUrl('');
-                                setEvtPhotoMeta('');
+                                setAdVideoUrl('');
+                                setAdVideoMeta('');
                               }}
-                              className="text-[11px] font-label text-light-error hover:underline"
+                              className="font-label text-light-error hover:underline cursor-pointer"
                             >
                               Remove
                             </button>
@@ -1820,83 +2426,91 @@ export function SettingsRolesScreen() {
                     ) : (
                       <button
                         type="button"
-                        disabled={isUploadingEvtMedia}
-                        onClick={() => evtPhotoInputRef.current?.click()}
-                        className="py-2 px-3 rounded-md border border-dashed border-light-outline-variant text-label-sm font-label hover:border-light-primary flex items-center justify-center gap-1.5"
+                        disabled={isUploadingAdMedia}
+                        onClick={() => adVideoInputRef.current?.click()}
+                        className="py-2.5 px-3 rounded-md border border-dashed border-light-secondary/60 text-light-secondary text-label-sm font-label hover:bg-light-secondary-container/25 flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-[16px]">add_a_photo</span>
-                        Upload Event Photo
+                        <span className="material-symbols-outlined text-[16px]">video_call</span>
+                        Upload Video Clip
                       </button>
                     )}
+
                     <div className="flex items-center gap-1.5 pt-1 border-t border-light-outline-variant/50">
                       <input
                         type="url"
-                        value={evtPhotoUrlDraft}
-                        onChange={(e) => setEvtPhotoUrlDraft(e.target.value)}
+                        value={adVideoUrlDraft}
+                        onChange={(e) => setAdVideoUrlDraft(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            handleApplyNewEventPhotoUrl();
+                            handleApplyAdVideoUrl();
                           }
                         }}
-                        placeholder="Or Image URL (Cloudinary / R2 / ImageKit)"
-                        className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px] focus:outline-none focus:border-light-primary"
+                        placeholder="Or Direct Video URL (.mp4/.webm · Cloudinary/ImageKit)"
+                        className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px]"
                       />
                       <button
                         type="button"
-                        onClick={handleApplyNewEventPhotoUrl}
-                        className="h-8 px-2.5 rounded border border-light-primary text-[10.5px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
+                        onClick={handleApplyAdVideoUrl}
+                        className="h-8 px-2 rounded border border-light-secondary text-[10.5px] font-label font-semibold text-light-secondary hover:bg-light-secondary hover:text-light-on-secondary transition-colors cursor-pointer shrink-0"
                       >
                         Use URL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMediaPickerTarget('ad-video')}
+                        className="h-8 px-2 rounded border border-light-outline-variant bg-[#fffaf4] text-[10.5px] font-label font-semibold hover:border-light-secondary cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">perm_media</span>
+                        Library
                       </button>
                     </div>
                   </div>
 
-                  <div className="rounded-md border border-light-outline-variant/70 bg-light-surface-container-lowest p-3 flex flex-col gap-2">
+                  <div className="rounded-md border border-light-outline-variant/80 bg-white p-3 flex flex-col gap-2">
                     <div className="flex items-center justify-between">
                       <span className="font-label text-label-sm flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[16px] text-light-secondary">
-                          slow_motion_video
+                        <span className="material-symbols-outlined text-[16px] text-light-primary">
+                          image
                         </span>
-                        Slow-Mo Video Clip
+                        Cover Poster (Optional)
                       </span>
-                      <span className="text-[10px] text-light-on-surface-variant">MP4/WebM · ≤25MB</span>
+                      <span className="text-[10px] text-light-on-surface-variant">16:9 Thumbnail</span>
                     </div>
                     <input
-                      ref={evtVideoInputRef}
+                      ref={adPosterInputRef}
                       type="file"
-                      accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-                      onChange={handleNewEventVideoUpload}
+                      accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                      onChange={handleAdPosterUpload}
                       className="hidden"
                     />
-                    {evtVideoUrl ? (
-                      <div className="flex flex-col gap-1.5">
-                        <SlowMoVideoPlayer
-                          src={evtVideoUrl}
-                          poster={evtPhotoUrl || undefined}
-                          playbackRate={evtSlowMoRate}
-                          className="h-24 w-full rounded"
-                          compact
+                    {adPosterUrl ? (
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={adPosterUrl}
+                          alt="Poster preview"
+                          referrerPolicy="no-referrer"
+                          className="w-24 h-16 rounded object-cover border border-light-outline-variant"
                         />
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className="font-mono text-success truncate">{evtVideoMeta}</span>
-                          <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[10px] font-mono text-success truncate">{adPosterMeta}</p>
+                          <div className="flex items-center gap-2 mt-1">
                             <button
                               type="button"
-                              onClick={() => evtVideoInputRef.current?.click()}
-                              className="font-label text-light-primary hover:underline"
+                              onClick={() => adPosterInputRef.current?.click()}
+                              className="text-[11px] font-label text-light-primary hover:underline cursor-pointer"
                             >
                               Replace
                             </button>
                             <button
                               type="button"
                               onClick={() => {
-                                setEvtVideoUrl('');
-                                setEvtVideoMeta('');
+                                setAdPosterUrl('');
+                                setAdPosterMeta('');
                               }}
-                              className="font-label text-light-error hover:underline"
+                              className="text-[11px] font-label text-light-error hover:underline cursor-pointer"
                             >
-                              Delete
+                              Remove
                             </button>
                           </div>
                         </div>
@@ -1904,132 +2518,125 @@ export function SettingsRolesScreen() {
                     ) : (
                       <button
                         type="button"
-                        disabled={isUploadingEvtMedia}
-                        onClick={() => evtVideoInputRef.current?.click()}
-                        className="py-2 px-3 rounded-md border border-dashed border-light-secondary/60 text-light-secondary text-label-sm font-label hover:bg-light-secondary-container/25 flex items-center justify-center gap-1.5"
+                        disabled={isUploadingAdMedia}
+                        onClick={() => adPosterInputRef.current?.click()}
+                        className="py-2.5 px-3 rounded-md border border-dashed border-light-outline-variant text-label-sm font-label hover:border-light-primary flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-[16px]">video_call</span>
-                        Upload Slow-Mo Clip
+                        <span className="material-symbols-outlined text-[16px]">add_photo_alternate</span>
+                        Upload Poster Thumbnail
                       </button>
                     )}
 
                     <div className="flex items-center gap-1.5 pt-1 border-t border-light-outline-variant/50">
                       <input
                         type="url"
-                        value={evtVideoUrlDraft}
-                        onChange={(e) => setEvtVideoUrlDraft(e.target.value)}
+                        value={adPosterUrlDraft}
+                        onChange={(e) => setAdPosterUrlDraft(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            handleApplyNewEventVideoUrl();
+                            handleApplyAdPosterUrl();
                           }
                         }}
-                        placeholder="Or Direct Video URL (.mp4/.webm · Cloudinary/R2/ImageKit)"
-                        className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px] focus:outline-none focus:border-light-secondary"
+                        placeholder="Or Cover Image URL"
+                        className="flex-1 min-w-0 h-8 px-2 rounded border border-light-outline-variant bg-white font-mono text-[10px]"
                       />
                       <button
                         type="button"
-                        onClick={handleApplyNewEventVideoUrl}
-                        className="h-8 px-2.5 rounded border border-light-secondary text-[10.5px] font-label font-semibold text-light-secondary hover:bg-light-secondary hover:text-light-on-secondary transition-colors cursor-pointer shrink-0"
+                        onClick={handleApplyAdPosterUrl}
+                        className="h-8 px-2 rounded border border-light-primary text-[10.5px] font-label font-semibold text-light-primary hover:bg-light-primary hover:text-light-on-primary transition-colors cursor-pointer shrink-0"
                       >
                         Use URL
                       </button>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-1 pt-1">
-                      <span className="text-[10px] text-light-on-surface-variant">Slow-Mo Speed:</span>
-                      <div className="flex items-center gap-1">
-                        {[
-                          { rate: 0.5, label: '0.5×' },
-                          { rate: 0.65, label: '0.65×' },
-                          { rate: 0.75, label: '0.75×' },
-                          { rate: 1.0, label: '1.0×' },
-                        ].map((sp) => (
-                          <button
-                            key={sp.rate}
-                            type="button"
-                            onClick={() => setEvtSlowMoRate(sp.rate)}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
-                              evtSlowMoRate === sp.rate
-                                ? 'bg-light-secondary text-light-on-secondary border-light-secondary'
-                                : 'bg-light-surface-container-low border-light-outline-variant'
-                            }`}
-                          >
-                            {sp.label}
-                          </button>
-                        ))}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMediaPickerTarget('ad-poster')}
+                        className="h-8 px-2 rounded border border-light-outline-variant bg-[#fffaf4] text-[10.5px] font-label font-semibold hover:border-light-primary cursor-pointer shrink-0 inline-flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">perm_media</span>
+                        Library
+                      </button>
                     </div>
                   </div>
                 </div>
 
+                {/* Optional CTA Button */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={adCtaLabel}
+                    onChange={(e) => setAdCtaLabel(e.target.value)}
+                    placeholder="CTA Button Label (optional, e.g. Book Event Setup)"
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-white font-body text-body-sm"
+                  />
+                  <input
+                    type="text"
+                    value={adCtaHref}
+                    onChange={(e) => setAdCtaHref(e.target.value)}
+                    placeholder="Button Link (e.g. /catering, /offers, /menu, or https://...)"
+                    className="px-3 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-[11px]"
+                  />
+                </div>
+
                 <button
                   type="submit"
-                  className="py-2 px-4 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-90 flex items-center justify-center gap-1.5"
+                  className="py-2.5 px-4 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-md hover:opacity-90 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-body-lg">publish</span>
-                  Publish Event Photo / Slow-Mo Clip to Landing Page
+                  <span className="material-symbols-outlined text-body-lg">
+                    {adEditingId ? 'save' : 'publish'}
+                  </span>
+                  {adEditingId
+                    ? 'Save Advertisement Changes'
+                    : 'Publish Advertisement to Home & Events Pages'}
                 </button>
               </form>
 
-              {/* Compact Confirmation List of Existing Landing Page Event Media */}
-              <input
-                ref={existingEvtPhotoRef}
-                type="file"
-                accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-                onChange={handleReplaceExistingEventPhoto}
-                className="hidden"
-              />
-              <input
-                ref={existingEvtVideoRef}
-                type="file"
-                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
-                onChange={handleReplaceExistingEventVideo}
-                className="hidden"
-              />
+              {/* Saved Advertisement Videos List */}
               <div className="flex flex-col gap-2">
                 <p className="font-label text-label-sm text-light-on-surface-variant">
-                  Live Event Page Gallery &amp; Reels ({organizedEvents.length})
+                  Published Advertisement Videos ({adVideos.length})
                 </p>
-                {organizedEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="rounded-md border border-light-outline-variant/60 bg-light-surface-bright p-2.5 flex flex-col gap-2"
-                  >
-                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                {adVideos.length === 0 ? (
+                  <div className="rounded-md border border-dashed border-light-outline-variant/80 bg-light-surface-container-low/60 p-4 text-center text-body-sm text-light-on-surface-variant">
+                    No advertisement videos published yet. Add your first promo reel above — it will automatically appear in a dedicated cinema showcase right below the Events section on both the Home Page and Events Page.
+                  </div>
+                ) : (
+                  adVideos.map((ad) => (
+                    <div
+                      key={ad.id}
+                      className={`rounded-md border p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 ${
+                        adEditingId === ad.id
+                          ? 'border-light-secondary bg-[#faf3ec]'
+                          : 'border-light-outline-variant/60 bg-light-surface-bright'
+                      }`}
+                    >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="relative w-16 h-12 rounded overflow-hidden shrink-0 border border-light-outline-variant/60 bg-black">
-                          {ev.videoUrl?.trim() ? (
-                            <video
-                              src={ev.videoUrl}
-                              poster={ev.image?.trim() || undefined}
-                              muted
-                              loop
-                              autoPlay
-                              playsInline
-                              className="w-full h-full object-cover"
-                            />
-                          ) : ev.image?.trim() ? (
+                        <div className="relative w-20 h-12 rounded overflow-hidden shrink-0 border border-light-outline-variant/60 bg-black">
+                          {ad.posterUrl?.trim() ? (
                             <img
-                              src={ev.image}
-                              alt={ev.title}
+                              src={ad.posterUrl}
+                              alt={ad.title}
                               referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
-                          ) : null}
-                          {ev.videoUrl && (
-                            <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[8px] font-mono text-amber-300">
-                              {ev.videoSlowMoRate ?? 0.65}×
-                            </span>
+                          ) : (
+                            <video
+                              src={ad.videoUrl}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              className="w-full h-full object-cover"
+                            />
                           )}
                         </div>
                         <div className="min-w-0">
                           <p className="font-title text-body-sm text-light-on-surface truncate">
-                            {ev.title}
+                            {ad.title}
                           </p>
                           <p className="text-[11px] text-light-on-surface-variant truncate">
-                            {ev.venue} · {ev.guestCount}{' '}
-                            {ev.videoUrl ? '· Slow-Mo Video Attached' : '· Photo Only'}
+                            {ad.badge || 'Featured Ad'}
+                            {ad.ctaLabel ? ` · CTA: ${ad.ctaLabel}` : ''}
+                            {ad.videoMeta ? ` · ${ad.videoMeta}` : ''}
                           </p>
                         </div>
                       </div>
@@ -2037,111 +2644,75 @@ export function SettingsRolesScreen() {
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => toggleEventPublished(ev.id)}
-                          className={`px-2 py-1 rounded-full text-[10px] font-semibold ${
-                            ev.published
+                          onClick={() => handleToggleAdPublished(ad.id)}
+                          className={`px-2 py-1 rounded-full text-[10px] font-semibold cursor-pointer ${
+                            ad.published
                               ? 'bg-success-container text-on-success-container'
                               : 'bg-light-surface-container-high text-light-on-surface-variant'
                           }`}
                         >
-                          {ev.published ? 'Live' : 'Hidden'}
+                          {ad.published ? 'Live' : 'Hidden'}
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (editingEventUrlId === ev.id) {
-                              setEditingEventUrlId(null);
-                            } else {
-                              setEditingEventUrlId(ev.id);
-                              setExistingEvtPhotoUrlDraft(
-                                ev.image && !ev.image.startsWith('data:') ? ev.image : ''
-                              );
-                              setExistingEvtVideoUrlDraft(
-                                ev.videoUrl && !ev.videoUrl.startsWith('data:') && !ev.videoUrl.startsWith('blob:')
-                                  ? ev.videoUrl
-                                  : ''
-                              );
-                            }
-                          }}
-                          className="px-2 py-1 rounded border border-light-primary/60 text-light-primary text-[11px] font-label hover:bg-light-primary/10 cursor-pointer"
+                          onClick={() => openEditAd(ad)}
+                          className="px-2.5 py-1 rounded border border-light-secondary/60 text-light-secondary text-[11px] font-label font-semibold hover:bg-light-secondary/10 cursor-pointer inline-flex items-center gap-1"
                         >
-                          {editingEventUrlId === ev.id ? 'Close URL' : 'Paste URL'}
+                          <span className="material-symbols-outlined text-[13px]">edit</span>
+                          <span>Edit</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            setTargetEventIdForMedia(ev.id);
-                            existingEvtPhotoRef.current?.click();
-                          }}
-                          className="px-2 py-1 rounded border border-light-outline-variant text-[11px] font-label hover:border-light-primary"
-                        >
-                          Re-upload Photo
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTargetEventIdForMedia(ev.id);
-                            existingEvtVideoRef.current?.click();
-                          }}
-                          className="px-2 py-1 rounded border border-light-secondary/50 text-light-secondary text-[11px] font-label hover:bg-light-secondary-container/25"
-                        >
-                          {ev.videoUrl ? 'Replace Video' : '+ Slow-Mo Video'}
-                        </button>
-                        {ev.videoUrl && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateOrganizedEvent({
-                                ...ev,
-                                videoUrl: undefined,
-                                videoMeta: undefined,
-                              })
-                            }
-                            className="px-1.5 py-1 rounded text-[11px] font-label text-warning hover:underline"
-                            title="Remove slow-mo video clip"
-                          >
-                            Clear Video
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => deleteOrganizedEvent(ev.id)}
-                          className="p-1 rounded text-light-error hover:bg-light-error-container/40"
-                          title="Delete event"
+                          onClick={() => handleDeleteAdvertisement(ad.id)}
+                          className="p-1 rounded text-light-error hover:bg-light-error-container/40 cursor-pointer"
+                          title="Delete advertisement video"
                         >
                           <span className="material-symbols-outlined text-[16px]">delete</span>
                         </button>
                       </div>
                     </div>
-
-                    {editingEventUrlId === ev.id && (
-                      <div className="pt-2 border-t border-light-outline-variant/50 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
-                        <input
-                          type="url"
-                          value={existingEvtPhotoUrlDraft}
-                          onChange={(e) => setExistingEvtPhotoUrlDraft(e.target.value)}
-                          placeholder="Photo URL (Cloudinary / R2 / ImageKit)"
-                          className="h-8 px-2.5 rounded border border-light-outline-variant bg-white font-mono text-[10.5px] focus:outline-none focus:border-light-primary"
-                        />
-                        <input
-                          type="url"
-                          value={existingEvtVideoUrlDraft}
-                          onChange={(e) => setExistingEvtVideoUrlDraft(e.target.value)}
-                          placeholder="Video URL (.mp4/.webm · no Google Drive)"
-                          className="h-8 px-2.5 rounded border border-light-outline-variant bg-white font-mono text-[10.5px] focus:outline-none focus:border-light-secondary"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleSaveExistingEventUrls(ev)}
-                          className="h-8 px-3 rounded bg-light-primary text-light-on-primary text-[11px] font-label font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap"
-                        >
-                          Save URLs
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
+
+              {/* Shared Cloud Media Library Drawer */}
+              <CentralMediaUploadDrawer
+                open={mediaPickerTarget !== null}
+                onClose={() => setMediaPickerTarget(null)}
+                kindFilter={mediaPickerTarget === 'ad-video' ? 'video' : 'image'}
+                title={
+                  mediaPickerTarget === 'ad-video'
+                    ? 'Select or Upload Advertisement Video'
+                    : mediaPickerTarget === 'ad-poster'
+                      ? 'Select or Upload Ad Cover Poster'
+                      : mediaPickerTarget === 'event-edit-photo'
+                        ? 'Replace Event Photo from Cloud Library'
+                        : 'Select or Upload Event Photo'
+                }
+                onSelectUrl={(url, rec) => {
+                  if (mediaPickerTarget === 'ad-video') {
+                    setAdVideoUrl(url);
+                    setAdVideoMeta(`${rec.provider} · Media Library`);
+                    setAdVideoUrlDraft('');
+                    showToast('Advertisement video selected from Cloud Media Library');
+                  } else if (mediaPickerTarget === 'ad-poster') {
+                    setAdPosterUrl(url);
+                    setAdPosterMeta(`${rec.provider} · Media Library`);
+                    setAdPosterUrlDraft('');
+                    showToast('Cover poster selected from Cloud Media Library');
+                  } else if (mediaPickerTarget === 'event-edit-photo') {
+                    setEditEvtPhotoUrl(url);
+                    setEditEvtPhotoMeta(`${rec.provider} · Media Library`);
+                    setEditEvtPhotoUrlDraft('');
+                    showToast('Event photo updated — click Save Changes');
+                  } else {
+                    setEvtPhotoUrl(url);
+                    setEvtPhotoMeta(`${rec.provider} · Media Library`);
+                    setEvtPhotoUrlDraft('');
+                    showToast('Event photo selected from Cloud Media Library');
+                  }
+                }}
+              />
             </section>
 
             {/* LANDING PAGE STYLE, COLORS, FONTS & ICONS FORM */}
@@ -3572,15 +4143,15 @@ export function SettingsRolesScreen() {
                 </span>
               </div>
 
-              {featuredSlowMoEvent?.videoUrl && (
+              {featuredAdvertisementVideo?.videoUrl && (
                 <div className="flex flex-col gap-1.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wider opacity-75">
-                    Live Event Slow-Mo Reel Preview
+                    Live Advertisement Video Preview
                   </p>
                   <SlowMoVideoPlayer
-                    src={featuredSlowMoEvent.videoUrl}
-                    poster={featuredSlowMoEvent.image}
-                    playbackRate={featuredSlowMoEvent.videoSlowMoRate ?? 0.65}
+                    src={featuredAdvertisementVideo.videoUrl}
+                    poster={featuredAdvertisementVideo.posterUrl}
+                    playbackRate={1.0}
                     className="h-32 w-full rounded-md"
                     compact
                   />
