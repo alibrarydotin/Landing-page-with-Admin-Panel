@@ -4,6 +4,8 @@ import {
   ChefHat,
   Clock,
   Copy,
+  Download,
+  Loader2,
   Lock,
   MessageCircle,
   Package,
@@ -15,12 +17,21 @@ import {
   Truck,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Order, Outlet, StaffMember, StoreSettings } from '../../types/oms';
+import { LockedCakeDesign, Order, Outlet, StaffMember, StoreSettings } from '../../types/oms';
 import { OrderRecord, STORE_LOCATION, StorefrontRoute } from '../../types/storefront';
+import {
+  downloadCakeSpecA4Pdf,
+  downloadCustomerOrderBillA4Pdf,
+} from '../../utils/cakeSpecPdfEngine';
+import {
+  readSavedCustomerCakeDesigns,
+  resolveOrderItemCakeSpec,
+} from '../../utils/customerCakeStorage';
 import { playOrderLockSound } from '../../utils/kitchenSounds';
 import { calculateEarnedPoints } from '../../utils/loyaltyRules';
 import { normalizeIndianPhoneForWhatsapp } from '../../utils/occasionCalendar';
 import { getEffectiveNowMs, getOrderLockState } from '../../utils/orderLockTimer';
+import { OrderCakeSpecCard } from '../cake/OrderCakeSpecCard';
 import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
 interface OrderTrackingViewProps {
@@ -29,6 +40,7 @@ interface OrderTrackingViewProps {
   outlets?: Outlet[];
   settings?: StoreSettings;
   staff?: StaffMember[];
+  lockedCakeDesigns?: LockedCakeDesign[];
   isAdminPreview?: boolean;
   onSelectOrder: (orderId: string) => void;
   onSimulateNextStage: (orderId: string) => void;
@@ -88,6 +100,7 @@ export function OrderTrackingView({
   outlets = [],
   settings,
   staff = [],
+  lockedCakeDesigns = [],
   isAdminPreview = false,
   onSelectOrder,
   onSimulateNextStage,
@@ -99,7 +112,23 @@ export function OrderTrackingView({
 
   const [nowMs, setNowMs] = useState<number>(() => getEffectiveNowMs());
   const [copiedCashier, setCopiedCashier] = useState(false);
+  const [downloadingBill, setDownloadingBill] = useState(false);
+  const [billFeedback, setBillFeedback] = useState<string | null>(null);
   const prevLockMapRef = useRef<Record<string, boolean>>({});
+
+  const mergedCakePool = useMemo(() => {
+    const localSaved = readSavedCustomerCakeDesigns();
+    const seen = new Set<string>();
+    const combined: LockedCakeDesign[] = [];
+    for (const d of [...lockedCakeDesigns, ...localSaved]) {
+      const key = (d.lockCode || d.id).toUpperCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(d);
+      }
+    }
+    return combined;
+  }, [lockedCakeDesigns, activeOrder?.id]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -437,38 +466,170 @@ export function OrderTrackingView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Itemized Receipt */}
           <section className="lg:col-span-7 rounded-3xl bg-white border border-[#D7C2B9] p-6 sm:p-7 flex flex-col gap-4">
-            <h2 className="font-display text-xl font-bold text-[#1D1B17]">
-              Itemized Receipt
-            </h2>
+            {(() => {
+              const activeOutlet = outlets.find((o) => o.id === activeOrder.outletId) ?? flagship;
+              const syntheticOrder = {
+                ...buildSyntheticOmsOrder(activeOrder),
+                address: activeOrder.address,
+              };
+              const billSummary = {
+                subtotal: activeOrder.subtotal,
+                discountAmount: activeOrder.discountAmount,
+                promoCode: activeOrder.promoCode,
+                loyaltyDiscount: activeOrder.loyaltyDiscount,
+                pointsRedeemed: activeOrder.pointsRedeemed,
+                packagingFee: activeOrder.packagingFee,
+                total: activeOrder.total,
+                paymentMethod: activeOrder.paymentMethod,
+                earnedPoints:
+                  activeOrder.status !== 'Cancelled' && activeOrder.total > 0
+                    ? calculateEarnedPoints(activeOrder.total, settings)
+                    : 0,
+              };
+              const firstCakeEntry = activeOrder.items
+                .map((it) => ({
+                  item: it,
+                  spec: resolveOrderItemCakeSpec(
+                    {
+                      menuItemId: it.menuItemId,
+                      name: it.name,
+                      qty: it.qty,
+                      unitPrice: it.unitPrice,
+                      notes: it.giftNote,
+                      customCakeLockCode: it.customCakeLockCode,
+                      customCakeSpec: it.customCakeSpec,
+                    },
+                    mergedCakePool
+                  ),
+                }))
+                .find((x) => Boolean(x.spec));
 
-            <div className="flex flex-col divide-y divide-[#D7C2B9]/50">
-              {activeOrder.items.map((item) => (
-                <div
-                  key={item.cartItemId}
-                  className="py-3 flex items-start justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#1D1B17]">
-                      {item.qty}× {item.name}
-                    </p>
-                    <p className="text-xs text-[#85746C]">
-                      {item.selectedVariant.label}
-                      {item.selectedAddons.length > 0
-                        ? ` · + ${item.selectedAddons.map((a) => a.name).join(', ')}`
-                        : ''}
-                    </p>
-                    {item.giftNote && (
-                      <p className="text-xs italic text-[#A5374F] mt-0.5">
-                        Note: &ldquo;{item.giftNote}&rdquo;
-                      </p>
-                    )}
+              const handleDownloadReceiptPdf = async () => {
+                if (downloadingBill) return;
+                setDownloadingBill(true);
+                setBillFeedback(null);
+                try {
+                  if (firstCakeEntry?.spec) {
+                    const res = await downloadCakeSpecA4Pdf(firstCakeEntry.spec, {
+                      order: syntheticOrder,
+                      outlet: activeOutlet,
+                      settings,
+                      itemQty: firstCakeEntry.item.qty,
+                      itemUnitPrice: firstCakeEntry.item.unitPrice,
+                      audience: 'customer',
+                      billSummary,
+                    });
+                    setBillFeedback(
+                      res.photoEmbedded
+                        ? 'A4 Cake & Bill PDF downloaded!'
+                        : 'A4 PDF downloaded!'
+                    );
+                  } else {
+                    await downloadCustomerOrderBillA4Pdf(activeOrder, {
+                      outlet: activeOutlet,
+                      settings,
+                    });
+                    setBillFeedback('A4 Bill PDF downloaded!');
+                  }
+                  window.setTimeout(() => setBillFeedback(null), 3500);
+                } catch {
+                  setBillFeedback('Could not generate PDF. Please try again.');
+                  window.setTimeout(() => setBillFeedback(null), 3500);
+                } finally {
+                  setDownloadingBill(false);
+                }
+              };
+
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-xl font-bold text-[#1D1B17]">
+                        Itemized Receipt
+                      </h2>
+                      {billFeedback && (
+                        <p className="text-[11px] font-semibold text-[#1E6B43] mt-0.5">
+                          {billFeedback}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={downloadingBill}
+                      onClick={() => void handleDownloadReceiptPdf()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] disabled:opacity-60 text-[#F5D8A8] text-xs font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {downloadingBill ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {downloadingBill
+                          ? 'Preparing A4 PDF...'
+                          : firstCakeEntry?.spec
+                            ? 'Download A4 Cake & Bill PDF'
+                            : 'Download A4 Bill PDF'}
+                      </span>
+                    </button>
                   </div>
-                  <span className="font-mono text-sm font-semibold text-[#1D1B17] tabular-nums shrink-0">
-                    ₹{(item.unitPrice * item.qty).toLocaleString('en-IN')}
-                  </span>
-                </div>
-              ))}
-            </div>
+
+                  <div className="flex flex-col divide-y divide-[#D7C2B9]/50">
+                    {activeOrder.items.map((item) => {
+                      const cakeSpec = resolveOrderItemCakeSpec(
+                        {
+                          menuItemId: item.menuItemId,
+                          name: item.name,
+                          qty: item.qty,
+                          unitPrice: item.unitPrice,
+                          notes: item.giftNote,
+                          customCakeLockCode: item.customCakeLockCode,
+                          customCakeSpec: item.customCakeSpec,
+                        },
+                        mergedCakePool
+                      );
+                      return (
+                        <div key={item.cartItemId} className="py-3 flex flex-col gap-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-[#1D1B17]">
+                                {item.qty}× {item.name}
+                              </p>
+                              <p className="text-xs text-[#85746C]">
+                                {item.selectedVariant.label}
+                                {item.selectedAddons.length > 0
+                                  ? ` · + ${item.selectedAddons.map((a) => a.name).join(', ')}`
+                                  : ''}
+                              </p>
+                              {!cakeSpec && item.giftNote && (
+                                <p className="text-xs italic text-[#A5374F] mt-0.5 break-words">
+                                  Note: &ldquo;{item.giftNote}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                            <span className="font-mono text-sm font-semibold text-[#1D1B17] tabular-nums shrink-0">
+                              ₹{(item.unitPrice * item.qty).toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                          {cakeSpec && (
+                            <OrderCakeSpecCard
+                              spec={cakeSpec}
+                              order={syntheticOrder}
+                              outlet={activeOutlet}
+                              settings={settings}
+                              itemQty={item.qty}
+                              itemUnitPrice={item.unitPrice}
+                              audience="customer"
+                              billSummary={billSummary}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
 
             <div className="pt-3 border-t border-[#D7C2B9] flex flex-col gap-1.5 text-xs text-[#52443D]">
               <div className="flex justify-between">

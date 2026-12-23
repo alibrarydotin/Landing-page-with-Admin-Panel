@@ -31,6 +31,43 @@ export function writeStoredJson<T>(key: string, value: T): void {
   }
 }
 
+export function cleanBaseAddress(rawAddress: string, locality?: string): string {
+  const parts = (rawAddress || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  // Collapse consecutive duplicate trailing segments (e.g. "..., Pipri, Pipri")
+  while (
+    parts.length >= 2 &&
+    parts[parts.length - 1].toLowerCase() === parts[parts.length - 2].toLowerCase()
+  ) {
+    parts.pop();
+  }
+
+  // Strip trailing segment(s) matching the selected locality so locality stays in its own field
+  const locClean = (locality || '').trim().toLowerCase();
+  if (locClean) {
+    while (parts.length > 1 && parts[parts.length - 1].toLowerCase() === locClean) {
+      parts.pop();
+    }
+  }
+
+  return parts.join(', ');
+}
+
+export function formatDeliveryAddress(rawAddress: string, locality?: string): string {
+  const locTrim = (locality || '').trim();
+  const base = cleanBaseAddress(rawAddress, locTrim);
+  if (!base) return locTrim;
+  if (!locTrim) return base;
+  const parts = base.split(',').map((p) => p.trim().toLowerCase());
+  if (parts[parts.length - 1] === locTrim.toLowerCase()) {
+    return base;
+  }
+  return `${base}, ${locTrim}`;
+}
+
 export function readStoredPromo(): string {
   try {
     return (localStorage.getItem(LS_PROMO_KEY) || '').trim().toUpperCase();
@@ -251,19 +288,28 @@ export function mapOmsOrderToOrderRecord(
     customerName: order.customerName,
     customerPhone: order.customerPhone || '',
     address: order.address || 'Shop No.2 Hindalco Shopping Mall, Renukoot',
-    items: order.items.map((item, idx) => ({
-      cartItemId: `${order.id}-${item.menuItemId}-${idx}`,
-      menuItemId: item.menuItemId,
-      name: item.name,
-      category: 'Cafe Selection',
-      basePrice: item.unitPrice,
-      selectedVariant: { label: 'Standard', priceDelta: 0 },
-      selectedAddons: [],
-      giftNote: item.notes,
-      qty: item.qty,
-      unitPrice: item.unitPrice,
-      kind: 'menu',
-    })),
+    items: order.items.map((item, idx) => {
+      const isCustomCake = Boolean(
+        item.customCakeSpec ||
+          item.customCakeLockCode ||
+          item.menuItemId.startsWith('cake-')
+      );
+      return {
+        cartItemId: `${order.id}-${item.menuItemId}-${idx}`,
+        menuItemId: item.menuItemId,
+        name: item.name,
+        category: isCustomCake ? 'Bespoke Cakes' : 'Cafe Selection',
+        basePrice: item.unitPrice,
+        selectedVariant: { label: 'Standard', priceDelta: 0 },
+        selectedAddons: [],
+        giftNote: item.notes,
+        qty: item.qty,
+        unitPrice: item.unitPrice,
+        kind: isCustomCake ? 'custom-cake' : 'menu',
+        ...(item.customCakeLockCode ? { customCakeLockCode: item.customCakeLockCode } : {}),
+        ...(item.customCakeSpec ? { customCakeSpec: item.customCakeSpec } : {}),
+      };
+    }),
     subtotal,
     discountAmount,
     ...(order.pointsRedeemed ? { pointsRedeemed: order.pointsRedeemed } : {}),

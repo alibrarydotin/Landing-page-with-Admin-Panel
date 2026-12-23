@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Cake, PartyPopper, Search, X } from 'lucide-react';
+import { Cake, Check, PartyPopper, Search, X } from 'lucide-react';
 import { EventDecorItem, LandingThemeSettings, MenuItem } from '../../types/oms';
 import { parseYouTubeVideo } from '../../utils/youtube';
 import {
@@ -18,6 +18,7 @@ interface MenuViewProps {
   selectedCategory: string;
   onSelectCategory: (cat: string) => void;
   favorites: string[];
+  cartQtyByItemId?: Record<string, number>;
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
@@ -35,6 +36,7 @@ export function MenuView({
   selectedCategory,
   onSelectCategory,
   favorites,
+  cartQtyByItemId = {},
   onToggleFavorite,
   onQuickAdd,
   onCustomize,
@@ -325,16 +327,42 @@ export function MenuView({
                   <span className="font-mono text-base font-bold text-[#1D1B17] tabular-nums">
                     ₹{kit.price}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onQuickAddDecor(kit)}
-                    className={`px-5 py-2.5 text-xs font-semibold transition-all hover:opacity-95 cursor-pointer ${
-                      theme ? '' : 'rounded-full bg-[#411902] text-white'
-                    }`}
-                    style={theme ? getButtonInlineStyle(theme, 'primary') : undefined}
-                  >
-                    Add to Cart
-                  </button>
+                  {(() => {
+                    const qtyInCart = cartQtyByItemId[kit.id] ?? 0;
+                    const primaryBtnStyle = theme ? getButtonInlineStyle(theme, 'primary') : undefined;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onQuickAddDecor(kit)}
+                        className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                          qtyInCart > 0
+                            ? 'border border-[#1E6B43] bg-[#1E6B43] hover:bg-[#165234] text-white'
+                            : primaryBtnStyle
+                              ? 'hover:opacity-95'
+                              : 'rounded-full bg-[#411902] text-white hover:opacity-95'
+                        }`}
+                        style={
+                          qtyInCart > 0
+                            ? {
+                                backgroundColor: '#1E6B43',
+                                color: '#FFFFFF',
+                                borderColor: '#1E6B43',
+                                borderRadius: primaryBtnStyle?.borderRadius || '9999px',
+                              }
+                            : primaryBtnStyle
+                        }
+                      >
+                        {qtyInCart > 0 ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            <span>{qtyInCart > 1 ? `Added (${qtyInCart})` : 'Added'}</span>
+                          </>
+                        ) : (
+                          'Add to Cart'
+                        )}
+                      </button>
+                    );
+                  })()}
                 </div>
               </article>
             ))}
@@ -369,6 +397,7 @@ export function MenuView({
                 item={item}
                 theme={theme}
                 isFavorite={favorites.includes(item.id)}
+                cartQty={cartQtyByItemId[item.id] ?? 0}
                 isPromoPlaying={activePromoId === item.id}
                 onToggleFavorite={onToggleFavorite}
                 onQuickAdd={onQuickAdd}

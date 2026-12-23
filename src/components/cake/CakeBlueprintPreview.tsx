@@ -14,6 +14,15 @@ import {
   X,
 } from 'lucide-react';
 import { CakeMaterialCategory, CakeMaterialItem } from '../../types/oms';
+import type {
+  CakeBottomBorderStyle,
+  CakeDripPlacement,
+  CakeDripStyle,
+  CakeGarnishScatter,
+  CakeSideTexture,
+  CakeSurfaceFinish,
+  CakeTopBorderStyle,
+} from '../../utils/customerCakeStorage';
 
 export type CakeShapeOption = 'Round' | 'Heart' | 'Square' | 'Hexagon';
 
@@ -45,6 +54,15 @@ export interface CakeBlueprintPreviewProps {
   tiers: 1 | 2 | 3;
   frostingColorHex: string;
   accentColorHex: string;
+  topAccentColorHex?: string;
+  bottomAccentColorHex?: string;
+  dripPlacement?: CakeDripPlacement;
+  dripStyle?: CakeDripStyle;
+  topBorderStyle?: CakeTopBorderStyle;
+  bottomBorderStyle?: CakeBottomBorderStyle;
+  sideTexture?: CakeSideTexture;
+  surfaceFinish?: CakeSurfaceFinish;
+  garnishScatter?: CakeGarnishScatter;
   inscriptionText: string;
   inscriptionStyle: 'Royal Script' | 'Classic Serif' | 'Modern Clean';
   referenceImageUrl?: string;
@@ -70,6 +88,116 @@ const CATEGORY_TITLES: Record<CakeMaterialCategory, string> = {
   topper: 'Topper & Plaque',
 };
 
+function validHex(raw: string | undefined, fallback: string): string {
+  return raw && /^#[0-9A-Fa-f]{6}$/.test(raw) ? raw.toUpperCase() : fallback;
+}
+
+function renderDripPath(
+  x: number,
+  y: number,
+  width: number,
+  style: CakeDripStyle
+): string {
+  if (style === 'Metallic Ribbon') {
+    return `M${x} ${y + 6} L${x + width} ${y + 6} L${x + width} ${y} L${x} ${y} Z`;
+  }
+  const depth = style === 'Thick Ganache' ? 18 : 11;
+  const s = width / 6;
+  return [
+    `M${x} ${y}`,
+    `L${x} ${y + 5}`,
+    `Q${x + s * 0.5} ${y + depth + 2} ${x + s} ${y + 6}`,
+    `Q${x + s * 1.5} ${y + depth - 3} ${x + s * 2} ${y + 8}`,
+    `Q${x + s * 2.5} ${y + depth + 5} ${x + s * 3} ${y + 6}`,
+    `Q${x + s * 3.5} ${y + depth - 2} ${x + s * 4} ${y + 9}`,
+    `Q${x + s * 4.5} ${y + depth + 3} ${x + s * 5} ${y + 6}`,
+    `Q${x + s * 5.5} ${y + depth - 4} ${x + width} ${y + 5}`,
+    `L${x + width} ${y} Z`,
+  ].join(' ');
+}
+
+function renderTierTexture(
+  tierKey: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  texture: CakeSideTexture,
+  accent: string
+) {
+  if (texture === 'Horizontal Combs') {
+    const lines = [];
+    for (let ly = y + 8; ly < y + h - 5; ly += 6) {
+      lines.push(
+        <line
+          key={`${tierKey}-hc-${ly}`}
+          x1={x + 4}
+          y1={ly}
+          x2={x + w - 4}
+          y2={ly}
+          stroke="#B99E89"
+          strokeWidth="0.9"
+          opacity="0.45"
+        />
+      );
+    }
+    return <g>{lines}</g>;
+  }
+  if (texture === 'Rustic Palette') {
+    return (
+      <g opacity="0.28" stroke="#A88A73" strokeWidth="1.2" fill="none">
+        <path d={`M${x + 6} ${y + h * 0.35} Q${x + w * 0.3} ${y + h * 0.25} ${x + w * 0.55} ${y + h * 0.4} T${x + w - 6} ${y + h * 0.32}`} />
+        <path d={`M${x + 8} ${y + h * 0.65} Q${x + w * 0.35} ${y + h * 0.78} ${x + w * 0.65} ${y + h * 0.6} T${x + w - 8} ${y + h * 0.7}`} />
+      </g>
+    );
+  }
+  if (texture === 'Quilted Diamond') {
+    const step = 16;
+    const elems = [];
+    for (let dx = x + 4; dx < x + w - 4; dx += step) {
+      elems.push(
+        <line
+          key={`${tierKey}-q1-${dx}`}
+          x1={dx}
+          y1={y + 4}
+          x2={Math.min(x + w - 4, dx + step * 1.4)}
+          y2={y + h - 4}
+          stroke="#C5AB96"
+          strokeWidth="0.7"
+          opacity="0.5"
+        />
+      );
+      elems.push(
+        <line
+          key={`${tierKey}-q2-${dx}`}
+          x1={Math.min(x + w - 4, dx + step * 1.4)}
+          y1={y + 4}
+          x2={dx}
+          y2={y + h - 4}
+          stroke="#C5AB96"
+          strokeWidth="0.7"
+          opacity="0.5"
+        />
+      );
+    }
+    return <g>{elems}</g>;
+  }
+  if (texture === 'Ombre Fade') {
+    return (
+      <rect
+        x={x}
+        y={y + h * 0.45}
+        width={w}
+        height={h * 0.55}
+        rx={4}
+        fill={accent}
+        opacity="0.22"
+      />
+    );
+  }
+  return null;
+}
+
 export function CakeBlueprintPreview({
   title,
   occasion,
@@ -78,6 +206,15 @@ export function CakeBlueprintPreview({
   tiers,
   frostingColorHex,
   accentColorHex,
+  topAccentColorHex,
+  bottomAccentColorHex,
+  dripPlacement = 'All Tiers',
+  dripStyle = 'Classic Glossy',
+  topBorderStyle = 'Pearls',
+  bottomBorderStyle = 'Pearl Beading',
+  sideTexture = 'Smooth Velvet',
+  surfaceFinish = 'Matte Satin',
+  garnishScatter = 'None',
   inscriptionText,
   inscriptionStyle,
   referenceImageUrl,
@@ -109,12 +246,27 @@ export function CakeBlueprintPreview({
   );
   const minServings = Math.max(4, Math.round(weightKg * 8));
   const maxServings = Math.max(6, Math.round(weightKg * 10));
-  const safeFrost = /^#[0-9A-Fa-f]{6}$/.test(frostingColorHex) ? frostingColorHex : '#FFF4E6';
-  const safeAccent = /^#[0-9A-Fa-f]{6}$/.test(accentColorHex) ? accentColorHex : '#C98A1A';
+  const safeFrost = validHex(frostingColorHex, '#FFF4E6');
+  const safeAccent = validHex(accentColorHex, '#C98A1A');
+  const safeTopAccent = validHex(topAccentColorHex, safeAccent);
+  const safeBottomAccent = validHex(bottomAccentColorHex, safeAccent);
+
   const readinessPct =
     readinessTotal && readinessTotal > 0
       ? Math.round(((readinessDone ?? 0) / readinessTotal) * 100)
       : null;
+
+  const showDripOnTier = (tierRole: 'top' | 'middle' | 'bottom') => {
+    if (dripPlacement === 'None') return false;
+    if (dripPlacement === 'All Tiers') return true;
+    if (dripPlacement === 'Top Tier Only') return tierRole === 'top' || (tiers === 1 && tierRole === 'bottom');
+    if (dripPlacement === 'Bottom Tier Only') return tierRole === 'bottom';
+    return false;
+  };
+
+  const topTierY = tiers === 3 ? 38 : tiers === 2 ? 68 : 82;
+  const topTierX = tiers === 3 ? 88 : tiers === 2 ? 70 : 50;
+  const topTierW = tiers === 3 ? 64 : tiers === 2 ? 100 : 140;
 
   return (
     <div
@@ -150,7 +302,7 @@ export function CakeBlueprintPreview({
         )}
       </div>
 
-      {/* Live Blueprint Readiness Meter (when not yet locked) */}
+      {/* Live Blueprint Readiness Meter */}
       {!locked && readinessPct !== null && (
         <div className="px-5 py-2.5 bg-[#FAF3EA] border-b border-[#E7D8C9] flex items-center justify-between gap-3">
           <span className="text-[11px] font-semibold text-[#52443D] shrink-0">
@@ -238,17 +390,17 @@ export function CakeBlueprintPreview({
               </span>
             </div>
 
-            {/* Layered Cake Vector Elevation */}
+            {/* Fully Customizable Layered Cake Vector Elevation */}
             <svg
               viewBox="0 0 240 168"
-              className="w-full max-w-[225px] h-40 my-1 drop-shadow-[0_10px_14px_rgba(65,25,2,0.12)]"
-              aria-label={`${tiers}-tier ${shape} bespoke cake silhouette`}
+              className="w-full max-w-[230px] h-44 my-1 drop-shadow-[0_10px_14px_rgba(65,25,2,0.12)]"
+              aria-label={`${tiers}-tier ${shape} bespoke cake preview`}
             >
               <defs>
                 <linearGradient id="cakeGloss" x1="0" y1="0" x2="1" y2="0">
                   <stop offset="0%" stopColor="#000000" stopOpacity="0.06" />
-                  <stop offset="28%" stopColor="#FFFFFF" stopOpacity="0.22" />
-                  <stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.05" />
+                  <stop offset="28%" stopColor="#FFFFFF" stopOpacity={surfaceFinish === 'Pearl Lustre' ? '0.42' : '0.22'} />
+                  <stop offset="55%" stopColor="#FFFFFF" stopOpacity={surfaceFinish === 'Pearl Lustre' ? '0.16' : '0.05'} />
                   <stop offset="100%" stopColor="#000000" stopOpacity="0.1" />
                 </linearGradient>
                 <linearGradient id="standGold" x1="0" y1="0" x2="1" y2="0">
@@ -258,12 +410,23 @@ export function CakeBlueprintPreview({
                 </linearGradient>
               </defs>
 
-              {/* Soft ambient sparkle stars */}
-              <g fill="#D8A133" opacity="0.65">
+              {/* Soft ambient sparkle stars (stronger on Gold Dust / Pearl Lustre) */}
+              <g
+                fill={surfaceFinish === 'Edible Gold Dust' ? '#D99E16' : '#D8A133'}
+                opacity={surfaceFinish === 'Matte Satin' ? 0.35 : 0.85}
+              >
                 <circle cx="42" cy="48" r="1.8" />
-                <circle cx="198" cy="64" r="1.6" />
-                <circle cx="34" cy="112" r="1.3" />
-                <circle cx="206" cy="118" r="2" />
+                <circle cx="198" cy="64" r="1.8" />
+                <circle cx="34" cy="112" r="1.4" />
+                <circle cx="206" cy="118" r="2.1" />
+                {surfaceFinish === 'Edible Gold Dust' && (
+                  <>
+                    <circle cx="62" cy="34" r="1.5" />
+                    <circle cx="178" cy="42" r="1.6" />
+                    <circle cx="52" cy="78" r="1.2" />
+                    <circle cx="188" cy="96" r="1.3" />
+                  </>
+                )}
               </g>
 
               {/* Pedestal Stand */}
@@ -271,7 +434,7 @@ export function CakeBlueprintPreview({
               <rect x="110" y="149" width="20" height="10" rx="3" fill="url(#standGold)" />
               <ellipse cx="120" cy="159" rx="38" ry="4" fill="#D6C3AE" />
 
-              {/* Bottom Tier (always visible) */}
+              {/* Bottom Tier */}
               <g>
                 <rect
                   x="50"
@@ -283,6 +446,15 @@ export function CakeBlueprintPreview({
                   stroke="#D7C2B9"
                   strokeWidth="1.2"
                 />
+                {renderTierTexture(
+                  'bot',
+                  50,
+                  tiers === 1 ? 82 : 104,
+                  140,
+                  tiers === 1 ? 62 : 40,
+                  sideTexture,
+                  safeBottomAccent
+                )}
                 <rect
                   x="50"
                   y={tiers === 1 ? 82 : 104}
@@ -291,18 +463,38 @@ export function CakeBlueprintPreview({
                   rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 5 : shape === 'Heart' ? 14 : 10}
                   fill="url(#cakeGloss)"
                 />
-                {/* Accent Drip / Sash */}
-                <path
-                  d={`M50 ${tiers === 1 ? 88 : 110} Q67 ${tiers === 1 ? 105 : 123} 84 ${tiers === 1 ? 90 : 112} T118 ${tiers === 1 ? 95 : 115} T155 ${tiers === 1 ? 89 : 111} T190 ${tiers === 1 ? 92 : 112} L190 ${tiers === 1 ? 82 : 104} L50 ${tiers === 1 ? 82 : 104} Z`}
-                  fill={safeAccent}
-                  opacity="0.9"
-                />
-                {/* Pearl piping base trim */}
-                <g fill="#FFFDF8" stroke="#D9C5B2" strokeWidth="0.6">
-                  {[60, 72, 84, 96, 108, 120, 132, 144, 156, 168, 180].map((cx) => (
-                    <circle key={`b-${cx}`} cx={cx} cy={142} r="2.7" />
-                  ))}
-                </g>
+                {showDripOnTier('bottom') && (
+                  <path
+                    d={renderDripPath(50, tiers === 1 ? 82 : 104, 140, dripStyle)}
+                    fill={tiers === 1 ? safeTopAccent : safeBottomAccent}
+                    opacity={dripStyle === 'Metallic Ribbon' ? 0.96 : 0.9}
+                  />
+                )}
+                {/* Bottom Border Piping */}
+                {bottomBorderStyle === 'Pearl Beading' && (
+                  <g fill={safeBottomAccent} stroke="#FFFFFF" strokeWidth="0.7">
+                    {[58, 70, 82, 94, 106, 118, 130, 142, 154, 166, 178].map((cx) => (
+                      <circle key={`pb-${cx}`} cx={cx} cy={142} r="3" />
+                    ))}
+                  </g>
+                )}
+                {bottomBorderStyle === 'Shell Border' && (
+                  <g fill={safeBottomAccent} opacity="0.95">
+                    {[56, 70, 84, 98, 112, 126, 140, 154, 168, 182].map((cx) => (
+                      <ellipse key={`sh-${cx}`} cx={cx} cy={142} rx="6" ry="3.2" />
+                    ))}
+                  </g>
+                )}
+                {bottomBorderStyle === 'Ruffle Trim' && (
+                  <path
+                    d="M52 141 Q64 134 76 141 T100 141 T124 141 T148 141 T172 141 T188 141 L188 145 L52 145 Z"
+                    fill={safeBottomAccent}
+                    opacity="0.9"
+                  />
+                )}
+                {bottomBorderStyle === 'Ribbon Band' && (
+                  <rect x="50" y="136" width="140" height="8" rx="1.5" fill={safeBottomAccent} opacity="0.95" />
+                )}
                 {shape === 'Hexagon' && (
                   <g stroke="#CBB39B" strokeWidth="1" opacity="0.75">
                     <line x1="86" y1={tiers === 1 ? 84 : 106} x2="86" y2="143" />
@@ -324,6 +516,7 @@ export function CakeBlueprintPreview({
                     stroke="#D7C2B9"
                     strokeWidth="1.2"
                   />
+                  {renderTierTexture('mid', 70, 68, 100, 36, sideTexture, safeTopAccent)}
                   <rect
                     x="70"
                     y="68"
@@ -332,11 +525,13 @@ export function CakeBlueprintPreview({
                     rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 4 : shape === 'Heart' ? 12 : 9}
                     fill="url(#cakeGloss)"
                   />
-                  <path
-                    d="M70 74 Q88 86 105 74 T140 76 T170 74 L170 68 L70 68 Z"
-                    fill={safeAccent}
-                    opacity="0.9"
-                  />
+                  {showDripOnTier(tiers === 2 ? 'top' : 'middle') && (
+                    <path
+                      d={renderDripPath(70, 68, 100, dripStyle)}
+                      fill={safeTopAccent}
+                      opacity={dripStyle === 'Metallic Ribbon' ? 0.96 : 0.9}
+                    />
+                  )}
                   {shape === 'Hexagon' && (
                     <g stroke="#CBB39B" strokeWidth="1" opacity="0.75">
                       <line x1="96" y1="69" x2="96" y2="103" />
@@ -359,27 +554,112 @@ export function CakeBlueprintPreview({
                     stroke="#D7C2B9"
                     strokeWidth="1.2"
                   />
-                  <path
-                    d="M88 43 Q104 53 120 43 T152 44 L152 38 L88 38 Z"
-                    fill={safeAccent}
-                    opacity="0.92"
+                  {renderTierTexture('top', 88, 38, 64, 30, sideTexture, safeTopAccent)}
+                  <rect
+                    x="88"
+                    y="38"
+                    width="64"
+                    height="30"
+                    rx={shape === 'Square' ? 2 : shape === 'Hexagon' ? 4 : shape === 'Heart' ? 10 : 8}
+                    fill="url(#cakeGloss)"
                   />
+                  {showDripOnTier('top') && (
+                    <path
+                      d={renderDripPath(88, 38, 64, dripStyle)}
+                      fill={safeTopAccent}
+                      opacity={dripStyle === 'Metallic Ribbon' ? 0.96 : 0.92}
+                    />
+                  )}
                 </g>
               )}
 
-              {/* Gold Leaf & Botanical Crown Hints */}
-              {hasGoldDecor && (
-                <g fill="#E0A72C">
-                  <polygon points="95,94 99,98 95,102 91,98" />
-                  <polygon points="145,118 149,122 145,126 141,122" />
-                  <circle cx="118" cy={tiers === 3 ? 52 : tiers === 2 ? 84 : 112} r="2.2" />
+              {/* Top Border / Crown Decoration */}
+              {topBorderStyle === 'Pearls' && (
+                <g fill={safeTopAccent} stroke="#FFFFFF" strokeWidth="0.6">
+                  {Array.from({ length: Math.max(5, Math.floor(topTierW / 12)) }).map((_, i, arr) => (
+                    <circle
+                      key={`tp-${i}`}
+                      cx={topTierX + 8 + ((topTierW - 16) * i) / Math.max(1, arr.length - 1)}
+                      cy={topTierY}
+                      r="2.6"
+                    />
+                  ))}
                 </g>
               )}
-              {hasFloralOrBerry && (
+              {topBorderStyle === 'Swirl Rosettes' && (
                 <g>
-                  <circle cx="95" cy={tiers === 3 ? 36 : tiers === 2 ? 66 : 80} r="4.5" fill={secondaryColor} />
-                  <circle cx="104" cy={tiers === 3 ? 35 : tiers === 2 ? 65 : 79} r="3.5" fill="#E88B9D" />
-                  <circle cx="144" cy={tiers === 3 ? 36 : tiers === 2 ? 66 : 80} r="4" fill={secondaryColor} />
+                  {Array.from({ length: Math.max(4, Math.floor(topTierW / 16)) }).map((_, i, arr) => {
+                    const cx = topTierX + 9 + ((topTierW - 18) * i) / Math.max(1, arr.length - 1);
+                    return (
+                      <g key={`sr-${i}`}>
+                        <circle cx={cx} cy={topTierY - 2} r="5" fill={safeTopAccent} stroke="#FFFFFF" strokeWidth="0.8" />
+                        <circle cx={cx} cy={topTierY - 2} r="2" fill="#FFFFFF" opacity="0.6" />
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+              {topBorderStyle === 'Gold Leaf Flakes' && (
+                <g fill="#E3AB2C">
+                  <polygon points={`${topTierX + 12},${topTierY - 5} ${topTierX + 18},${topTierY + 1} ${topTierX + 12},${topTierY + 6} ${topTierX + 7},${topTierY}`} />
+                  <polygon points={`${topTierX + topTierW - 14},${topTierY - 6} ${topTierX + topTierW - 8},${topTierY} ${topTierX + topTierW - 14},${topTierY + 5} ${topTierX + topTierW - 20},${topTierY - 1}`} />
+                  <circle cx={120} cy={topTierY - 2} r="3" />
+                </g>
+              )}
+              {topBorderStyle === 'Fresh Berries' && (
+                <g>
+                  <circle cx={topTierX + 14} cy={topTierY - 2} r="4.5" fill={secondaryColor} />
+                  <circle cx={topTierX + 24} cy={topTierY - 3} r="3.5" fill="#E11D48" />
+                  <circle cx={topTierX + topTierW - 15} cy={topTierY - 2} r="4.5" fill={secondaryColor} />
+                  <circle cx={topTierX + topTierW - 25} cy={topTierY - 3} r="3.2" fill="#1E6B43" />
+                </g>
+              )}
+              {topBorderStyle === 'Macaron Crown' && (
+                <g>
+                  <ellipse cx={topTierX + 18} cy={topTierY - 3} rx="6" ry="3.8" fill={safeTopAccent} stroke="#FFFFFF" strokeWidth="0.8" />
+                  <ellipse cx={topTierX + topTierW - 18} cy={topTierY - 3} rx="6" ry="3.8" fill={safeBottomAccent} stroke="#FFFFFF" strokeWidth="0.8" />
+                  <ellipse cx={120} cy={topTierY - 4} rx="5.5" ry="3.5" fill="#F9C6D2" stroke="#FFFFFF" strokeWidth="0.8" />
+                </g>
+              )}
+
+              {/* Garnish Scatter */}
+              {garnishScatter === 'Gold Sugar Pearls' && (
+                <g fill="#DFA42B">
+                  <circle cx="80" cy="126" r="1.9" />
+                  <circle cx="152" cy="130" r="1.6" />
+                  <circle cx="112" cy="118" r="1.8" />
+                  {tiers >= 2 && <circle cx="96" cy="88" r="1.6" />}
+                  {tiers >= 2 && <circle cx="148" cy="82" r="1.5" />}
+                </g>
+              )}
+              {garnishScatter === 'Edible Petals' && (
+                <g fill="#EC6A8C" opacity="0.85">
+                  <ellipse cx="78" cy="126" rx="3.4" ry="1.8" transform="rotate(-20 78 126)" />
+                  <ellipse cx="160" cy="122" rx="3.2" ry="1.6" transform="rotate(28 160 122)" />
+                  {tiers >= 2 && <ellipse cx="122" cy="88" rx="3" ry="1.5" transform="rotate(14 122 88)" />}
+                </g>
+              )}
+              {garnishScatter === 'Confetti Mix' && (
+                <g>
+                  <circle cx="76" cy="128" r="1.8" fill="#E11D48" />
+                  <circle cx="102" cy="122" r="1.6" fill="#2563EB" />
+                  <circle cx="142" cy="130" r="1.8" fill="#D99E16" />
+                  <circle cx="166" cy="120" r="1.6" fill="#16A34A" />
+                  {tiers >= 2 && <circle cx="112" cy="88" r="1.5" fill="#A855F7" />}
+                </g>
+              )}
+
+              {/* Subtle hints for selected luxury materials */}
+              {hasGoldDecor && topBorderStyle !== 'Gold Leaf Flakes' && (
+                <g fill="#E0A72C">
+                  <polygon points="95,98 98,101 95,104 92,101" />
+                  <polygon points="145,120 148,123 145,126 142,123" />
+                </g>
+              )}
+              {hasFloralOrBerry && topBorderStyle !== 'Fresh Berries' && (
+                <g>
+                  <circle cx={topTierX + 12} cy={topTierY - 2} r="3.5" fill={secondaryColor} />
+                  <circle cx={topTierX + topTierW - 12} cy={topTierY - 2} r="3.2" fill="#E88B9D" />
                 </g>
               )}
 
@@ -387,23 +667,23 @@ export function CakeBlueprintPreview({
               <g>
                 <line
                   x1="120"
-                  y1={tiers === 3 ? 38 : tiers === 2 ? 68 : 82}
+                  y1={topTierY}
                   x2="120"
-                  y2={tiers === 3 ? 16 : tiers === 2 ? 42 : 56}
+                  y2={Math.max(12, topTierY - 22)}
                   stroke="#B88424"
                   strokeWidth="2"
                 />
                 <circle
                   cx="120"
-                  cy={tiers === 3 ? 13 : tiers === 2 ? 39 : 53}
-                  r="7"
+                  cy={Math.max(10, topTierY - 25)}
+                  r="6.5"
                   fill="none"
                   stroke="#C98A1A"
                   strokeWidth="2"
                 />
                 <path
-                  d={`M116 ${tiers === 3 ? 13 : tiers === 2 ? 39 : 53} L120 ${tiers === 3 ? 9 : tiers === 2 ? 35 : 49} L124 ${tiers === 3 ? 13 : tiers === 2 ? 39 : 53} L120 ${tiers === 3 ? 17 : tiers === 2 ? 43 : 57} Z`}
-                  fill={accentColorHex}
+                  d={`M116 ${Math.max(10, topTierY - 25)} L120 ${Math.max(6, topTierY - 29)} L124 ${Math.max(10, topTierY - 25)} L120 ${Math.max(14, topTierY - 21)} Z`}
+                  fill={safeTopAccent}
                 />
               </g>
             </svg>
@@ -413,7 +693,7 @@ export function CakeBlueprintPreview({
               className="w-full rounded-xl px-3 py-2 border shadow-xs"
               style={{
                 backgroundColor: '#FFFFFF',
-                borderColor: `${accentColorHex}65`,
+                borderColor: `${safeTopAccent}65`,
               }}
             >
               <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#85746C]">
@@ -435,36 +715,53 @@ export function CakeBlueprintPreview({
           </div>
         </div>
 
-        {/* Exact Colour Formula Strip (visible to both Guest & Pastry Chef) */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="rounded-xl border border-[#D7C2B9]/75 bg-[#FFFBF5] px-3 py-2 flex items-center gap-2.5 min-w-0">
-            <span
-              className="w-7 h-7 rounded-full border-2 border-black/10 shadow-inner shrink-0"
-              style={{ backgroundColor: safeFrost }}
-            />
-            <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#85746C] truncate">
-                Outer Frosting
-              </p>
-              <p className="font-mono text-xs font-bold text-[#1D1B17] uppercase truncate">
-                {safeFrost}
-              </p>
+        {/* 3-Tone Exact Colour Formula Strip */}
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            { label: 'Outer Frosting', hex: safeFrost },
+            { label: 'Top Drip/Crown', hex: safeTopAccent },
+            { label: 'Bottom Piping', hex: safeBottomAccent },
+          ].map((sw) => (
+            <div
+              key={sw.label}
+              className="rounded-xl border border-[#D7C2B9]/75 bg-[#FFFBF5] px-2.5 py-2 flex items-center gap-2 min-w-0"
+            >
+              <span
+                className="w-6 h-6 rounded-full border-2 border-black/10 shadow-inner shrink-0"
+                style={{ backgroundColor: sw.hex }}
+              />
+              <div className="min-w-0">
+                <p className="text-[9.5px] font-semibold uppercase tracking-wide text-[#85746C] truncate">
+                  {sw.label}
+                </p>
+                <p className="font-mono text-[11px] font-bold text-[#1D1B17] uppercase truncate">
+                  {sw.hex}
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="rounded-xl border border-[#D7C2B9]/75 bg-[#FFFBF5] px-3 py-2 flex items-center gap-2.5 min-w-0">
-            <span
-              className="w-7 h-7 rounded-full border-2 border-black/10 shadow-inner shrink-0"
-              style={{ backgroundColor: safeAccent }}
-            />
-            <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#85746C] truncate">
-                Drip &amp; Piping
-              </p>
-              <p className="font-mono text-xs font-bold text-[#1D1B17] uppercase truncate">
-                {safeAccent}
-              </p>
-            </div>
-          </div>
+          ))}
+        </div>
+
+        {/* Live Decoration Matrix Summary */}
+        <div className="rounded-2xl border border-[#E7D8C9] bg-[#FAF4EC]/75 px-3.5 py-2.5 grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1.5 text-[10.5px]">
+          <p className="text-[#52443D] truncate">
+            <strong className="text-[#411902]">Drip:</strong> {dripPlacement} ({dripStyle})
+          </p>
+          <p className="text-[#52443D] truncate">
+            <strong className="text-[#411902]">Top:</strong> {topBorderStyle}
+          </p>
+          <p className="text-[#52443D] truncate">
+            <strong className="text-[#411902]">Bottom:</strong> {bottomBorderStyle}
+          </p>
+          <p className="text-[#52443D] truncate">
+            <strong className="text-[#411902]">Texture:</strong> {sideTexture}
+          </p>
+          <p className="text-[#52443D] truncate">
+            <strong className="text-[#411902]">Finish:</strong> {surfaceFinish}
+          </p>
+          <p className="text-[#52443D] truncate">
+            <strong className="text-[#411902]">Garnish:</strong> {garnishScatter}
+          </p>
         </div>
 
         {/* Event Booking & Selected Brands Bill of Materials */}
@@ -524,7 +821,7 @@ export function CakeBlueprintPreview({
               </span>
               <span className="text-[11px] text-[#1E6B43] inline-flex items-center gap-1 font-medium">
                 <CheckCircle2 className="w-3 h-3" />
-                <span>100% Pure Veg Eggless Craft Guarantee</span>
+                <span>100% Pure Veg Eggless Craft Guarantee · {eventSlot}</span>
               </span>
             </div>
             <span className="font-mono text-2xl font-bold text-[#411902] tabular-nums">

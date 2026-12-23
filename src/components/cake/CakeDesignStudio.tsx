@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   Award,
@@ -26,6 +27,25 @@ import {
   LockedCakeDesign,
 } from '../../types/oms';
 import { optimizeImageLightweight } from '../../utils/imageUpload';
+import {
+  BOTTOM_BORDER_OPTIONS,
+  DRIP_PLACEMENT_OPTIONS,
+  DRIP_STYLE_OPTIONS,
+  GARNISH_SCATTER_OPTIONS,
+  SIDE_TEXTURE_OPTIONS,
+  SURFACE_FINISH_OPTIONS,
+  TOP_BORDER_OPTIONS,
+  deleteSavedCustomerCakeDesign,
+  readSavedCustomerCakeDesigns,
+  upsertSavedCustomerCakeDesign,
+  type CakeBottomBorderStyle,
+  type CakeDripPlacement,
+  type CakeDripStyle,
+  type CakeGarnishScatter,
+  type CakeSideTexture,
+  type CakeSurfaceFinish,
+  type CakeTopBorderStyle,
+} from '../../utils/customerCakeStorage';
 import { CakeBlueprintPreview, CakeShapeIcon } from './CakeBlueprintPreview';
 
 interface CakeDesignStudioProps {
@@ -34,6 +54,7 @@ interface CakeDesignStudioProps {
   materials: CakeMaterialItem[];
   examples?: CakeDesignExample[];
   prefillExample?: CakeDesignExample | null;
+  prefillDesign?: LockedCakeDesign | null;
   customerName?: string;
   customerPhone?: string;
   isStoreOpen?: boolean;
@@ -44,28 +65,8 @@ interface CakeDesignStudioProps {
   onNavigateGiftsDecor?: (tab?: 'decor' | 'gifts') => void;
   onNavigateCatering?: () => void;
   onNotify?: (msg: string) => void;
+  onSavedDesignsChange?: (designs: LockedCakeDesign[]) => void;
   defaultMediaProvider?: string;
-}
-
-const MY_SUBMITTED_CAKES_KEY = 'oms_customer_cake_designs_v1';
-
-function readMySubmittedCakes(): LockedCakeDesign[] {
-  try {
-    const raw = window.localStorage.getItem(MY_SUBMITTED_CAKES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as LockedCakeDesign[]).slice(0, 10) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeMySubmittedCakes(items: LockedCakeDesign[]): void {
-  try {
-    window.localStorage.setItem(MY_SUBMITTED_CAKES_KEY, JSON.stringify(items.slice(0, 10)));
-  } catch {
-    // Ignore storage quota errors
-  }
 }
 
 const OCCASIONS = [
@@ -138,6 +139,7 @@ export function CakeDesignStudio({
   materials,
   examples = [],
   prefillExample = null,
+  prefillDesign = null,
   customerName: defaultCustomerName = '',
   customerPhone: defaultCustomerPhone = '',
   isStoreOpen = true,
@@ -148,6 +150,7 @@ export function CakeDesignStudio({
   onNavigateGiftsDecor,
   onNavigateCatering,
   onNotify,
+  onSavedDesignsChange,
   defaultMediaProvider,
 }: CakeDesignStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -221,6 +224,15 @@ export function CakeDesignStudio({
 
   const [frostingColorHex, setFrostingColorHex] = useState(FROSTING_SWATCHES[0].hex);
   const [accentColorHex, setAccentColorHex] = useState(ACCENT_SWATCHES[0].hex);
+  const [topAccentColorHex, setTopAccentColorHex] = useState(ACCENT_SWATCHES[0].hex);
+  const [bottomAccentColorHex, setBottomAccentColorHex] = useState(ACCENT_SWATCHES[0].hex);
+  const [dripPlacement, setDripPlacement] = useState<CakeDripPlacement>('All Tiers');
+  const [dripStyle, setDripStyle] = useState<CakeDripStyle>('Classic Glossy');
+  const [topBorderStyle, setTopBorderStyle] = useState<CakeTopBorderStyle>('Pearls');
+  const [bottomBorderStyle, setBottomBorderStyle] = useState<CakeBottomBorderStyle>('Pearl Beading');
+  const [sideTexture, setSideTexture] = useState<CakeSideTexture>('Smooth Velvet');
+  const [surfaceFinish, setSurfaceFinish] = useState<CakeSurfaceFinish>('Matte Satin');
+  const [garnishScatter, setGarnishScatter] = useState<CakeGarnishScatter>('None');
   const [inscriptionText, setInscriptionText] = useState('Happy Birthday!');
   const [inscriptionStyle, setInscriptionStyle] = useState<
     'Royal Script' | 'Classic Serif' | 'Modern Clean'
@@ -244,8 +256,9 @@ export function CakeDesignStudio({
   const [lockedDesign, setLockedDesign] = useState<LockedCakeDesign | null>(null);
   const [deskSentNotice, setDeskSentNotice] = useState<string | null>(null);
   const [mySubmittedDesigns, setMySubmittedDesigns] = useState<LockedCakeDesign[]>(() =>
-    mode === 'storefront' && typeof window !== 'undefined' ? readMySubmittedCakes() : []
+    mode === 'storefront' ? readSavedCustomerCakeDesigns() : []
   );
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [zoomSubmitted, setZoomSubmitted] = useState<LockedCakeDesign | null>(null);
 
   const applyExampleToStudio = (ex: CakeDesignExample, scrollIntoView = true) => {
@@ -295,6 +308,18 @@ export function CakeDesignStudio({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillExample?.id]);
+
+  useEffect(() => {
+    if (prefillDesign) {
+      loadSubmittedIntoStudio(prefillDesign);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillDesign?.id]);
+
+  useEffect(() => {
+    if (mode !== 'storefront') return;
+    setMySubmittedDesigns(readSavedCustomerCakeDesigns());
+  }, [mode, prefillDesign?.id]);
 
   const primary = theme?.primaryColor || '#411902';
   const secondary = theme?.secondaryColor || '#A5374F';
@@ -577,6 +602,15 @@ export function CakeDesignStudio({
       materialsSnapshot: selectedMaterials,
       frostingColorHex: frostingColorHex.toUpperCase(),
       accentColorHex: accentColorHex.toUpperCase(),
+      topAccentColorHex: topAccentColorHex.toUpperCase(),
+      bottomAccentColorHex: bottomAccentColorHex.toUpperCase(),
+      dripPlacement,
+      dripStyle,
+      topBorderStyle,
+      bottomBorderStyle,
+      sideTexture,
+      surfaceFinish,
+      garnishScatter,
       inscriptionText: inscriptionText.trim(),
       inscriptionStyle,
       referenceImageUrl: referenceImageUrl.trim(),
@@ -597,14 +631,9 @@ export function CakeDesignStudio({
     onLockDesign(saved);
 
     if (mode === 'storefront') {
-      setMySubmittedDesigns((prev) => {
-        const next = [
-          saved,
-          ...prev.filter((d) => d.id !== saved.id && d.lockCode !== saved.lockCode),
-        ].slice(0, 10);
-        writeMySubmittedCakes(next);
-        return next;
-      });
+      const next = upsertSavedCustomerCakeDesign(saved);
+      setMySubmittedDesigns(next);
+      onSavedDesignsChange?.(next);
     }
 
     setLockedDesign(saved);
@@ -630,6 +659,15 @@ export function CakeDesignStudio({
     setTiers(saved.tiers);
     setFrostingColorHex(saved.frostingColorHex);
     setAccentColorHex(saved.accentColorHex);
+    setTopAccentColorHex(saved.topAccentColorHex || saved.accentColorHex);
+    setBottomAccentColorHex(saved.bottomAccentColorHex || saved.accentColorHex);
+    setDripPlacement(saved.dripPlacement || 'All Tiers');
+    setDripStyle(saved.dripStyle || 'Classic Glossy');
+    setTopBorderStyle(saved.topBorderStyle || 'Pearls');
+    setBottomBorderStyle(saved.bottomBorderStyle || 'Pearl Beading');
+    setSideTexture(saved.sideTexture || 'Smooth Velvet');
+    setSurfaceFinish(saved.surfaceFinish || 'Matte Satin');
+    setGarnishScatter(saved.garnishScatter || 'None');
     setInscriptionText(saved.inscriptionText);
     setInscriptionStyle(saved.inscriptionStyle);
     setReferenceImageUrl(saved.referenceImageUrl || '');
@@ -661,11 +699,11 @@ export function CakeDesignStudio({
   };
 
   const removeMySubmittedDesign = (id: string) => {
-    setMySubmittedDesigns((prev) => {
-      const next = prev.filter((d) => d.id !== id);
-      writeMySubmittedCakes(next);
-      return next;
-    });
+    const next = deleteSavedCustomerCakeDesign(id);
+    setMySubmittedDesigns(next);
+    setConfirmDeleteId(null);
+    onSavedDesignsChange?.(next);
+    onNotify?.('Removed saved custom cake design.');
   };
 
   return (
@@ -1222,6 +1260,8 @@ export function CakeDesignStudio({
                         onClick={() => {
                           setFrostingColorHex(pal.frost.toUpperCase());
                           setAccentColorHex(pal.accent.toUpperCase());
+                          setTopAccentColorHex(pal.accent.toUpperCase());
+                          setBottomAccentColorHex(pal.accent.toUpperCase());
                         }}
                         className={`inline-flex items-center gap-1.5 pl-1.5 pr-3 py-1 rounded-full border text-[11px] font-semibold transition-all cursor-pointer ${
                           active
@@ -1354,7 +1394,12 @@ export function CakeDesignStudio({
                       <input
                         type="color"
                         value={/^#[0-9A-Fa-f]{6}$/.test(accentColorHex) ? accentColorHex : '#C98A1A'}
-                        onChange={(e) => setAccentColorHex(e.target.value.toUpperCase())}
+                        onChange={(e) => {
+                          const v = e.target.value.toUpperCase();
+                          setAccentColorHex(v);
+                          setTopAccentColorHex(v);
+                          setBottomAccentColorHex(v);
+                        }}
                         aria-label="Drip & Piping Accent Colour color picker"
                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                       />
@@ -1366,7 +1411,10 @@ export function CakeDesignStudio({
                       onChange={(e) => {
                         const val = e.target.value.trim();
                         if (/^#?[0-9A-Fa-f]{0,6}$/.test(val)) {
-                          setAccentColorHex(val.startsWith('#') ? val.toUpperCase() : `#${val.toUpperCase()}`);
+                          const normalized = val.startsWith('#') ? val.toUpperCase() : `#${val.toUpperCase()}`;
+                          setAccentColorHex(normalized);
+                          setTopAccentColorHex(normalized);
+                          setBottomAccentColorHex(normalized);
                         }
                       }}
                       placeholder="#C98A1A"
@@ -1374,6 +1422,245 @@ export function CakeDesignStudio({
                       className="w-full bg-transparent font-mono text-xs font-semibold text-[#1D1B17] focus:outline-none uppercase"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Independent Bespoke Decoration & Piping Studio */}
+              <div className="rounded-2xl border border-[#D7C2B9]/85 bg-[#FFFBF5] p-4 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#A5374F]">
+                      Individual Decoration &amp; Piping Designer
+                    </p>
+                    <p className="text-[11.5px] text-[#6E5C53]">
+                      Customise drip placement, top crown, bottom piping &amp; colours independently for this cake.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Drip Placement + Style */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-semibold text-[#52443D]">Drip Placement</span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {DRIP_PLACEMENT_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setDripPlacement(opt)}
+                          className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                            dripPlacement === opt
+                              ? 'bg-[#411902] text-white border-[#411902]'
+                              : 'bg-white text-[#411902] border-[#D7C2B9] hover:border-[#411902]'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-semibold text-[#52443D]">Drip Style</span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {DRIP_STYLE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setDripStyle(opt)}
+                          className={`px-2 py-1.5 rounded-xl border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                            dripStyle === opt
+                              ? 'bg-[#A5374F] text-white border-[#A5374F]'
+                              : 'bg-white text-[#411902] border-[#D7C2B9] hover:border-[#A5374F]'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Independent Top Accent & Bottom Piping Colours */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-[#E6D5C3]/75">
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#52443D]">Top Drip &amp; Crown Colour</span>
+                      <span className="font-mono text-[10.5px] font-semibold text-[#6E5C53]">
+                        {topAccentColorHex}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ACCENT_SWATCHES.map((sw) => (
+                        <button
+                          key={`top-${sw.hex}`}
+                          type="button"
+                          title={`Top: ${sw.name}`}
+                          onClick={() => setTopAccentColorHex(sw.hex.toUpperCase())}
+                          className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                            topAccentColorHex.toLowerCase() === sw.hex.toLowerCase()
+                              ? 'border-[#411902] scale-110 ring-2 ring-[#411902]/20'
+                              : 'border-[#D7C2B9]'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                        />
+                      ))}
+                      <label
+                        title="Custom Top Accent colour"
+                        className="relative w-6 h-6 rounded-full border-2 border-[#411902]/45 shadow-inner shrink-0 cursor-pointer overflow-hidden"
+                        style={{
+                          backgroundColor: HEX_COLOR_RE.test(topAccentColorHex)
+                            ? topAccentColorHex
+                            : '#C98A1A',
+                        }}
+                      >
+                        <input
+                          type="color"
+                          value={HEX_COLOR_RE.test(topAccentColorHex) ? topAccentColorHex : '#C98A1A'}
+                          onChange={(e) => setTopAccentColorHex(e.target.value.toUpperCase())}
+                          aria-label="Top Drip & Crown Colour picker"
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#52443D]">Bottom Piping Colour</span>
+                      <button
+                        type="button"
+                        onClick={() => setBottomAccentColorHex(topAccentColorHex)}
+                        className="text-[10.5px] font-semibold text-[#A5374F] hover:underline cursor-pointer"
+                      >
+                        Match Top
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {ACCENT_SWATCHES.map((sw) => (
+                        <button
+                          key={`bot-${sw.hex}`}
+                          type="button"
+                          title={`Bottom: ${sw.name}`}
+                          onClick={() => setBottomAccentColorHex(sw.hex.toUpperCase())}
+                          className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                            bottomAccentColorHex.toLowerCase() === sw.hex.toLowerCase()
+                              ? 'border-[#411902] scale-110 ring-2 ring-[#411902]/20'
+                              : 'border-[#D7C2B9]'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                        />
+                      ))}
+                      <label
+                        title="Custom Bottom Piping colour"
+                        className="relative w-6 h-6 rounded-full border-2 border-[#411902]/45 shadow-inner shrink-0 cursor-pointer overflow-hidden"
+                        style={{
+                          backgroundColor: HEX_COLOR_RE.test(bottomAccentColorHex)
+                            ? bottomAccentColorHex
+                            : '#C98A1A',
+                        }}
+                      >
+                        <input
+                          type="color"
+                          value={HEX_COLOR_RE.test(bottomAccentColorHex) ? bottomAccentColorHex : '#C98A1A'}
+                          onChange={(e) => setBottomAccentColorHex(e.target.value.toUpperCase())}
+                          aria-label="Bottom Piping Colour picker"
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Top Crown & Bottom Border Styles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-[#E6D5C3]/75">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-semibold text-[#52443D]">Top Crown Design</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {TOP_BORDER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setTopBorderStyle(opt)}
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold cursor-pointer transition-colors ${
+                            topBorderStyle === opt
+                              ? 'bg-[#411902] text-white border-[#411902]'
+                              : 'bg-white text-[#411902] border-[#D7C2B9] hover:border-[#411902]'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-semibold text-[#52443D]">Bottom Border Piping</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {BOTTOM_BORDER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setBottomBorderStyle(opt)}
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold cursor-pointer transition-colors ${
+                            bottomBorderStyle === opt
+                              ? 'bg-[#411902] text-white border-[#411902]'
+                              : 'bg-white text-[#411902] border-[#D7C2B9] hover:border-[#411902]'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Side Texture, Finish & Garnish Scatter */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#E6D5C3]/75">
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-[#52443D]">
+                    <span>Side Wall Texture</span>
+                    <select
+                      value={sideTexture}
+                      onChange={(e) => setSideTexture(e.target.value as CakeSideTexture)}
+                      className="h-9 px-2.5 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    >
+                      {SIDE_TEXTURE_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-[#52443D]">
+                    <span>Surface Finish</span>
+                    <select
+                      value={surfaceFinish}
+                      onChange={(e) => setSurfaceFinish(e.target.value as CakeSurfaceFinish)}
+                      className="h-9 px-2.5 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    >
+                      {SURFACE_FINISH_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1 text-xs font-semibold text-[#52443D]">
+                    <span>Garnish Scatter</span>
+                    <select
+                      value={garnishScatter}
+                      onChange={(e) => setGarnishScatter(e.target.value as CakeGarnishScatter)}
+                      className="h-9 px-2.5 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    >
+                      {GARNISH_SCATTER_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
               </div>
 
@@ -1595,6 +1882,15 @@ export function CakeDesignStudio({
               tiers={tiers}
               frostingColorHex={frostingColorHex}
               accentColorHex={accentColorHex}
+              topAccentColorHex={topAccentColorHex}
+              bottomAccentColorHex={bottomAccentColorHex}
+              dripPlacement={dripPlacement}
+              dripStyle={dripStyle}
+              topBorderStyle={topBorderStyle}
+              bottomBorderStyle={bottomBorderStyle}
+              sideTexture={sideTexture}
+              surfaceFinish={surfaceFinish}
+              garnishScatter={garnishScatter}
               inscriptionText={inscriptionText}
               inscriptionStyle={inscriptionStyle}
               referenceImageUrl={referenceImageUrl || undefined}
@@ -1876,14 +2172,33 @@ export function CakeDesignStudio({
                       >
                         View
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => removeMySubmittedDesign(d.id)}
-                        aria-label={`Remove ${d.lockCode} from saved list`}
-                        className="w-7 h-7 rounded-full border border-[#D7C2B9] bg-white text-[#85746C] hover:text-[#B91C1C] hover:border-[#B91C1C]/40 flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {confirmDeleteId === d.id ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => removeMySubmittedDesign(d.id)}
+                            className="px-2.5 py-1 rounded-full bg-[#B91C1C] text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 rounded-full border border-[#D7C2B9] bg-white text-[#52443D] text-[10px] font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(d.id)}
+                          aria-label={`Remove ${d.lockCode} from saved list`}
+                          className="w-7 h-7 rounded-full border border-[#D7C2B9] bg-white text-[#85746C] hover:text-[#B91C1C] hover:border-[#B91C1C]/40 flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </article>
@@ -1954,227 +2269,240 @@ export function CakeDesignStudio({
         )}
       </div>
 
-      {zoomExample && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Inspect ${zoomExample.title}`}
-          onClick={() => setZoomExample(null)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-        >
+      {zoomExample &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-3xl bg-white overflow-hidden shadow-2xl border border-[#D7C2B9]"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Inspect ${zoomExample.title}`}
+            onClick={() => setZoomExample(null)}
+            className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
           >
-            <div className="relative aspect-[4/3] w-full bg-[#F9F3EB]">
-              {zoomExample.imageUrl ? (
-                <img
-                  src={zoomExample.imageUrl}
-                  alt={zoomExample.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[#411902]">
-                  <Sparkles className="w-12 h-12" />
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => setZoomExample(null)}
-                aria-label="Close cake example preview"
-                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 flex flex-col gap-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs font-medium text-[#6E5C53] flex items-center gap-1.5 flex-wrap">
-                    <span>
-                      {zoomExample.occasion} · {zoomExample.weightKg} kg · {zoomExample.tiers}{' '}
-                      {zoomExample.tiers === 1 ? 'Tier' : 'Tiers'} ·
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <CakeShapeIcon
-                        shape={zoomExample.shape}
-                        className="w-3.5 h-3.5 shrink-0"
-                      />
-                      <span>{zoomExample.shape}</span>
-                    </span>
-                    {zoomExample.featuredByAdmin ? <span>· Admin Marked Signature</span> : null}
-                  </p>
-                  <h3 className="font-display text-2xl font-bold text-[#1D1B17] mt-0.5">
-                    {zoomExample.title}
-                  </h3>
-                </div>
-                <span className="font-mono text-xl font-bold text-[#411902] tabular-nums">
-                  ₹{zoomExample.baseEstimateInr.toLocaleString('en-IN')}
-                </span>
-              </div>
-
-              <p className="text-sm text-[#52443D] leading-relaxed">{zoomExample.tagline}</p>
-
-              <div className="rounded-xl bg-[#FFF8F0] border border-[#D7C2B9]/70 px-4 py-3 text-xs text-[#411902] flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  Sample Piped Plaque: <strong>&ldquo;{zoomExample.defaultInscription}&rdquo;</strong>
-                </span>
-                {zoomExample.chefBadge && (
-                  <span className="font-semibold text-[#A5374F]">{zoomExample.chefBadge}</span>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-white overflow-hidden shadow-2xl border border-[#D7C2B9]"
+            >
+              <div className="relative h-[42vh] sm:h-[48vh] max-h-[420px] w-full bg-[#F9F3EB] shrink-0">
+                {zoomExample.imageUrl ? (
+                  <img
+                    src={zoomExample.imageUrl}
+                    alt={zoomExample.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain bg-[#F9F3EB]"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[#411902]">
+                    <Sparkles className="w-12 h-12" />
+                  </div>
                 )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setZoomExample(null)}
-                  className="px-4 py-2.5 rounded-full border border-[#D7C2B9] text-xs font-semibold text-[#52443D] cursor-pointer"
+                  aria-label="Close cake example preview"
+                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
                 >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = zoomExample;
-                    setZoomExample(null);
-                    applyExampleToStudio(target, true);
-                  }}
-                  className="px-5 py-2.5 rounded-full text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  style={{ backgroundColor: primary }}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Load This Design into Studio</span>
+                  <X className="w-4 h-4" />
                 </button>
               </div>
+
+              <div className="p-5 sm:p-6 flex flex-col gap-3 overflow-y-auto">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-[#6E5C53] flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        {zoomExample.occasion} · {zoomExample.weightKg} kg · {zoomExample.tiers}{' '}
+                        {zoomExample.tiers === 1 ? 'Tier' : 'Tiers'} ·
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <CakeShapeIcon
+                          shape={zoomExample.shape}
+                          className="w-3.5 h-3.5 shrink-0"
+                        />
+                        <span>{zoomExample.shape}</span>
+                      </span>
+                      {zoomExample.featuredByAdmin ? <span>· Admin Marked Signature</span> : null}
+                    </p>
+                    <h3 className="font-display text-2xl font-bold text-[#1D1B17] mt-0.5">
+                      {zoomExample.title}
+                    </h3>
+                  </div>
+                  <span className="font-mono text-xl font-bold text-[#411902] tabular-nums">
+                    ₹{zoomExample.baseEstimateInr.toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                <p className="text-sm text-[#52443D] leading-relaxed">{zoomExample.tagline}</p>
+
+                <div className="rounded-xl bg-[#FFF8F0] border border-[#D7C2B9]/70 px-4 py-3 text-xs text-[#411902] flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Sample Piped Plaque: <strong>&ldquo;{zoomExample.defaultInscription}&rdquo;</strong>
+                  </span>
+                  {zoomExample.chefBadge && (
+                    <span className="font-semibold text-[#A5374F]">{zoomExample.chefBadge}</span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setZoomExample(null)}
+                    className="px-4 py-2.5 rounded-full border border-[#D7C2B9] text-xs font-semibold text-[#52443D] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = zoomExample;
+                      setZoomExample(null);
+                      applyExampleToStudio(target, true);
+                    }}
+                    className="px-5 py-2.5 rounded-full text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{ backgroundColor: primary }}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Load This Design into Studio</span>
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
-      {zoomSubmitted && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Submitted design ${zoomSubmitted.lockCode}`}
-          onClick={() => setZoomSubmitted(null)}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-        >
+          </div>,
+          document.body
+        )}
+      {zoomSubmitted &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-3xl bg-white overflow-hidden shadow-2xl border border-[#D7C2B9]"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Submitted design ${zoomSubmitted.lockCode}`}
+            onClick={() => setZoomSubmitted(null)}
+            className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
           >
-            <div className="relative aspect-[4/3] w-full bg-[#F9F3EB]">
-              {zoomSubmitted.referenceImageUrl ? (
-                <img
-                  src={zoomSubmitted.referenceImageUrl}
-                  alt={zoomSubmitted.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain bg-[#F9F3EB]"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[#411902]">
-                  <Sparkles className="w-12 h-12" />
-                </div>
-              )}
-              <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/75 text-white font-mono text-xs font-bold">
-                {zoomSubmitted.lockCode}
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoomSubmitted(null)}
-                aria-label="Close submitted cake preview"
-                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-6 flex flex-col gap-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-xl sm:text-2xl font-bold text-[#1D1B17]">
-                    {zoomSubmitted.title}
-                  </h3>
-                  <p className="text-xs text-[#6E5C53] mt-0.5">
-                    {zoomSubmitted.occasion} · {zoomSubmitted.weightKg} kg · {zoomSubmitted.tiers}{' '}
-                    {zoomSubmitted.tiers === 1 ? 'Tier' : 'Tiers'} · {zoomSubmitted.shape} · {zoomSubmitted.dietaryPreference}
-                  </p>
-                </div>
-                <span className="font-mono text-lg font-bold text-[#411902] tabular-nums">
-                  ₹{zoomSubmitted.estimatedTotal.toLocaleString('en-IN')}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-xl bg-[#FFF8F0] border border-[#E6D5C3] p-3 flex items-center gap-2.5">
-                  <span
-                    className="w-7 h-7 rounded-full border border-black/15 shrink-0"
-                    style={{ backgroundColor: zoomSubmitted.frostingColorHex }}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-white overflow-hidden shadow-2xl border border-[#D7C2B9]"
+            >
+              <div className="relative h-[42vh] sm:h-[48vh] max-h-[420px] w-full bg-[#F9F3EB] shrink-0">
+                {zoomSubmitted.referenceImageUrl ? (
+                  <img
+                    src={zoomSubmitted.referenceImageUrl}
+                    alt={zoomSubmitted.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain bg-[#F9F3EB]"
                   />
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-[#6E5C53] font-semibold">
-                      Outer Frosting
-                    </p>
-                    <p className="font-mono font-bold text-[#1D1B17]">
-                      {zoomSubmitted.frostingColorHex}
-                    </p>
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[#411902]">
+                    <Sparkles className="w-12 h-12" />
                   </div>
-                </div>
-                <div className="rounded-xl bg-[#FFF8F0] border border-[#E6D5C3] p-3 flex items-center gap-2.5">
-                  <span
-                    className="w-7 h-7 rounded-full border border-black/15 shrink-0"
-                    style={{ backgroundColor: zoomSubmitted.accentColorHex }}
-                  />
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-[#6E5C53] font-semibold">
-                      Drip &amp; Piping
-                    </p>
-                    <p className="font-mono font-bold text-[#1D1B17]">
-                      {zoomSubmitted.accentColorHex}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-[#FAF3EA] border border-[#E6D5C3] px-4 py-3 text-xs text-[#411902] space-y-1">
-                <p>
-                  <strong>Plaque:</strong> &ldquo;{zoomSubmitted.inscriptionText}&rdquo; ({zoomSubmitted.inscriptionStyle})
-                </p>
-                <p>
-                  <strong>Event Slot:</strong> {zoomSubmitted.eventDate} · {zoomSubmitted.eventSlot}
-                </p>
-                {zoomSubmitted.chefNotes && (
-                  <p>
-                    <strong>Chef Notes:</strong> {zoomSubmitted.chefNotes}
-                  </p>
                 )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/75 text-white font-mono text-xs font-bold">
+                  {zoomSubmitted.lockCode}
+                </span>
                 <button
                   type="button"
                   onClick={() => setZoomSubmitted(null)}
-                  className="px-4 py-2 rounded-full border border-[#D7C2B9] text-xs font-semibold text-[#52443D] cursor-pointer"
+                  aria-label="Close submitted cake preview"
+                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
                 >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = zoomSubmitted;
-                    setZoomSubmitted(null);
-                    loadSubmittedIntoStudio(target);
-                  }}
-                  className="px-5 py-2 rounded-full text-white text-xs font-bold cursor-pointer"
-                  style={{ backgroundColor: primary }}
-                >
-                  Load Into Studio
+                  <X className="w-4 h-4" />
                 </button>
               </div>
+              <div className="p-5 sm:p-6 flex flex-col gap-3 overflow-y-auto">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-xl sm:text-2xl font-bold text-[#1D1B17]">
+                      {zoomSubmitted.title}
+                    </h3>
+                    <p className="text-xs text-[#6E5C53] mt-0.5">
+                      {zoomSubmitted.occasion} · {zoomSubmitted.weightKg} kg · {zoomSubmitted.tiers}{' '}
+                      {zoomSubmitted.tiers === 1 ? 'Tier' : 'Tiers'} · {zoomSubmitted.shape} · {zoomSubmitted.dietaryPreference}
+                    </p>
+                  </div>
+                  <span className="font-mono text-lg font-bold text-[#411902] tabular-nums">
+                    ₹{zoomSubmitted.estimatedTotal.toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  {[
+                    { label: 'Outer Frosting', hex: zoomSubmitted.frostingColorHex },
+                    {
+                      label: 'Top Drip & Crown',
+                      hex: zoomSubmitted.topAccentColorHex || zoomSubmitted.accentColorHex,
+                    },
+                    {
+                      label: 'Bottom Piping',
+                      hex: zoomSubmitted.bottomAccentColorHex || zoomSubmitted.accentColorHex,
+                    },
+                  ].map((sw) => (
+                    <div
+                      key={sw.label}
+                      className="rounded-xl bg-[#FFF8F0] border border-[#E6D5C3] p-2.5 flex items-center gap-2.5"
+                    >
+                      <span
+                        className="w-7 h-7 rounded-full border border-black/15 shrink-0"
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[10px] uppercase tracking-wider text-[#6E5C53] font-semibold truncate">
+                          {sw.label}
+                        </p>
+                        <p className="font-mono font-bold text-[#1D1B17]">
+                          {sw.hex.toUpperCase()}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-xl bg-[#FAF3EA] border border-[#E6D5C3] px-4 py-3 text-xs text-[#411902] space-y-1">
+                  <p>
+                    <strong>Plaque:</strong> &ldquo;{zoomSubmitted.inscriptionText}&rdquo; ({zoomSubmitted.inscriptionStyle})
+                  </p>
+                  <p>
+                    <strong>Decoration:</strong> Drip: {zoomSubmitted.dripPlacement || 'Top Tier Only'} ({zoomSubmitted.dripStyle || 'Classic Glossy'}) · Top Crown: {zoomSubmitted.topBorderStyle || 'Pearls'} · Bottom: {zoomSubmitted.bottomBorderStyle || 'Pearl Beading'} · Wall: {zoomSubmitted.sideTexture || 'Smooth Velvet'} · Finish: {zoomSubmitted.surfaceFinish || 'Matte Satin'}
+                    {zoomSubmitted.garnishScatter && zoomSubmitted.garnishScatter !== 'None'
+                      ? ` · ${zoomSubmitted.garnishScatter}`
+                      : ''}
+                  </p>
+                  <p>
+                    <strong>Event Slot:</strong> {zoomSubmitted.eventDate} · {zoomSubmitted.eventSlot}
+                  </p>
+                  {zoomSubmitted.chefNotes && (
+                    <p>
+                      <strong>Chef Notes:</strong> {zoomSubmitted.chefNotes}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setZoomSubmitted(null)}
+                    className="px-4 py-2 rounded-full border border-[#D7C2B9] text-xs font-semibold text-[#52443D] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = zoomSubmitted;
+                      setZoomSubmitted(null);
+                      loadSubmittedIntoStudio(target);
+                    }}
+                    className="px-5 py-2 rounded-full text-white text-xs font-bold cursor-pointer"
+                    style={{ backgroundColor: primary }}
+                  >
+                    Load Into Studio
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

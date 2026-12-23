@@ -22,10 +22,12 @@ import {
   ShieldCheck,
   Sparkles,
   Store,
+  Trash2,
   User,
   UserCheck,
   Utensils,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { subscribeEnquiries } from '../../services/eventManagementService';
@@ -39,13 +41,25 @@ import {
   CateringPricingConfig,
   Customer,
   CustomerEnquiryDoc,
+  LockedCakeDesign,
   MenuItem,
+  Outlet,
   PaymentLedgerEntryDoc,
   QuotationDoc,
   RetiredPageNotice,
   StoreSettings,
 } from '../../types/oms';
+import {
+  downloadCakeSpecA4Pdf,
+  downloadCustomerOrderBillA4Pdf,
+} from '../../utils/cakeSpecPdfEngine';
+import {
+  deleteSavedCustomerCakeDesign,
+  readSavedCustomerCakeDesigns,
+  resolveOrderItemCakeSpec,
+} from '../../utils/customerCakeStorage';
 import { formatRemainingCountdown } from '../../services/recycleBinService';
+import { cleanBaseAddress } from '../../utils/storefrontStorage';
 import {
   CustomerProfile,
   LOCAL_AREAS,
@@ -71,6 +85,8 @@ interface AccountModalProps {
   favorites: string[];
   menuItems: MenuItem[];
   orders: OrderRecord[];
+  outlets?: Outlet[];
+  lockedCakeDesigns?: LockedCakeDesign[];
   bulkInquiries?: BulkInquiry[];
   cateringPricing?: CateringPricingConfig;
   onClose: () => void;
@@ -90,6 +106,7 @@ interface AccountModalProps {
   visitedPageSlugs?: string[];
   nowMs?: number;
   onOpenRetiredPage?: (slug: string) => void;
+  onLoadSavedCake?: (design: LockedCakeDesign) => void;
 }
 
 const INPUT_BASE_CLS =
@@ -104,6 +121,8 @@ export function AccountModal({
   favorites,
   menuItems,
   orders,
+  outlets = [],
+  lockedCakeDesigns = [],
   bulkInquiries = [],
   cateringPricing,
   onClose,
@@ -118,6 +137,7 @@ export function AccountModal({
   visitedPageSlugs = [],
   nowMs = Date.now(),
   onOpenRetiredPage,
+  onLoadSavedCake,
 }: AccountModalProps) {
   const {
     authProfileLoading,
@@ -140,9 +160,13 @@ export function AccountModal({
     signOutAdmin,
   } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'orders' | 'enquiries' | 'favorites' | 'auth'>(() =>
+  const [activeTab, setActiveTab] = useState<'profile' | 'orders' | 'cakes' | 'enquiries' | 'favorites' | 'auth'>(() =>
     isPublic && (!firebaseUser || !isEmailVerified || isAuthorizedAdmin) ? 'auth' : 'profile'
   );
+  const [savedCakes, setSavedCakes] = useState<LockedCakeDesign[]>(() => readSavedCustomerCakeDesigns());
+  const [confirmDeleteCakeId, setConfirmDeleteCakeId] = useState<string | null>(null);
+  const [zoomCake, setZoomCake] = useState<LockedCakeDesign | null>(null);
+  const [downloadingOrderId, setDownloadingOrderId] = useState<string | null>(null);
   const [customerEnquiries, setCustomerEnquiries] = useState<CustomerEnquiryDoc[]>([]);
   const [customerQuotes, setCustomerQuotes] = useState<QuotationDoc[]>([]);
   const [customerReceipts, setCustomerReceipts] = useState<PaymentLedgerEntryDoc[]>([]);
@@ -213,23 +237,31 @@ export function AccountModal({
     setPhone(profile.phone);
     setEmail(profile.email);
     setLocality(profile.locality || LOCAL_AREAS[0]);
-    setAddress(profile.address);
+    setAddress(cleanBaseAddress(profile.address || '', profile.locality || LOCAL_AREAS[0]));
     setBirthday(profile.birthday || '');
   }, [profile]);
 
   useEffect(() => {
     if (!open) return;
+    setSavedCakes(readSavedCustomerCakeDesigns());
+    setConfirmDeleteCakeId(null);
     if (isPublic && (!firebaseUser || !isEmailVerified || isAuthorizedAdmin)) {
       setActiveTab('auth');
     } else if (!isPublic) {
       setActiveTab('profile');
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (zoomCake) {
+          setZoomCake(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, isPublic, firebaseUser, isEmailVerified, isAuthorizedAdmin, onClose]);
+  }, [open, isPublic, firebaseUser, isEmailVerified, isAuthorizedAdmin, onClose, zoomCake]);
 
   useEffect(() => {
     if (!open) return;
@@ -337,7 +369,7 @@ export function AccountModal({
       phone: phone.trim(),
       email: email.trim(),
       locality,
-      address: address.trim(),
+      address: cleanBaseAddress(address, locality),
       birthday,
       avatarUrl: displayAvatar,
     };
@@ -566,6 +598,7 @@ export function AccountModal({
             [
               { id: 'profile', label: 'My Profile', count: null },
               { id: 'orders', label: 'Recent Orders', count: orders.length },
+              { id: 'cakes', label: 'Saved Cakes', count: savedCakes.length },
               {
                 id: 'enquiries',
                 label: 'Event Quotes & Receipts',
@@ -910,16 +943,95 @@ export function AccountModal({
                         </p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onTrackOrder(ord.id);
-                      }}
-                      className="px-4 py-2 rounded-full bg-[#F5EDE3] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      Track Order →
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={downloadingOrderId === ord.id}
+                        onClick={() => {
+                          void (async () => {
+                            setDownloadingOrderId(ord.id);
+                            try {
+                              const outlet = outlets.find((o) => o.id === ord.outletId) ?? outlets[0];
+                              const localPool = [...lockedCakeDesigns, ...readSavedCustomerCakeDesigns()];
+                              const cakeEntry = ord.items
+                                .map((it) => ({
+                                  it,
+                                  spec: resolveOrderItemCakeSpec(
+                                    {
+                                      menuItemId: it.menuItemId,
+                                      name: it.name,
+                                      qty: it.qty,
+                                      unitPrice: it.unitPrice,
+                                      notes: it.giftNote,
+                                      customCakeLockCode: it.customCakeLockCode,
+                                      customCakeSpec: it.customCakeSpec,
+                                    },
+                                    localPool
+                                  ),
+                                }))
+                                .find((x) => Boolean(x.spec));
+                              if (cakeEntry?.spec) {
+                                await downloadCakeSpecA4Pdf(cakeEntry.spec, {
+                                  order: {
+                                    id: ord.id.startsWith('#') ? ord.id : `#${ord.id}`,
+                                    customerName: ord.customerName,
+                                    customerPhone: ord.customerPhone,
+                                    address: ord.address,
+                                    outletId: ord.outletId || 'outlet-01',
+                                    channel: ord.channel || 'Website',
+                                    fulfillment: ord.fulfillment,
+                                    status: ord.status || 'Queued',
+                                    paymentMethod: ord.paymentMethod,
+                                    total: ord.total,
+                                    createdAt: ord.createdAt,
+                                    items: [],
+                                    itemsSummary: ord.items.map((i) => `${i.qty}× ${i.name}`).join(', '),
+                                    prepMinutesElapsed: 0,
+                                  },
+                                  outlet,
+                                  settings: settings as StoreSettings | undefined,
+                                  itemQty: cakeEntry.it.qty,
+                                  itemUnitPrice: cakeEntry.it.unitPrice,
+                                  audience: 'customer',
+                                  billSummary: {
+                                    subtotal: ord.subtotal,
+                                    discountAmount: ord.discountAmount,
+                                    promoCode: ord.promoCode,
+                                    loyaltyDiscount: ord.loyaltyDiscount,
+                                    pointsRedeemed: ord.pointsRedeemed,
+                                    packagingFee: ord.packagingFee,
+                                    total: ord.total,
+                                    paymentMethod: ord.paymentMethod,
+                                  },
+                                });
+                              } else {
+                                await downloadCustomerOrderBillA4Pdf(ord, {
+                                  outlet,
+                                  settings: settings as StoreSettings | undefined,
+                                });
+                              }
+                            } finally {
+                              setDownloadingOrderId(null);
+                            }
+                          })();
+                        }}
+                        title="Download A4 Order Bill PDF"
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#411902] hover:text-[#F5D8A8] text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{downloadingOrderId === ord.id ? 'Saving...' : 'A4 PDF'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onTrackOrder(ord.id);
+                        }}
+                        className="px-4 py-2 rounded-full bg-[#F5EDE3] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Track Order →
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -1227,6 +1339,212 @@ export function AccountModal({
                         </div>
                       ))
                     )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'cakes' && (
+            <div className="flex flex-col gap-3.5">
+              {savedCakes.length === 0 ? (
+                <div className="py-10 px-4 rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 text-center flex flex-col items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-[#FAF0E6] border border-[#D7C2B9] flex items-center justify-center">
+                    <Cake className="w-6 h-6 text-[#A5374F]" />
+                  </div>
+                  <div className="space-y-1 max-w-sm">
+                    <p className="text-sm font-bold text-[#411902]">No saved custom cake designs yet</p>
+                    <p className="text-xs text-[#6E5B4F]">
+                      Design your custom cake in the Cake Studio — every locked design is automatically saved here so you can reload, reorder, or delete it anytime.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onNavigate('cake-studio');
+                    }}
+                    className="px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Open Cake Studio
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#52443D]">
+                      Showing {savedCakes.length} saved cake design{savedCakes.length === 1 ? '' : 's'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onNavigate('cake-studio');
+                      }}
+                      className="text-xs font-bold text-[#A5374F] hover:text-[#411902] cursor-pointer whitespace-nowrap"
+                    >
+                      + Design New Cake
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {savedCakes.map((cake) => {
+                      const frostHex = (cake.frostingColorHex || '#FFF4E6').toUpperCase();
+                      const topHex = (cake.topAccentColorHex || cake.accentColorHex || '#C98A1A').toUpperCase();
+                      const bottomHex = (cake.bottomAccentColorHex || cake.accentColorHex || '#C98A1A').toUpperCase();
+                      const isConfirmingDelete = confirmDeleteCakeId === cake.id;
+                      return (
+                        <div
+                          key={cake.id}
+                          className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/90 p-3.5 flex flex-col gap-3 shadow-xs"
+                        >
+                          <div className="flex items-start gap-3">
+                            {cake.referenceImageUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => setZoomCake(cake)}
+                                title="Zoom reference photo"
+                                className="relative w-18 h-18 rounded-xl overflow-hidden border border-[#D7C2B9] bg-white shrink-0 group cursor-pointer"
+                              >
+                                <img
+                                  src={cake.referenceImageUrl}
+                                  alt={cake.title}
+                                  className="w-full h-full object-cover"
+                                />
+                                <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                  <ZoomIn className="w-4 h-4 text-white" />
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="w-18 h-18 rounded-xl border border-dashed border-[#D7C2B9] bg-[#FAF4EC] flex flex-col items-center justify-center shrink-0 text-[#85746C]">
+                                <Cake className="w-5 h-5" />
+                                <span className="text-[9px] font-medium mt-0.5">No Photo</span>
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-[10px] font-bold text-[#A5374F] bg-[#FFF1F3] border border-[#FBCFE8] px-1.5 py-0.5 rounded">
+                                  {cake.lockCode}
+                                </span>
+                                <span className="font-mono text-xs font-bold text-[#411902] tabular-nums">
+                                  ₹{cake.estimatedTotal.toLocaleString('en-IN')}
+                                </span>
+                              </div>
+                              <h4 className="text-sm font-bold text-[#1D1B17] leading-snug truncate">
+                                {cake.title}
+                              </h4>
+                              <p className="text-[11px] text-[#6E5B4F]">
+                                {cake.weightKg}kg · {cake.tiers}-Tier · {cake.shape} · {cake.dietaryPreference}
+                              </p>
+                              {cake.inscriptionText && (
+                                <p className="text-[11px] text-[#411902] font-medium truncate">
+                                  Plaque: &ldquo;{cake.inscriptionText}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 3 HEX Colour Formula Strip */}
+                          <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[#EFE2D8]">
+                            {[
+                              { label: 'Frosting', hex: frostHex },
+                              { label: 'Top Accent', hex: topHex },
+                              { label: 'Bottom Pipe', hex: bottomHex },
+                            ].map((sw) => (
+                              <div
+                                key={sw.label}
+                                className="flex items-center gap-1.5 rounded-lg bg-[#FAF6F0] border border-[#E7D8CD] px-1.5 py-1 min-w-0"
+                              >
+                                <span
+                                  className="w-4 h-4 rounded-full border border-black/15 shrink-0"
+                                  style={{ backgroundColor: sw.hex }}
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-[8px] uppercase tracking-wide text-[#85746C] truncate">
+                                    {sw.label}
+                                  </p>
+                                  <p className="font-mono text-[9px] font-bold text-[#1D1B17] truncate">
+                                    {sw.hex}
+                                  </p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Decoration Summary */}
+                          <p className="text-[11px] text-[#52443D] bg-[#FAF6F0]/75 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                            <span className="font-semibold text-[#411902]">Drip:</span>{' '}
+                            {cake.dripPlacement || 'Top Tier Only'} ({cake.dripStyle || 'Classic Glossy'}) ·{' '}
+                            <span className="font-semibold text-[#411902]">Top:</span>{' '}
+                            {cake.topBorderStyle || 'Pearls'} ·{' '}
+                            <span className="font-semibold text-[#411902]">Bottom:</span>{' '}
+                            {cake.bottomBorderStyle || 'Pearl Beading'} ·{' '}
+                            <span className="font-semibold text-[#411902]">Wall:</span>{' '}
+                            {cake.sideTexture || 'Smooth Velvet'} ·{' '}
+                            <span className="font-semibold text-[#411902]">Finish:</span>{' '}
+                            {cake.surfaceFinish || 'Matte Satin'}
+                            {cake.garnishScatter && cake.garnishScatter !== 'None'
+                              ? ` · ${cake.garnishScatter}`
+                              : ''}
+                          </p>
+
+                          {/* Actions with inline delete confirmation */}
+                          {isConfirmingDelete ? (
+                            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-2">
+                              <span className="text-[11px] font-semibold text-[#991B1B]">
+                                Delete this saved cake?
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteCakeId(null)}
+                                  className="px-2.5 py-1 rounded-full border border-[#D7C2B9] bg-white text-[11px] font-semibold text-[#52443D] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = deleteSavedCustomerCakeDesign(cake.id);
+                                    setSavedCakes(updated);
+                                    setConfirmDeleteCakeId(null);
+                                  }}
+                                  className="px-2.5 py-1 rounded-full bg-[#B91C1C] hover:bg-[#991B1B] text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Confirm Delete
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onLoadSavedCake) {
+                                    onLoadSavedCake(cake);
+                                  } else {
+                                    onClose();
+                                    onNavigate('cake-studio');
+                                  }
+                                }}
+                                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" />
+                                <span>Load in Studio</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCakeId(cake.id)}
+                                title="Delete saved cake design"
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </>
               )}
@@ -1688,6 +2006,40 @@ export function AccountModal({
           )}
         </div>
       </div>
+
+      {zoomCake && zoomCake.referenceImageUrl && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setZoomCake(null)}
+        >
+          <div
+            className="relative max-w-2xl w-full rounded-2xl overflow-hidden bg-[#1D1B17] border border-white/15 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-black/40 border-b border-white/10">
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] text-[#F5D8A8] font-bold">{zoomCake.lockCode}</p>
+                <p className="text-sm font-semibold text-white truncate">{zoomCake.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomCake(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close zoom preview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 flex items-center justify-center bg-[#141210]">
+              <img
+                src={zoomCake.referenceImageUrl}
+                alt={zoomCake.title}
+                className="max-h-[70vh] w-auto rounded-lg object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -97,6 +97,8 @@ export interface OrderItem {
   qty: number;
   unitPrice: number;
   notes?: string;
+  customCakeLockCode?: string;
+  customCakeSpec?: LockedCakeDesign;
 }
 
 export interface Order {
@@ -1361,6 +1363,31 @@ export interface LockedCakeDesign {
   materialsSnapshot: CakeMaterialItem[];
   frostingColorHex: string;
   accentColorHex: string;
+  topAccentColorHex?: string;
+  bottomAccentColorHex?: string;
+  dripPlacement?: 'None' | 'Top Tier Only' | 'Bottom Tier Only' | 'All Tiers';
+  dripStyle?: 'Classic Glossy' | 'Thick Ganache' | 'Metallic Ribbon';
+  topBorderStyle?:
+    | 'None'
+    | 'Pearls'
+    | 'Swirl Rosettes'
+    | 'Gold Leaf Flakes'
+    | 'Fresh Berries'
+    | 'Macaron Crown';
+  bottomBorderStyle?:
+    | 'None'
+    | 'Pearl Beading'
+    | 'Shell Border'
+    | 'Ruffle Trim'
+    | 'Ribbon Band';
+  sideTexture?:
+    | 'Smooth Velvet'
+    | 'Horizontal Combs'
+    | 'Rustic Palette'
+    | 'Quilted Diamond'
+    | 'Ombre Fade';
+  surfaceFinish?: 'Matte Satin' | 'Pearl Lustre' | 'Edible Gold Dust';
+  garnishScatter?: 'None' | 'Gold Sugar Pearls' | 'Edible Petals' | 'Confetti Mix';
   inscriptionText: string;
   inscriptionStyle: 'Royal Script' | 'Classic Serif' | 'Modern Clean';
   referenceImageUrl?: string;

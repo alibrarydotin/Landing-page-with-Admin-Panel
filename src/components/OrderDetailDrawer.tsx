@@ -19,6 +19,13 @@ import {
   setWindowsDefaultPcPrinter,
 } from '../utils/pcPrinterBridge';
 import { renderPdfBlobFirstPageToPngBlob } from '../utils/pdfCanvasRenderer';
+import { OrderCakeSpecCard } from './cake/OrderCakeSpecCard';
+import {
+  buildCatalogImageLookup,
+  OrderItemThumbnail,
+  resolveOrderItemImage,
+} from './OrderItemThumbnail';
+import { resolveOrderItemCakeSpec } from '../utils/customerCakeStorage';
 import { OrderDateTimeBadge } from './OrderDateTimeBadge';
 import { PcPrinterManagerModal } from './PcPrinterManagerModal';
 import {
@@ -143,7 +150,10 @@ export function OrderDetailDrawer() {
     orders,
     outlets,
     customers,
+    lockedCakeDesigns,
     menuItems,
+    decorItems,
+    giftItems,
     settings,
     activeRole,
     advanceOrderStatus,
@@ -181,6 +191,10 @@ export function OrderDetailDrawer() {
   const matchedCustomer = order ? findMatchedCustomer(order, customers) : undefined;
   const customerAvatarUrl = matchedCustomer?.avatarUrl;
   const skuById = useMemo(() => buildMenuSkuMap(menuItems), [menuItems]);
+  const itemImageLookup = useMemo(
+    () => buildCatalogImageLookup(menuItems, decorItems, giftItems),
+    [menuItems, decorItems, giftItems]
+  );
   const [nowMs, setNowMs] = useState(() => getEffectiveNowMs());
   const wasOpenBeforeRef = useRef<string | null>(null);
 
@@ -659,31 +673,55 @@ export function OrderDetailDrawer() {
             </div>
 
             <div className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 divide-y divide-[#D7C2B9]/45 overflow-hidden">
-              {order.items.map((item, idx) => (
-                <div key={idx} className="px-4 py-3 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span className="w-7 h-7 rounded-lg bg-[#FAF4EC] border border-[#D7C2B9]/75 font-mono text-xs font-bold text-[#411902] flex items-center justify-center shrink-0 tabular-nums">
-                      {item.qty}×
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#1D1B17] leading-snug">
-                        {item.name}
-                      </p>
-                      <p className="font-mono text-[11px] text-[#85746C] tabular-nums">
-                        ₹{item.unitPrice.toLocaleString('en-IN')} each
-                      </p>
-                      {item.notes && (
-                        <p className="text-xs text-[#92400E] bg-[#FEF3C7]/70 rounded-md px-2 py-1 mt-1.5 font-medium">
-                          Note: {item.notes}
-                        </p>
-                      )}
+              {order.items.map((item, idx) => {
+                const cakeSpec = resolveOrderItemCakeSpec(item, lockedCakeDesigns);
+                const itemImg = resolveOrderItemImage(item, itemImageLookup, cakeSpec);
+                return (
+                  <div key={idx} className="px-4 py-3 flex flex-col gap-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <OrderItemThumbnail
+                          src={itemImg}
+                          alt={item.name}
+                          size="md"
+                          isCake={Boolean(cakeSpec)}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-[#FAF4EC] border border-[#D7C2B9]/80 font-mono text-[11px] font-bold text-[#411902] tabular-nums shrink-0">
+                              {item.qty}×
+                            </span>
+                            <p className="text-sm font-semibold text-[#1D1B17] leading-snug truncate">
+                              {item.name}
+                            </p>
+                          </div>
+                          <p className="font-mono text-[11px] text-[#85746C] tabular-nums mt-0.5">
+                            ₹{item.unitPrice.toLocaleString('en-IN')} each
+                          </p>
+                          {!cakeSpec && item.notes && (
+                            <p className="text-xs text-[#92400E] bg-[#FEF3C7]/70 rounded-md px-2 py-1 mt-1.5 font-medium">
+                              Note: {item.notes}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="font-mono text-sm font-bold text-[#1D1B17] tabular-nums shrink-0 pt-0.5">
+                        ₹{(item.qty * item.unitPrice).toLocaleString('en-IN')}
+                      </span>
                     </div>
+                    {cakeSpec && (
+                      <OrderCakeSpecCard
+                        spec={cakeSpec}
+                        order={order}
+                        outlet={outlet}
+                        settings={settings}
+                        itemQty={item.qty}
+                        itemUnitPrice={item.unitPrice}
+                      />
+                    )}
                   </div>
-                  <span className="font-mono text-sm font-bold text-[#1D1B17] tabular-nums shrink-0 pt-0.5">
-                    ₹{(item.qty * item.unitPrice).toLocaleString('en-IN')}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 

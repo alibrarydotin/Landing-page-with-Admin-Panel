@@ -12,6 +12,13 @@ import {
   playOrderLockSound,
 } from '../utils/kitchenSounds';
 import { getEffectiveNowMs, getOrderLockState } from '../utils/orderLockTimer';
+import { OrderCakeSpecCard } from '../components/cake/OrderCakeSpecCard';
+import {
+  buildCatalogImageLookup,
+  OrderItemThumbnail,
+  resolveOrderItemImage,
+} from '../components/OrderItemThumbnail';
+import { resolveOrderItemCakeSpec } from '../utils/customerCakeStorage';
 import { downloadOrdersA4ReportPdf } from '../utils/pdfReportEngine';
 
 const STATUS_TABS: ('All' | OrderStatus)[] = [
@@ -202,6 +209,10 @@ export function OrdersKitchenScreen() {
     orders,
     outlets,
     customers,
+    lockedCakeDesigns,
+    menuItems,
+    decorItems,
+    giftItems,
     selectedOutletId,
     selectedOrderId,
     settings,
@@ -213,6 +224,11 @@ export function OrdersKitchenScreen() {
     updateSettings,
     showToast,
   } = useOms();
+
+  const itemImageLookup = useMemo(
+    () => buildCatalogImageLookup(menuItems, decorItems, giftItems),
+    [menuItems, decorItems, giftItems]
+  );
 
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
   const [channelFilter, setChannelFilter] = useState<'All' | OrderChannel>('All');
@@ -358,7 +374,8 @@ export function OrdersKitchenScreen() {
           o.customerName.toLowerCase().includes(q) ||
           (o.customerPhone && o.customerPhone.toLowerCase().includes(q)) ||
           o.itemsSummary.toLowerCase().includes(q) ||
-          (o.address && o.address.toLowerCase().includes(q))
+          (o.address && o.address.toLowerCase().includes(q)) ||
+          o.items.some((it) => it.customCakeLockCode?.toLowerCase().includes(q))
         );
       }
       return true;
@@ -579,28 +596,53 @@ export function OrdersKitchenScreen() {
 
             {/* Structured Kitchen Items Checklist */}
             <ul className="rounded-xl bg-white/90 border border-black/[0.08] divide-y divide-black/[0.06] px-3 py-1">
-              {order.items.map((it, idx) => (
-                <li key={idx} className="py-2 flex items-start justify-between gap-2.5">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <span className="w-6 h-6 rounded-md bg-[#F6EFE6] border border-[#D7C2B9]/80 font-mono text-[11px] font-bold text-[#411902] flex items-center justify-center shrink-0 tabular-nums">
-                      {it.qty}×
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[13.5px] font-semibold text-[#1D1B17] leading-snug">
-                        {it.name}
-                      </p>
-                      {it.notes && (
-                        <p className="text-[11px] text-[#92400E] font-medium mt-0.5">
-                          Note: {it.notes}
-                        </p>
-                      )}
+              {order.items.map((it, idx) => {
+                const cakeSpec = resolveOrderItemCakeSpec(it, lockedCakeDesigns);
+                const itemImg = resolveOrderItemImage(it, itemImageLookup, cakeSpec);
+                return (
+                  <li key={idx} className="py-2 flex flex-col gap-1.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <OrderItemThumbnail
+                          src={itemImg}
+                          alt={it.name}
+                          size="sm"
+                          isCake={Boolean(cakeSpec)}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-[#F6EFE6] border border-[#D7C2B9]/80 font-mono text-[10.5px] font-bold text-[#411902] tabular-nums shrink-0">
+                              {it.qty}×
+                            </span>
+                            <p className="text-[13.5px] font-semibold text-[#1D1B17] leading-snug truncate">
+                              {it.name}
+                            </p>
+                          </div>
+                          {!cakeSpec && it.notes && (
+                            <p className="text-[11px] text-[#92400E] font-medium mt-0.5">
+                              Note: {it.notes}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-[#52443D] tabular-nums shrink-0 pt-0.5">
+                        ₹{(it.qty * it.unitPrice).toLocaleString('en-IN')}
+                      </span>
                     </div>
-                  </div>
-                  <span className="font-mono text-xs font-semibold text-[#52443D] tabular-nums shrink-0 pt-0.5">
-                    ₹{(it.qty * it.unitPrice).toLocaleString('en-IN')}
-                  </span>
-                </li>
-              ))}
+                    {cakeSpec && (
+                      <OrderCakeSpecCard
+                        spec={cakeSpec}
+                        order={order}
+                        outlet={outlets.find((o) => o.id === order.outletId)}
+                        settings={settings}
+                        itemQty={it.qty}
+                        itemUnitPrice={it.unitPrice}
+                        compact
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </div>
@@ -1195,13 +1237,35 @@ export function OrdersKitchenScreen() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs text-[#52443D] max-w-[260px] truncate">
-                        {order.itemsSummary}
-                        {order.status === 'Cancelled' && order.cancelReason && (
-                          <span className="block text-[11px] text-[#991B1B] truncate">
-                            Reason: {order.cancelReason}
-                          </span>
-                        )}
+                      <td className="px-4 py-3 text-xs text-[#52443D] max-w-[280px]">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {order.items.length > 0 && (
+                            <div className="flex -space-x-2 shrink-0">
+                              {order.items.slice(0, 3).map((it, tIdx) => {
+                                const cSpec = resolveOrderItemCakeSpec(it, lockedCakeDesigns);
+                                const img = resolveOrderItemImage(it, itemImageLookup, cSpec);
+                                return (
+                                  <OrderItemThumbnail
+                                    key={tIdx}
+                                    src={img}
+                                    alt={it.name}
+                                    size="xs"
+                                    isCake={Boolean(cSpec)}
+                                    className="ring-1 ring-white"
+                                  />
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate">{order.itemsSummary}</p>
+                            {order.status === 'Cancelled' && order.cancelReason && (
+                              <span className="block text-[11px] text-[#991B1B] truncate">
+                                Reason: {order.cancelReason}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs font-bold text-[#1D1B17] tabular-nums whitespace-nowrap">
                         <span className={order.status === 'Cancelled' ? 'line-through text-[#991B1B]' : ''}>

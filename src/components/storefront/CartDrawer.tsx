@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Cake,
   CheckCircle2,
+  Gift,
   Minus,
+  PartyPopper,
   Plus,
   ShoppingBag,
   Sparkles,
@@ -11,7 +14,16 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { Campaign, Customer, LandingThemeSettings, Outlet, StoreSettings } from '../../types/oms';
+import {
+  Campaign,
+  Customer,
+  EventDecorItem,
+  GiftCatalogItem,
+  LandingThemeSettings,
+  MenuItem,
+  Outlet,
+  StoreSettings,
+} from '../../types/oms';
 import {
   CartItem,
   CustomerProfile,
@@ -28,7 +40,11 @@ import {
 import { normalizePhoneKey, phonesMatch } from '../../utils/occasionCalendar';
 import { OutletOperatingStatus } from '../../utils/outletHours';
 import { resolvePickupSlots } from '../../utils/storefrontLists';
-import { validatePromoForCart } from '../../utils/storefrontStorage';
+import {
+  cleanBaseAddress,
+  formatDeliveryAddress,
+  validatePromoForCart,
+} from '../../utils/storefrontStorage';
 import { StoreClosedNoticeCard } from './StoreClosedNoticeCard';
 
 interface CartDrawerProps {
@@ -44,6 +60,9 @@ interface CartDrawerProps {
   outlet?: Outlet | null;
   outletStatus?: OutletOperatingStatus;
   theme?: LandingThemeSettings;
+  menuItems?: MenuItem[];
+  decorItems?: EventDecorItem[];
+  giftItems?: GiftCatalogItem[];
   onClose: () => void;
   onUpdateQty: (cartItemId: string, delta: number) => void;
   onRemoveItem: (cartItemId: string) => void;
@@ -55,6 +74,8 @@ interface CartDrawerProps {
     customerName: string;
     customerPhone: string;
     address: string;
+    rawAddress?: string;
+    locality?: string;
     paymentMethod: 'UPI' | 'Card' | 'Cash';
     promoCode?: string;
     discountAmount: number;
@@ -65,6 +86,49 @@ interface CartDrawerProps {
     total: number;
   }) => void;
   onBrowseMenu: () => void;
+}
+
+function CartItemThumbnail({
+  src,
+  alt,
+  kind,
+}: {
+  src: string;
+  alt: string;
+  kind: CartItem['kind'];
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const cleanSrc = src.trim();
+
+  if (cleanSrc && failedSrc !== cleanSrc) {
+    return (
+      <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-[12px] overflow-hidden bg-[#F9F3EB] border border-[#D7C2B9]/65 shrink-0">
+        <img
+          src={cleanSrc}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(cleanSrc)}
+          className="w-full h-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-[12px] bg-[#F9F3EB] border border-[#D7C2B9]/65 flex items-center justify-center text-[#85746C] shrink-0">
+      {kind === 'custom-cake' ? (
+        <Cake className="w-6 h-6 text-[#A5374F]" />
+      ) : kind === 'decor' ? (
+        <PartyPopper className="w-6 h-6 text-[#A5374F]" />
+      ) : kind === 'gift' ? (
+        <Gift className="w-6 h-6 text-[#A5374F]" />
+      ) : (
+        <ShoppingBag className="w-6 h-6 text-[#85746C]" />
+      )}
+    </div>
+  );
 }
 
 export function CartDrawer({
@@ -80,6 +144,9 @@ export function CartDrawer({
   outlet,
   outletStatus,
   theme,
+  menuItems = [],
+  decorItems = [],
+  giftItems = [],
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -88,6 +155,20 @@ export function CartDrawer({
   onPlaceOrder,
   onBrowseMenu,
 }: CartDrawerProps) {
+  const imageFallbackById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of menuItems) {
+      if (m.image?.trim()) map.set(m.id, m.image.trim());
+    }
+    for (const d of decorItems) {
+      if (d.image?.trim()) map.set(d.id, d.image.trim());
+    }
+    for (const g of giftItems) {
+      if (g.image?.trim()) map.set(g.id, g.image.trim());
+    }
+    return map;
+  }, [menuItems, decorItems, giftItems]);
+
   const pickupSlotOptions = useMemo(() => resolvePickupSlots(settings), [settings?.pickupSlots]);
   const localityOptions = useMemo(
     () =>
@@ -101,7 +182,9 @@ export function CartDrawer({
   const [customerName, setCustomerName] = useState(profile.name || '');
   const [customerPhone, setCustomerPhone] = useState(profile.phone || '');
   const [locality, setLocality] = useState(profile.locality || localityOptions[0]);
-  const [address, setAddress] = useState(profile.address || '');
+  const [address, setAddress] = useState(() =>
+    cleanBaseAddress(profile.address || '', profile.locality || localityOptions[0])
+  );
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Card' | 'Cash'>('UPI');
   const [redeemPointsEnabled, setRedeemPointsEnabled] = useState(false);
   const [redeemPointsInput, setRedeemPointsInput] = useState(0);
@@ -115,9 +198,11 @@ export function CartDrawer({
   useEffect(() => {
     if (profile.name && !customerName) setCustomerName(profile.name);
     if (profile.phone && !customerPhone) setCustomerPhone(profile.phone);
-    if (profile.address && !address) setAddress(profile.address);
+    if (profile.address && !address) {
+      setAddress(cleanBaseAddress(profile.address, profile.locality || locality));
+    }
     if (profile.locality) setLocality(profile.locality);
-  }, [profile, customerName, customerPhone, address]);
+  }, [profile, customerName, customerPhone, address, locality]);
 
   useEffect(() => {
     if (!open) return;
@@ -202,6 +287,7 @@ export function CartDrawer({
       setCheckoutError('Please enter your delivery house/quarter number or landmark.');
       return;
     }
+    const cleanedBase = cleanBaseAddress(address, locality);
     onPlaceOrder({
       fulfillment,
       pickupSlot: fulfillment === 'pickup' ? pickupSlot : undefined,
@@ -210,7 +296,9 @@ export function CartDrawer({
       address:
         fulfillment === 'pickup'
           ? `${pickupSlot} · ${STORE_LOCATION.address}`
-          : `${address.trim()}, ${locality}`,
+          : formatDeliveryAddress(cleanedBase, locality),
+      rawAddress: fulfillment === 'delivery' ? cleanedBase : undefined,
+      locality,
       paymentMethod,
       promoCode: promoResult.valid ? promoResult.code : undefined,
       discountAmount,
@@ -333,81 +421,96 @@ export function CartDrawer({
 
               {/* Cart Items */}
               <div className="flex flex-col gap-3">
-                {items.map((item) => (
-                  <div
-                    key={item.cartItemId}
-                    className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-3.5 flex flex-col gap-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#1D1B17] leading-snug">
-                          {item.name}
-                        </p>
-                        <p className="text-[11px] text-[#85746C] mt-0.5">
-                          {item.kind === 'custom-cake'
-                            ? 'Bespoke Cake · '
-                            : item.kind === 'decor'
-                              ? 'Party Decor · '
-                              : item.kind === 'gift'
-                                ? 'Gift Box · '
-                                : ''}
-                          {item.selectedVariant.label}
-                          {item.selectedAddons.length > 0
-                            ? ` · + ${item.selectedAddons.map((a) => a.name).join(', ')}`
-                            : ''}
-                        </p>
-                        {item.customCakeLockCode && (
-                          <p className="text-[11px] font-mono font-semibold text-[#1E6B43] mt-0.5">
-                            Locked Design {item.customCakeLockCode}
-                            {item.customCakeSpec?.inscriptionText
-                              ? ` · “${item.customCakeSpec.inscriptionText}”`
-                              : ''}
-                          </p>
-                        )}
-                        {item.giftNote && (
-                          <p className="text-[11px] italic text-[#A5374F] mt-0.5">
-                            Note: &ldquo;{item.giftNote}&rdquo;
-                          </p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveItem(item.cartItemId)}
-                        aria-label={`Remove ${item.name}`}
-                        className="text-[#85746C] hover:text-[#B91C1C] p-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                {items.map((item) => {
+                  const thumbSrc =
+                    item.image?.trim() ||
+                    item.customCakeSpec?.referenceImageUrl?.trim() ||
+                    imageFallbackById.get(item.menuItemId) ||
+                    '';
+                  return (
+                    <div
+                      key={item.cartItemId}
+                      className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-3 flex items-start gap-3"
+                    >
+                      <CartItemThumbnail
+                        src={thumbSrc}
+                        alt={item.name}
+                        kind={item.kind}
+                      />
 
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="font-mono text-sm font-bold text-[#1D1B17] tabular-nums">
-                        ₹{(item.unitPrice * item.qty).toLocaleString('en-IN')}
-                      </span>
-                      <div className="inline-flex items-center gap-2 rounded-full border border-[#D7C2B9] px-1.5 py-0.5">
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQty(item.cartItemId, -1)}
-                          aria-label="Decrease quantity"
-                          className="w-6 h-6 rounded-full hover:bg-[#F3EDE5] flex items-center justify-center text-[#411902] cursor-pointer"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="font-mono text-xs font-bold w-4 text-center tabular-nums">
-                          {item.qty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onUpdateQty(item.cartItemId, 1)}
-                          aria-label="Increase quantity"
-                          className="w-6 h-6 rounded-full hover:bg-[#F3EDE5] flex items-center justify-center text-[#411902] cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
+                      <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#1D1B17] leading-snug">
+                              {item.name}
+                            </p>
+                            <p className="text-[11px] text-[#85746C] mt-0.5 leading-snug">
+                              {item.kind === 'custom-cake'
+                                ? 'Bespoke Cake · '
+                                : item.kind === 'decor'
+                                  ? 'Party Decor · '
+                                  : item.kind === 'gift'
+                                    ? 'Gift Box · '
+                                    : ''}
+                              {item.selectedVariant.label}
+                              {item.selectedAddons.length > 0
+                                ? ` · + ${item.selectedAddons.map((a) => a.name).join(', ')}`
+                                : ''}
+                            </p>
+                            {item.customCakeLockCode && (
+                              <p className="text-[11px] font-mono font-semibold text-[#1E6B43] mt-0.5">
+                                Locked Design {item.customCakeLockCode}
+                                {item.customCakeSpec?.inscriptionText
+                                  ? ` · “${item.customCakeSpec.inscriptionText}”`
+                                  : ''}
+                              </p>
+                            )}
+                            {item.giftNote && (
+                              <p className="text-[11px] italic text-[#A5374F] mt-0.5 line-clamp-2">
+                                Note: &ldquo;{item.giftNote}&rdquo;
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveItem(item.cartItemId)}
+                            aria-label={`Remove ${item.name}`}
+                            className="text-[#85746C] hover:text-[#B91C1C] p-1 shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-0.5">
+                          <span className="font-mono text-sm font-bold text-[#1D1B17] tabular-nums">
+                            ₹{(item.unitPrice * item.qty).toLocaleString('en-IN')}
+                          </span>
+                          <div className="inline-flex items-center gap-2 rounded-full border border-[#D7C2B9] px-1.5 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateQty(item.cartItemId, -1)}
+                              aria-label="Decrease quantity"
+                              className="w-6 h-6 rounded-full hover:bg-[#F3EDE5] flex items-center justify-center text-[#411902] cursor-pointer"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="font-mono text-xs font-bold w-4 text-center tabular-nums">
+                              {item.qty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateQty(item.cartItemId, 1)}
+                              aria-label="Increase quantity"
+                              className="w-6 h-6 rounded-full hover:bg-[#F3EDE5] flex items-center justify-center text-[#411902] cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Promo Code Input */}

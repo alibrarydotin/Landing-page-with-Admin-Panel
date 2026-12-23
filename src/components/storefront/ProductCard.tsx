@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Heart, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Heart, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { LandingThemeSettings, MenuItem } from '../../types/oms';
 import { parseYouTubeVideo } from '../../utils/youtube';
 import {
@@ -139,6 +139,7 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
 interface ProductCardProps {
   item: MenuItem;
   isFavorite: boolean;
+  cartQty?: number;
   theme?: LandingThemeSettings;
   isPromoPlaying?: boolean;
   onToggleFavorite: (id: string) => void;
@@ -151,6 +152,7 @@ interface ProductCardProps {
 export function ProductCard({
   item,
   isFavorite,
+  cartQty = 0,
   theme,
   isPromoPlaying = false,
   onToggleFavorite,
@@ -290,12 +292,32 @@ export function ProductCard({
         <button
           type="button"
           onClick={() => onQuickAdd(item)}
-          className={`px-5 py-2.5 text-xs font-semibold transition-all hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer ${
-            btnStyle ? '' : 'rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white'
+          className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            cartQty > 0
+              ? 'border border-[#1E6B43] bg-[#1E6B43] hover:bg-[#165234] text-white shadow-xs'
+              : btnStyle
+                ? 'hover:opacity-95'
+                : 'rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white hover:opacity-95'
           }`}
-          style={btnStyle}
+          style={
+            cartQty > 0
+              ? {
+                  backgroundColor: '#1E6B43',
+                  color: '#FFFFFF',
+                  borderColor: '#1E6B43',
+                  borderRadius: btnStyle?.borderRadius || '9999px',
+                }
+              : btnStyle
+          }
         >
-          Add to Cart
+          {cartQty > 0 ? (
+            <>
+              <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+              <span>{cartQty > 1 ? `Added (${cartQty})` : 'Added'}</span>
+            </>
+          ) : (
+            'Add to Cart'
+          )}
         </button>
       </div>
     </article>

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Award,
   Cake,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -78,6 +79,7 @@ interface HomeViewProps {
   defaultCustomerName?: string;
   defaultCustomerPhone?: string;
   favorites: string[];
+  cartQtyByItemId?: Record<string, number>;
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
@@ -109,6 +111,7 @@ export function HomeView({
   defaultCustomerName = '',
   defaultCustomerPhone = '',
   favorites,
+  cartQtyByItemId = {},
   onToggleFavorite,
   onQuickAdd,
   onCustomize,
@@ -499,6 +502,7 @@ export function HomeView({
                 item={item}
                 theme={theme}
                 isFavorite={favorites.includes(item.id)}
+                cartQty={cartQtyByItemId[item.id] ?? 0}
                 isPromoPlaying={activePromoId === item.id}
                 onToggleFavorite={onToggleFavorite}
                 onQuickAdd={onQuickAdd}
@@ -1076,14 +1080,32 @@ export function HomeView({
                         <span className="font-mono text-xs font-bold text-[#411902] tabular-nums">
                           ₹{item.price}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onQuickAdd(item)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] bg-[#FAF2E6] hover:bg-[#411902] text-[#411902] hover:text-[#FCE6B8] border border-[#DECAB5] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Add</span>
-                        </button>
+                        {(() => {
+                          const qtyInCart = cartQtyByItemId[item.id] ?? 0;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => onQuickAdd(item)}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[9px] border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                qtyInCart > 0
+                                  ? 'bg-[#1E6B43] hover:bg-[#165234] text-white border-[#1E6B43]'
+                                  : 'bg-[#FAF2E6] hover:bg-[#411902] text-[#411902] hover:text-[#FCE6B8] border-[#DECAB5]'
+                              }`}
+                            >
+                              {qtyInCart > 0 ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                                  <span>{qtyInCart > 1 ? `Added (${qtyInCart})` : 'Added'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Add</span>
+                                </>
+                              )}
+                            </button>
+                          );
+                        })()}
                       </div>
                     </div>
                   ))}

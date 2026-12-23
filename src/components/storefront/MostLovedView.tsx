@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Crown, Plus, Sparkles, Star } from 'lucide-react';
+import { Check, Crown, Plus, Sparkles, Star } from 'lucide-react';
 import { LovedCombo, LovedProductRank, MenuItem } from '../../types/oms';
 import { MenuThumbnail } from '../MenuThumbnail';
 
@@ -8,6 +8,7 @@ interface MostLovedViewProps {
   mostLoved: LovedProductRank[];
   lovedCombos: LovedCombo[];
   menuItems: MenuItem[];
+  cartQtyByItemId?: Record<string, number>;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
   onAddCombo: (items: MenuItem[], comboTitle: string) => void;
@@ -17,6 +18,7 @@ export function MostLovedView({
   mostLoved,
   lovedCombos,
   menuItems,
+  cartQtyByItemId = {},
   onQuickAdd,
   onCustomize,
   onAddCombo,
@@ -148,13 +150,33 @@ export function MostLovedView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => onQuickAdd(currentDish)}
-                        className="px-6 py-3 rounded-full bg-[#FEB693] hover:bg-[#feb086] text-[#411902] text-xs font-bold transition-colors cursor-pointer"
-                      >
-                        Add to Cart · ₹{currentDish.price}
-                      </button>
+                      {(() => {
+                        const qtyInCart = cartQtyByItemId[currentDish.id] ?? 0;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => onQuickAdd(currentDish)}
+                            className={`inline-flex items-center gap-1.5 px-6 py-3 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                              qtyInCart > 0
+                                ? 'bg-[#1E6B43] hover:bg-[#165234] text-white'
+                                : 'bg-[#FEB693] hover:bg-[#feb086] text-[#411902]'
+                            }`}
+                          >
+                            {qtyInCart > 0 ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                                <span>
+                                  {qtyInCart > 1
+                                    ? `Added (${qtyInCart}) · ₹${currentDish.price}`
+                                    : `Added · ₹${currentDish.price}`}
+                                </span>
+                              </>
+                            ) : (
+                              `Add to Cart · ₹${currentDish.price}`
+                            )}
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
                         onClick={() => onCustomize(currentDish)}
@@ -244,13 +266,29 @@ export function MostLovedView({
                     <span className="font-mono text-base font-bold text-[#1D1B17] tabular-nums">
                       ₹{dish.price}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onQuickAdd(dish)}
-                      className="px-4 py-2 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold transition-colors cursor-pointer"
-                    >
-                      Add to Cart
-                    </button>
+                    {(() => {
+                      const qtyInCart = cartQtyByItemId[dish.id] ?? 0;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onQuickAdd(dish)}
+                          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                            qtyInCart > 0
+                              ? 'bg-[#1E6B43] hover:bg-[#165234] text-white'
+                              : 'bg-[#411902] hover:bg-[#5C2E14] text-white'
+                          }`}
+                        >
+                          {qtyInCart > 0 ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                              <span>{qtyInCart > 1 ? `Added (${qtyInCart})` : 'Added'}</span>
+                            </>
+                          ) : (
+                            'Add to Cart'
+                          )}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </article>
               );

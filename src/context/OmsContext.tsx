@@ -2202,7 +2202,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       name: String(it.name || 'Menu Item').slice(0, 120),
       qty: Math.max(1, Math.min(200, Math.round(Number(it.qty) || 1))),
       unitPrice: Math.max(0, Math.min(1000000, Number(it.unitPrice) || 0)),
-      ...(it.notes ? { notes: String(it.notes).slice(0, 200) } : {}),
+      ...(it.notes ? { notes: String(it.notes).slice(0, 800) } : {}),
     }));
     const rawCreatedIso = normalizeLegacyOrderTimestamp(order.createdAt || '', order.id);
     const safeCreatedAtIso = (
@@ -2297,7 +2297,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       name: String(it.name || 'Menu Item').slice(0, 120),
       qty: Math.max(1, Math.min(200, Math.round(Number(it.qty) || 1))),
       unitPrice: Math.max(0, Math.min(1000000, Number(it.unitPrice) || 0)),
-      ...(it.notes ? { notes: String(it.notes).slice(0, 200) } : {}),
+      ...(it.notes ? { notes: String(it.notes).slice(0, 800) } : {}),
     }));
     const patch: Record<string, unknown> = {
       customerName: (order.customerName.trim() || 'Walk-in Guest').slice(0, 120),
@@ -3924,7 +3924,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
           name: `Custom Cake [${target.lockCode}] ${target.weightKg}kg ${target.tiers}-Tier (${target.shape})`,
           qty: 1,
           unitPrice: target.estimatedTotal,
-          notes: `Name: "${target.inscriptionText || 'None'}" (${target.inscriptionStyle}) · Frosting: ${target.frostingColorHex.toUpperCase()} · Drip/Accent: ${target.accentColorHex.toUpperCase()} · ${target.dietaryPreference} · Photo: ${
+          customCakeLockCode: target.lockCode,
+          customCakeSpec: target,
+          notes: `Name: "${target.inscriptionText || 'None'}" (${target.inscriptionStyle}) · Frosting: ${target.frostingColorHex.toUpperCase()} · Top Accent: ${(target.topAccentColorHex || target.accentColorHex).toUpperCase()} · Bottom Pipe: ${(target.bottomAccentColorHex || target.accentColorHex).toUpperCase()} · Drip: ${target.dripPlacement || 'Top Tier Only'} (${target.dripStyle || 'Classic Glossy'}) · Top Crown: ${target.topBorderStyle || 'Pearls'} · Bottom Border: ${target.bottomBorderStyle || 'Pearl Beading'} · Texture: ${target.sideTexture || 'Smooth Velvet'} · Finish: ${target.surfaceFinish || 'Matte Satin'} · Garnish: ${target.garnishScatter || 'None'} · ${target.dietaryPreference} · Photo: ${
             target.referenceImageUrl ? 'Attached' : 'None'
           } · Brands: ${brandsSummary}${
             target.chefNotes ? ` · Chef: ${target.chefNotes}` : ''

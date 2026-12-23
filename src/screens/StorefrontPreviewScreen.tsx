@@ -82,6 +82,7 @@ import {
   LS_CART_KEY,
   LS_FAVORITES_KEY,
   LS_ORDERS_KEY,
+  cleanBaseAddress,
   LS_PROFILE_KEY,
   LS_REVIEWS_KEY,
   mapOmsOrderToOrderRecord,
@@ -186,6 +187,7 @@ export function StorefrontPreviewScreen({
     exhibitionRegistrations,
     cakeMaterials,
     cakeExamples,
+    lockedCakeDesigns,
     saveLockedCakeDesign,
     updateLockedCakeDesignStatus,
     voteExhibitionPresenter,
@@ -227,10 +229,21 @@ export function StorefrontPreviewScreen({
   const [cart, setCart] = useState<CartItem[]>(() =>
     readStoredJson<CartItem[]>(LS_CART_KEY, [])
   );
+  const cartQtyByItemId = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const entry of cart) {
+      map[entry.menuItemId] = (map[entry.menuItemId] ?? 0) + entry.qty;
+    }
+    return map;
+  }, [cart]);
   const [promoCode, setPromoCode] = useState<string>(() => readStoredPromo());
-  const [profile, setProfile] = useState<CustomerProfile>(() =>
-    readStoredJson<CustomerProfile>(LS_PROFILE_KEY, DEFAULT_CUSTOMER_PROFILE)
-  );
+  const [profile, setProfile] = useState<CustomerProfile>(() => {
+    const loaded = readStoredJson<CustomerProfile>(LS_PROFILE_KEY, DEFAULT_CUSTOMER_PROFILE);
+    return {
+      ...loaded,
+      address: cleanBaseAddress(loaded.address || '', loaded.locality),
+    };
+  });
   const [storedOrders, setStoredOrders] = useState<OrderRecord[]>(() =>
     readStoredJson<OrderRecord[]>(LS_ORDERS_KEY, [])
   );
@@ -251,6 +264,7 @@ export function StorefrontPreviewScreen({
     undefined
   );
   const [prefillCakeExample, setPrefillCakeExample] = useState<CakeDesignExample | null>(null);
+  const [prefillCakeDesign, setPrefillCakeDesign] = useState<LockedCakeDesign | null>(null);
   const [bulkPrefill, setBulkPrefill] = useState<BulkPrefillState | null>(null);
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
@@ -805,7 +819,7 @@ export function StorefrontPreviewScreen({
         priceDelta: 0,
       },
       selectedAddons: [],
-      giftNote: `Name: "${design.inscriptionText}" (${design.inscriptionStyle}) · Frosting: ${design.frostingColorHex.toUpperCase()} · Drip/Accent: ${design.accentColorHex.toUpperCase()} · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
+      giftNote: `Name: "${design.inscriptionText}" (${design.inscriptionStyle}) · Frosting: ${design.frostingColorHex.toUpperCase()} · Top Accent: ${(design.topAccentColorHex || design.accentColorHex).toUpperCase()} · Bottom Pipe: ${(design.bottomAccentColorHex || design.accentColorHex).toUpperCase()} · Drip: ${design.dripPlacement || 'Top Tier Only'} (${design.dripStyle || 'Classic Glossy'}) · Top Crown: ${design.topBorderStyle || 'Pearls'} · Bottom Border: ${design.bottomBorderStyle || 'Pearl Beading'} · Texture: ${design.sideTexture || 'Smooth Velvet'} · Finish: ${design.surfaceFinish || 'Matte Satin'} · Garnish: ${design.garnishScatter || 'None'} · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
       qty: 1,
       unitPrice: design.estimatedTotal,
       kind: 'custom-cake',
@@ -905,6 +919,8 @@ export function StorefrontPreviewScreen({
     customerName: string;
     customerPhone: string;
     address: string;
+    rawAddress?: string;
+    locality?: string;
     paymentMethod: 'UPI' | 'Card' | 'Cash';
     promoCode?: string;
     discountAmount: number;
@@ -954,6 +970,12 @@ export function StorefrontPreviewScreen({
         qty: c.qty,
         unitPrice: c.unitPrice,
         notes: c.giftNote,
+        ...(c.kind === 'custom-cake'
+          ? {
+              customCakeLockCode: c.customCakeLockCode,
+              customCakeSpec: c.customCakeSpec,
+            }
+          : {}),
       })),
       total: payload.total,
       paymentMethod: payload.paymentMethod,
@@ -1011,13 +1033,21 @@ export function StorefrontPreviewScreen({
     const earnedPoints = calculateEarnedPoints(payload.total, settings);
     const redeemedPts = Math.max(0, Math.floor(payload.pointsRedeemed || 0));
     setStoredOrders((prev) => [record, ...prev]);
-    setProfile((prev) => ({
-      ...prev,
-      name: prev.name || payload.customerName,
-      phone: prev.phone || payload.customerPhone,
-      address: payload.fulfillment === 'delivery' ? payload.address : prev.address,
-      scoopPoints: Math.max(0, prev.scoopPoints - redeemedPts) + earnedPoints,
-    }));
+    setProfile((prev) => {
+      const nextLocality = payload.locality || prev.locality;
+      const nextAddress =
+        payload.fulfillment === 'delivery'
+          ? cleanBaseAddress(payload.rawAddress ?? payload.address, nextLocality)
+          : cleanBaseAddress(prev.address, nextLocality);
+      return {
+        ...prev,
+        name: prev.name || payload.customerName,
+        phone: prev.phone || payload.customerPhone,
+        locality: nextLocality,
+        address: nextAddress,
+        scoopPoints: Math.max(0, prev.scoopPoints - redeemedPts) + earnedPoints,
+      };
+    });
     setCart([]);
     setCartOpen(false);
     setActiveOrderId(cleanId);
@@ -1114,7 +1144,10 @@ export function StorefrontPreviewScreen({
   };
 
   const handleSaveProfile = (next: CustomerProfile) => {
-    setProfile(next);
+    setProfile({
+      ...next,
+      address: cleanBaseAddress(next.address || '', next.locality),
+    });
     if (storefrontAccount) {
       updateStorefrontAccount({
         name: next.name || storefrontAccount.name,
@@ -1274,6 +1307,7 @@ export function StorefrontPreviewScreen({
             defaultCustomerName={profile.name}
             defaultCustomerPhone={profile.phone}
             favorites={favorites}
+            cartQtyByItemId={cartQtyByItemId}
             onToggleFavorite={handleToggleFavorite}
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
@@ -1327,6 +1361,7 @@ export function StorefrontPreviewScreen({
             selectedCategory={selectedMenuCategory}
             onSelectCategory={setSelectedMenuCategory}
             favorites={favorites}
+            cartQtyByItemId={cartQtyByItemId}
             onToggleFavorite={handleToggleFavorite}
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
@@ -1346,6 +1381,7 @@ export function StorefrontPreviewScreen({
             materials={cakeMaterials}
             examples={cakeExamples}
             prefillExample={prefillCakeExample}
+            prefillDesign={prefillCakeDesign}
             customerName={profile.name}
             customerPhone={profile.phone}
             defaultMediaProvider={settings.defaultMediaProvider}
@@ -1412,6 +1448,7 @@ export function StorefrontPreviewScreen({
             mostLoved={mostLoved}
             lovedCombos={lovedCombos}
             menuItems={menuItems}
+            cartQtyByItemId={cartQtyByItemId}
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
             onAddCombo={handleAddComboToCart}
@@ -1533,6 +1570,7 @@ export function StorefrontPreviewScreen({
             outlets={outlets}
             settings={settings}
             staff={staff}
+            lockedCakeDesigns={lockedCakeDesigns}
             isAdminPreview={!isPublic}
             onSelectOrder={setActiveOrderId}
             onSimulateNextStage={handleSimulateNextStage}
@@ -1661,6 +1699,9 @@ export function StorefrontPreviewScreen({
             : storefrontOutletStatus.status
         }
         theme={activeTheme}
+        menuItems={menuItems}
+        decorItems={decorItems}
+        giftItems={giftItems}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateCartQty}
         onRemoveItem={handleRemoveCartItem}
@@ -1682,6 +1723,8 @@ export function StorefrontPreviewScreen({
         favorites={favorites}
         menuItems={menuItems}
         orders={mergedOrders}
+        outlets={outlets}
+        lockedCakeDesigns={lockedCakeDesigns}
         bulkInquiries={bulkInquiries}
         cateringPricing={cateringPricing}
         onClose={() => setAccountOpen(false)}
@@ -1703,6 +1746,12 @@ export function StorefrontPreviewScreen({
         visitedPageSlugs={visitedPageSlugs}
         nowMs={retiredNowMs}
         onOpenRetiredPage={navigateCustomPage}
+        onLoadSavedCake={(design) => {
+          setPrefillCakeExample(null);
+          setPrefillCakeDesign(design);
+          setAccountOpen(false);
+          navigateRoute('cake-studio');
+        }}
       />
 
       {viewingCredential && (
