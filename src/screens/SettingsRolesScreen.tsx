@@ -241,8 +241,14 @@ export function SettingsRolesScreen() {
 
   // Shared Cloud Media Library picker target
   const [mediaPickerTarget, setMediaPickerTarget] = useState<
-    'event-create-photo' | 'event-edit-photo' | 'ad-video' | 'ad-poster' | null
+    | 'event-create-photo'
+    | 'event-edit-photo'
+    | 'ad-video'
+    | 'ad-poster'
+    | 'hero-slide-photo'
+    | null
   >(null);
+  const [heroPickerSlideId, setHeroPickerSlideId] = useState<string | null>(null);
 
   // Store & POS state
   const billModifyFloor = getBillModifyFloorMinutes(settings.billModifyTimerMinutes);
@@ -1833,6 +1839,23 @@ export function SettingsRolesScreen() {
                             >
                               Apply URL
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHeroPickerSlideId(slide.id);
+                                setMediaPickerTarget('hero-slide-photo');
+                              }}
+                              title="Pick from Central Cloud Media Library"
+                              className="h-8 px-2.5 rounded-sm border border-light-outline-variant bg-[#fffaf4] text-light-on-surface font-label text-[11px] font-semibold inline-flex items-center justify-center gap-1 hover:border-light-primary hover:text-light-primary transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <span
+                                className="material-symbols-outlined text-[14px]"
+                                aria-hidden="true"
+                              >
+                                perm_media
+                              </span>
+                              <span>Library</span>
+                            </button>
                           </div>
 
                           {/* Active & Date/Time Auto-Schedule Row */}
@@ -2678,7 +2701,10 @@ export function SettingsRolesScreen() {
               {/* Shared Cloud Media Library Drawer */}
               <CentralMediaUploadDrawer
                 open={mediaPickerTarget !== null}
-                onClose={() => setMediaPickerTarget(null)}
+                onClose={() => {
+                  setMediaPickerTarget(null);
+                  setHeroPickerSlideId(null);
+                }}
                 kindFilter={mediaPickerTarget === 'ad-video' ? 'video' : 'image'}
                 title={
                   mediaPickerTarget === 'ad-video'
@@ -2687,7 +2713,9 @@ export function SettingsRolesScreen() {
                       ? 'Select or Upload Ad Cover Poster'
                       : mediaPickerTarget === 'event-edit-photo'
                         ? 'Replace Event Photo from Cloud Library'
-                        : 'Select or Upload Event Photo'
+                        : mediaPickerTarget === 'hero-slide-photo'
+                          ? 'Replace Hero Banner Slide from Cloud Library'
+                          : 'Select or Upload Event Photo'
                 }
                 onSelectUrl={(url, rec) => {
                   if (mediaPickerTarget === 'ad-video') {
@@ -2705,6 +2733,14 @@ export function SettingsRolesScreen() {
                     setEditEvtPhotoMeta(`${rec.provider} · Media Library`);
                     setEditEvtPhotoUrlDraft('');
                     showToast('Event photo updated — click Save Changes');
+                  } else if (mediaPickerTarget === 'hero-slide-photo' && heroPickerSlideId) {
+                    updateHeroSlide(heroPickerSlideId, {
+                      imageUrl: url,
+                      metaInfo: `${rec.provider} · Media Library`,
+                    });
+                    setHeroSlideUrlDrafts((prev) => ({ ...prev, [heroPickerSlideId]: '' }));
+                    setHeroPickerSlideId(null);
+                    showToast('Hero banner slide updated from Cloud Media Library & synced live');
                   } else {
                     setEvtPhotoUrl(url);
                     setEvtPhotoMeta(`${rec.provider} · Media Library`);

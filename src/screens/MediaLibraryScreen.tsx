@@ -82,8 +82,10 @@ export function MediaLibraryScreen() {
   const [queue, setQueue] = useState<QueuedUploadItem[]>([]);
   const [isUploadingBatch, setIsUploadingBatch] = useState(false);
   const [highlightUploadZone, setHighlightUploadZone] = useState(false);
+  const [lastUploadNotice, setLastUploadNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadZoneRef = useRef<HTMLElement | null>(null);
+  const postUploadTimerRef = useRef<number | null>(null);
 
   const [records, setRecords] = useState<CloudMediaRecord[]>([]);
   const [recordsLoading, setRecordsLoading] = useState(true);
@@ -354,9 +356,12 @@ export function MediaLibraryScreen() {
     void refreshLogs(true);
   }, [refreshProviderStatus, refreshLibrary, refreshLogs]);
 
-  // Clean up object URLs on unmount
+  // Clean up object URLs and pending post-upload refresh timer on unmount
   useEffect(() => {
     return () => {
+      if (postUploadTimerRef.current !== null) {
+        window.clearTimeout(postUploadTimerRef.current);
+      }
       queue.forEach((item) => {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       });
@@ -524,7 +529,7 @@ export function MediaLibraryScreen() {
         });
         cloudUploadedUrl = result.publicUrl;
 
-        await saveCloudMediaRecord({
+        const savedRec = await saveCloudMediaRecord({
           fileName: item.file.name,
           publicUrl: result.publicUrl,
           provider: result.provider,
@@ -540,6 +545,7 @@ export function MediaLibraryScreen() {
           uploadedByUid: uploaderUid,
           uploadedByEmail: uploaderEmail,
         });
+        setRecords((prev) => [savedRec, ...prev.filter((r) => r.id !== savedRec.id)]);
 
         await appendMediaUploadLog({
           action: 'upload',
@@ -614,11 +620,34 @@ export function MediaLibraryScreen() {
     }
 
     setIsUploadingBatch(false);
-    await Promise.all([refreshLibrary(), refreshLogs()]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    await Promise.all([refreshProviderStatus(), refreshLibrary(true), refreshLogs(true)]);
     if (successCount > 0 && failCount === 0) {
-      showToast(`${successCount} file(s) uploaded & saved to Central Media Library.`);
+      const msg = `${successCount} file${successCount === 1 ? '' : 's'} uploaded & saved to Central Media Library.`;
+      setLastUploadNotice(msg);
+      showToast(msg);
+      if (postUploadTimerRef.current !== null) {
+        window.clearTimeout(postUploadTimerRef.current);
+      }
+      postUploadTimerRef.current = window.setTimeout(() => {
+        postUploadTimerRef.current = null;
+        clearCompletedQueue();
+        setSearchQuery('');
+        setFilterProvider('all');
+        setFilterKind('all');
+        setFilterCategory('all');
+        setActiveTab('library');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 650);
     } else if (successCount > 0 && failCount > 0) {
       showToast(`${successCount} uploaded, ${failCount} failed. Check errors in queue/logs.`);
+      if (postUploadTimerRef.current !== null) {
+        window.clearTimeout(postUploadTimerRef.current);
+      }
+      postUploadTimerRef.current = window.setTimeout(() => {
+        postUploadTimerRef.current = null;
+        clearCompletedQueue();
+      }, 650);
     } else {
       showToast('Upload failed. Provider was NOT auto-switched; see error details.');
     }
@@ -1363,6 +1392,36 @@ export function MediaLibraryScreen() {
       {/* TAB 2: CENTRAL MEDIA LIBRARY */}
       {activeTab === 'library' && (
         <div className="flex flex-col gap-4">
+          {lastUploadNotice && (
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+              <div className="flex items-center gap-2 font-semibold">
+                <span className="material-symbols-outlined text-[18px] text-emerald-600">
+                  check_circle
+                </span>
+                <span>{lastUploadNotice}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLastUploadNotice(null);
+                    setActiveTab('upload');
+                  }}
+                  className="px-3 py-1 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800 cursor-pointer"
+                >
+                  Upload More
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLastUploadNotice(null)}
+                  className="p-1 rounded-md text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                  aria-label="Dismiss upload notice"
+                >
+                  <span className="material-symbols-outlined text-[16px]">close</span>
+                </button>
+              </div>
+            </div>
+          )}
           <div className="rounded-2xl border border-light-outline-variant bg-white p-4 flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 min-w-[200px]">
               <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[17px] text-light-on-surface-variant">
