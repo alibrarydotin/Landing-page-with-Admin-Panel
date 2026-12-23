@@ -23,6 +23,7 @@ export type ModuleId =
   | 'vendors-venues'
   | 'quotations-payments'
   | 'media-library'
+  | 'attendance'
   | 'storefront-preview';
 
 export type OrderChannel = 'Android App' | 'Website' | 'Walk-in POS';

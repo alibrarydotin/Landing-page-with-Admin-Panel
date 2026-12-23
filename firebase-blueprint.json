@@ -797,6 +797,129 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "action", "provider", "fileName", "status", "uploadedByUid", "uploadedByEmail", "createdAtIso", "createdAt"]
+    },
+    "AttendanceEmployee": {
+      "title": "AttendanceEmployee",
+      "description": "Enrolled employee directory for QR + WhatsApp OTP + Live Face Attendance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "whatsappPhone": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "maxLength": 64 },
+        "outletName": { "type": "string", "maxLength": 120 },
+        "scheduleId": { "type": "string", "maxLength": 64 },
+        "baseMonthlySalary": { "type": "number" },
+        "active": { "type": "boolean" },
+        "biometricConsentGranted": { "type": "boolean" },
+        "alternativeVerificationAllowed": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "employeeCode", "name", "whatsappPhone", "role", "outletName", "active", "biometricConsentGranted", "createdAtIso", "updatedAtIso"]
+    },
+    "AttendanceDevice": {
+      "title": "AttendanceDevice",
+      "description": "Registered physical shop Admin PC device authorized to generate attendance QR sessions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "label": { "type": "string", "maxLength": 120 },
+        "outletName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "REVOKED"] },
+        "tokenHash": { "type": "string", "maxLength": 128 },
+        "registeredByUid": { "type": "string", "maxLength": 128 },
+        "registeredAtIso": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "deviceId", "label", "outletName", "status", "tokenHash", "registeredByUid", "registeredAtIso"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Immutable verified Check-In or Check-Out attendance record with trusted server timestamp.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 32 },
+        "employeeName": { "type": "string", "maxLength": 120 },
+        "dateKeyIst": { "type": "string", "maxLength": 12 },
+        "attendanceType": { "type": "string", "enum": ["CHECK_IN", "CHECK_OUT"] },
+        "status": { "type": "string", "enum": ["VERIFIED", "MANUAL_REVIEW_APPROVED", "ALTERNATIVE_VERIFICATION", "ADMIN_MANUAL_ATTENDANCE"] },
+        "deviceId": { "type": "string", "maxLength": 64 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "captureSha256": { "type": "string", "maxLength": 128 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "serverTimestampIso": { "type": "string", "maxLength": 40 },
+        "serverTimestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "employeeId", "employeeCode", "employeeName", "dateKeyIst", "attendanceType", "status", "deviceId", "sessionId", "captureSha256", "approvedByUid", "serverTimestampIso", "serverTimestamp"]
+    },
+    "BiometricConsentRecord": {
+      "title": "BiometricConsentRecord",
+      "description": "Documented employee consent or withdrawal record for biometric face verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "consentGranted": { "type": "boolean" },
+        "alternativeProcedureRequested": { "type": "boolean" },
+        "noticeVersion": { "type": "string", "maxLength": 40 },
+        "signedByName": { "type": "string", "maxLength": 120 },
+        "recordedByUid": { "type": "string", "maxLength": 128 },
+        "recordedAtIso": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "employeeId", "consentGranted", "noticeVersion", "signedByName", "recordedByUid", "recordedAtIso"]
+    },
+    "AttendanceAuditLog": {
+      "title": "AttendanceAuditLog",
+      "description": "Append-only immutable audit log for attendance, devices, policies, consent, and payroll.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "maxLength": 64 },
+        "entityType": { "type": "string", "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "serverTimestampIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "summary", "serverTimestampIso", "createdAt"]
+    },
+    "AttendancePolicy": {
+      "title": "AttendancePolicy",
+      "description": "Global attendance QR/OTP expiry, face threshold, retention, and window enforcement settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "qrExpirySeconds": { "type": "number" },
+        "otpExpirySeconds": { "type": "number" },
+        "otpMaxAttempts": { "type": "number" },
+        "faceMatchThreshold": { "type": "number" },
+        "faceLivenessThreshold": { "type": "number" },
+        "biometricRetentionDays": { "type": "number" },
+        "updatedAtIso": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "qrExpirySeconds", "otpExpirySeconds", "otpMaxAttempts", "biometricRetentionDays", "updatedAtIso"]
+    },
+    "PayrollRecord": {
+      "title": "PayrollRecord",
+      "description": "Monthly attendance-linked payroll preview and owner-approved finalized payout record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "monthKey": { "type": "string", "maxLength": 10 },
+        "employeeId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["DRAFT_PREVIEW", "APPROVED_FINAL"] },
+        "grossPay": { "type": "number" },
+        "netPay": { "type": "number" },
+        "generatedAtIso": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "monthKey", "employeeId", "status", "grossPay", "netPay", "generatedAtIso"]
     }
   },
   "firestore": {
@@ -911,6 +1034,78 @@
     "/mediaUploadLogs/{logId}": {
       "schema": { "$ref": "#/entities/MediaUploadLog" },
       "description": "Immutable upload, replacement, deletion, and error audit logs for the Central Media Library."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/AttendanceEmployee" },
+      "description": "Enrolled employees for QR + WhatsApp OTP + Live Face Attendance."
+    },
+    "/attendanceDevices/{deviceId}": {
+      "schema": { "$ref": "#/entities/AttendanceDevice" },
+      "description": "Authorized physical Admin PC device registrations (Owner-only management)."
+    },
+    "/attendanceQrSessions/{sessionId}": {
+      "schema": { "type": "object" },
+      "description": "Short-lived single-use dynamic QR sessions (server/Cloud Functions only)."
+    },
+    "/attendanceOtpSessions/{sessionId}": {
+      "schema": { "type": "object" },
+      "description": "Hashed WhatsApp OTP verification state (strictly server/Cloud Functions only — denied to all clients)."
+    },
+    "/attendanceFaceProfiles/{profileId}": {
+      "schema": { "type": "object" },
+      "description": "Restricted biometric reference profiles (server/Cloud Functions only)."
+    },
+    "/attendanceVerificationLogs/{logId}": {
+      "schema": { "type": "object" },
+      "description": "Append-only verification step telemetry and failure audit trail."
+    },
+    "/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Immutable Check-In and Check-Out attendance records stamped with trusted server time."
+    },
+    "/attendanceEvents/{eventId}": {
+      "schema": { "type": "object" },
+      "description": "Append-only attendance event stream for reporting and payroll calculation."
+    },
+    "/attendanceCorrections/{correctionId}": {
+      "schema": { "type": "object" },
+      "description": "Documented exception/annotation requests linked to immutable attendance records."
+    },
+    "/attendancePolicies/{policyId}": {
+      "schema": { "$ref": "#/entities/AttendancePolicy" },
+      "description": "Owner-configured QR, OTP, face threshold, retention, and window enforcement policies."
+    },
+    "/workSchedules/{scheduleId}": {
+      "schema": { "type": "object" },
+      "description": "Shift timing, Check-In/Out attendance windows, late grace, and overtime rules."
+    },
+    "/biometricConsentRecords/{consentId}": {
+      "schema": { "$ref": "#/entities/BiometricConsentRecord" },
+      "description": "Immutable employee biometric consent grant/withdrawal history."
+    },
+    "/performanceRecords/{recordId}": {
+      "schema": { "type": "object" },
+      "description": "Attendance-derived monthly employee performance metrics."
+    },
+    "/bonusPolicies/{policyId}": {
+      "schema": { "type": "object" },
+      "description": "Owner-configured attendance bonus, overtime multiplier, and lawful deduction rules."
+    },
+    "/payrollRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/PayrollRecord" },
+      "description": "Monthly payroll previews and Owner-approved finalized payout sheets."
+    },
+    "/salaryAdjustments/{adjustmentId}": {
+      "schema": { "type": "object" },
+      "description": "Owner-approved incentives, performance bonuses, and lawful deductions."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AttendanceAuditLog" },
+      "description": "Strictly immutable anti-tampering audit trail (append-only, never editable or deletable)."
+    },
+    "/businessSettings/{settingId}": {
+      "schema": { "type": "object" },
+      "description": "Organization attendance defaults and Super Admin alert recipients."
     }
   }
 }

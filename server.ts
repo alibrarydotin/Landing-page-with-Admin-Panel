@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { createAttendanceRouter } from './server/attendanceRouter';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1940,6 +1941,18 @@ async function startServer() {
         res.status(500).json({ ok: false, error: 'Failed to delete file from cloud provider.' });
       }
     }
+  );
+
+  // Smart QR + WhatsApp OTP + Live Face Verification Attendance API
+  app.use(
+    '/api/attendance',
+    createAttendanceRouter({
+      verifyStaffRequest,
+      getWhatsAppConfig,
+      normalizeWhatsAppPhone,
+      resolvePublicOrigin,
+      bootstrappedOwnerEmails: BOOTSTRAPPED_OWNER_EMAILS,
+    })
   );
 
   const isProd = process.env.NODE_ENV === 'production';

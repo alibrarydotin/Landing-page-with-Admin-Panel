@@ -1873,6 +1873,236 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isAdmin() && isValidId(logId);
     }
+
+    // ---------------------------------------------------------
+    // 29. Smart QR + WhatsApp OTP + Live Face Attendance Module
+    // ---------------------------------------------------------
+    function isAttendanceApprover() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        hasUserDoc() &&
+        userDoc().role in ['Store Owner', 'Outlet Manager']
+      );
+    }
+
+    // Enrolled attendance employees
+    match /employees/{employeeId} {
+      allow get: if isVerifiedUser() && isValidId(employeeId) && isAttendanceApprover();
+      allow list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() &&
+        isValidId(employeeId) &&
+        incoming().keys().hasAll([
+          'id', 'employeeCode', 'name', 'whatsappPhone', 'role',
+          'outletName', 'active', 'biometricConsentGranted',
+          'createdAtIso', 'updatedAtIso'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'employeeCode', 'linkedStaffId', 'name', 'email',
+          'whatsappPhone', 'role', 'outletName', 'scheduleId',
+          'baseMonthlySalary', 'active', 'enrolledFaceCaptureId',
+          'faceEnrolledAtIso', 'biometricConsentId',
+          'biometricConsentGranted', 'alternativeVerificationAllowed',
+          'createdAtIso', 'updatedAtIso'
+        ]) &&
+        incoming().id == employeeId &&
+        isStr(incoming().employeeCode, 3, 32) &&
+        isStr(incoming().name, 2, 120) &&
+        isStr(incoming().whatsappPhone, 10, 20) &&
+        (incoming().active is bool) &&
+        (incoming().biometricConsentGranted is bool);
+      allow delete: if false;
+    }
+
+    // Registered physical Admin PC devices (tokenHash never exposed publicly; Owner only)
+    match /attendanceDevices/{deviceId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(deviceId) &&
+        incoming().keys().hasAll([
+          'id', 'deviceId', 'label', 'outletName', 'status',
+          'tokenHash', 'registeredByUid', 'registeredAtIso'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'deviceId', 'label', 'outletName', 'status',
+          'tokenHash', 'tokenPrefix', 'registeredByUid',
+          'registeredByEmail', 'registeredAtIso', 'lastSeenAtIso',
+          'revokedAtIso', 'statusNote'
+        ]) &&
+        incoming().status in ['ACTIVE', 'SUSPENDED', 'REVOKED'] &&
+        isStr(incoming().tokenHash, 32, 128);
+      allow delete: if false;
+    }
+
+    // Strictly server / Cloud Functions ONLY — zero direct client access
+    match /attendanceQrSessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    match /attendanceOtpSessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    match /attendanceFaceProfiles/{profileId} {
+      allow read, write: if false;
+    }
+
+    // Immutable attendance verification logs
+    match /attendanceVerificationLogs/{logId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() && isValidId(logId) && isAttendanceApprover();
+      allow update, delete: if false;
+    }
+
+    // Immutable attendance Check-In / Check-Out records (no edit or delete)
+    match /attendanceRecords/{recordId} {
+      allow get: if isVerifiedUser() && isValidId(recordId) && isAttendanceApprover();
+      allow list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() &&
+        isValidId(recordId) &&
+        isAttendanceApprover() &&
+        incoming().keys().hasAll([
+          'id', 'employeeId', 'employeeCode', 'employeeName',
+          'dateKeyIst', 'attendanceType', 'status', 'deviceId',
+          'sessionId', 'captureSha256', 'approvedByUid',
+          'serverTimestampIso', 'serverTimestamp'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'employeeId', 'employeeCode', 'employeeName', 'role',
+          'outletName', 'dateKeyIst', 'attendanceType', 'status',
+          'dayOutcome', 'lateMinutes', 'overtimeMinutes', 'deviceId',
+          'sessionId', 'captureId', 'captureSha256',
+          'whatsappVerified', 'faceStatus', 'livenessStatus',
+          'faceMatchScore', 'livenessScore', 'faceProvider',
+          'alternativeVerificationUsed', 'approvedByUid',
+          'approvedByEmail', 'approvedByRole', 'reason',
+          'superAdminNotified', 'serverTimestampMs',
+          'serverTimestampIso', 'serverTimestampIst',
+          'windowOpenAtCapture', 'serverTimestamp'
+        ]) &&
+        incoming().id == recordId &&
+        incoming().attendanceType in ['CHECK_IN', 'CHECK_OUT'] &&
+        incoming().status in [
+          'VERIFIED', 'MANUAL_REVIEW_APPROVED',
+          'ALTERNATIVE_VERIFICATION', 'ADMIN_MANUAL_ATTENDANCE'
+        ] &&
+        incoming().approvedByUid == request.auth.uid &&
+        incoming().serverTimestamp == request.time;
+      allow update, delete: if false;
+    }
+
+    // Immutable attendance event stream
+    match /attendanceEvents/{eventId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() && isValidId(eventId) && isAttendanceApprover();
+      allow update, delete: if false;
+    }
+
+    // Documented correction/annotation requests (never overwrite original record)
+    match /attendanceCorrections/{correctionId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() &&
+        isValidId(correctionId) &&
+        isAttendanceApprover() &&
+        incoming().requestedByUid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        isStr(incoming().reason, 5, 300);
+      allow update: if isAdmin() &&
+        isValidId(correctionId) &&
+        incoming().status in ['APPROVED', 'REJECTED'];
+      allow delete: if false;
+    }
+
+    // Owner-configured attendance policies & shift schedules
+    match /attendancePolicies/{policyId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() && isValidId(policyId);
+      allow delete: if false;
+    }
+
+    match /workSchedules/{scheduleId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() && isValidId(scheduleId);
+      allow delete: if false;
+    }
+
+    // Immutable biometric consent grant/withdrawal history
+    match /biometricConsentRecords/{consentId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() &&
+        isValidId(consentId) &&
+        isAttendanceApprover() &&
+        incoming().keys().hasAll([
+          'id', 'employeeId', 'consentGranted',
+          'noticeVersion', 'signedByName', 'recordedByUid',
+          'recordedAtIso'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'employeeId', 'employeeCode', 'employeeName',
+          'consentGranted', 'alternativeProcedureRequested',
+          'noticeVersion', 'retentionDaysAgreed', 'signedByName',
+          'recordedByUid', 'recordedByEmail', 'notes',
+          'recordedAtIso', 'revokedAtIso'
+        ]) &&
+        incoming().recordedByUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Performance, Bonus Policy, Adjustments & Payroll (Owner approves final)
+    match /performanceRecords/{recordId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() && isValidId(recordId);
+      allow delete: if false;
+    }
+
+    match /bonusPolicies/{policyId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() && isValidId(policyId);
+      allow delete: if false;
+    }
+
+    match /salaryAdjustments/{adjustmentId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isAdmin() && isValidId(adjustmentId);
+      allow update, delete: if false;
+    }
+
+    match /payrollRecords/{recordId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isAdmin() && isValidId(recordId);
+      allow update: if isAdmin() &&
+        isValidId(recordId) &&
+        existing().status == 'DRAFT_PREVIEW' &&
+        incoming().status in ['DRAFT_PREVIEW', 'APPROVED_FINAL'];
+      allow delete: if false;
+    }
+
+    // Strictly immutable anti-tampering audit trail (append-only, never editable or deletable)
+    match /auditLogs/{logId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isAttendanceApprover() &&
+        incoming().keys().hasAll([
+          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'entityType', 'entityId', 'summary',
+          'serverTimestampIso', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'entityType', 'entityId', 'summary', 'previousValue',
+          'newValue', 'deviceId', 'serverTimestampIso',
+          'immutable', 'createdAt'
+        ]) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /businessSettings/{settingId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() && isValidId(settingId);
+      allow delete: if false;
+    }
   }
 }
 
