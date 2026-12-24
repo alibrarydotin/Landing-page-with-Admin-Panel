@@ -502,20 +502,20 @@ export function AccountModal({
               </div>
 
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold tracking-[0.12em] text-[#E6B980]">
-                  <span>{memberTier} Tier</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold tracking-[0.12em] text-[#E6B980]">
+                  <span className="whitespace-nowrap">{memberTier} Tier</span>
                   {linkedCustomer && (
                     <>
-                      <span aria-hidden="true" className="text-[#E6B980]/45">
+                      <span aria-hidden="true" className="hidden sm:inline text-[#E6B980]/45">
                         ·
                       </span>
-                      <span className="tracking-normal font-medium text-[#D7C2B9]">
+                      <span className="tracking-normal font-medium text-[#D7C2B9] whitespace-nowrap">
                         POS Counter Synced
                       </span>
                     </>
                   )}
                 </div>
-                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#FFFDF9] truncate mt-0.5 leading-tight">
+                <h2 className="font-display text-lg sm:text-2xl font-bold text-[#FFFDF9] break-words sm:truncate mt-0.5 leading-tight">
                   {displayName || 'Scoop Club Guest'}
                 </h2>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
@@ -534,7 +534,7 @@ export function AccountModal({
                           : 'Upload Profile Photo'}
                     </span>
                   </button>
-                  <span aria-hidden="true" className="text-[#E6B980]/30 text-xs">
+                  <span aria-hidden="true" className="hidden sm:inline text-[#E6B980]/30 text-xs">
                     ·
                   </span>
                   <span className="text-[11px] text-[#D7C2B9]/85">
@@ -559,32 +559,32 @@ export function AccountModal({
 
           {/* Integrated 3-Column Scoop Club Loyalty Ledger Strip */}
           <div className="relative z-10 mt-5 pt-4 border-t border-[#E6B980]/20 grid grid-cols-3 divide-x divide-[#E6B980]/15">
-            <div className="pr-3">
-              <p className="text-[10.5px] font-medium text-[#D7C2B9]">Scoop Points</p>
-              <p className="font-mono text-base sm:text-lg font-bold text-[#F5D8A8] tabular-nums mt-0.5">
+            <div className="pr-2 sm:pr-3 min-w-0">
+              <p className="text-[10px] sm:text-[10.5px] font-medium text-[#D7C2B9] truncate">Scoop Points</p>
+              <p className="font-mono text-sm sm:text-lg font-bold text-[#F5D8A8] tabular-nums mt-0.5 whitespace-nowrap">
                 {totalPoints.toLocaleString('en-IN')} Pts
               </p>
-              <p className="text-[11px] text-[#A7E3BE] font-medium tabular-nums">
+              <p className="text-[10.5px] sm:text-[11px] text-[#A7E3BE] font-medium tabular-nums leading-snug">
                 ₹{redeemableRupees.toLocaleString('en-IN')} rewards ready
               </p>
             </div>
 
-            <div className="px-3.5">
-              <p className="text-[10.5px] font-medium text-[#D7C2B9]">Total Visits</p>
-              <p className="font-mono text-base sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5">
+            <div className="px-2.5 sm:px-3.5 min-w-0">
+              <p className="text-[10px] sm:text-[10.5px] font-medium text-[#D7C2B9] truncate">Total Visits</p>
+              <p className="font-mono text-sm sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5">
                 {totalVisits}
               </p>
-              <p className="text-[11px] text-[#D7C2B9]/80 truncate">
+              <p className="text-[10.5px] sm:text-[11px] text-[#D7C2B9]/80 truncate">
                 {locality || 'Renukoot'}
               </p>
             </div>
 
-            <div className="pl-3.5">
-              <p className="text-[10.5px] font-medium text-[#D7C2B9]">Lifetime Spend</p>
-              <p className="font-mono text-base sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5">
+            <div className="pl-2.5 sm:pl-3.5 min-w-0">
+              <p className="text-[10px] sm:text-[10.5px] font-medium text-[#D7C2B9] truncate">Lifetime Spend</p>
+              <p className="font-mono text-sm sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5 whitespace-nowrap">
                 ₹{totalSpend.toLocaleString('en-IN')}
               </p>
-              <p className="text-[11px] text-[#E6B980]/90 truncate">
+              <p className="text-[10.5px] sm:text-[11px] text-[#E6B980]/90 leading-snug">
                 {loyaltyRules.redeemPointsPerRupee} pts = ₹1 off
                 {remainderPts > 0 ? ` · ${remainderPts} pt saved` : ''}
               </p>
@@ -593,7 +593,7 @@ export function AccountModal({
         </div>
 
         {/* NAVIGATION TABS */}
-        <div className="px-6 sm:px-7 bg-[#FFFDF9] border-b border-[#D7C2B9]/65 flex items-center gap-1 sm:gap-2 overflow-x-auto shrink-0">
+        <div className="px-4 sm:px-7 bg-[#FFFDF9] border-b border-[#D7C2B9]/65 flex items-center gap-1 sm:gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0">
           {(
             [
               { id: 'profile', label: 'My Profile', count: null },
@@ -883,47 +883,39 @@ export function AccountModal({
                 orders.map((ord) => (
                   <div
                     key={ord.id}
-                    className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-4 flex flex-wrap items-center justify-between gap-3 hover:border-[#C98A1A]/55 transition-colors"
+                    className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:border-[#C98A1A]/55 transition-colors min-w-0 overflow-hidden"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <p className="font-mono text-sm font-bold text-[#411902]">
-                          #{ord.id}
-                        </p>
-                        <span aria-hidden="true" className="text-[#C9B3A8]">
-                          ·
-                        </span>
-                        <span
-                          className={`text-[11px] font-semibold ${
-                            ord.channel === 'Walk-in POS'
-                              ? 'text-[#7A3516]'
-                              : 'text-[#1E6B43]'
-                          }`}
-                        >
-                          {ord.channel === 'Walk-in POS' ? 'POS Counter Bill' : 'Online Order'}
-                        </span>
-                        {ord.status === 'Cancelled' && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#991B1B] text-[10px] font-bold">
-                            Cancelled
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-2 gap-y-1 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                          <p className="font-mono text-sm font-bold text-[#411902] whitespace-nowrap">
+                            #{ord.id}
+                          </p>
+                          <span aria-hidden="true" className="hidden sm:inline text-[#C9B3A8]">
+                            ·
                           </span>
-                        )}
-                        {ord.lastEditedAtIso && ord.status !== 'Cancelled' && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-bold">
-                            Updated
+                          <span
+                            className={`text-[11px] font-semibold whitespace-nowrap ${
+                              ord.channel === 'Walk-in POS'
+                                ? 'text-[#7A3516]'
+                                : 'text-[#1E6B43]'
+                            }`}
+                          >
+                            {ord.channel === 'Walk-in POS' ? 'POS Counter Bill' : 'Online Order'}
                           </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-[#52443D] mt-1 flex flex-wrap items-baseline gap-x-1.5">
-                        <span>{ord.items.length} item(s)</span>
-                        <span aria-hidden="true">·</span>
-                        <OrderDateTimeBadge
-                          value={ord.createdAt}
-                          recordId={ord.id}
-                          variant="storefront"
-                        />
-                        <span aria-hidden="true">·</span>
+                          {ord.status === 'Cancelled' && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#991B1B] text-[10px] font-bold whitespace-nowrap">
+                              Cancelled
+                            </span>
+                          )}
+                          {ord.lastEditedAtIso && ord.status !== 'Cancelled' && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-bold whitespace-nowrap">
+                              Updated
+                            </span>
+                          )}
+                        </div>
                         <span
-                          className={`font-mono font-bold tabular-nums ${
+                          className={`sm:hidden font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
                             ord.status === 'Cancelled'
                               ? 'line-through text-[#991B1B]'
                               : 'text-[#1D1B17]'
@@ -931,19 +923,46 @@ export function AccountModal({
                         >
                           ₹{ord.total.toLocaleString('en-IN')}
                         </span>
-                      </p>
+                      </div>
+
+                      <div className="text-xs text-[#52443D] flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="whitespace-nowrap font-medium">
+                          {ord.items.length} item(s)
+                        </span>
+                        <span aria-hidden="true" className="text-[#C9B3A8]">
+                          ·
+                        </span>
+                        <OrderDateTimeBadge
+                          value={ord.createdAt}
+                          recordId={ord.id}
+                          variant="storefront"
+                        />
+                        <span aria-hidden="true" className="hidden sm:inline text-[#C9B3A8]">
+                          ·
+                        </span>
+                        <span
+                          className={`hidden sm:inline font-mono font-bold tabular-nums whitespace-nowrap ${
+                            ord.status === 'Cancelled'
+                              ? 'line-through text-[#991B1B]'
+                              : 'text-[#1D1B17]'
+                          }`}
+                        >
+                          ₹{ord.total.toLocaleString('en-IN')}
+                        </span>
+                      </div>
+
                       {ord.status === 'Cancelled' && ord.cancelReason && (
-                        <p className="text-[11px] text-[#991B1B] mt-0.5 truncate">
+                        <p className="text-[11px] text-[#991B1B] break-words sm:truncate">
                           Reason: {ord.cancelReason}
                         </p>
                       )}
                       {ord.items.length > 0 && (
-                        <p className="text-[11px] text-[#7A6961] mt-1 truncate">
+                        <p className="text-[11px] text-[#7A6961] line-clamp-2 sm:truncate">
                           {ord.items.map((it) => `${it.qty}× ${it.name}`).join(', ')}
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 pt-2.5 sm:pt-0 border-t border-[#EFE2D8] sm:border-t-0 shrink-0 w-full sm:w-auto">
                       <button
                         type="button"
                         disabled={downloadingOrderId === ord.id}
@@ -1016,9 +1035,9 @@ export function AccountModal({
                           })();
                         }}
                         title="Download A4 Order Bill PDF"
-                        className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#411902] hover:text-[#F5D8A8] text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+                        className="inline-flex items-center justify-center gap-1 w-full sm:w-auto px-3 py-2 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#411902] hover:text-[#F5D8A8] text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <Download className="w-3.5 h-3.5 shrink-0" />
                         <span>{downloadingOrderId === ord.id ? 'Saving...' : 'A4 PDF'}</span>
                       </button>
                       <button
@@ -1027,7 +1046,7 @@ export function AccountModal({
                           onClose();
                           onTrackOrder(ord.id);
                         }}
-                        className="px-4 py-2 rounded-full bg-[#F5EDE3] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        className="inline-flex items-center justify-center w-full sm:w-auto px-4 py-2 rounded-full bg-[#F5EDE3] hover:bg-[#411902] hover:text-white text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
                         Track Order →
                       </button>
