@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useOms } from '../../context/OmsContext';
 import {
@@ -36,7 +36,9 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
   const { setActiveModule, settings, showToast } = useOms();
   const [records, setRecords] = useState<CloudMediaRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
   const [search, setSearch] = useState('');
   const [selectedKind, setSelectedKind] = useState<CloudMediaFileKind | 'all'>(kindFilter);
   const [selectedProvider, setSelectedProvider] = useState<CloudStorageProviderId | 'all'>('all');
@@ -56,40 +58,64 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
     setSelectedKind(kindFilter);
   }, [kindFilter, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    setLoading(true);
-    setError(null);
-    setUploadError(null);
+  const loadMediaData = useCallback(
+    async (opts?: { isRefresh?: boolean }) => {
+      const isRefresh = Boolean(opts?.isRefresh);
+      const reqId = ++requestIdRef.current;
 
-    void fetchCloudProviderStatus().then((res) => {
-      if (!active || !res.ok) return;
-      setCanUpload(res.canUpload);
-      const preferred = settings.defaultMediaProvider;
-      const validPreferred = preferred
-        ? res.providers.find((p) => p.id === preferred && p.configured)
-        : undefined;
-      const firstExternal = res.providers.find((p) => !p.optional && p.configured);
-      setUploadProvider(validPreferred?.id || firstExternal?.id || '');
-    });
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+      setUploadError(null);
 
-    listCloudMediaRecords(100)
-      .then((list) => {
-        if (active) setRecords(list);
-      })
-      .catch((err) => {
-        if (active) {
+      try {
+        const [statusResult, listResult] = await Promise.allSettled([
+          fetchCloudProviderStatus(),
+          listCloudMediaRecords(100),
+        ]);
+
+        if (reqId !== requestIdRef.current) return;
+
+        if (statusResult.status === 'fulfilled' && statusResult.value.ok) {
+          const res = statusResult.value;
+          setCanUpload(res.canUpload);
+          const preferred = settings.defaultMediaProvider;
+          const validPreferred = preferred
+            ? res.providers.find((p) => p.id === preferred && p.configured)
+            : undefined;
+          const firstExternal = res.providers.find((p) => !p.optional && p.configured);
+          setUploadProvider(validPreferred?.id || firstExternal?.id || '');
+        }
+
+        if (listResult.status === 'fulfilled') {
+          setRecords(listResult.value);
+          if (isRefresh) {
+            showToast('Media library refreshed');
+          }
+        } else {
+          const err = listResult.reason;
           setError(err instanceof Error ? err.message : 'Could not load Media Library.');
         }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [settings.defaultMediaProvider, showToast]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    void loadMediaData();
     return () => {
-      active = false;
+      requestIdRef.current += 1;
     };
-  }, [open, settings.defaultMediaProvider]);
+  }, [open, loadMediaData]);
 
   const handlePcFileSelected = async (file: File) => {
     if (!canUpload) {
@@ -347,6 +373,23 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
             <option value="imagekit">ImageKit</option>
             <option value="google-bucket">Google Bucket</option>
           </select>
+          <button
+            type="button"
+            disabled={loading || refreshing || uploading}
+            onClick={() => void loadMediaData({ isRefresh: true })}
+            aria-label="Refresh media library"
+            title="Refresh media library"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-light-outline-variant bg-white text-xs font-label font-semibold text-light-on-surface hover:border-light-primary hover:text-light-primary disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span
+              className={`material-symbols-outlined text-[15px] ${
+                loading || refreshing ? 'animate-spin' : ''
+              }`}
+            >
+              refresh
+            </span>
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </button>
         </div>
 
         {/* Body */}
@@ -359,8 +402,17 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
               <p className="text-xs">Loading cloud media library...</p>
             </div>
           ) : error ? (
-            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs">
-              {error}
+            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex flex-wrap items-center justify-between gap-3">
+              <span>{error}</span>
+              <button
+                type="button"
+                disabled={loading || refreshing}
+                onClick={() => void loadMediaData({ isRefresh: true })}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-300 bg-white text-red-800 text-xs font-semibold hover:bg-red-100 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[15px]">refresh</span>
+                Retry
+              </button>
             </div>
           ) : filtered.length === 0 ? (
             <div className="py-12 text-center flex flex-col items-center gap-3">
@@ -373,17 +425,34 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
               <p className="text-xs text-light-on-surface-variant max-w-sm">
                 Click <strong>Upload from PC</strong> above to push directly to {uploadProvider ? getProviderDisplayName(uploadProvider) : 'your connected cloud storage'} and apply the verified URL here.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  setActiveModule('media-library');
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-label font-semibold hover:bg-light-primary-container transition-colors cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[16px]">cloud_upload</span>
-                Open Media Library & Upload
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={loading || refreshing}
+                  onClick={() => void loadMediaData({ isRefresh: true })}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-light-outline-variant bg-white text-light-on-surface text-xs font-label font-semibold hover:border-light-primary hover:text-light-primary disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <span
+                    className={`material-symbols-outlined text-[16px] ${
+                      loading || refreshing ? 'animate-spin' : ''
+                    }`}
+                  >
+                    refresh
+                  </span>
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    setActiveModule('media-library');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-label font-semibold hover:bg-light-primary-container transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">cloud_upload</span>
+                  Open Media Library & Upload
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
