@@ -26,6 +26,7 @@ import {
   VenueProfileDoc,
 } from '../types/oms';
 import { getProjectSubcollectionsSnapshot } from './eventManagementService';
+import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
 
 const LS_VENDORS = 'oms_master_vendors_v1';
 const LS_VENUES = 'oms_master_venues_v1';
@@ -493,50 +494,60 @@ export function subscribeVendors(onData: (rows: VendorProfileDoc[]) => void): ()
       buildInitialMasterVendors(getUid(), new Date().toISOString())
     )
   );
-  onData(initial);
 
-  const unsub = onSnapshot(
-    query(collection(db, 'vendors'), limit(200)),
-    (snap) => {
-      if (!snap.empty) {
-        const rows = sortByNewest(snap.docs.map((d) => d.data() as VendorProfileDoc));
-        writeCache(LS_VENDORS, rows);
-        onData(rows);
-      }
-    },
-    (err) => logFirestoreError(err, OperationType.LIST, 'vendors')
+  const unsubShared = subscribeSharedChannel<VendorProfileDoc[]>(
+    'vendors:all',
+    (emit) =>
+      onSnapshot(
+        query(collection(db, 'vendors'), limit(200)),
+        (snap) => {
+          if (!snap.empty) {
+            const rows = sortByNewest(snap.docs.map((d) => d.data() as VendorProfileDoc));
+            writeCache(LS_VENDORS, rows);
+            emit(rows);
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, 'vendors')
+      ),
+    onData,
+    { initialValue: initial }
   );
 
   return () => {
     vendorListeners.delete(onData);
-    unsub();
+    unsubShared();
   };
 }
 
 export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
   venueListeners.add(onData);
   const initial = getCurrentVenueList();
-  onData(initial);
   hydrateVenuesFromIdbOnce();
 
-  const unsub = onSnapshot(
-    query(collection(db, 'venues'), limit(150)),
-    (snap) => {
-      if (!snap.empty) {
-        const merged = mergeVenueLists(
-          snap.docs.map((d) => d.data() as VenueProfileDoc),
-          getCurrentVenueList()
-        );
-        persistVenueCache(merged);
-        onData(merged);
-      }
-    },
-    (err) => logFirestoreError(err, OperationType.LIST, 'venues')
+  const unsubShared = subscribeSharedChannel<VenueProfileDoc[]>(
+    'venues:all',
+    (emit) =>
+      onSnapshot(
+        query(collection(db, 'venues'), limit(150)),
+        (snap) => {
+          if (!snap.empty) {
+            const merged = mergeVenueLists(
+              snap.docs.map((d) => d.data() as VenueProfileDoc),
+              getCurrentVenueList()
+            );
+            persistVenueCache(merged);
+            emit(merged);
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, 'venues')
+      ),
+    onData,
+    { initialValue: initial }
   );
 
   return () => {
     venueListeners.delete(onData);
-    unsub();
+    unsubShared();
   };
 }
 
@@ -545,39 +556,45 @@ export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () =
  * Matches firestore.rules allow list predicate (published == true && active == true).
  */
 export function subscribePublicVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
-  const emit = (rows: VenueProfileDoc[]) => {
+  const emitLocal = (rows: VenueProfileDoc[]) => {
     onData(rows.filter((v) => v.published && v.active));
   };
 
-  emit(getCurrentVenueList());
   hydrateVenuesFromIdbOnce();
-  venueListeners.add(emit);
+  venueListeners.add(emitLocal);
+  const initial = getCurrentVenueList().filter((v) => v.published && v.active);
 
-  const unsub = onSnapshot(
-    query(
-      collection(db, 'venues'),
-      where('published', '==', true),
-      where('active', '==', true),
-      limit(40)
-    ),
-    (snap) => {
-      const merged = mergeVenueLists(
-        snap.docs.map((d) => d.data() as VenueProfileDoc),
-        getCurrentVenueList()
-      );
-      if (merged.length > 0) {
-        persistVenueCache(merged);
-        emit(merged);
-      } else if (!snap.metadata.fromCache && getCurrentVenueList().length === 0) {
-        onData([]);
-      }
-    },
-    (err) => logFirestoreError(err, OperationType.LIST, 'venues/public')
+  const unsubShared = subscribeSharedChannel<VenueProfileDoc[]>(
+    'venues:public',
+    (emit) =>
+      onSnapshot(
+        query(
+          collection(db, 'venues'),
+          where('published', '==', true),
+          where('active', '==', true),
+          limit(40)
+        ),
+        (snap) => {
+          const merged = mergeVenueLists(
+            snap.docs.map((d) => d.data() as VenueProfileDoc),
+            getCurrentVenueList()
+          );
+          if (merged.length > 0) {
+            persistVenueCache(merged);
+            emit(merged.filter((v) => v.published && v.active));
+          } else if (!snap.metadata.fromCache && getCurrentVenueList().length === 0) {
+            emit([]);
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, 'venues/public')
+      ),
+    onData,
+    { initialValue: initial }
   );
 
   return () => {
-    venueListeners.delete(emit);
-    unsub();
+    venueListeners.delete(emitLocal);
+    unsubShared();
   };
 }
 
@@ -743,29 +760,34 @@ export function subscribeEquipmentAssets(
 ): () => void {
   equipmentListeners.add(onData);
   const initial = getCurrentEquipmentList();
-  onData(initial);
   hydrateEquipmentFromIdbOnce();
 
-  const unsub = onSnapshot(
-    query(collection(db, 'equipmentAssets'), limit(200)),
-    (snap) => {
-      if (!snap.empty) {
-        const cachedNow = getCurrentEquipmentList();
-        const rows = mergeCachedEquipmentMedia(
-          snap.docs.map((d) => d.data() as EquipmentAssetDoc),
-          cachedNow,
-          true
-        );
-        persistEquipmentCache(rows);
-        onData(rows);
-      }
-    },
-    (err) => logFirestoreError(err, OperationType.LIST, 'equipmentAssets')
+  const unsubShared = subscribeSharedChannel<EquipmentAssetDoc[]>(
+    'equipmentAssets:all',
+    (emit) =>
+      onSnapshot(
+        query(collection(db, 'equipmentAssets'), limit(200)),
+        (snap) => {
+          if (!snap.empty) {
+            const cachedNow = getCurrentEquipmentList();
+            const rows = mergeCachedEquipmentMedia(
+              snap.docs.map((d) => d.data() as EquipmentAssetDoc),
+              cachedNow,
+              true
+            );
+            persistEquipmentCache(rows);
+            emit(rows);
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, 'equipmentAssets')
+      ),
+    onData,
+    { initialValue: initial }
   );
 
   return () => {
     equipmentListeners.delete(onData);
-    unsub();
+    unsubShared();
   };
 }
 
@@ -779,7 +801,6 @@ export function subscribePublicEquipmentAssets(
   const cachedInitial = getCurrentEquipmentList().filter(
     (a) => a.active && a.showOnStorefront !== false
   );
-  onData(cachedInitial);
   hydrateEquipmentFromIdbOnce();
 
   const listener = (rows: EquipmentAssetDoc[]) => {
@@ -787,32 +808,38 @@ export function subscribePublicEquipmentAssets(
   };
   equipmentListeners.add(listener);
 
-  const unsub = onSnapshot(
-    query(
-      collection(db, 'equipmentAssets'),
-      where('active', '==', true),
-      where('showOnStorefront', '==', true),
-      limit(60)
-    ),
-    (snap) => {
-      const cachedNow = getCurrentEquipmentList();
-      const rows = mergeCachedEquipmentMedia(
-        snap.docs.map((d) => d.data() as EquipmentAssetDoc),
-        cachedNow,
-        true
-      ).filter((a) => a.active && a.showOnStorefront !== false);
-      if (rows.length > 0) {
-        onData(rows);
-      } else if (!snap.metadata.fromCache && cachedNow.length === 0) {
-        onData([]);
-      }
-    },
-    (err) => logFirestoreError(err, OperationType.LIST, 'equipmentAssets/public')
+  const unsubShared = subscribeSharedChannel<EquipmentAssetDoc[]>(
+    'equipmentAssets:public',
+    (emit) =>
+      onSnapshot(
+        query(
+          collection(db, 'equipmentAssets'),
+          where('active', '==', true),
+          where('showOnStorefront', '==', true),
+          limit(60)
+        ),
+        (snap) => {
+          const cachedNow = getCurrentEquipmentList();
+          const rows = mergeCachedEquipmentMedia(
+            snap.docs.map((d) => d.data() as EquipmentAssetDoc),
+            cachedNow,
+            true
+          ).filter((a) => a.active && a.showOnStorefront !== false);
+          if (rows.length > 0) {
+            emit(rows);
+          } else if (!snap.metadata.fromCache && cachedNow.length === 0) {
+            emit([]);
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, 'equipmentAssets/public')
+      ),
+    onData,
+    { initialValue: cachedInitial }
   );
 
   return () => {
     equipmentListeners.delete(listener);
-    unsub();
+    unsubShared();
   };
 }
 

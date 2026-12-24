@@ -23,6 +23,7 @@ import {
   OperationType,
   storage,
 } from '../firebase';
+import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
 import {
   CatalogueCategoryDoc,
   CatalogueItemDoc,
@@ -363,119 +364,131 @@ export function subscribeMasterCatalogue(
   options: { publishedOnly?: boolean },
   onData: (snap: MasterCatalogueSnapshot) => void
 ): () => void {
+  const publishedOnly = Boolean(options.publishedOnly);
+  const channelKey = publishedOnly ? 'masterCatalogue:published' : 'masterCatalogue:all';
   const initialLocal = readLocalCache();
-  onData(initialLocal);
   listeners.add(onData);
 
-  const pagesQuery = options.publishedOnly
-    ? query(collection(db, 'cataloguePages'), where('status', '==', 'published'), limit(120))
-    : query(collection(db, 'cataloguePages'), limit(120));
+  const unsubShared = subscribeSharedChannel<MasterCatalogueSnapshot>(
+    channelKey,
+    (emit) => {
+      const pagesQuery = publishedOnly
+        ? query(collection(db, 'cataloguePages'), where('status', '==', 'published'), limit(120))
+        : query(collection(db, 'cataloguePages'), limit(120));
 
-  const catsQuery = options.publishedOnly
-    ? query(collection(db, 'catalogueCategories'), where('active', '==', true), limit(400))
-    : query(collection(db, 'catalogueCategories'), limit(400));
+      const catsQuery = publishedOnly
+        ? query(collection(db, 'catalogueCategories'), where('active', '==', true), limit(400))
+        : query(collection(db, 'catalogueCategories'), limit(400));
 
-  const subsQuery = options.publishedOnly
-    ? query(collection(db, 'catalogueSubcategories'), where('active', '==', true), limit(800))
-    : query(collection(db, 'catalogueSubcategories'), limit(800));
+      const subsQuery = publishedOnly
+        ? query(collection(db, 'catalogueSubcategories'), where('active', '==', true), limit(800))
+        : query(collection(db, 'catalogueSubcategories'), limit(800));
 
-  const itemsQuery = options.publishedOnly
-    ? query(collection(db, 'catalogueItems'), where('status', '==', 'published'), limit(1200))
-    : query(collection(db, 'catalogueItems'), limit(1200));
+      const itemsQuery = publishedOnly
+        ? query(collection(db, 'catalogueItems'), where('status', '==', 'published'), limit(1200))
+        : query(collection(db, 'catalogueItems'), limit(1200));
 
-  let state: MasterCatalogueSnapshot = { ...initialLocal };
-  let firestoreHasPages = false;
+      let state: MasterCatalogueSnapshot = { ...readLocalCache() };
+      let firestoreHasPages = false;
 
-  const pushIfFirestoreReady = () => {
-    if (firestoreHasPages) {
-      const healed = dedupeAndHealLocalSnapshot(state);
-      state = { ...healed, source: 'firestore' };
-      writeLocalCache(state);
-      onData(state);
-    }
-  };
+      const pushIfFirestoreReady = () => {
+        if (firestoreHasPages) {
+          const healed = dedupeAndHealLocalSnapshot(state);
+          state = { ...healed, source: 'firestore' };
+          writeLocalCache(state);
+          emit(state);
+        }
+      };
 
-  const handleSnapshotErr = (path: string) => (error: unknown) => {
-    logFirestoreError(error, OperationType.LIST, path);
-    if (isPermissionOrSetupError(error) || isQuotaExceededError(error)) {
-      state = { ...state, permissionFallback: true, source: 'local' };
-      onData(state);
-    }
-  };
+      const handleSnapshotErr = (path: string) => (error: unknown) => {
+        logFirestoreError(error, OperationType.LIST, path);
+        if (isPermissionOrSetupError(error) || isQuotaExceededError(error)) {
+          state = { ...state, permissionFallback: true, source: 'local' };
+          emit(state);
+        }
+      };
 
-  const unsubPages = onSnapshot(
-    pagesQuery,
-    (snap) => {
-      if (!snap.empty) {
-        firestoreHasPages = true;
-        state = {
-          ...state,
-          pages: snap.docs
-            .map((d) => d.data() as MasterCataloguePageDoc)
-            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-        };
-        pushIfFirestoreReady();
-      }
+      const unsubPages = onSnapshot(
+        pagesQuery,
+        (snap) => {
+          if (!snap.empty) {
+            firestoreHasPages = true;
+            state = {
+              ...state,
+              pages: snap.docs
+                .map((d) => d.data() as MasterCataloguePageDoc)
+                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+            };
+            pushIfFirestoreReady();
+          }
+        },
+        handleSnapshotErr('cataloguePages')
+      );
+
+      // Only replace categories/subcategories/items when Firestore returns non-empty docs,
+      // so partial/unseeded cloud collections never wipe populated starter hierarchies to 0.
+      const unsubCats = onSnapshot(
+        catsQuery,
+        (snap) => {
+          if (!snap.empty) {
+            state = {
+              ...state,
+              categories: snap.docs
+                .map((d) => d.data() as CatalogueCategoryDoc)
+                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+            };
+            pushIfFirestoreReady();
+          }
+        },
+        handleSnapshotErr('catalogueCategories')
+      );
+
+      const unsubSubs = onSnapshot(
+        subsQuery,
+        (snap) => {
+          if (!snap.empty) {
+            state = {
+              ...state,
+              subcategories: snap.docs
+                .map((d) => d.data() as CatalogueSubcategoryDoc)
+                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+            };
+            pushIfFirestoreReady();
+          }
+        },
+        handleSnapshotErr('catalogueSubcategories')
+      );
+
+      const unsubItems = onSnapshot(
+        itemsQuery,
+        (snap) => {
+          if (!snap.empty) {
+            state = {
+              ...state,
+              items: snap.docs
+                .map((d) => d.data() as CatalogueItemDoc)
+                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+            };
+            pushIfFirestoreReady();
+          }
+        },
+        handleSnapshotErr('catalogueItems')
+      );
+
+      return () => {
+        unsubPages();
+        unsubCats();
+        unsubSubs();
+        unsubItems();
+      };
     },
-    handleSnapshotErr('cataloguePages')
-  );
-
-  // Only replace categories/subcategories/items when Firestore returns non-empty docs,
-  // so partial/unseeded cloud collections never wipe populated starter hierarchies to 0.
-  const unsubCats = onSnapshot(
-    catsQuery,
-    (snap) => {
-      if (!snap.empty) {
-        state = {
-          ...state,
-          categories: snap.docs
-            .map((d) => d.data() as CatalogueCategoryDoc)
-            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-        };
-        pushIfFirestoreReady();
-      }
-    },
-    handleSnapshotErr('catalogueCategories')
-  );
-
-  const unsubSubs = onSnapshot(
-    subsQuery,
-    (snap) => {
-      if (!snap.empty) {
-        state = {
-          ...state,
-          subcategories: snap.docs
-            .map((d) => d.data() as CatalogueSubcategoryDoc)
-            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-        };
-        pushIfFirestoreReady();
-      }
-    },
-    handleSnapshotErr('catalogueSubcategories')
-  );
-
-  const unsubItems = onSnapshot(
-    itemsQuery,
-    (snap) => {
-      if (!snap.empty) {
-        state = {
-          ...state,
-          items: snap.docs
-            .map((d) => d.data() as CatalogueItemDoc)
-            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-        };
-        pushIfFirestoreReady();
-      }
-    },
-    handleSnapshotErr('catalogueItems')
+    onData,
+    { initialValue: initialLocal }
   );
 
   return () => {
     listeners.delete(onData);
-    unsubPages();
-    unsubCats();
-    unsubSubs();
-    unsubItems();
+    unsubShared();
   };
 }
 

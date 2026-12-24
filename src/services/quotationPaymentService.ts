@@ -16,6 +16,7 @@ import {
   logFirestoreError,
   OperationType,
 } from '../firebase';
+import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
 import {
   PaymentLedgerEntryDoc,
   QuotationDoc,
@@ -183,36 +184,44 @@ export function subscribeQuotations(
   options: { clientUidOnly?: string },
   onData: (rows: QuotationDoc[]) => void
 ): () => void {
+  const clientUid = options.clientUidOnly || '';
+  const channelKey = clientUid ? `quotations:uid:${clientUid}` : 'quotations:all';
   const local = readJson<QuotationDoc[]>(LS_QUOTES_KEY, []);
   const filterLocal = (arr: QuotationDoc[]) =>
-    options.clientUidOnly ? arr.filter((q) => q.clientUid === options.clientUidOnly) : arr;
-  onData(filterLocal(local));
+    clientUid ? arr.filter((q) => q.clientUid === clientUid) : arr;
 
-  const q = options.clientUidOnly
-    ? query(
-        collection(db, 'quotations'),
-        where('clientUid', '==', options.clientUidOnly),
-        limit(100)
-      )
-    : query(collection(db, 'quotations'), limit(200));
+  return subscribeSharedChannel<QuotationDoc[]>(
+    channelKey,
+    (emit) => {
+      const q = clientUid
+        ? query(
+            collection(db, 'quotations'),
+            where('clientUid', '==', clientUid),
+            limit(100)
+          )
+        : query(collection(db, 'quotations'), limit(200));
 
-  return onSnapshot(
-    q,
-    (snap) => {
-      const docs = snap.docs
-        .map((d) => d.data() as QuotationDoc)
-        .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
-      if (docs.length > 0 || !options.clientUidOnly) {
-        if (!options.clientUidOnly && docs.length > 0) writeJson(LS_QUOTES_KEY, docs);
-        onData(docs.length > 0 ? docs : filterLocal(readJson<QuotationDoc[]>(LS_QUOTES_KEY, [])));
-      }
+      return onSnapshot(
+        q,
+        (snap) => {
+          const docs = snap.docs
+            .map((d) => d.data() as QuotationDoc)
+            .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
+          if (docs.length > 0 || !clientUid) {
+            if (!clientUid && docs.length > 0) writeJson(LS_QUOTES_KEY, docs);
+            emit(docs.length > 0 ? docs : filterLocal(readJson<QuotationDoc[]>(LS_QUOTES_KEY, [])));
+          }
+        },
+        (err) => {
+          logFirestoreError(err, OperationType.LIST, 'quotations');
+          if (isPermissionOrSetupError(err)) {
+            emit(filterLocal(readJson<QuotationDoc[]>(LS_QUOTES_KEY, [])));
+          }
+        }
+      );
     },
-    (err) => {
-      logFirestoreError(err, OperationType.LIST, 'quotations');
-      if (isPermissionOrSetupError(err)) {
-        onData(filterLocal(readJson<QuotationDoc[]>(LS_QUOTES_KEY, [])));
-      }
-    }
+    onData,
+    { initialValue: filterLocal(local) }
   );
 }
 
@@ -273,41 +282,49 @@ export function subscribePaymentLedger(
   options: { clientUidOnly?: string },
   onData: (rows: PaymentLedgerEntryDoc[]) => void
 ): () => void {
+  const clientUid = options.clientUidOnly || '';
+  const channelKey = clientUid ? `paymentLedger:uid:${clientUid}` : 'paymentLedger:all';
   const local = readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, []);
   const filterLocal = (arr: PaymentLedgerEntryDoc[]) =>
-    options.clientUidOnly
-      ? arr.filter((p) => p.clientUid === options.clientUidOnly && p.direction === 'client_receipt')
+    clientUid
+      ? arr.filter((p) => p.clientUid === clientUid && p.direction === 'client_receipt')
       : arr;
-  onData(filterLocal(local));
 
-  const q = options.clientUidOnly
-    ? query(
-        collection(db, 'paymentLedger'),
-        where('clientUid', '==', options.clientUidOnly),
-        where('direction', '==', 'client_receipt'),
-        limit(100)
-      )
-    : query(collection(db, 'paymentLedger'), limit(300));
+  return subscribeSharedChannel<PaymentLedgerEntryDoc[]>(
+    channelKey,
+    (emit) => {
+      const q = clientUid
+        ? query(
+            collection(db, 'paymentLedger'),
+            where('clientUid', '==', clientUid),
+            where('direction', '==', 'client_receipt'),
+            limit(100)
+          )
+        : query(collection(db, 'paymentLedger'), limit(300));
 
-  return onSnapshot(
-    q,
-    (snap) => {
-      const docs = snap.docs
-        .map((d) => d.data() as PaymentLedgerEntryDoc)
-        .sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || ''));
-      if (docs.length > 0 || !options.clientUidOnly) {
-        if (!options.clientUidOnly && docs.length > 0) writeJson(LS_PAYMENTS_KEY, docs);
-        onData(
-          docs.length > 0 ? docs : filterLocal(readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, []))
-        );
-      }
+      return onSnapshot(
+        q,
+        (snap) => {
+          const docs = snap.docs
+            .map((d) => d.data() as PaymentLedgerEntryDoc)
+            .sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || ''));
+          if (docs.length > 0 || !clientUid) {
+            if (!clientUid && docs.length > 0) writeJson(LS_PAYMENTS_KEY, docs);
+            emit(
+              docs.length > 0 ? docs : filterLocal(readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, []))
+            );
+          }
+        },
+        (err) => {
+          logFirestoreError(err, OperationType.LIST, 'paymentLedger');
+          if (isPermissionOrSetupError(err)) {
+            emit(filterLocal(readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, [])));
+          }
+        }
+      );
     },
-    (err) => {
-      logFirestoreError(err, OperationType.LIST, 'paymentLedger');
-      if (isPermissionOrSetupError(err)) {
-        onData(filterLocal(readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, [])));
-      }
-    }
+    onData,
+    { initialValue: filterLocal(local) }
   );
 }
 

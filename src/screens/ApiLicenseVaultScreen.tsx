@@ -118,9 +118,11 @@ export function ApiLicenseVaultScreen() {
   const [enabled, setEnabled] = useState(true);
   const [savingEntry, setSavingEntry] = useState(false);
 
+  const firebaseUid = firebaseUser?.uid ?? '';
+
   // 1. Load or Initialize Owner-Only Vault Passcode Config
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isStoreOwner) {
+    if (!authReady || !firebaseUid || !isStoreOwner) {
       setSecurityLoading(false);
       return;
     }
@@ -144,7 +146,7 @@ export function ApiLicenseVaultScreen() {
             await setDoc(ref, {
               lockEnabled: true,
               passcodeHash: defaultHash,
-              updatedBy: firebaseUser.uid,
+              updatedBy: firebaseUid,
               updatedAt: serverTimestamp(),
             });
           } catch (writeErr) {
@@ -167,11 +169,11 @@ export function ApiLicenseVaultScreen() {
     return () => {
       active = false;
     };
-  }, [authReady, firebaseUser, isStoreOwner]);
+  }, [authReady, firebaseUid, isStoreOwner]);
 
   // 2. Real-Time Subscription to Vault Entries (only after Store Owner unlocks or lock disabled)
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isStoreOwner || !isUnlocked) return;
+    if (!authReady || !firebaseUid || !isStoreOwner || !isUnlocked) return;
 
     const q = query(collection(db, 'integrationVault'), limit(50));
     const unsub = onSnapshot(
@@ -200,7 +202,7 @@ export function ApiLicenseVaultScreen() {
     );
 
     return unsub;
-  }, [authReady, firebaseUser, isStoreOwner, isUnlocked]);
+  }, [authReady, firebaseUid, isStoreOwner, isUnlocked]);
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

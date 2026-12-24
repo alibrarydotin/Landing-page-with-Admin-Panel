@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   deleteDoc,
@@ -1085,9 +1085,12 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const syncDirtyRef = useRef(syncDirtyModulesNow);
   syncDirtyRef.current = syncDirtyModulesNow;
 
+  const firebaseUid = firebaseUser?.uid ?? '';
+  const firebaseEmailVerified = Boolean(firebaseUser?.emailVerified);
+
   // 1. Live Real-Time Firestore Listener across all workspace modules
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
+    if (!authReady || !firebaseUid || !isAuthorizedAdmin) {
       cloudHydratedRef.current = false;
       lastSyncedHashesRef.current = {};
       lastStoreConfigHashRef.current = '';
@@ -1485,17 +1488,17 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       active = false;
       unsubscribe();
     };
-  }, [authReady, firebaseUser, isAuthorizedAdmin]);
+  }, [authReady, firebaseUid, isAuthorizedAdmin]);
 
   // 1a. Live Real-Time Per-Order Cloud Listener (/orders/{orderId})
   // Enables concurrent outlets + Admin/POS updates AND lets signed-in Customers see live edited orders
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
+    if (!authReady || !firebaseUid) {
       setLiveCloudOrders([]);
       return;
     }
 
-    const canListenAsCustomer = !isAuthorizedAdmin && Boolean(firebaseUser.emailVerified);
+    const canListenAsCustomer = !isAuthorizedAdmin && firebaseEmailVerified;
     if (!isAuthorizedAdmin && !canListenAsCustomer) {
       setLiveCloudOrders([]);
       return;
@@ -1506,7 +1509,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       ? lockedOutletId
         ? query(ordersRef, where('outletId', '==', lockedOutletId), limit(60))
         : query(ordersRef, orderBy('updatedAt', 'desc'), limit(60))
-      : query(ordersRef, where('createdByUid', '==', firebaseUser.uid), limit(50));
+      : query(ordersRef, where('createdByUid', '==', firebaseUid), limit(50));
 
     const parseFirestoreOrderDoc = (v: Record<string, unknown>): Order | null => {
       if (typeof v.orderId !== 'string' || typeof v.outletId !== 'string') return null;
@@ -1602,12 +1605,12 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     );
 
     return () => unsubscribeOrders();
-  }, [authReady, firebaseUser, isAuthorizedAdmin, lockedOutletId]);
+  }, [authReady, firebaseUid, firebaseEmailVerified, isAuthorizedAdmin, lockedOutletId]);
 
   // 1b. One-Time Cloud Hydration for Food Licences, Certifications & Awards (/trustCredentials)
   // Uses one-time getDocs (instead of continuous onSnapshot on large PDF docs) to conserve Firestore quota.
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isAuthorizedAdmin) return;
+    if (!authReady || !firebaseUid || !isAuthorizedAdmin) return;
     let active = true;
 
     const baselineIds = new Set(INITIAL_TRUST_CREDENTIALS.map((c) => c.id));
@@ -1722,7 +1725,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [authReady, firebaseUser, isAuthorizedAdmin]);
+  }, [authReady, firebaseUid, isAuthorizedAdmin]);
 
   // 1c. Public Read-Only Storefront Hydration (Zero writes, safe for unauthenticated website visitors)
   useEffect(() => {
@@ -1989,7 +1992,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
     if (
       !authReady ||
-      !firebaseUser ||
+      !firebaseUid ||
       !isAuthorizedAdmin ||
       !cloudHydratedRef.current ||
       quotaPausedRef.current
@@ -1999,10 +2002,10 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
     const timer = window.setTimeout(() => {
       void syncDirtyRef.current();
-    }, 450);
+    }, 1000);
 
     return () => window.clearTimeout(timer);
-  }, [data, authReady, firebaseUser, isAuthorizedAdmin]);
+  }, [data, authReady, firebaseUid, isAuthorizedAdmin]);
 
   // 2b. Flush pending changes immediately on Sign Out, tab hide, or page unload
   useEffect(() => {
@@ -2031,9 +2034,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-  };
+  }, []);
 
   useEffect(() => {
     setRuntimeGoogleBucketConfig(data.settings.googleBucketConfig ?? null);

@@ -247,10 +247,13 @@ export function BulkEventsScreen() {
     targetBudgetInr: 250000,
   });
 
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
   useEffect(() => {
     void syncPublicInboxToEnquiries().then((count) => {
       if (count > 0) {
-        showToast(`Synced ${count} new storefront visitor enquiries into Inbox.`);
+        showToastRef.current(`Synced ${count} new storefront visitor enquiries into Inbox.`);
       }
     });
     const u1 = subscribeEnquiries({}, setMasterEnquiries);
@@ -259,7 +262,7 @@ export function BulkEventsScreen() {
       u1();
       u2();
     };
-  }, [showToast]);
+  }, []);
 
   const resolvedTeams = useMemo(() => resolveCateringTeams(cateringTeams), [cateringTeams]);
   const activeTeamsList = useMemo(

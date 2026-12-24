@@ -150,9 +150,11 @@ export function PlannerChatScreen() {
   const [formNotes, setFormNotes] = useState('');
   const [savingTask, setSavingTask] = useState(false);
 
+  const firebaseUid = firebaseUser?.uid ?? '';
+
   // 1. Live Firestore Subscription for Planner Tasks
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !firebaseUid) return;
     const q = query(collection(db, 'plannerTasks'), orderBy('startDate', 'asc'), limit(50));
     const unsub = onSnapshot(
       q,
@@ -185,7 +187,7 @@ export function PlannerChatScreen() {
       }
     );
     return unsub;
-  }, [authReady, firebaseUser, todayIso]);
+  }, [authReady, firebaseUid, todayIso]);
 
   const timelineDays = useMemo(
     () => Array.from({ length: 14 }, (_, i) => addDays(windowStartIso, i)),

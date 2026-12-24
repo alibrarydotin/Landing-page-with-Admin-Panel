@@ -39,6 +39,10 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  const showToastRef = useRef(showToast);
+  const defaultProviderRef = useRef(settings.defaultMediaProvider);
+  showToastRef.current = showToast;
+  defaultProviderRef.current = settings.defaultMediaProvider;
   const [search, setSearch] = useState('');
   const [selectedKind, setSelectedKind] = useState<CloudMediaFileKind | 'all'>(kindFilter);
   const [selectedProvider, setSelectedProvider] = useState<CloudStorageProviderId | 'all'>('all');
@@ -82,7 +86,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
         if (statusResult.status === 'fulfilled' && statusResult.value.ok) {
           const res = statusResult.value;
           setCanUpload(res.canUpload);
-          const preferred = settings.defaultMediaProvider;
+          const preferred = defaultProviderRef.current;
           const validPreferred = preferred
             ? res.providers.find((p) => p.id === preferred && p.configured)
             : undefined;
@@ -93,7 +97,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
         if (listResult.status === 'fulfilled') {
           setRecords(listResult.value);
           if (isRefresh) {
-            showToast('Media library refreshed');
+            showToastRef.current('Media library refreshed');
           }
         } else {
           const err = listResult.reason;
@@ -106,7 +110,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
         }
       }
     },
-    [settings.defaultMediaProvider, showToast]
+    []
   );
 
   useEffect(() => {

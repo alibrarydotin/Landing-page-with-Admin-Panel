@@ -67,8 +67,10 @@ export function TeamChatProvider({ children }: { children: React.ReactNode }) {
   const [quickChatOpen, setQuickChatOpen] = useState(false);
   const [quickChatChannel, setQuickChatChannel] = useState<ChatChannel>('all-team');
 
+  const firebaseUid = firebaseUser?.uid ?? '';
+
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
+    if (!authReady || !firebaseUid || !isAuthorizedAdmin) {
       setMessages([]);
       return;
     }
@@ -118,7 +120,7 @@ export function TeamChatProvider({ children }: { children: React.ReactNode }) {
       }
     );
     return unsub;
-  }, [authReady, firebaseUser, isAuthorizedAdmin]);
+  }, [authReady, firebaseUid, isAuthorizedAdmin]);
 
   const myLabel = userProfile?.displayName ?? firebaseUser?.email ?? firebaseUser?.uid ?? '';
   const myRole = userProfile?.role ?? '';

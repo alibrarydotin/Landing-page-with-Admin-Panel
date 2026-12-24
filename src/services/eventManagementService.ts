@@ -17,6 +17,7 @@ import {
   logFirestoreError,
   OperationType,
 } from '../firebase';
+import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
 import {
   CustomerEnquiryDoc,
   CustomerEnquiryStatus,
@@ -62,38 +63,46 @@ export function subscribeEnquiries(
   options: { customerUidOnly?: string },
   onData: (rows: CustomerEnquiryDoc[]) => void
 ): () => void {
+  const customerUid = options.customerUidOnly || '';
+  const channelKey = customerUid ? `enquiries:uid:${customerUid}` : 'enquiries:all';
   const local = readJson<CustomerEnquiryDoc[]>(LS_ENQUIRIES_KEY, []);
   const filterLocal = (arr: CustomerEnquiryDoc[]) =>
-    options.customerUidOnly ? arr.filter((e) => e.customerUid === options.customerUidOnly) : arr;
-  onData(filterLocal(local));
+    customerUid ? arr.filter((e) => e.customerUid === customerUid) : arr;
 
-  const q = options.customerUidOnly
-    ? query(
-        collection(db, 'enquiries'),
-        where('customerUid', '==', options.customerUidOnly),
-        limit(100)
-      )
-    : query(collection(db, 'enquiries'), limit(200));
+  return subscribeSharedChannel<CustomerEnquiryDoc[]>(
+    channelKey,
+    (emit) => {
+      const q = customerUid
+        ? query(
+            collection(db, 'enquiries'),
+            where('customerUid', '==', customerUid),
+            limit(100)
+          )
+        : query(collection(db, 'enquiries'), limit(200));
 
-  return onSnapshot(
-    q,
-    (snap) => {
-      const docs = snap.docs
-        .map((d) => d.data() as CustomerEnquiryDoc)
-        .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
-      if (docs.length > 0 || !options.customerUidOnly) {
-        if (!options.customerUidOnly && docs.length > 0) {
-          writeJson(LS_ENQUIRIES_KEY, docs);
+      return onSnapshot(
+        q,
+        (snap) => {
+          const docs = snap.docs
+            .map((d) => d.data() as CustomerEnquiryDoc)
+            .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
+          if (docs.length > 0 || !customerUid) {
+            if (!customerUid && docs.length > 0) {
+              writeJson(LS_ENQUIRIES_KEY, docs);
+            }
+            emit(docs.length > 0 ? docs : filterLocal(readJson<CustomerEnquiryDoc[]>(LS_ENQUIRIES_KEY, [])));
+          }
+        },
+        (err) => {
+          logFirestoreError(err, OperationType.LIST, 'enquiries');
+          if (isPermissionOrSetupError(err)) {
+            emit(filterLocal(readJson<CustomerEnquiryDoc[]>(LS_ENQUIRIES_KEY, [])));
+          }
         }
-        onData(docs.length > 0 ? docs : filterLocal(readJson<CustomerEnquiryDoc[]>(LS_ENQUIRIES_KEY, [])));
-      }
+      );
     },
-    (err) => {
-      logFirestoreError(err, OperationType.LIST, 'enquiries');
-      if (isPermissionOrSetupError(err)) {
-        onData(filterLocal(readJson<CustomerEnquiryDoc[]>(LS_ENQUIRIES_KEY, [])));
-      }
-    }
+    onData,
+    { initialValue: filterLocal(local) }
   );
 }
 
@@ -181,38 +190,46 @@ export function subscribeEventProjects(
   options: { clientUidOnly?: string },
   onData: (rows: EventProjectDoc[]) => void
 ): () => void {
+  const clientUid = options.clientUidOnly || '';
+  const channelKey = clientUid ? `eventProjects:uid:${clientUid}` : 'eventProjects:all';
   const local = readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, []);
   const filterLocal = (arr: EventProjectDoc[]) =>
-    options.clientUidOnly ? arr.filter((p) => p.clientUid === options.clientUidOnly) : arr;
-  onData(filterLocal(local));
+    clientUid ? arr.filter((p) => p.clientUid === clientUid) : arr;
 
-  const q = options.clientUidOnly
-    ? query(
-        collection(db, 'eventProjects'),
-        where('clientUid', '==', options.clientUidOnly),
-        limit(100)
-      )
-    : query(collection(db, 'eventProjects'), limit(150));
+  return subscribeSharedChannel<EventProjectDoc[]>(
+    channelKey,
+    (emit) => {
+      const q = clientUid
+        ? query(
+            collection(db, 'eventProjects'),
+            where('clientUid', '==', clientUid),
+            limit(100)
+          )
+        : query(collection(db, 'eventProjects'), limit(150));
 
-  return onSnapshot(
-    q,
-    (snap) => {
-      const docs = snap.docs
-        .map((d) => d.data() as EventProjectDoc)
-        .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
-      if (docs.length > 0 || !options.clientUidOnly) {
-        if (!options.clientUidOnly && docs.length > 0) {
-          writeJson(LS_PROJECTS_KEY, docs);
+      return onSnapshot(
+        q,
+        (snap) => {
+          const docs = snap.docs
+            .map((d) => d.data() as EventProjectDoc)
+            .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
+          if (docs.length > 0 || !clientUid) {
+            if (!clientUid && docs.length > 0) {
+              writeJson(LS_PROJECTS_KEY, docs);
+            }
+            emit(docs.length > 0 ? docs : filterLocal(readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, [])));
+          }
+        },
+        (err) => {
+          logFirestoreError(err, OperationType.LIST, 'eventProjects');
+          if (isPermissionOrSetupError(err)) {
+            emit(filterLocal(readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, [])));
+          }
         }
-        onData(docs.length > 0 ? docs : filterLocal(readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, [])));
-      }
+      );
     },
-    (err) => {
-      logFirestoreError(err, OperationType.LIST, 'eventProjects');
-      if (isPermissionOrSetupError(err)) {
-        onData(filterLocal(readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, [])));
-      }
-    }
+    onData,
+    { initialValue: filterLocal(local) }
   );
 }
 
@@ -273,79 +290,86 @@ export function subscribeEventProjectWorkspace(
   projectId: string,
   onData: (data: ProjectWorkspaceData) => void
 ): () => void {
-  let state = getLocalSubData(projectId);
-  onData(state);
+  const initial = getLocalSubData(projectId);
+  return subscribeSharedChannel<ProjectWorkspaceData>(
+    `eventProjectWorkspace:${projectId}`,
+    (emit) => {
+      let state = getLocalSubData(projectId);
 
-  const emitIfNonEmpty = () => {
-    setLocalSubData(projectId, state);
-    onData({ ...state });
-  };
+      const emitIfNonEmpty = () => {
+        setLocalSubData(projectId, state);
+        emit({ ...state });
+      };
 
-  const unsubFn = onSnapshot(
-    query(collection(db, 'eventProjects', projectId, 'functions'), limit(50)),
-    (snap) => {
-      if (!snap.empty) {
-        state = {
-          ...state,
-          functions: snap.docs
-            .map((d) => d.data() as EventFunctionDoc)
-            .sort((a, b) => a.sortOrder - b.sortOrder),
-        };
-        emitIfNonEmpty();
-      }
+      const unsubFn = onSnapshot(
+        query(collection(db, 'eventProjects', projectId, 'functions'), limit(50)),
+        (snap) => {
+          if (!snap.empty) {
+            state = {
+              ...state,
+              functions: snap.docs
+                .map((d) => d.data() as EventFunctionDoc)
+                .sort((a, b) => a.sortOrder - b.sortOrder),
+            };
+            emitIfNonEmpty();
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/functions`)
+      );
+
+      const unsubSel = onSnapshot(
+        query(collection(db, 'eventProjects', projectId, 'serviceSelections'), limit(200)),
+        (snap) => {
+          if (!snap.empty) {
+            state = {
+              ...state,
+              serviceSelections: snap.docs.map((d) => d.data() as FunctionServiceSelectionDoc),
+            };
+            emitIfNonEmpty();
+          }
+        },
+        (err) =>
+          logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/serviceSelections`)
+      );
+
+      const unsubTasks = onSnapshot(
+        query(collection(db, 'eventProjects', projectId, 'tasks'), limit(200)),
+        (snap) => {
+          if (!snap.empty) {
+            state = {
+              ...state,
+              tasks: snap.docs.map((d) => d.data() as EventChecklistTaskDoc),
+            };
+            emitIfNonEmpty();
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/tasks`)
+      );
+
+      const unsubGuests = onSnapshot(
+        query(collection(db, 'eventProjects', projectId, 'guests'), limit(500)),
+        (snap) => {
+          if (!snap.empty) {
+            state = {
+              ...state,
+              guests: snap.docs.map((d) => d.data() as EventGuestDoc),
+            };
+            emitIfNonEmpty();
+          }
+        },
+        (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/guests`)
+      );
+
+      return () => {
+        unsubFn();
+        unsubSel();
+        unsubTasks();
+        unsubGuests();
+      };
     },
-    (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/functions`)
+    onData,
+    { initialValue: initial }
   );
-
-  const unsubSel = onSnapshot(
-    query(collection(db, 'eventProjects', projectId, 'serviceSelections'), limit(200)),
-    (snap) => {
-      if (!snap.empty) {
-        state = {
-          ...state,
-          serviceSelections: snap.docs.map((d) => d.data() as FunctionServiceSelectionDoc),
-        };
-        emitIfNonEmpty();
-      }
-    },
-    (err) =>
-      logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/serviceSelections`)
-  );
-
-  const unsubTasks = onSnapshot(
-    query(collection(db, 'eventProjects', projectId, 'tasks'), limit(200)),
-    (snap) => {
-      if (!snap.empty) {
-        state = {
-          ...state,
-          tasks: snap.docs.map((d) => d.data() as EventChecklistTaskDoc),
-        };
-        emitIfNonEmpty();
-      }
-    },
-    (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/tasks`)
-  );
-
-  const unsubGuests = onSnapshot(
-    query(collection(db, 'eventProjects', projectId, 'guests'), limit(500)),
-    (snap) => {
-      if (!snap.empty) {
-        state = {
-          ...state,
-          guests: snap.docs.map((d) => d.data() as EventGuestDoc),
-        };
-        emitIfNonEmpty();
-      }
-    },
-    (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/guests`)
-  );
-
-  return () => {
-    unsubFn();
-    unsubSel();
-    unsubTasks();
-    unsubGuests();
-  };
 }
 
 export async function saveEventFunction(fnDoc: EventFunctionDoc): Promise<void> {
