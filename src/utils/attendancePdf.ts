@@ -192,7 +192,7 @@ export function downloadAttendanceCompletePdf(params: {
       r.serverTimestampIst,
       r.employeeCode,
       r.employeeName,
-      r.attendanceType.replace('_', '-'),
+      (r.attendanceType || 'CHECK_IN').replace('_', '-'),
       r.isLegacyRecord ? 'LEGACY WHATSAPP' : `${r.verificationMethod} / ${r.status}`,
       r.confidencePct !== null ? `${r.confidencePct}%` : '—',
       `L:${r.lateMinutes}m E:${r.earlyDepartureMinutes}m OT:${r.overtimeMinutes}m`,

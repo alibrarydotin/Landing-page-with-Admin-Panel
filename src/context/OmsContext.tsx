@@ -3211,10 +3211,11 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   const updateCustomer = (cust: Customer) => {
     setData((prev) => {
-      const normalized = cust.phone.replace(/[^\d]/g, '');
+      const normalized = (cust.phone || '').replace(/[^\d]/g, '');
       const syncedAccount =
+        normalized &&
         prev.storefrontAccount &&
-        prev.storefrontAccount.phone.replace(/[^\d]/g, '') === normalized
+        (prev.storefrontAccount.phone || '').replace(/[^\d]/g, '') === normalized
           ? {
               ...prev.storefrontAccount,
               name: cust.name,

@@ -2151,7 +2151,7 @@ export const VendorsVenuesScreen: React.FC = () => {
                   }
                   if (
                     !editingVenue.contactManagerName.trim() ||
-                    editingVenue.contactPhone.replace(/[^\d]/g, '').length < 6
+                    (editingVenue.contactPhone || '').replace(/[^\d]/g, '').length < 6
                   ) {
                     showToast('Step 1: Manager Name aur valid Phone number zaroori hai');
                     return;

@@ -74,21 +74,21 @@ export function CustomersLoyaltyScreen() {
 
   const viewingOrders = useMemo(() => {
     if (!viewingCustomer) return [];
-    const norm = viewingCustomer.phone.replace(/[^\d]/g, '');
+    const norm = (viewingCustomer.phone || '').replace(/[^\d]/g, '');
     return orders.filter(
       (o) =>
-        (o.customerPhone && o.customerPhone.replace(/[^\d]/g, '') === norm) ||
-        o.customerName.toLowerCase() === viewingCustomer.name.toLowerCase()
+        (norm && o.customerPhone && o.customerPhone.replace(/[^\d]/g, '') === norm) ||
+        (o.customerName || '').toLowerCase() === (viewingCustomer.name || '').toLowerCase()
     );
   }, [orders, viewingCustomer]);
 
   const viewingCatering = useMemo(() => {
     if (!viewingCustomer) return [];
-    const norm = viewingCustomer.phone.replace(/[^\d]/g, '');
+    const norm = (viewingCustomer.phone || '').replace(/[^\d]/g, '');
     return bulkInquiries.filter(
       (b) =>
-        b.contactPhone.replace(/[^\d]/g, '') === norm ||
-        b.contactName.toLowerCase() === viewingCustomer.name.toLowerCase()
+        (norm && (b.contactPhone || '').replace(/[^\d]/g, '') === norm) ||
+        (b.contactName || '').toLowerCase() === (viewingCustomer.name || '').toLowerCase()
     );
   }, [bulkInquiries, viewingCustomer]);
 

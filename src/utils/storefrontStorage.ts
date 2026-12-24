@@ -269,7 +269,7 @@ export function mapOmsOrderToOrderRecord(
   const loyaltyDisc = Math.max(0, order.loyaltyDiscount ?? 0);
   const discountAmount = Math.max(0, subtotal + packagingFee - loyaltyDisc - order.total);
   return {
-    id: order.id.replace(/^#/, ''),
+    id: (order.id || '').replace(/^#/, ''),
     createdAt: order.createdAt,
     statusStep: mapOmsStatusToStep(order.status),
     status: order.status,

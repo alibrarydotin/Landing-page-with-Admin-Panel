@@ -202,7 +202,7 @@ export const CatalogueItemDetailModal: React.FC<CatalogueItemDetailModalProps> =
                 </span>
               </div>
               <span className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 text-xs font-semibold capitalize">
-                {item.availabilityStatus.replace('_', ' ')}
+                {(item.availabilityStatus || 'available').replace('_', ' ')}
               </span>
             </div>
 

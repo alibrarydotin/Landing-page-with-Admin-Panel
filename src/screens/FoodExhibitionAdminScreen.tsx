@@ -1801,7 +1801,7 @@ export function FoodExhibitionAdminScreen() {
                     : reg.status === 'Confirmed'
                       ? 'Checked In'
                       : 'Confirmed';
-                const digits = reg.phone.replace(/[^\d]/g, '');
+                const digits = (reg.phone || '').replace(/[^\d]/g, '');
                 return (
                   <div
                     key={reg.id}

@@ -1170,9 +1170,9 @@ export function PosBillingScreen() {
     (rawCode: string): Order | undefined => {
       const cleaned = rawCode.trim().replace(/^#/, '').toUpperCase();
       if (!cleaned) return undefined;
-      const exact = orders.find((o) => o.id.replace(/^#/, '').toUpperCase() === cleaned);
+      const exact = orders.find((o) => (o.id || '').replace(/^#/, '').toUpperCase() === cleaned);
       if (exact) return exact;
-      return orders.find((o) => o.id.replace(/^#/, '').toUpperCase().endsWith(cleaned));
+      return orders.find((o) => (o.id || '').replace(/^#/, '').toUpperCase().endsWith(cleaned));
     },
     [orders]
   );

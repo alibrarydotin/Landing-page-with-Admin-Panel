@@ -1043,7 +1043,7 @@ export function StoreLocationMap({
                     </a>
                   )}
                   <a
-                    href={`tel:${outlet.phone.replace(/\s+/g, '')}`}
+                    href={`tel:${(outlet.phone || '').replace(/\s+/g, '')}`}
                     onClick={(e) => e.stopPropagation()}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold border hover:bg-black/[0.03]"
                     style={{

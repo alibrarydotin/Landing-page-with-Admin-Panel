@@ -1077,7 +1077,7 @@ export function InventoryRecipesScreen() {
                           }`}
                           title={`${o.code}: ${o.name} — ${bQty} ${ing.unit}`}
                         >
-                          <span className="text-light-on-surface/75">{o.code.replace('Outlet ', '')}:</span>
+                          <span className="text-light-on-surface/75">{(o.code || '').replace('Outlet ', '')}:</span>
                           <span>
                             {bQty} {ing.unit}
                           </span>

@@ -607,7 +607,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                                 Popular
                               </span>
                             )}
-                            {item.availabilityStatus !== 'available' && (
+                            {item.availabilityStatus && item.availabilityStatus !== 'available' && (
                               <span className="px-2 py-0.5 rounded bg-stone-900/80 text-white text-[10px] font-semibold capitalize">
                                 {item.availabilityStatus.replace('_', ' ')}
                               </span>

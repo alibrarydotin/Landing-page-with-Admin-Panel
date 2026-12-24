@@ -181,7 +181,7 @@ export function ReportsAnalyticsScreen() {
         o.id,
         o.channel,
         o.customerName,
-        `"${o.itemsSummary.replace(/"/g, '""')}"`,
+        `"${(o.itemsSummary || '').replace(/"/g, '""')}"`,
         String(o.total),
         o.status,
         o.paymentMethod,

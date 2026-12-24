@@ -1873,7 +1873,7 @@ function AttendanceDashboardInner() {
                             : 'bg-rose-100 text-rose-800'
                         }`}
                       >
-                        {lastResult.response.outcome.replace(/_/g, ' ')}
+                        {(lastResult.response.outcome || 'UNKNOWN').replace(/_/g, ' ')}
                       </span>
                       <h4 className="mt-1 truncate text-base font-bold text-[#2C160C]">
                         {lastResult.response.employee?.name || 'Unknown Visitor'}
@@ -1914,7 +1914,7 @@ function AttendanceDashboardInner() {
                     <div className="rounded-xl bg-[#FBF6EE] p-2.5">
                       <span className="text-[10px] text-[#6D4C41] block">Time (IST)</span>
                       <span className="font-mono font-bold text-[#2C160C]">
-                        {lastResult.response.record?.serverTimestampIst.split(',')[1]?.trim() ||
+                        {(lastResult.response.record?.serverTimestampIst || '').split(',')[1]?.trim() ||
                           lastResult.atTime}
                       </span>
                     </div>
@@ -1950,7 +1950,7 @@ function AttendanceDashboardInner() {
                       <div className="min-w-0">
                         <p className="font-semibold text-[#2C160C] truncate">{r.employeeName}</p>
                         <p className="text-[11px] text-[#6D4C41]">
-                          {r.attendanceType.replace('_', '-')} · {r.dateKeyIst}
+                          {(r.attendanceType || 'CHECK_IN').replace('_', '-')} · {r.dateKeyIst || '—'}
                         </p>
                       </div>
                       <span
@@ -2437,7 +2437,7 @@ function AttendanceDashboardInner() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                        {item.reasonCode.replace(/_/g, ' ')}
+                        {(item.reasonCode || 'MANUAL_REVIEW').replace(/_/g, ' ')}
                       </span>
                       <h3 className="mt-1 text-sm font-bold text-[#2C160C]">
                         {item.candidateEmployeeName || 'Unknown'} ({item.candidateEmployeeCode || '—'}) ·{' '}
@@ -2923,7 +2923,7 @@ function AttendanceDashboardInner() {
                           {r.employeeCode} · {r.department}
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-semibold">{r.attendanceType.replace('_', '-')}</td>
+                      <td className="px-4 py-3 font-semibold">{(r.attendanceType || 'CHECK_IN').replace('_', '-')}</td>
                       <td className="px-4 py-3">
                         {r.isLegacyRecord ? (
                           <span className="inline-block rounded-lg bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-800">
@@ -3326,7 +3326,7 @@ function AttendanceDashboardInner() {
                               : 'bg-emerald-700 text-white'
                           }`}
                         >
-                          {inc.incidentType.replace(/_/g, ' ')}
+                          {(inc.incidentType || 'SECURITY_EVENT').replace(/_/g, ' ')}
                         </span>
                         <span className="font-mono text-[10px] text-[#5D4037]">
                           {inc.serverTimestampIst}

@@ -692,7 +692,7 @@ export function StorefrontPreviewScreen({
   // Keep localStorage storedOrders synchronized whenever an order is updated/cancelled from OMS/POS
   useEffect(() => {
     if (storedOrders.length === 0 || contextOrders.length === 0) return;
-    const contextById = new Map(contextOrders.map((o) => [o.id.replace(/^#/, ''), o]));
+    const contextById = new Map(contextOrders.map((o) => [(o.id || '').replace(/^#/, ''), o]));
     let changed = false;
 
     const nextStored = storedOrders.map((existing) => {
@@ -994,7 +994,7 @@ export function StorefrontPreviewScreen({
       }
     });
 
-    const cleanId = omsOrder.id.replace(/^#/, '');
+    const cleanId = (omsOrder.id || '').replace(/^#/, '');
     const record: OrderRecord = {
       id: cleanId,
       createdAt: omsOrder.createdAt || new Date().toISOString(),

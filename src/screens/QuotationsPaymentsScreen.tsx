@@ -130,7 +130,7 @@ export const QuotationsPaymentsScreen: React.FC = () => {
 
     return {
       id: `qt_${Date.now().toString(36)}`,
-      quoteNumber: `QT-${proj.projectCode.replace(/^EVT-/, '')}`,
+      quoteNumber: `QT-${(proj.projectCode || proj.id || 'EVENT').replace(/^EVT-/, '')}`,
       version: nextVersion,
       projectId: proj.id,
       ...(proj.linkedEnquiryId ? { enquiryId: proj.linkedEnquiryId } : {}),

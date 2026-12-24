@@ -896,7 +896,7 @@ export function OverviewAnalyticsSuite({
                     />
                   </div>
                   <span className="font-mono text-[10px] text-light-on-surface-variant whitespace-nowrap">
-                    {slot.label.replace(' ', '')}
+                    {(slot.label || '').replace(' ', '')}
                   </span>
                 </button>
               );
