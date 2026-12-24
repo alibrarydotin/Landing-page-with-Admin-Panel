@@ -193,31 +193,31 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
   // Area & Search Controls Bar
   const filterControls = (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 bg-[#FAF6F0] border border-[#E5D6C5] rounded-2xl p-3.5 sm:p-4">
-        <div className="md:col-span-5 relative">
-          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end bg-[#FAF6F0] border border-[#E5D6C5] rounded-2xl p-4">
+        <div className="lg:col-span-4 min-w-0 relative">
+          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1.5 whitespace-nowrap truncate">
             Search Venue or Hall
           </label>
           <div className="relative">
-            <Search className="w-4 h-4 text-[#9A6B2F] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#9A6B2F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search hall name, lawn, landmark..."
-              className="w-full h-10 pl-9 pr-3 rounded-xl border border-[#D7C2B9] bg-white text-xs sm:text-[13px] text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+              className="w-full min-w-0 h-10 pl-9 pr-3 rounded-xl border border-[#D7C2B9] bg-white text-xs sm:text-[13px] text-[#1D1B17] focus:outline-none focus:border-[#411902]"
             />
           </div>
         </div>
 
-        <div className="md:col-span-3">
-          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1">
+        <div className="lg:col-span-3 min-w-0">
+          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1.5 whitespace-nowrap truncate">
             Sonbhadra Area / Town
           </label>
           <select
             value={selectedArea}
             onChange={(e) => setSelectedArea(e.target.value)}
-            className="w-full h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs sm:text-[13px] font-semibold text-[#411902] focus:outline-none focus:border-[#411902]"
+            className="w-full min-w-0 h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs sm:text-[13px] font-semibold text-[#411902] focus:outline-none focus:border-[#411902]"
           >
             <option value="All Areas">All Sonbhadra Areas ({venues.length})</option>
             {SONBHADRA_AREAS.map((area) => (
@@ -228,14 +228,14 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
           </select>
         </div>
 
-        <div className="md:col-span-2">
-          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1">
+        <div className="lg:col-span-2 min-w-0">
+          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1.5 whitespace-nowrap truncate">
             Venue Type
           </label>
           <select
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
-            className="w-full h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs sm:text-[13px] font-semibold text-[#411902] focus:outline-none focus:border-[#411902]"
+            className="w-full min-w-0 h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs sm:text-[13px] font-semibold text-[#411902] focus:outline-none focus:border-[#411902]"
           >
             <option value="All Types">All Types</option>
             {availableVenueTypes.map((t) => (
@@ -246,8 +246,8 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
           </select>
         </div>
 
-        <div className="md:col-span-2">
-          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1">
+        <div className="lg:col-span-3 min-w-0">
+          <label className="block text-[10px] font-bold uppercase tracking-[0.12em] text-[#7D6658] mb-1.5 whitespace-nowrap truncate">
             Check Event Date
           </label>
           <div className="relative">
@@ -255,7 +255,7 @@ export const PartnerVenuesShowcase: React.FC<PartnerVenuesShowcaseProps> = ({
               type="date"
               value={checkDate}
               onChange={(e) => setCheckDate(e.target.value)}
-              className="w-full h-10 px-2.5 rounded-xl border border-[#D7C2B9] bg-white text-xs font-mono text-[#411902] focus:outline-none focus:border-[#411902]"
+              className="w-full min-w-0 h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs font-mono text-[#411902] focus:outline-none focus:border-[#411902]"
             />
           </div>
         </div>

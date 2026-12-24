@@ -351,14 +351,14 @@ export function OffersView({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {activeCampaigns.map((camp) => (
               <article
                 key={camp.id}
-                className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 flex flex-col justify-between gap-4 hover:-translate-y-0.5 hover:shadow-md transition-all"
+                className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 flex flex-col justify-between gap-4 hover:-translate-y-0.5 hover:shadow-md transition-all min-w-0 overflow-hidden"
               >
-                <div className="flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col gap-2.5 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#A5374F]">
                       <Tag className="w-3.5 h-3.5" />
                       <span>{camp.categoryScope || 'All Menu Items'}</span>
@@ -407,7 +407,7 @@ export function OffersView({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {activePackages.map((pkg) => {
               const isSelected = selectedPkgTitle === pkg.title;
               return (

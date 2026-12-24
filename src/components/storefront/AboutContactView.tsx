@@ -184,7 +184,7 @@ export function AboutContactView({
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {resolveCraftPillars(settings).map((pillar, idx) => (
                 <article
                   key={`${pillar.title}-${idx}`}
@@ -345,48 +345,48 @@ export function AboutContactView({
                 href={flagship ? buildDirectionsUrl(flagship) : STORE_LOCATION.mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold whitespace-nowrap"
               >
                 <span>Get Directions</span>
-                <ExternalLink className="w-3.5 h-3.5" />
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
               </a>
               <a
                 href={flagship ? buildPlaceUrl(flagship) : STORE_LOCATION.mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full border border-[#D7C2B9] bg-white text-xs font-semibold text-[#411902] hover:bg-[#F9F3EB]"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full border border-[#D7C2B9] bg-white text-xs font-semibold text-[#411902] hover:bg-[#F9F3EB] whitespace-nowrap"
               >
                 <span>Open Google Maps</span>
               </a>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 flex items-start gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
+            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex items-start gap-3.5 min-w-0 overflow-hidden">
               <div className="w-10 h-10 rounded-full bg-[#F9F3EB] text-[#A5374F] flex items-center justify-center shrink-0">
                 <MapPin className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#85746C]">
                   Flagship Address
                 </p>
-                <p className="text-sm font-semibold text-[#1D1B17] mt-1 leading-relaxed">
+                <p className="text-sm font-semibold text-[#1D1B17] mt-1.5 leading-relaxed break-words">
                   {flagship?.address || STORE_LOCATION.address}
                 </p>
               </div>
             </div>
 
-            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 flex items-start gap-3.5">
+            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex items-start gap-3.5 min-w-0 overflow-hidden">
               <div className="w-10 h-10 rounded-full bg-[#F9F3EB] text-[#411902] flex items-center justify-center shrink-0">
                 <Clock className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-semibold uppercase tracking-wider text-[#85746C]">
                     Parlour Hours
                   </p>
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide whitespace-nowrap ${
                       flagshipStatus.isOpen
                         ? 'bg-[#ECFDF5] text-[#1E6B43]'
                         : flagshipStatus.state === 'closed'
@@ -397,10 +397,10 @@ export function AboutContactView({
                     {flagshipStatus.statusText}
                   </span>
                 </div>
-                <p className="font-mono text-sm font-bold text-[#1D1B17] mt-1">
+                <p className="font-mono text-sm font-bold text-[#1D1B17] mt-1.5 leading-snug break-words">
                   {flagship?.hours || STORE_LOCATION.hours}
                 </p>
-                <p className="text-xs text-[#52443D] mt-0.5">
+                <p className="text-xs text-[#52443D] mt-1 leading-relaxed">
                   {flagshipStatus.nextChangeText
                     ? `${flagshipStatus.nextChangeText} · Dine-in & Delivery`
                     : 'Open all 7 days · Dine-in & Delivery'}
@@ -408,21 +408,21 @@ export function AboutContactView({
               </div>
             </div>
 
-            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-6 flex items-start gap-3.5">
+            <div className="rounded-2xl bg-white border border-[#D7C2B9]/80 p-5 sm:p-6 flex items-start gap-3.5 min-w-0 overflow-hidden sm:col-span-2 lg:col-span-1">
               <div className="w-10 h-10 rounded-full bg-[#F9F3EB] text-[#1E6B43] flex items-center justify-center shrink-0">
                 <Phone className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#85746C]">
                   Order &amp; Party Desk
                 </p>
                 <a
                   href={`tel:${(flagship?.phone || STORE_LOCATION.phone).replace(/\s+/g, '')}`}
-                  className="font-mono text-base font-bold text-[#411902] mt-1 block hover:underline"
+                  className="font-mono text-[15px] sm:text-base font-bold text-[#411902] mt-1.5 inline-block hover:underline whitespace-nowrap tabular-nums"
                 >
                   {flagship?.phone || STORE_LOCATION.phone}
                 </a>
-                <p className="text-xs text-[#52443D] mt-0.5">
+                <p className="text-xs text-[#52443D] mt-1 break-all">
                   {theme.footerEmail || STORE_LOCATION.email}
                 </p>
               </div>

@@ -1799,7 +1799,7 @@ export function CateringBookingView({
 
                 {/* Team Roster Cards with Name, Crew Strength, Capacity & Date Availability */}
                 {dateAvailability.activeTeamsCount > 0 && (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                     {cateringTeams
                       .filter((t) => t.active)
                       .map((team) => {
@@ -2235,7 +2235,7 @@ export function CateringBookingView({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
                   {/* Partner Catering House */}
                   <div className="flex flex-col gap-2">
                     <label className="flex items-center gap-1.5 text-xs font-bold text-[#411902]">
@@ -3230,7 +3230,7 @@ export function CateringBookingView({
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {bulkPackages
                 .filter((p) => p.active)
                 .map((pkg) => (
