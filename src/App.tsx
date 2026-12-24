@@ -38,7 +38,6 @@ import { TopPicksReviewsScreen } from './screens/TopPicksReviewsScreen';
 import { QuotationsPaymentsScreen } from './screens/QuotationsPaymentsScreen';
 import { VendorsVenuesScreen } from './screens/VendorsVenuesScreen';
 import { AttendanceScreen } from './screens/AttendanceScreen';
-import { AttendanceScanMobileScreen } from './screens/AttendanceScanMobileScreen';
 import { resolveCustomPages } from './utils/customPages';
 
 function ActiveScreenRouter() {
@@ -151,17 +150,10 @@ function isAdminHash(hash: string): boolean {
   return normalized.startsWith('#/oms-console') || normalized.startsWith('#/admin');
 }
 
-function isAttendanceScanHash(hash: string): boolean {
-  return hash.trim().toLowerCase().startsWith('#/attendance-scan');
-}
-
 function UnifiedAppRouter() {
   const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     isAdminHash(window.location.hash)
-  );
-  const [isAttendanceScanRoute, setIsAttendanceScanRoute] = useState<boolean>(() =>
-    isAttendanceScanHash(window.location.hash)
   );
 
   const openAdminRoute = () => {
@@ -169,7 +161,6 @@ function UnifiedAppRouter() {
       window.location.hash = '#/oms-console';
     }
     setIsAdminRoute(true);
-    setIsAttendanceScanRoute(false);
   };
 
   const openPublicWebsite = () => {
@@ -181,14 +172,12 @@ function UnifiedAppRouter() {
       );
     }
     setIsAdminRoute(false);
-    setIsAttendanceScanRoute(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
     const syncRoute = () => {
       setIsAdminRoute(isAdminHash(window.location.hash));
-      setIsAttendanceScanRoute(isAttendanceScanHash(window.location.hash));
     };
     const handleStealthKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -207,11 +196,6 @@ function UnifiedAppRouter() {
       window.removeEventListener('keydown', handleStealthKey);
     };
   }, []);
-
-  // Mobile Staff QR Scan Route (#/attendance-scan?sid=...)
-  if (isAttendanceScanRoute) {
-    return <AttendanceScanMobileScreen />;
-  }
 
   // Default Route (/): Clean Public Customer Website with ZERO visible Admin UI
   if (!isAdminRoute) {

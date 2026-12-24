@@ -1,278 +1,304 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ShieldCheck,
-  QrCode,
-  MonitorCheck,
-  Users,
-  ClipboardList,
-  Sliders,
-  Wallet,
-  BarChart3,
-  CheckCircle2,
   AlertTriangle,
-  XCircle,
+  Award,
+  Building2,
   Camera,
-  RefreshCw,
+  CameraOff,
+  CheckCircle2,
   Clock,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Laptop,
+  Loader2,
   Lock,
+  Mail,
+  Pencil,
+  Phone,
+  RefreshCw,
+  ScanFace,
+  Search,
+  Settings2,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
+  Star,
+  Trash2,
+  Unlock,
+  UserCheck,
   UserPlus,
-  FileCheck2,
-  Eye,
+  Users,
+  WifiOff,
   X,
 } from 'lucide-react';
+import { AdminSecurityModal } from '../components/AdminSecurityModal';
+import { AttendanceWebcamCapture } from '../components/AttendanceWebcamCapture';
+import { EditStaffModal } from '../components/EditStaffModal';
+import { FaceEnrollmentModal } from '../components/FaceEnrollmentModal';
+import { CameraProvider, useCamera } from '../context/CameraContext';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { AttendanceQrCode } from '../components/AttendanceQrCode';
-import { AttendanceWebcamCapture } from '../components/AttendanceWebcamCapture';
+import type { StaffMember } from '../types/oms';
 import {
   attendanceFetch,
+  clearAdminUnlockToken,
   clearLocalDevicePairing,
-  fetchAuthenticatedCaptureBlobUrl,
+  downloadAttendanceExcel,
   getLocalDevicePairing,
   saveLocalDevicePairing,
 } from '../utils/attendanceApi';
+import { downloadAttendanceCompletePdf } from '../utils/attendancePdf';
+import {
+  detectAndExtractFace,
+  FACE_MODEL_LICENSE,
+  FACE_MODEL_NAME,
+  type FaceBox,
+  loadFaceModels,
+} from '../utils/faceEngine';
 import type {
+  AdminSecurityStatus,
   AttendanceAuditLog,
   AttendanceDashboardStats,
   AttendanceDevice,
   AttendanceEmployee,
-  AttendancePolicy,
-  AttendanceQrSessionSummary,
   AttendanceRecord,
+  AttendanceReviewItem,
   AttendanceSystemStatus,
   AttendanceType,
   AttendanceVerificationLog,
   BiometricConsentRecord,
   BonusPolicy,
-  PayrollRecord,
-  SalaryAdjustment,
+  FaceAttendancePolicy,
+  OfflinePendingItem,
+  PerformanceGrade,
+  PerformancePayrollReport,
+  RecognizeResponse,
+  SecurityIncident,
   WorkSchedule,
 } from '../types/attendance';
 
-type AttendanceTab =
-  | 'kiosk'
-  | 'employees'
-  | 'devices'
-  | 'records'
-  | 'policies'
-  | 'payroll'
-  | 'analytics';
+type TabKey =
+  | 'live'
+  | 'staff'
+  | 'review'
+  | 'reports'
+  | 'device'
+  | 'settings'
+  | 'audit';
 
-const STATUS_BADGE: Record<string, string> = {
-  CONFIGURED: 'bg-[#E6F4EC] text-[#175938] border-[#175938]/20',
-  VERIFIED: 'bg-[#E6F4EC] text-[#175938] border-[#175938]/20',
-  ACTIVE: 'bg-[#E6F4EC] text-[#175938] border-[#175938]/20',
-  APPROVED_FINAL: 'bg-[#E6F4EC] text-[#175938] border-[#175938]/20',
-  NOT_CONFIGURED: 'bg-[#FFF3E0] text-[#8A4B08] border-[#8A4B08]/25',
-  MANUAL_REVIEW_REQUIRED: 'bg-[#FFF3E0] text-[#8A4B08] border-[#8A4B08]/25',
-  MANUAL_REVIEW_APPROVED: 'bg-[#FFF3E0] text-[#8A4B08] border-[#8A4B08]/25',
-  ALTERNATIVE_VERIFICATION: 'bg-[#EEF2FF] text-[#2D3A8C] border-[#2D3A8C]/25',
-  ADMIN_MANUAL_ATTENDANCE: 'bg-[#FDECEB] text-[#8F1D18] border-[#8F1D18]/25',
-  SUSPENDED: 'bg-[#FFF3E0] text-[#8A4B08] border-[#8A4B08]/25',
-  DRAFT_PREVIEW: 'bg-[#F5EFE6] text-[#5C3A21] border-[#5C3A21]/20',
-  CONSENT_REQUIRED: 'bg-[#FDECEB] text-[#8F1D18] border-[#8F1D18]/25',
-  FAILED: 'bg-[#FDECEB] text-[#8F1D18] border-[#8F1D18]/25',
-  REVOKED: 'bg-[#FDECEB] text-[#8F1D18] border-[#8F1D18]/25',
-};
+const OFFLINE_QUEUE_KEY = 'oms_face_attendance_offline_queue_v1';
 
-function badgeClass(status: string | undefined): string {
-  return STATUS_BADGE[status || ''] || 'bg-[#F5EFE6] text-[#5C3A21] border-[#5C3A21]/20';
+const CHALLENGE_OPTIONS = [
+  { id: 'BLINK', label: 'Please blink once clearly' },
+  { id: 'TURN_LEFT', label: 'Turn your head slightly left' },
+  { id: 'TURN_RIGHT', label: 'Turn your head slightly right' },
+] as const;
+
+function readOfflineQueue(): OfflinePendingItem[] {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
-export function AttendanceScreen() {
+function writeOfflineQueue(items: OfflinePendingItem[]): void {
+  try {
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(items.slice(0, 50)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function AttendanceDashboardInner() {
+  const {
+    devices,
+    selectedDeviceId,
+    defaultDeviceId,
+    isActive: cameraActive,
+    status: cameraStatus,
+    permissionState,
+    switchCamera,
+    setDefaultCamera,
+    refreshDevices,
+    ensureStream,
+    stopStream,
+    captureThumbnail,
+  } = useCamera();
   const { isStoreOwner } = useAuth();
-  const { staff, outlets, showToast } = useOms();
+  const { outlets, staff: omsStaff, activeOutlet } = useOms();
 
-  const [tab, setTab] = useState<AttendanceTab>('kiosk');
-  const [status, setStatus] = useState<AttendanceSystemStatus | null>(null);
-  const [loadingStatus, setLoadingStatus] = useState(true);
-  const [serverOffsetMs, setServerOffsetMs] = useState(0);
-  const [liveServerClock, setLiveServerClock] = useState('');
-  const [banner, setBanner] = useState<{ kind: 'error' | 'warning' | 'info' | 'success'; text: string } | null>(null);
+  const [tab, setTab] = useState<TabKey>('live');
+  const [loading, setLoading] = useState(true);
+  const [securityChecked, setSecurityChecked] = useState(false);
+  const [toast, setToast] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
 
-  // Kiosk flow state
-  const [attendanceType, setAttendanceType] = useState<AttendanceType>('CHECK_IN');
-  const [activeSession, setActiveSession] = useState<AttendanceQrSessionSummary | null>(null);
-  const [qrSecondsLeft, setQrSecondsLeft] = useState(0);
-  const [otpInput, setOtpInput] = useState('');
-  const [otpBusy, setOtpBusy] = useState(false);
-  const [liveCapturePreview, setLiveCapturePreview] = useState<string | null>(null);
-  const [captureBusy, setCaptureBusy] = useState(false);
-  const [verifyBusy, setVerifyBusy] = useState(false);
-  const [approveReason, setApproveReason] = useState('');
-  const [approveBusy, setApproveBusy] = useState(false);
-  const [lastApprovedRecord, setLastApprovedRecord] = useState<AttendanceRecord | null>(null);
-  const pollTimerRef = useRef<number | null>(null);
+  const [statusData, setStatusData] = useState<AttendanceSystemStatus | null>(null);
+  const [stats, setStats] = useState<AttendanceDashboardStats | null>(null);
+  const [employees, setEmployees] = useState<AttendanceEmployee[]>([]);
+  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [reviewQueue, setReviewQueue] = useState<AttendanceReviewItem[]>([]);
+  const [logs, setLogs] = useState<AttendanceVerificationLog[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AttendanceAuditLog[]>([]);
+  const [consents, setConsents] = useState<BiometricConsentRecord[]>([]);
+  const [pcDevices, setPcDevices] = useState<AttendanceDevice[]>([]);
+  const [offlineQueue, setOfflineQueue] = useState<OfflinePendingItem[]>(() => readOfflineQueue());
+  const [syncingOffline, setSyncingOffline] = useState(false);
 
-  // Manual Attendance modal (window closed / exception)
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualEmpId, setManualEmpId] = useState('');
-  const [manualType, setManualType] = useState<AttendanceType>('CHECK_IN');
-  const [manualReason, setManualReason] = useState('');
-  const [manualCapturePreview, setManualCapturePreview] = useState<string | null>(null);
-  const [manualCaptureId, setManualCaptureId] = useState<string | null>(null);
+  // Local AI model state
+  const [modelsReady, setModelsReady] = useState(false);
+  const [modelStatusText, setModelStatusText] = useState('Initializing AI Face Engine…');
+
+  // Live Attendance mode state
+  const [attendanceModeOn, setAttendanceModeOn] = useState(true);
+  const [overlayBox, setOverlayBox] = useState<FaceBox | null>(null);
+  const [overlayLandmarks, setOverlayLandmarks] = useState<Array<{ x: number; y: number }> | null>(null);
+  const [liveFlashTick, setLiveFlashTick] = useState(0);
+  const [refreshingCams, setRefreshingCams] = useState(false);
+  const [overlayLabel, setOverlayLabel] = useState('');
+  const [overlayTone, setOverlayTone] = useState<'ok' | 'warn' | 'error' | 'idle'>('idle');
+  const [recognitionBanner, setRecognitionBanner] = useState<string>(
+    'Stand in front of the Admin PC webcam for automatic Check-In / Check-Out.'
+  );
+  const [lastResult, setLastResult] = useState<{
+    response: RecognizeResponse;
+    snapshotDataUrl?: string;
+    atTime: string;
+  } | null>(null);
+  const [challengePrompt, setChallengePrompt] = useState<string>('');
+  const [liveBlinkCount, setLiveBlinkCount] = useState(0);
+  const [liveMotionOk, setLiveMotionOk] = useState(false);
+  const [submittingScan, setSubmittingScan] = useState(false);
+  const [clockTick, setClockTick] = useState(() => Date.now());
+
+  const liveVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scanBusyRef = useRef(false);
+  const lastScanMsRef = useRef(0);
+  const livenessRef = useRef<{
+    earPrev: number;
+    eyeClosed: boolean;
+    blinks: number;
+    yawMin: number;
+    yawMax: number;
+    pitchMin: number;
+    pitchMax: number;
+    frames: number;
+    noseSamples: Array<{ x: number; y: number }>;
+    challengeIdx: number;
+    challengePassed: boolean;
+    lastFaceSeenMs: number;
+  }>({
+    earPrev: 0.3,
+    eyeClosed: false,
+    blinks: 0,
+    yawMin: 0,
+    yawMax: 0,
+    pitchMin: 0,
+    pitchMax: 0,
+    frames: 0,
+    noseSamples: [],
+    challengeIdx: 0,
+    challengePassed: false,
+    lastFaceSeenMs: 0,
+  });
+
+  // Modals & forms
+  const [enrollTarget, setEnrollTarget] = useState<AttendanceEmployee | null>(null);
+  const [enrollingAdminFace, setEnrollingAdminFace] = useState(false);
+  const [editTarget, setEditTarget] = useState<AttendanceEmployee | null>(null);
+  const [consentTarget, setConsentTarget] = useState<AttendanceEmployee | null>(null);
+  const [autoEnrollAfterConsent, setAutoEnrollAfterConsent] = useState(false);
+  const [deleteBioTarget, setDeleteBioTarget] = useState<AttendanceEmployee | null>(null);
+
+  // Admin Security Gate & Intrusion Records
+  const [adminSecurity, setAdminSecurity] = useState<AdminSecurityStatus | null>(null);
+  const [securityIncidents, setSecurityIncidents] = useState<SecurityIncident[]>([]);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [securityModalAction, setSecurityModalAction] = useState('Protected Admin Action');
+  const [securityModalTarget, setSecurityModalTarget] = useState<string | undefined>(undefined);
+  const pendingProtectedActionRef = useRef<(() => void) | null>(null);
+
+  const [showAddStaff, setShowAddStaff] = useState(false);
+  const [staffModalListTab, setStaffModalListTab] = useState<'store' | 'added'>('store');
+  const [staffModalSearch, setStaffModalSearch] = useState('');
+  const [staffDirSearch, setStaffDirSearch] = useState('');
+  const [staffDirOutletFilter, setStaffDirOutletFilter] = useState('ALL');
+  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
+  const [newStaff, setNewStaff] = useState({
+    name: '',
+    employeeCode: '',
+    linkedStaffId: '',
+    outletName: '',
+    department: 'Parlour Operations',
+    designation: 'Scoop Specialist',
+    scheduleId: 'shift_morning',
+    baseMonthlySalary: '',
+    email: '',
+    whatsappPhone: '',
+    alternativeVerificationAllowed: false,
+  });
+  const [consentForm, setConsentForm] = useState({
+    consentGranted: true,
+    alternativeProcedureRequested: false,
+    signedByName: '',
+    notes: '',
+  });
+
+  // Review & manual override
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [manualForm, setManualForm] = useState({
+    employeeId: '',
+    attendanceType: 'CHECK_IN' as AttendanceType,
+    alternativeNonBiometric: false,
+    reason: '',
+  });
   const [manualBusy, setManualBusy] = useState(false);
 
-  // Data sets
-  const [devices, setDevices] = useState<AttendanceDevice[]>([]);
-  const [employees, setEmployees] = useState<AttendanceEmployee[]>([]);
-  const [consents, setConsents] = useState<BiometricConsentRecord[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [verLogs, setVerLogs] = useState<AttendanceVerificationLog[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AttendanceAuditLog[]>([]);
-  const [dashboard, setDashboard] = useState<AttendanceDashboardStats | null>(null);
+  // Device pairing
+  const [newDeviceLabel, setNewDeviceLabel] = useState('Main Counter Admin PC');
+  const [localPairing, setLocalPairing] = useState(() => getLocalDevicePairing());
 
-  // Photo inspector modal
-  const [inspectRecord, setInspectRecord] = useState<AttendanceRecord | null>(null);
-  const [inspectPhotoUrl, setInspectPhotoUrl] = useState<string | null>(null);
-
-  // Device registration form
-  const [newDeviceLabel, setNewDeviceLabel] = useState('Shop Counter Admin PC');
-  const [newDeviceOutlet, setNewDeviceOutlet] = useState(outlets[0]?.name || 'Renukoot Flagship (Hindalco Mall)');
-  const [issuedOneTimeToken, setIssuedOneTimeToken] = useState<{ deviceId: string; token: string } | null>(null);
-
-  // Employee creation form
-  const [empName, setEmpName] = useState('');
-  const [empCode, setEmpCode] = useState('');
-  const [empPhone, setEmpPhone] = useState('');
-  const [empRole, setEmpRole] = useState('Staff');
-  const [empOutlet, setEmpOutlet] = useState(outlets[0]?.name || 'Renukoot Flagship (Hindalco Mall)');
-  const [empSalary, setEmpSalary] = useState('15000');
-  const [empScheduleId, setEmpScheduleId] = useState('shift-flagship-main');
-  const [empLinkedStaffId, setEmpLinkedStaffId] = useState('');
-
-  // Consent modal
-  const [consentTarget, setConsentTarget] = useState<AttendanceEmployee | null>(null);
-  const [consentSignedName, setConsentSignedName] = useState('');
-  const [consentGranted, setConsentGranted] = useState(true);
-  const [consentAltRequested, setConsentAltRequested] = useState(false);
-  const [consentNotes, setConsentNotes] = useState('');
-
-  // Face enrollment modal
-  const [enrollTarget, setEnrollTarget] = useState<AttendanceEmployee | null>(null);
-  const [enrollPreview, setEnrollPreview] = useState<string | null>(null);
-
-  // Policy draft
-  const [policyDraft, setPolicyDraft] = useState<AttendancePolicy | null>(null);
-  const [publicScanBaseUrlDraft, setPublicScanBaseUrlDraft] = useState('');
-  const [scheduleDrafts, setScheduleDrafts] = useState<WorkSchedule[]>([]);
-  const [copiedQrLink, setCopiedQrLink] = useState(false);
-
-  // Payroll state
+  // Report date filter & automated payroll/performance
+  const [reportFrom, setReportFrom] = useState('');
+  const [reportTo, setReportTo] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [payrollMonth, setPayrollMonth] = useState(() =>
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: '2-digit',
-    })
-      .format(new Date())
-      .slice(0, 7)
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7)
   );
-  const [bonusPolicy, setBonusPolicy] = useState<BonusPolicy | null>(null);
-  const [payrollRecords, setPayrollRecords] = useState<PayrollRecord[]>([]);
-  const [adjustments, setAdjustments] = useState<SalaryAdjustment[]>([]);
-  const [adjEmpId, setAdjEmpId] = useState('');
-  const [adjType, setAdjType] = useState<'INCENTIVE' | 'PERFORMANCE_BONUS' | 'LAWFUL_DEDUCTION'>('INCENTIVE');
-  const [adjAmount, setAdjAmount] = useState('');
-  const [adjReason, setAdjReason] = useState('');
+  const [payrollReport, setPayrollReport] = useState<PerformancePayrollReport | null>(null);
+  const [bonusDraft, setBonusDraft] = useState<BonusPolicy | null>(null);
+  const [savingBonus, setSavingBonus] = useState(false);
+  const [showBonusRules, setShowBonusRules] = useState(false);
+  const [todayFilter, setTodayFilter] = useState<'ALL' | 'COMPLETED' | 'CHECKED_IN' | 'ABSENT'>('ALL');
 
-  // Leave modal quick state
-  const [leaveEmpId, setLeaveEmpId] = useState('');
-  const [leaveDate, setLeaveDate] = useState('');
-  const [leaveReason, setLeaveReason] = useState('');
+  // Editable policy & schedule drafts
+  const [policyDraft, setPolicyDraft] = useState<FaceAttendancePolicy | null>(null);
+  const [savingPolicy, setSavingPolicy] = useState(false);
 
-  const pairing = getLocalDevicePairing();
-
-  const loadStatus = useCallback(async () => {
-    setLoadingStatus(true);
-    const res = await attendanceFetch<AttendanceSystemStatus & { error?: string }>('/status');
-    if (res.ok && res.data.ok) {
-      setStatus(res.data);
-      setServerOffsetMs(res.data.serverNowMs - Date.now());
-      setPolicyDraft(res.data.policy);
-      setPublicScanBaseUrlDraft(res.data.businessSettings?.publicScanBaseUrl || '');
-      setScheduleDrafts(res.data.schedules || []);
-      if (res.data.schedules?.[0]?.id && !empScheduleId) {
-        setEmpScheduleId(res.data.schedules[0].id);
-      }
-    } else {
-      setBanner({ kind: 'error', text: res.data.error || 'Failed to load attendance system status.' });
-    }
-    setLoadingStatus(false);
-  }, [empScheduleId]);
-
-  const loadDevices = useCallback(async () => {
-    const res = await attendanceFetch<{ ok: boolean; devices: AttendanceDevice[] }>('/devices');
-    if (res.ok) setDevices(res.data.devices || []);
-  }, []);
-
-  const loadEmployees = useCallback(async () => {
-    const res = await attendanceFetch<{
-      ok: boolean;
-      employees: AttendanceEmployee[];
-      consentRecords: BiometricConsentRecord[];
-    }>('/employees');
-    if (res.ok) {
-      setEmployees(res.data.employees || []);
-      setConsents(res.data.consentRecords || []);
-      if (!manualEmpId && res.data.employees?.[0]?.id) {
-        setManualEmpId(res.data.employees[0].id);
-      }
-    }
-  }, [manualEmpId]);
-
-  const loadRecordsAndAudit = useCallback(async () => {
-    const [recRes, audRes] = await Promise.all([
-      attendanceFetch<{
-        ok: boolean;
-        records: AttendanceRecord[];
-        verificationLogs: AttendanceVerificationLog[];
-      }>('/records'),
-      attendanceFetch<{ ok: boolean; auditLogs: AttendanceAuditLog[] }>('/audit'),
-    ]);
-    if (recRes.ok) {
-      setRecords(recRes.data.records || []);
-      setVerLogs(recRes.data.verificationLogs || []);
-    }
-    if (audRes.ok) setAuditLogs(audRes.data.auditLogs || []);
-  }, []);
-
-  const loadPayroll = useCallback(async () => {
-    const res = await attendanceFetch<{
-      ok: boolean;
-      bonusPolicy: BonusPolicy;
-      payrollRecords: PayrollRecord[];
-      adjustments: SalaryAdjustment[];
-    }>(`/payroll?month=${encodeURIComponent(payrollMonth)}`);
-    if (res.ok) {
-      setBonusPolicy(res.data.bonusPolicy);
-      setPayrollRecords(res.data.payrollRecords || []);
-      setAdjustments(res.data.adjustments || []);
-    }
-  }, [payrollMonth]);
-
-  const loadDashboard = useCallback(async () => {
-    const res = await attendanceFetch<{ ok: boolean; stats: AttendanceDashboardStats }>('/dashboard');
-    if (res.ok) setDashboard(res.data.stats);
+  const notify = useCallback((tone: 'ok' | 'warn' | 'err', text: string) => {
+    setToast({ tone, text });
   }, []);
 
   useEffect(() => {
-    void loadStatus();
-    void loadEmployees();
-    void loadDevices();
-  }, [loadStatus, loadEmployees, loadDevices]);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
+  // Live IST clock tick
   useEffect(() => {
-    if (tab === 'records') void loadRecordsAndAudit();
-    if (tab === 'payroll') void loadPayroll();
-    if (tab === 'analytics') void loadDashboard();
-    if (tab === 'devices') void loadDevices();
-    if (tab === 'employees') void loadEmployees();
-  }, [tab, loadRecordsAndAudit, loadPayroll, loadDashboard, loadDevices, loadEmployees]);
+    const t = setInterval(() => setClockTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
-  // Live ticking trusted server clock
-  useEffect(() => {
-    const fmt = new Intl.DateTimeFormat('en-IN', {
+  const serverClockDisplay = useMemo(() => {
+    return new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
@@ -281,266 +307,890 @@ export function AttendanceScreen() {
       minute: '2-digit',
       second: '2-digit',
       hour12: true,
-    });
-    const tick = () => {
-      setLiveServerClock(`${fmt.format(new Date(Date.now() + serverOffsetMs))} IST`);
-    };
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [serverOffsetMs]);
+    }).format(new Date(clockTick));
+  }, [clockTick]);
 
-  const activeSessionId = activeSession?.sessionId || '';
-  const activeSessionStatus = activeSession?.status || '';
-  const activeSessionExpiresAtMs = activeSession?.expiresAtMs || 0;
-  const activeSessionGraceAtMs = activeSession?.formGraceExpiresAtMs || 0;
-  const activeSessionOtpExpiresAtMs = activeSession?.otpExpiresAtMs || 0;
+  const clearSensitiveData = useCallback(() => {
+    setStatusData(null);
+    setStats(null);
+    setEmployees([]);
+    setRecords([]);
+    setReviewQueue([]);
+    setLogs([]);
+    setAuditLogs([]);
+    setConsents([]);
+    setPcDevices([]);
+    setSecurityIncidents([]);
+    setPayrollReport(null);
+    setBonusDraft(null);
+    setPolicyDraft(null);
+    setLastResult(null);
+    setOverlayBox(null);
+    setOverlayLandmarks(null);
+    setEnrollTarget(null);
+    setEditTarget(null);
+    setConsentTarget(null);
+    setDeleteBioTarget(null);
+    setShowAddStaff(false);
+    setSecurityModalOpen(false);
+    stopStream();
+  }, [stopStream]);
 
-  // Countdown + polling for active QR session (keyed on primitives to prevent timer reset on each poll)
-  useEffect(() => {
-    if (pollTimerRef.current) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
+  const handleServerLocked = useCallback(() => {
+    clearAdminUnlockToken();
+    setAdminSecurity((prev) =>
+      prev ? { ...prev, configured: true, unlocked: false } : prev
+    );
+    clearSensitiveData();
+  }, [clearSensitiveData]);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [stRes, dashRes, staffRes, revRes, devRes] = await Promise.all([
+        attendanceFetch<AttendanceSystemStatus>('/status'),
+        attendanceFetch<{ ok: boolean; stats: AttendanceDashboardStats }>('/dashboard'),
+        attendanceFetch<{ ok: boolean; employees: AttendanceEmployee[] }>('/staff'),
+        attendanceFetch<{ ok: boolean; items: AttendanceReviewItem[] }>('/review-queue'),
+        attendanceFetch<{ ok: boolean; devices: AttendanceDevice[] }>('/devices'),
+      ]);
+      if ([stRes, dashRes, staffRes, revRes, devRes].some((r) => r.status === 423)) {
+        handleServerLocked();
+        return;
+      }
+      if (stRes.ok && stRes.data.ok) {
+        setStatusData(stRes.data);
+        setPolicyDraft((prev) => prev ?? stRes.data.policy);
+        if (stRes.data.adminSecurity) {
+          setAdminSecurity(stRes.data.adminSecurity);
+        }
+      }
+      if (dashRes.ok && dashRes.data.ok) setStats(dashRes.data.stats);
+      if (staffRes.ok && staffRes.data.ok) setEmployees(staffRes.data.employees);
+      if (revRes.ok && revRes.data.ok) setReviewQueue(revRes.data.items);
+      if (devRes.ok && devRes.data.ok) setPcDevices(devRes.data.devices);
+    } catch {
+      notify('err', 'Could not reach attendance server. Working offline queue if enabled.');
+    } finally {
+      setLoading(false);
     }
-    if (!activeSessionId) {
-      setQrSecondsLeft(0);
+  }, [notify, handleServerLocked]);
+
+  const loadReports = useCallback(async () => {
+    const qs = new URLSearchParams();
+    if (reportFrom) qs.set('from', reportFrom);
+    if (reportTo) qs.set('to', reportTo);
+    const res = await attendanceFetch<{ ok: boolean; records: AttendanceRecord[] }>(
+      `/records?${qs.toString()}`
+    );
+    if (res.status === 423) {
+      handleServerLocked();
+      return;
+    }
+    if (res.ok && res.data.ok) setRecords(res.data.records);
+  }, [reportFrom, reportTo, handleServerLocked]);
+
+  const loadPayroll = useCallback(
+    async (monthOverride?: string): Promise<PerformancePayrollReport | null> => {
+      const m = monthOverride || payrollMonth;
+      const res = await attendanceFetch<{
+        ok: boolean;
+        report?: PerformancePayrollReport;
+        error?: string;
+      }>(`/performance-payroll?month=${encodeURIComponent(m)}`);
+      if (res.status === 423) {
+        handleServerLocked();
+        return null;
+      }
+      if (res.ok && res.data.ok && res.data.report) {
+        setPayrollReport(res.data.report);
+        setBonusDraft(res.data.report.bonusPolicy);
+        return res.data.report;
+      }
+      return null;
+    },
+    [payrollMonth, handleServerLocked]
+  );
+
+  const loadAudit = useCallback(async () => {
+    const [aRes, lRes, cRes, sRes] = await Promise.all([
+      attendanceFetch<{ ok: boolean; auditLogs: AttendanceAuditLog[] }>('/audit'),
+      attendanceFetch<{ ok: boolean; logs: AttendanceVerificationLog[] }>('/verification-logs'),
+      attendanceFetch<{ ok: boolean; consents: BiometricConsentRecord[] }>('/consents'),
+      attendanceFetch<{ ok: boolean; incidents: SecurityIncident[] }>('/security-incidents'),
+    ]);
+    if ([aRes, lRes, cRes, sRes].some((r) => r.status === 423)) {
+      handleServerLocked();
+      return;
+    }
+    if (aRes.ok && aRes.data.ok) setAuditLogs(aRes.data.auditLogs);
+    if (lRes.ok && lRes.data.ok) setLogs(lRes.data.logs);
+    if (cRes.ok && cRes.data.ok) setConsents(cRes.data.consents);
+    if (sRes.ok && sRes.data.ok) setSecurityIncidents(sRes.data.incidents);
+  }, [handleServerLocked]);
+
+  const runWithAdminLock = useCallback(
+    (actionLabel: string, targetEntity: string | undefined, fn: () => void) => {
+      // If Admin Security is configured and currently locked -> prompt Password + Admin Face!
+      if (adminSecurity?.configured && !adminSecurity.unlocked) {
+        pendingProtectedActionRef.current = fn;
+        setSecurityModalAction(actionLabel);
+        setSecurityModalTarget(targetEntity);
+        setSecurityModalOpen(true);
+        return;
+      }
+      fn();
+    },
+    [adminSecurity]
+  );
+
+  const unlockRemainingLabel = useMemo(() => {
+    if (!adminSecurity?.unlocked || !adminSecurity.unlockExpiresAtMs) return '';
+    const rem = Math.max(0, Math.floor((adminSecurity.unlockExpiresAtMs - clockTick) / 1000));
+    if (rem <= 0) return 'Expiring';
+    const m = Math.floor(rem / 60);
+    const s = rem % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }, [adminSecurity, clockTick]);
+
+  const handleAcknowledgeSecurityAlerts = async () => {
+    const res = await attendanceFetch<{ ok: boolean; status?: AdminSecurityStatus }>(
+      '/security-incidents/acknowledge',
+      { method: 'POST' }
+    );
+    if (res.ok && res.data.status) {
+      setAdminSecurity(res.data.status);
+      setSecurityIncidents((prev) => prev.map((i) => ({ ...i, reviewed: true })));
+      notify('ok', 'All security alerts marked as reviewed (logs preserved).');
+    }
+  };
+
+  const isPageLocked = Boolean(adminSecurity?.configured && !adminSecurity.unlocked);
+  const didInitSecurityRef = useRef(false);
+
+  // Check Admin Security Lock status FIRST before calling any protected endpoints
+  useEffect(() => {
+    if (didInitSecurityRef.current) return;
+    didInitSecurityRef.current = true;
+    void (async () => {
+      try {
+        const secRes = await attendanceFetch<{ ok: boolean; status?: AdminSecurityStatus }>(
+          '/admin-security/status'
+        );
+        if (secRes.ok && secRes.data.status) {
+          setAdminSecurity(secRes.data.status);
+          if (secRes.data.status.configured && !secRes.data.status.unlocked) {
+            clearAdminUnlockToken();
+            clearSensitiveData();
+            setSecurityChecked(true);
+            setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // Proceed cleanly to show offline/error feedback if server unreachable
+      }
+      setSecurityChecked(true);
+      await Promise.all([loadAll(), loadReports()]);
+    })();
+  }, [clearSensitiveData, loadAll, loadReports]);
+
+  // Auto-lock immediately if the 15-minute server unlock token expires
+  useEffect(() => {
+    if (
+      adminSecurity?.configured &&
+      adminSecurity.unlocked &&
+      adminSecurity.unlockExpiresAtMs &&
+      clockTick >= adminSecurity.unlockExpiresAtMs
+    ) {
+      handleServerLocked();
+      notify('warn', 'Admin unlock session expired. Please verify Password & Face again.');
+    }
+  }, [adminSecurity, clockTick, handleServerLocked, notify]);
+
+  useEffect(() => {
+    if (!securityChecked || isPageLocked) return;
+    if (tab === 'reports') {
+      void loadReports();
+      void loadPayroll();
+    }
+    if (tab === 'audit') void loadAudit();
+  }, [securityChecked, isPageLocked, tab, loadReports, loadPayroll, loadAudit]);
+
+  // Load local @vladmandic/face-api weights only once unlocked
+  useEffect(() => {
+    if (!securityChecked || isPageLocked) return;
+    let cancelled = false;
+    loadFaceModels((msg) => {
+      if (!cancelled) setModelStatusText(msg);
+    })
+      .then(() => {
+        if (!cancelled) {
+          setModelsReady(true);
+          setModelStatusText('AI Engine Ready · 128-D MIT');
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setModelStatusText('Model Load Error');
+          notify('err', err instanceof Error ? err.message : 'Failed to load local face models.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [securityChecked, isPageLocked, notify]);
+
+  const handleVideoReady = useCallback((el: HTMLVideoElement | null) => {
+    liveVideoRef.current = el;
+  }, []);
+
+  const resetLivenessBuffer = useCallback(() => {
+    const nextChallenge = Math.floor(Math.random() * CHALLENGE_OPTIONS.length);
+    livenessRef.current = {
+      earPrev: 0.3,
+      eyeClosed: false,
+      blinks: 0,
+      yawMin: 0,
+      yawMax: 0,
+      pitchMin: 0,
+      pitchMax: 0,
+      frames: 0,
+      noseSamples: [],
+      challengeIdx: nextChallenge,
+      challengePassed: false,
+      lastFaceSeenMs: Date.now(),
+    };
+    setLiveBlinkCount(0);
+    setLiveMotionOk(false);
+    setChallengePrompt('');
+  }, []);
+
+  // Continuous automatic face detection + liveness + server-side recognition loop
+  useEffect(() => {
+    if (
+      !securityChecked ||
+      isPageLocked ||
+      tab !== 'live' ||
+      !attendanceModeOn ||
+      !modelsReady ||
+      !cameraActive ||
+      enrollTarget
+    ) {
       return;
     }
 
-    const updateTimer = () => {
-      const targetMs =
-        activeSessionStatus === 'OTP_SENT' && activeSessionOtpExpiresAtMs
-          ? activeSessionOtpExpiresAtMs
-          : Math.max(activeSessionExpiresAtMs, activeSessionGraceAtMs);
-      const left = Math.max(0, Math.ceil((targetMs - (Date.now() + serverOffsetMs)) / 1000));
-      setQrSecondsLeft(left);
-    };
-    updateTimer();
+    let cancelled = false;
+    const earThreshold = statusData?.policy.livenessEarBlinkThreshold ?? 0.22;
 
-    const timerId = window.setInterval(updateTimer, 500);
+    const tick = async () => {
+      if (cancelled || scanBusyRef.current) return;
+      const video = liveVideoRef.current;
+      if (!video || video.readyState < 2) return;
 
-    // Poll backend for QR scan & OTP status transitions
-    if (['ACTIVE', 'OTP_SENT'].includes(activeSessionStatus)) {
-      pollTimerRef.current = window.setInterval(async () => {
-        const res = await attendanceFetch<{
-          ok: boolean;
-          session: AttendanceQrSessionSummary;
-          serverNowMs: number;
-        }>(`/qr/${encodeURIComponent(activeSessionId)}`);
-        if (res.ok && res.data.session) {
-          setActiveSession(res.data.session);
-          if (res.data.serverNowMs) setServerOffsetMs(res.data.serverNowMs - Date.now());
+      scanBusyRef.current = true;
+      try {
+        const detection = await detectAndExtractFace(video, {
+          useAccurateDetector: false,
+          extractDescriptor: true,
+        });
+
+        if (cancelled) return;
+
+        if (!detection) {
+          setOverlayBox(null);
+          setOverlayLandmarks(null);
+          setOverlayLabel('');
+          setOverlayTone('idle');
+          if (Date.now() - livenessRef.current.lastFaceSeenMs > 2500) {
+            resetLivenessBuffer();
+            setRecognitionBanner('No face detected. Step in front of the webcam for automatic attendance.');
+          }
+          return;
         }
-      }, 2000);
-    }
+
+        if ('multipleFaces' in detection) {
+          setOverlayBox(null);
+          setOverlayLandmarks(null);
+          setOverlayLabel(`${detection.faceCount} faces`);
+          setOverlayTone('error');
+          setRecognitionBanner(
+            `Multiple faces detected (${detection.faceCount}). Attendance requires only ONE person at a time.`
+          );
+          return;
+        }
+
+        const lv = livenessRef.current;
+        lv.lastFaceSeenMs = Date.now();
+        lv.frames += 1;
+        setOverlayBox(detection.bbox);
+        setOverlayLandmarks(detection.landmarks);
+
+        // Lighting feedback
+        if (detection.quality.brightness < (statusData?.policy.minBrightness ?? 40)) {
+          setOverlayTone('warn');
+          setOverlayLabel('Low light');
+          setRecognitionBanner('Poor lighting detected. Move to brighter light for accurate recognition.');
+          return;
+        }
+
+        // Sharpness feedback
+        if (detection.quality.sharpness < (statusData?.policy.minSharpnessScore ?? 12)) {
+          setOverlayTone('warn');
+          setOverlayLabel('Blurry');
+          setRecognitionBanner('Hold still briefly so the webcam gets a clear frame.');
+          return;
+        }
+
+        // Update real 68-landmark EAR blink detection
+        const ear = detection.earAvg;
+        if (ear < earThreshold) {
+          lv.eyeClosed = true;
+        } else if (lv.eyeClosed && ear >= earThreshold + 0.03) {
+          lv.eyeClosed = false;
+          lv.blinks += 1;
+          setLiveBlinkCount(lv.blinks);
+        }
+        lv.earPrev = ear;
+
+        // Track head yaw/pitch range
+        if (lv.frames === 1) {
+          lv.yawMin = lv.yawMax = detection.poseEstimate.yawRatio;
+          lv.pitchMin = lv.pitchMax = detection.poseEstimate.pitchRatio;
+        } else {
+          lv.yawMin = Math.min(lv.yawMin, detection.poseEstimate.yawRatio);
+          lv.yawMax = Math.max(lv.yawMax, detection.poseEstimate.yawRatio);
+          lv.pitchMin = Math.min(lv.pitchMin, detection.poseEstimate.pitchRatio);
+          lv.pitchMax = Math.max(lv.pitchMax, detection.poseEstimate.pitchRatio);
+        }
+        lv.noseSamples.push(detection.noseTipNormalized);
+        if (lv.noseSamples.length > 16) lv.noseSamples.shift();
+
+        const yawDelta = lv.yawMax - lv.yawMin;
+        const pitchDelta = lv.pitchMax - lv.pitchMin;
+        const headMoved = yawDelta >= 0.09 || pitchDelta >= 0.07;
+        setLiveMotionOk(headMoved);
+
+        // Compute normalized nose motion variance for static-photo replay heuristic
+        let motionVariance = 0;
+        if (lv.noseSamples.length >= 2) {
+          const avgX = lv.noseSamples.reduce((s, p) => s + p.x, 0) / lv.noseSamples.length;
+          const avgY = lv.noseSamples.reduce((s, p) => s + p.y, 0) / lv.noseSamples.length;
+          motionVariance =
+            lv.noseSamples.reduce((s, p) => s + (p.x - avgX) ** 2 + (p.y - avgY) ** 2, 0) /
+            lv.noseSamples.length;
+        }
+
+        // Check active challenge prompt if needed
+        const ch = CHALLENGE_OPTIONS[lv.challengeIdx];
+        if (
+          (ch.id === 'BLINK' && lv.blinks > 0) ||
+          (ch.id === 'TURN_LEFT' && lv.yawMax >= 0.09) ||
+          (ch.id === 'TURN_RIGHT' && lv.yawMin <= -0.09)
+        ) {
+          lv.challengePassed = true;
+        }
+
+        const requireLiveness = statusData?.policy.requireLivenessBlinkOrMotion ?? true;
+        const livenessReady = !requireLiveness || lv.blinks > 0 || headMoved || lv.challengePassed;
+
+        if (!livenessReady && lv.frames >= 2) {
+          setOverlayTone('warn');
+          setOverlayLabel('Liveness check');
+          setChallengePrompt(ch.label);
+          setRecognitionBanner(`Face detected — ${ch.label} to verify live presence.`);
+          return;
+        }
+
+        // Throttle server recognition requests so PC isn't flooded
+        if (Date.now() - lastScanMsRef.current < 3200) {
+          return;
+        }
+        lastScanMsRef.current = Date.now();
+        setChallengePrompt('');
+        setOverlayTone('idle');
+        setOverlayLabel('Verifying…');
+        setSubmittingScan(true);
+
+        const snapshotDataUrl = captureThumbnail(video, 240, 0.72);
+        const livenessPayload = {
+          blinksDetected: lv.blinks,
+          headMoved,
+          yawDelta: Number(yawDelta.toFixed(4)),
+          pitchDelta: Number(pitchDelta.toFixed(4)),
+          challengePrompt: ch.label,
+          challengePassed: lv.challengePassed,
+          motionVariance: Number(motionVariance.toFixed(6)),
+          sharpness: detection.quality.sharpness,
+          brightness: detection.quality.brightness,
+          glareRatio: detection.quality.glareRatio,
+          frameCountAnalyzed: lv.frames,
+          faceCount: detection.faceCount,
+          replaySuspected: detection.quality.glareRatio > 0.22,
+          replayReason:
+            detection.quality.glareRatio > 0.22
+              ? 'Strong bright screen glare detected over face.'
+              : undefined,
+        };
+
+        try {
+          const res = await attendanceFetch<RecognizeResponse>('/recognize', {
+            method: 'POST',
+            body: {
+              descriptor: detection.descriptor,
+              liveness: livenessPayload,
+              snapshotDataUrl,
+            },
+          });
+
+          const atTime = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
+          setLastResult({ response: res.data, snapshotDataUrl, atTime });
+
+          if (res.data.ok) {
+            setLiveFlashTick((t) => t + 1);
+            setOverlayTone('ok');
+            setOverlayLabel(res.data.employee?.name || 'Verified');
+            setRecognitionBanner(res.data.message);
+            notify('ok', res.data.message);
+            resetLivenessBuffer();
+            void loadAll();
+            void loadReports();
+          } else if (res.data.outcome === 'NEEDS_ADMIN_REVIEW') {
+            setOverlayTone('warn');
+            setOverlayLabel('Needs Review');
+            setRecognitionBanner(res.data.message);
+            notify('warn', res.data.message);
+            resetLivenessBuffer();
+            void loadAll();
+          } else if (res.data.outcome === 'REJECTED_COOLDOWN') {
+            setOverlayTone('ok');
+            setOverlayLabel('Already Scanned');
+            setRecognitionBanner(res.data.message);
+          } else if (res.data.outcome === 'UNKNOWN_FACE') {
+            setOverlayTone('error');
+            setOverlayLabel('Unknown Face');
+            setRecognitionBanner(res.data.message);
+            resetLivenessBuffer();
+          } else {
+            setOverlayTone('warn');
+            setOverlayLabel('Hold');
+            setRecognitionBanner(res.data.message || res.data.error || 'Verification did not pass.');
+          }
+        } catch {
+          // Internet interruption fallback -> queue safely if enabled
+          if (statusData?.policy.enableOfflineQueue) {
+            const qItem: OfflinePendingItem = {
+              id: `off_${Date.now().toString(36)}`,
+              queuedAtIso: new Date().toISOString(),
+              descriptor: detection.descriptor,
+              liveness: livenessPayload,
+              snapshotDataUrl,
+              status: 'QUEUED',
+              resultMessage: 'Pending server sync',
+            };
+            const nextQ = [qItem, ...offlineQueue];
+            setOfflineQueue(nextQ);
+            writeOfflineQueue(nextQ);
+            setRecognitionBanner('Internet offline — scan queued locally as UNCONFIRMED until synced.');
+            notify('warn', 'Connection interrupted. Scan queued for verification once online.');
+            resetLivenessBuffer();
+          } else {
+            setRecognitionBanner('Network error contacting verification server. Retry when online.');
+          }
+        } finally {
+          setSubmittingScan(false);
+        }
+      } catch {
+        // Ignore single transient inference error
+      } finally {
+        scanBusyRef.current = false;
+      }
+    };
+
+    const interval = setInterval(() => {
+      void tick();
+    }, 650);
 
     return () => {
-      window.clearInterval(timerId);
-      if (pollTimerRef.current) {
-        window.clearInterval(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
+      cancelled = true;
+      clearInterval(interval);
     };
   }, [
-    activeSessionId,
-    activeSessionStatus,
-    activeSessionExpiresAtMs,
-    activeSessionGraceAtMs,
-    activeSessionOtpExpiresAtMs,
-    serverOffsetMs,
+    securityChecked,
+    isPageLocked,
+    tab,
+    attendanceModeOn,
+    modelsReady,
+    cameraActive,
+    enrollTarget,
+    statusData,
+    captureThumbnail,
+    notify,
+    loadAll,
+    loadReports,
+    resetLivenessBuffer,
+    offlineQueue,
   ]);
 
-  // Revoke blob URL on photo modal close
-  useEffect(() => {
-    return () => {
-      if (inspectPhotoUrl) URL.revokeObjectURL(inspectPhotoUrl);
-    };
-  }, [inspectPhotoUrl]);
-
-  const handleGenerateQr = async () => {
-    setBanner(null);
-    setOtpInput('');
-    setLiveCapturePreview(null);
-    setApproveReason('');
-    setLastApprovedRecord(null);
-    const res = await attendanceFetch<{
-      ok: boolean;
-      session?: AttendanceQrSessionSummary;
-      serverNowMs?: number;
-      code?: string;
-      error?: string;
-    }>('/qr/generate', { method: 'POST', body: { attendanceType } });
-
-    if (!res.ok || !res.data.session) {
-      setBanner({
-        kind: res.data.code === 'WINDOW_CLOSED' ? 'warning' : 'error',
-        text: res.data.error || 'Could not generate QR session.',
-      });
-      return;
-    }
-    setActiveSession(res.data.session);
-    if (res.data.serverNowMs) setServerOffsetMs(res.data.serverNowMs - Date.now());
-    showToast(`Dynamic ${attendanceType === 'CHECK_IN' ? 'Check-In' : 'Check-Out'} QR ready (30s expiry).`);
-  };
-
-  const handleCancelQr = async () => {
-    if (!activeSession) return;
-    await attendanceFetch(`/qr/${encodeURIComponent(activeSession.sessionId)}/cancel`, {
-      method: 'POST',
-    });
-    setActiveSession(null);
-    setLiveCapturePreview(null);
-    setOtpInput('');
-    setApproveReason('');
-    showToast('QR session cancelled and invalidated.');
-  };
-
-  const handleVerifyOtp = async () => {
-    if (!activeSession || otpInput.replace(/\D/g, '').length !== 6) return;
-    setOtpBusy(true);
-    setBanner(null);
-    const res = await attendanceFetch<{
-      ok: boolean;
-      session?: AttendanceQrSessionSummary;
-      error?: string;
-      attemptsRemaining?: number;
-    }>('/otp/verify', {
-      method: 'POST',
-      body: { sessionId: activeSession.sessionId, otp: otpInput.replace(/\D/g, '') },
-    });
-    setOtpBusy(false);
-    if (!res.ok || !res.data.session) {
-      setBanner({ kind: 'error', text: res.data.error || 'OTP verification failed.' });
-      if (res.data.attemptsRemaining === 0) {
-        setActiveSession(null);
-      } else if (activeSession && typeof res.data.attemptsRemaining === 'number') {
-        setActiveSession({ ...activeSession, otpAttemptsRemaining: res.data.attemptsRemaining });
+  const handleSyncOffline = async () => {
+    const pending = offlineQueue.filter((i) => i.status === 'QUEUED');
+    if (!pending.length) return;
+    setSyncingOffline(true);
+    try {
+      const res = await attendanceFetch<{
+        ok: boolean;
+        results?: Array<{ id: string; status: 'CONFIRMED' | 'REVIEW' | 'REJECTED'; message: string }>;
+      }>('/sync-offline', { method: 'POST', body: { items: pending } });
+      if (res.ok && res.data.ok && res.data.results) {
+        const resultMap = new Map(res.data.results.map((r) => [r.id, r]));
+        const updated = offlineQueue.map((item) => {
+          const matched = resultMap.get(item.id);
+          if (!matched) return item;
+          return {
+            ...item,
+            status: (matched.status === 'CONFIRMED' ? 'CONFIRMED' : 'REJECTED') as
+              | 'CONFIRMED'
+              | 'REJECTED',
+            resultMessage: matched.message,
+          };
+        });
+        setOfflineQueue(updated);
+        writeOfflineQueue(updated);
+        notify('ok', `Synced ${res.data.results.length} queued scan(s).`);
+        void loadAll();
+        void loadReports();
       }
-      return;
+    } catch {
+      notify('err', 'Still unable to reach server for offline sync.');
+    } finally {
+      setSyncingOffline(false);
     }
-    setOtpInput('');
-    setActiveSession(res.data.session);
-    showToast('WhatsApp OTP verified & invalidated. Opening live webcam.');
   };
 
-  const handleLiveCapture = async (dataUrl: string) => {
-    if (!activeSession) return;
-    setCaptureBusy(true);
-    setBanner(null);
-    const res = await attendanceFetch<{
-      ok: boolean;
-      session?: AttendanceQrSessionSummary;
-      error?: string;
-    }>('/capture/live', {
-      method: 'POST',
-      body: { sessionId: activeSession.sessionId, imageDataUrl: dataUrl },
-    });
-    setCaptureBusy(false);
-    if (!res.ok || !res.data.session) {
-      setBanner({ kind: 'error', text: res.data.error || 'Live photo rejected.' });
-      return;
-    }
-    setLiveCapturePreview(dataUrl);
-    setActiveSession(res.data.session);
-    showToast('Fresh live photo captured (replay-checked).');
+  const DEPARTMENT_PRESETS = [
+    'Parlour Operations',
+    'Kitchen',
+    'POS Counter',
+    'Delivery',
+    'Catering & Events',
+    'Management',
+  ];
+
+  const DESIGNATION_PRESETS = [
+    'Scoop Specialist',
+    'Store Owner',
+    'Outlet Manager',
+    'Kitchen Lead',
+    'POS Cashier',
+    'Waffle & Sundae Chef',
+    'Delivery Rider',
+    'Catering Coordinator',
+  ];
+
+  const inferDepartmentFromRole = (role: string): string => {
+    const r = role.toLowerCase();
+    if (r.includes('kitchen') || r.includes('chef') || r.includes('cook')) return 'Kitchen';
+    if (r.includes('cashier') || r.includes('pos') || r.includes('billing')) return 'POS Counter';
+    if (r.includes('owner') || r.includes('manager') || r.includes('admin')) return 'Management';
+    if (r.includes('deliver') || r.includes('rider')) return 'Delivery';
+    if (r.includes('cater') || r.includes('event')) return 'Catering & Events';
+    return 'Parlour Operations';
   };
 
-  const handleRunFaceVerify = async (useAlternative = false) => {
-    if (!activeSession) return;
-    setVerifyBusy(true);
-    setBanner(null);
-    const res = await attendanceFetch<{
-      ok: boolean;
-      session?: AttendanceQrSessionSummary;
-      error?: string;
-    }>('/face/verify', {
-      method: 'POST',
-      body: { sessionId: activeSession.sessionId, useAlternativeVerification: useAlternative },
-    });
-    setVerifyBusy(false);
-    if (!res.ok || !res.data.session) {
-      setBanner({ kind: 'error', text: res.data.error || 'Face verification failed.' });
-      return;
-    }
-    setActiveSession(res.data.session);
-  };
+  const generateUniqueStaffId = useCallback(
+    (outletName?: string): string => {
+      const matchedOutlet = outlets.find(
+        (o) => o.name.toLowerCase() === String(outletName || '').toLowerCase()
+      );
+      const codePart = (matchedOutlet?.code || '')
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .toUpperCase()
+        .slice(0, 4);
+      const prefix = codePart ? `OMS-${codePart}` : 'OMS-EMP';
+      const used = new Set(employees.map((e) => e.employeeCode.trim().toUpperCase()));
+      let seq = 1;
+      while (seq < 10000) {
+        const candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+        if (!used.has(candidate)) return candidate;
+        seq++;
+      }
+      return `${prefix}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    },
+    [employees, outlets]
+  );
 
-  const handleApproveAttendance = async () => {
-    if (!activeSession) return;
-    setApproveBusy(true);
-    setBanner(null);
-    const res = await attendanceFetch<{
-      ok: boolean;
-      record?: AttendanceRecord;
-      session?: AttendanceQrSessionSummary;
-      error?: string;
-    }>('/approve', {
-      method: 'POST',
-      body: { sessionId: activeSession.sessionId, reason: approveReason.trim() },
-    });
-    setApproveBusy(false);
-    if (!res.ok || !res.data.record) {
-      setBanner({ kind: 'error', text: res.data.error || 'Approval failed.' });
-      return;
-    }
-    setLastApprovedRecord(res.data.record);
-    setActiveSession(null);
-    setLiveCapturePreview(null);
-    setApproveReason('');
-    showToast(`Attendance approved for ${res.data.record.employeeName}.`);
-  };
-
-  const handleManualCapture = async (dataUrl: string) => {
-    setManualBusy(true);
-    const res = await attendanceFetch<{ ok: boolean; captureId?: string; error?: string }>(
-      '/capture/live',
-      { method: 'POST', body: { sessionId: 'MANUAL', imageDataUrl: dataUrl } }
-    );
-    setManualBusy(false);
-    if (!res.ok || !res.data.captureId) {
-      setBanner({ kind: 'error', text: res.data.error || 'Live photo rejected.' });
-      return;
-    }
-    setManualCapturePreview(dataUrl);
-    setManualCaptureId(res.data.captureId);
-  };
-
-  const handleSubmitManualAttendance = async () => {
-    if (!manualEmpId || !manualCaptureId || manualReason.trim().length < 10) {
-      setBanner({
-        kind: 'error',
-        text: 'Select employee, capture a fresh live photo, and enter a reason (min 10 chars).',
+  const openAddStaffModal = useCallback(
+    (prefillTab: 'store' | 'added' = 'store') => {
+      const defaultOutlet =
+        activeOutlet?.name ||
+        outlets[0]?.name ||
+        statusData?.businessSettings.outletName ||
+        'Renukoot Flagship (Hindalco Mall)';
+      const defaultShift = statusData?.schedules[0]?.id || 'shift_morning';
+      setCodeManuallyEdited(false);
+      setStaffModalSearch('');
+      setStaffModalListTab(prefillTab);
+      setNewStaff({
+        name: '',
+        employeeCode: generateUniqueStaffId(defaultOutlet),
+        linkedStaffId: '',
+        outletName: defaultOutlet,
+        department: 'Parlour Operations',
+        designation: 'Scoop Specialist',
+        scheduleId: defaultShift,
+        baseMonthlySalary: '',
+        email: '',
+        whatsappPhone: '',
+        alternativeVerificationAllowed: false,
       });
+      setShowAddStaff(true);
+    },
+    [activeOutlet, outlets, statusData, generateUniqueStaffId]
+  );
+
+  const isStoreStaffAdded = useCallback(
+    (member: StaffMember): AttendanceEmployee | undefined => {
+      return employees.find(
+        (e) =>
+          (e.linkedStaffId && e.linkedStaffId === member.id) ||
+          (member.email && e.email && e.email.toLowerCase() === member.email.toLowerCase()) ||
+          e.name.trim().toLowerCase() === member.name.trim().toLowerCase()
+      );
+    },
+    [employees]
+  );
+
+  const handleSelectExistingStaff = (member: StaffMember) => {
+    const resolvedOutlet =
+      outlets.find((o) => o.name.toLowerCase() === member.outletName.toLowerCase())?.name ||
+      member.outletName ||
+      activeOutlet?.name ||
+      outlets[0]?.name ||
+      '';
+    setCodeManuallyEdited(false);
+    setNewStaff((prev) => ({
+      ...prev,
+      name: member.name,
+      linkedStaffId: member.id,
+      email: member.email || '',
+      whatsappPhone: member.phone || '',
+      outletName: resolvedOutlet,
+      designation: member.role || prev.designation,
+      department: inferDepartmentFromRole(member.role || ''),
+      employeeCode: generateUniqueStaffId(resolvedOutlet),
+    }));
+  };
+
+  const duplicateIdMatch = useMemo(() => {
+    const code = newStaff.employeeCode.trim().toUpperCase();
+    if (!code) return null;
+    return employees.find((e) => e.employeeCode.trim().toUpperCase() === code) || null;
+  }, [employees, newStaff.employeeCode]);
+
+  const unlinkedStoreStaffCount = useMemo(() => {
+    return omsStaff.filter((m) => m.active && !isStoreStaffAdded(m)).length;
+  }, [omsStaff, isStoreStaffAdded]);
+
+  const filteredDirectoryEmployees = useMemo(() => {
+    const q = staffDirSearch.trim().toLowerCase();
+    return employees.filter((e) => {
+      if (staffDirOutletFilter !== 'ALL' && e.outletName !== staffDirOutletFilter) return false;
+      if (!q) return true;
+      return (
+        e.name.toLowerCase().includes(q) ||
+        e.employeeCode.toLowerCase().includes(q) ||
+        e.department.toLowerCase().includes(q) ||
+        e.designation.toLowerCase().includes(q) ||
+        e.outletName.toLowerCase().includes(q)
+      );
+    });
+  }, [employees, staffDirSearch, staffDirOutletFilter]);
+
+  const handleCreateStaff = async () => {
+    if (!newStaff.name.trim()) {
+      notify('err', 'Please enter the staff member’s full name.');
       return;
     }
-    setManualBusy(true);
-    const res = await attendanceFetch<{ ok: boolean; record?: AttendanceRecord; error?: string }>(
-      '/manual',
+    if (duplicateIdMatch) {
+      notify('err', `Staff ID "${newStaff.employeeCode}" is already used by ${duplicateIdMatch.name}. Click Auto to generate a unique ID.`);
+      return;
+    }
+    const finalOutlet =
+      newStaff.outletName ||
+      activeOutlet?.name ||
+      outlets[0]?.name ||
+      statusData?.businessSettings.outletName ||
+      'Main Outlet';
+    const finalCode = newStaff.employeeCode.trim() || generateUniqueStaffId(finalOutlet);
+    const res = await attendanceFetch<{ ok: boolean; employee?: AttendanceEmployee; error?: string }>(
+      '/staff',
       {
         method: 'POST',
         body: {
-          employeeId: manualEmpId,
-          attendanceType: manualType,
-          reason: manualReason.trim(),
-          captureId: manualCaptureId,
+          ...newStaff,
+          employeeCode: finalCode.toUpperCase(),
+          outletName: finalOutlet,
+          linkedStaffId: newStaff.linkedStaffId || undefined,
+          baseMonthlySalary: Number(newStaff.baseMonthlySalary || 0),
         },
       }
     );
-    setManualBusy(false);
-    if (!res.ok || !res.data.record) {
-      setBanner({ kind: 'error', text: res.data.error || 'Manual attendance failed.' });
+    if (!res.ok || !res.data.ok) {
+      notify('err', res.data.error || 'Failed to add staff member.');
       return;
     }
-    setManualOpen(false);
-    setManualReason('');
-    setManualCapturePreview(null);
-    setManualCaptureId(null);
-    setLastApprovedRecord(res.data.record);
-    showToast('ADMIN_MANUAL_ATTENDANCE recorded & Super Admin alerted.');
+    notify('ok', `Added ${res.data.employee?.name} (${res.data.employee?.employeeCode}) at ${finalOutlet}. Record consent to start face enrollment.`);
+    setShowAddStaff(false);
+    void loadAll();
+  };
+
+  const handleToggleActive = async (emp: AttendanceEmployee) => {
+    runWithAdminLock(`${emp.active ? 'Disable' : 'Enable'} Staff (${emp.name})`, emp.employeeCode, () => {
+      void (async () => {
+        const res = await attendanceFetch<{ ok: boolean; locked?: boolean; error?: string }>(
+          `/staff/${emp.id}`,
+          {
+            method: 'PATCH',
+            body: { active: !emp.active },
+          }
+        );
+        if (res.status === 423 || res.data.locked) {
+          setSecurityModalAction(`${emp.active ? 'Disable' : 'Enable'} Staff (${emp.name})`);
+          setSecurityModalTarget(emp.employeeCode);
+          setSecurityModalOpen(true);
+          return;
+        }
+        if (!res.ok) {
+          notify('err', res.data.error || 'Could not update staff status.');
+          return;
+        }
+        notify('ok', `${emp.name} marked ${!emp.active ? 'Active' : 'Inactive'}.`);
+        void loadAll();
+      })();
+    });
+  };
+
+  const handleSaveConsent = async () => {
+    if (!consentTarget) return;
+    const target = consentTarget;
+    const shouldOpenEnroll = autoEnrollAfterConsent && consentForm.consentGranted;
+    const res = await attendanceFetch<{
+      ok: boolean;
+      employee?: AttendanceEmployee;
+      biometricsDeleted?: boolean;
+      error?: string;
+    }>(`/staff/${target.id}/consent`, {
+      method: 'POST',
+      body: {
+        ...consentForm,
+        signedByName: consentForm.signedByName.trim() || target.name,
+      },
+    });
+    if (!res.ok || !res.data.ok) {
+      notify('err', res.data.error || 'Failed to save consent record.');
+      return;
+    }
+    notify(
+      consentForm.consentGranted ? 'ok' : 'warn',
+      consentForm.consentGranted
+        ? shouldOpenEnroll
+          ? `Consent saved! Opening live face scanner for ${target.name}…`
+          : `Biometric consent recorded for ${target.name}.`
+        : `Consent withdrawn for ${target.name}.${res.data.biometricsDeleted ? ' Face templates deleted.' : ''}`
+    );
+    setConsentTarget(null);
+    setAutoEnrollAfterConsent(false);
+    await loadAll();
+    if (shouldOpenEnroll) {
+      setEnrollTarget(res.data.employee || { ...target, biometricConsentGranted: true });
+    }
+  };
+
+  const handleConfirmDeleteBiometrics = async () => {
+    if (!deleteBioTarget) return;
+    const target = deleteBioTarget;
+    const res = await attendanceFetch<{ ok: boolean; locked?: boolean; error?: string }>(
+      `/staff/${target.id}/biometrics`,
+      { method: 'DELETE' }
+    );
+    if (res.status === 423 || res.data.locked) {
+      setDeleteBioTarget(null);
+      setSecurityModalAction(`Delete Biometrics (${target.name})`);
+      setSecurityModalTarget(target.employeeCode);
+      setSecurityModalOpen(true);
+      return;
+    }
+    if (!res.ok || !res.data.ok) {
+      notify('err', res.data.error || 'Failed to delete biometric data.');
+      return;
+    }
+    notify('warn', `Biometric face embeddings permanently deleted for ${target.name}.`);
+    setDeleteBioTarget(null);
+    void loadAll();
+  };
+
+  const handleResolveReview = async (item: AttendanceReviewItem, decision: 'APPROVED' | 'REJECTED') => {
+    const note = (reviewNotes[item.id] || '').trim();
+    if (decision === 'REJECTED' && note.length < 5) {
+      notify('err', 'Reject karne ke liye reason zaroori hai (min 5 chars, jaise "Photo not clear").');
+      return;
+    }
+    const res = await attendanceFetch<{
+      ok: boolean;
+      removedDuplicatesCount?: number;
+      error?: string;
+    }>(`/review/${item.id}/resolve`, {
+      method: 'POST',
+      body: { decision, note, employeeId: item.candidateEmployeeId },
+    });
+    if (!res.ok || !res.data.ok) {
+      notify('err', res.data.error || 'Could not resolve review item.');
+      return;
+    }
+    const removed = res.data.removedDuplicatesCount || 0;
+    notify(
+      'ok',
+      decision === 'APPROVED' && removed > 0
+        ? `Attendance approved! Auto-deleted ${removed} duplicate pending review(s) & photo(s).`
+        : decision === 'REJECTED'
+        ? 'Review item rejected and snapshot photo deleted.'
+        : `Review item ${decision.toLowerCase()} successfully.`
+    );
+    void loadAll();
+    void loadReports();
+  };
+
+  const handleManualOverride = async () => {
+    if (!manualForm.employeeId) {
+      notify('err', 'Select an employee first.');
+      return;
+    }
+    if (manualForm.reason.trim().length < 10) {
+      notify('err', 'Mandatory reason must be at least 10 characters.');
+      return;
+    }
+    setManualBusy(true);
+    const snapshotDataUrl = liveVideoRef.current
+      ? captureThumbnail(liveVideoRef.current, 240, 0.72)
+      : undefined;
+    const res = await attendanceFetch<{ ok: boolean; error?: string }>('/manual-override', {
+      method: 'POST',
+      body: {
+        ...manualForm,
+        snapshotDataUrl,
+      },
+    });
+    setManualBusy(false);
+    if (!res.ok || !res.data.ok) {
+      notify('err', res.data.error || 'Manual override failed.');
+      return;
+    }
+    notify('ok', 'Attendance recorded using trusted server IST timestamp.');
+    setManualForm({ ...manualForm, reason: '' });
+    void loadAll();
+    void loadReports();
   };
 
   const handleRegisterDevice = async () => {
-    setBanner(null);
     const res = await attendanceFetch<{
       ok: boolean;
       device?: AttendanceDevice;
@@ -548,1856 +1198,2922 @@ export function AttendanceScreen() {
       error?: string;
     }>('/devices/register', {
       method: 'POST',
-      body: { label: newDeviceLabel.trim(), outletName: newDeviceOutlet.trim() },
-      includeDeviceHeaders: false,
+      body: {
+        label: newDeviceLabel.trim() || 'Main Counter Admin PC',
+        outletName: statusData?.businessSettings.outletName,
+      },
     });
-    if (!res.ok || !res.data.device || !res.data.deviceToken) {
-      setBanner({ kind: 'error', text: res.data.error || 'Device registration failed.' });
+    if (!res.ok || !res.data.ok || !res.data.device || !res.data.deviceToken) {
+      notify('err', res.data.error || 'Could not register PC device.');
       return;
     }
-    // Pair THIS physical browser PC immediately with the server-issued one-time CSPRNG token
-    saveLocalDevicePairing({ deviceId: res.data.device.deviceId, deviceToken: res.data.deviceToken });
-    setIssuedOneTimeToken({ deviceId: res.data.device.deviceId, token: res.data.deviceToken });
-    await Promise.all([loadDevices(), loadStatus()]);
-    showToast(`Official PC ${res.data.device.deviceId} registered & paired to this browser.`);
+    const pairing = { deviceId: res.data.device.deviceId, deviceToken: res.data.deviceToken };
+    saveLocalDevicePairing(pairing);
+    setLocalPairing(pairing);
+    notify('ok', `Registered & paired this PC as "${res.data.device.label}".`);
+    void loadAll();
   };
 
-  const handleDeviceStatusChange = async (
-    deviceId: string,
-    nextStatus: 'ACTIVE' | 'SUSPENDED' | 'REVOKED'
-  ) => {
-    const res = await attendanceFetch<{ ok: boolean; error?: string }>(
-      `/devices/${encodeURIComponent(deviceId)}`,
-      { method: 'PATCH', body: { status: nextStatus, note: `Updated by admin console` } }
-    );
+  const handleDeviceStatus = async (deviceId: string, status: 'ACTIVE' | 'SUSPENDED' | 'REVOKED') => {
+    const res = await attendanceFetch<{ ok: boolean; error?: string }>(`/devices/${deviceId}`, {
+      method: 'PATCH',
+      body: { status },
+    });
     if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Failed to update device status.' });
+      notify('err', res.data.error || 'Failed to update device status.');
       return;
     }
-    if (nextStatus === 'REVOKED' && pairing?.deviceId === deviceId) {
+    if (status === 'REVOKED' && localPairing?.deviceId === deviceId) {
       clearLocalDevicePairing();
+      setLocalPairing(null);
     }
-    await Promise.all([loadDevices(), loadStatus()]);
-    showToast(`Device ${deviceId} set to ${nextStatus}.`);
+    notify('ok', `Device status changed to ${status}.`);
+    void loadAll();
   };
 
-  const handleCreateEmployee = async () => {
-    const res = await attendanceFetch<{ ok: boolean; employee?: AttendanceEmployee; error?: string }>(
-      '/employees',
-      {
-        method: 'POST',
-        body: {
-          name: empName.trim(),
-          employeeCode: empCode.trim().toUpperCase(),
-          whatsappPhone: empPhone.trim(),
-          role: empRole,
-          outletName: empOutlet,
-          scheduleId: empScheduleId,
-          baseMonthlySalary: Number(empSalary) || 0,
-          linkedStaffId: empLinkedStaffId || undefined,
-          alternativeVerificationAllowed: true,
-        },
+  const handleExport = async (format: 'xlsx' | 'csv') => {
+    setExporting(true);
+    const res = await downloadAttendanceExcel({
+      from: reportFrom,
+      to: reportTo,
+      format,
+      month: payrollMonth,
+    });
+    setExporting(false);
+    if (res.locked) {
+      handleServerLocked();
+      notify('err', 'Admin session lock ho gaya hai. Dobara unlock karke export karein.');
+      return;
+    }
+    if (!res.ok) notify('err', res.error || 'Export failed.');
+    else notify('ok', `Downloaded attendance report (.${format.toUpperCase()}).`);
+  };
+
+  const handleExportPdf = async () => {
+    setExportingPdf(true);
+    try {
+      let reportToUse = payrollReport;
+      if (!reportToUse || reportToUse.monthKey !== payrollMonth) {
+        reportToUse = await loadPayroll(payrollMonth);
       }
-    );
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Could not enroll employee.' });
-      return;
-    }
-    setEmpName('');
-    setEmpCode('');
-    setEmpPhone('');
-    setEmpLinkedStaffId('');
-    await loadEmployees();
-    showToast('Employee enrolled for Smart QR attendance.');
-  };
-
-  const handleSaveConsent = async () => {
-    if (!consentTarget) return;
-    const res = await attendanceFetch<{ ok: boolean; error?: string }>(
-      `/employees/${encodeURIComponent(consentTarget.id)}/consent`,
-      {
-        method: 'POST',
-        body: {
-          consentGranted,
-          alternativeProcedureRequested: consentAltRequested,
-          signedByName: consentSignedName.trim(),
-          notes: consentNotes.trim(),
-        },
+      if (!reportToUse) {
+        notify('err', 'Could not load performance & payroll report for PDF.');
+        return;
       }
-    );
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Failed to save biometric consent.' });
-      return;
+      downloadAttendanceCompletePdf({
+        report: reportToUse,
+        records,
+        businessName: statusData?.businessSettings.businessName || 'One More Scoop',
+        outletName: activeOutlet?.name || 'All Outlets',
+        fromDate: reportFrom || undefined,
+        toDate: reportTo || undefined,
+      });
+      notify('ok', `Downloaded Complete PDF Report (${reportToUse.monthKey}).`);
+    } catch {
+      notify('err', 'PDF generation failed. Please try again.');
+    } finally {
+      setExportingPdf(false);
     }
-    setConsentTarget(null);
-    setConsentSignedName('');
-    setConsentNotes('');
-    await loadEmployees();
-    showToast('Biometric consent decision recorded immutably.');
   };
 
-  const handleSaveFaceEnrollment = async () => {
-    if (!enrollTarget || !enrollPreview) return;
-    const res = await attendanceFetch<{ ok: boolean; error?: string }>(
-      `/employees/${encodeURIComponent(enrollTarget.id)}/enroll-face`,
-      { method: 'POST', body: { imageDataUrl: enrollPreview } }
-    );
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Reference face enrollment failed.' });
+  const handleSaveBonusPolicy = async () => {
+    if (!bonusDraft) return;
+    setSavingBonus(true);
+    const res = await attendanceFetch<{
+      ok: boolean;
+      bonusPolicy?: BonusPolicy;
+      locked?: boolean;
+      error?: string;
+    }>('/bonus-policy', {
+      method: 'PATCH',
+      body: bonusDraft,
+    });
+    setSavingBonus(false);
+    if (res.status === 423 || res.data.locked) {
+      handleServerLocked();
       return;
     }
-    setEnrollTarget(null);
-    setEnrollPreview(null);
-    await loadEmployees();
-    showToast('Reference photo enrolled securely.');
+    if (!res.ok || !res.data.ok) {
+      notify('err', res.data.error || 'Could not update bonus & deduction rules.');
+      return;
+    }
+    notify('ok', 'Bonus, OT & leave deduction rules saved! Payroll recalculated automatically.');
+    await loadPayroll();
   };
 
-  const handleInspectPhoto = async (rec: AttendanceRecord) => {
-    setInspectRecord(rec);
-    if (inspectPhotoUrl) {
-      URL.revokeObjectURL(inspectPhotoUrl);
-      setInspectPhotoUrl(null);
+  const todayCompletionRows = useMemo(() => {
+    const todayKey =
+      statusData?.dateKeyIst ||
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const activeEmps = employees.filter((e) => e.active);
+    const validRecords = records.filter(
+      (r) =>
+        r.dateKeyIst === todayKey &&
+        (r.status === 'CONFIRMED' || r.status === 'MANUAL_REVIEW_APPROVED' || r.isLegacyRecord)
+    );
+    return activeEmps.map((emp) => {
+      const empRecs = validRecords.filter((r) => r.employeeId === emp.id);
+      const checkIn = empRecs
+        .filter((r) => r.attendanceType === 'CHECK_IN')
+        .sort((a, b) => a.serverTimestampMs - b.serverTimestampMs)[0];
+      const checkOut = empRecs
+        .filter((r) => r.attendanceType === 'CHECK_OUT')
+        .sort((a, b) => b.serverTimestampMs - a.serverTimestampMs)[0];
+      const stage: 'COMPLETED' | 'CHECKED_IN' | 'ABSENT' =
+        checkIn && checkOut ? 'COMPLETED' : checkIn ? 'CHECKED_IN' : 'ABSENT';
+      return {
+        emp,
+        stage,
+        checkIn,
+        checkOut,
+        lateMinutes: checkIn?.lateMinutes || 0,
+        overtimeMinutes: checkOut?.overtimeMinutes || 0,
+      };
+    });
+  }, [employees, records, statusData?.dateKeyIst]);
+
+  const filteredTodayCompletionRows = useMemo(() => {
+    if (todayFilter === 'ALL') return todayCompletionRows;
+    return todayCompletionRows.filter((r) => r.stage === todayFilter);
+  }, [todayCompletionRows, todayFilter]);
+
+  const gradeBadgeClass = (grade: PerformanceGrade) => {
+    switch (grade) {
+      case 'A+':
+        return 'bg-emerald-600 text-white';
+      case 'A':
+        return 'bg-emerald-100 text-emerald-800 border border-emerald-300';
+      case 'B':
+        return 'bg-sky-100 text-sky-800 border border-sky-300';
+      case 'C':
+        return 'bg-amber-100 text-amber-800 border border-amber-300';
+      default:
+        return 'bg-rose-100 text-rose-800 border border-rose-300';
     }
-    const url = await fetchAuthenticatedCaptureBlobUrl(rec.captureId);
-    setInspectPhotoUrl(url);
   };
 
   const handleSavePolicy = async () => {
     if (!policyDraft) return;
-    const res = await attendanceFetch<{ ok: boolean; policy?: AttendancePolicy; error?: string }>(
+    setSavingPolicy(true);
+    const res = await attendanceFetch<{ ok: boolean; policy?: FaceAttendancePolicy; error?: string }>(
       '/policy',
-      {
-        method: 'PATCH',
-        body: { ...policyDraft, publicScanBaseUrl: publicScanBaseUrlDraft.trim() },
-      }
+      { method: 'PATCH', body: policyDraft }
     );
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Policy update failed.' });
+    setSavingPolicy(false);
+    if (!res.ok || !res.data.ok || !res.data.policy) {
+      notify('err', res.data.error || 'Failed to save biometric settings.');
       return;
     }
-    await loadStatus();
-    showToast('Attendance security & retention policy saved.');
+    setPolicyDraft(res.data.policy);
+    notify('ok', 'Biometric policy & thresholds updated.');
+    void loadAll();
   };
 
   const handleSaveSchedule = async (sched: WorkSchedule) => {
-    const res = await attendanceFetch<{ ok: boolean; error?: string }>(
-      `/schedules/${encodeURIComponent(sched.id)}`,
-      { method: 'PATCH', body: sched }
+    const res = await attendanceFetch<{ ok: boolean; error?: string }>(`/schedules/${sched.id}`, {
+      method: 'PATCH',
+      body: sched,
+    });
+    if (!res.ok) {
+      notify('err', res.data.error || 'Failed to update shift schedule.');
+      return;
+    }
+    notify('ok', `Updated shift "${sched.name}".`);
+    void loadAll();
+  };
+
+  const pendingReviews = reviewQueue.filter((q) => q.status === 'PENDING');
+  const queuedOfflineCount = offlineQueue.filter((q) => q.status === 'QUEUED').length;
+
+  if (!securityChecked) {
+    return (
+      <div className="min-h-[65vh] flex items-center justify-center p-6">
+        <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/15 px-8 py-7 shadow-lg flex items-center gap-3 text-[#2C160C]">
+          <Loader2 className="h-5 w-5 animate-spin text-[#C98E40]" />
+          <span className="text-sm font-semibold">Checking Admin Security Lock…</span>
+        </div>
+      </div>
     );
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Schedule update failed.' });
-      return;
-    }
-    await loadStatus();
-    showToast(`Schedule "${sched.name}" updated.`);
-  };
+  }
 
-  const handlePreviewPayroll = async () => {
-    const res = await attendanceFetch<{
-      ok: boolean;
-      payrollRecords?: PayrollRecord[];
-      error?: string;
-    }>('/payroll/preview', { method: 'POST', body: { monthKey: payrollMonth } });
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Could not compute payroll preview.' });
-      return;
-    }
-    setPayrollRecords(res.data.payrollRecords || []);
-    showToast(`Payroll draft preview generated for ${payrollMonth}.`);
-  };
-
-  const handleApprovePayroll = async (payrollId: string) => {
-    const res = await attendanceFetch<{ ok: boolean; error?: string }>('/payroll/approve', {
-      method: 'POST',
-      body: { payrollId },
-    });
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Could not finalize payroll.' });
-      return;
-    }
-    await loadPayroll();
-    showToast('Payroll record approved & finalized by Store Owner.');
-  };
-
-  const handleAddAdjustment = async () => {
-    if (!adjEmpId || !adjAmount || !adjReason.trim()) return;
-    const res = await attendanceFetch<{ ok: boolean; error?: string }>('/payroll/adjustments', {
-      method: 'POST',
-      body: {
-        employeeId: adjEmpId,
-        monthKey: payrollMonth,
-        type: adjType,
-        amount: Number(adjAmount) || 0,
-        reason: adjReason.trim(),
-      },
-    });
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Adjustment failed.' });
-      return;
-    }
-    setAdjAmount('');
-    setAdjReason('');
-    await loadPayroll();
-    showToast('Salary adjustment added.');
-  };
-
-  const handleRecordLeave = async () => {
-    if (!leaveEmpId || !leaveDate || !leaveReason.trim()) return;
-    const res = await attendanceFetch<{ ok: boolean; error?: string }>('/leaves', {
-      method: 'POST',
-      body: { employeeId: leaveEmpId, dateKeyIst: leaveDate, reason: leaveReason.trim() },
-    });
-    if (!res.ok) {
-      setBanner({ kind: 'error', text: res.data.error || 'Leave entry failed.' });
-      return;
-    }
-    setLeaveDate('');
-    setLeaveReason('');
-    showToast('Approved leave recorded.');
-  };
-
-  const isFaceAutomatedPass =
-    activeSession?.faceStatus === 'VERIFIED' && activeSession?.livenessStatus === 'VERIFIED';
-
-  const navTabs = useMemo(
-    () => [
-      { id: 'kiosk' as const, label: 'Live Kiosk', icon: QrCode },
-      { id: 'employees' as const, label: 'Employees & Consent', icon: Users },
-      { id: 'devices' as const, label: 'Registered PC', icon: MonitorCheck },
-      { id: 'records' as const, label: 'Records & Audit', icon: ClipboardList },
-      { id: 'policies' as const, label: 'Policies & Setup', icon: Sliders },
-      { id: 'payroll' as const, label: 'Payroll & Bonus', icon: Wallet },
-      { id: 'analytics' as const, label: 'Analytics', icon: BarChart3 },
-    ],
-    []
-  );
+  if (isPageLocked) {
+    return (
+      <div className="pb-10">
+        <AdminSecurityModal
+          fullPageGate
+          securityStatus={adminSecurity}
+          attemptedAction="Open Face Attendance Page"
+          targetEntity="face-attendance"
+          isOwner={isStoreOwner || Boolean(statusData?.isOwner)}
+          onClose={() => {}}
+          onStatusChanged={(next) => {
+            setAdminSecurity(next);
+            if (next.configured && !next.unlocked) {
+              clearSensitiveData();
+            }
+          }}
+          onUnlocked={(next) => {
+            setAdminSecurity(next);
+            setLoading(true);
+            notify(
+              'ok',
+              `Attendance unlocked via ${next.unlockedMode === 'PASSWORD_AND_FACE' ? 'Password + Admin Face' : 'Password'} (valid 15 min).`
+            );
+            void loadAll();
+            void loadReports();
+            if (tab === 'audit') void loadAudit();
+          }}
+          onRequestAdminFaceEnroll={() => {}}
+        />
+        {toast && (
+          <div
+            role="status"
+            className={`fixed bottom-5 right-5 z-50 rounded-2xl px-4 py-3 text-xs font-semibold shadow-xl border ${
+              toast.tone === 'ok'
+                ? 'bg-emerald-950 text-emerald-100 border-emerald-500/40'
+                : toast.tone === 'warn'
+                ? 'bg-amber-950 text-amber-100 border-amber-500/40'
+                : 'bg-rose-950 text-rose-100 border-rose-500/40'
+            }`}
+          >
+            {toast.text}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-5 max-w-[1400px] w-full mx-auto">
-      {/* Header & Real Readiness Strip */}
-      <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-[12px] bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-6 h-6" />
+    <div className="space-y-6 pb-10">
+      {/* Top Banner */}
+      <div className="rounded-3xl bg-gradient-to-br from-[#2C160C] via-[#3B1F14] to-[#561A30] p-6 text-[#FBF6EE] shadow-lg border border-[#D4A359]/20">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D4A359]">
+              <ScanFace className="h-4 w-4" />
+              <span>One More Scoop · AI Face Recognition Attendance</span>
             </div>
-            <div>
-              <h2 className="font-headline text-headline-sm text-light-on-surface">
-                Smart QR + WhatsApp OTP + Live Face Attendance
-              </h2>
-              <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-                Device-bound shop Admin PC verification · Trusted server timestamps · Immutable audit trail
-              </p>
-            </div>
+            <h1 className="mt-1.5 text-2xl font-bold tracking-tight">
+              Automated PC Webcam Attendance Console
+            </h1>
+            <p className="mt-1 text-xs text-[#FBF6EE]/75">
+              Zero WhatsApp OTP · Zero QR codes · Zero staff phones · Server-side 128-D embedding verification ({FACE_MODEL_LICENSE})
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="px-3 py-1.5 rounded-[10px] bg-light-surface-container-low border border-light-outline-variant/60 flex items-center gap-2 text-xs font-mono text-light-on-surface">
-              <Clock className="w-3.5 h-3.5 text-light-primary" />
-              <span>{liveServerClock || status?.serverNowIst || 'Syncing server time…'}</span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-2xl bg-black/25 border border-white/10 px-3.5 py-2 text-xs">
+              <div className="flex items-center gap-1.5 text-[#D4A359] text-[10px] uppercase tracking-wider font-semibold">
+                <Clock className="h-3.5 w-3.5" /> Server Time (IST)
+              </div>
+              <div className="font-mono font-semibold text-white mt-0.5">{serverClockDisplay}</div>
             </div>
+
+            <div className="rounded-2xl bg-black/25 border border-white/10 px-3.5 py-2 text-xs">
+              <div className="text-[10px] uppercase tracking-wider text-[#FBF6EE]/65 font-semibold">
+                Camera Feed
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5 font-semibold">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    cameraActive
+                      ? 'bg-emerald-400 animate-pulse'
+                      : cameraStatus === 'error'
+                      ? 'bg-rose-400'
+                      : 'bg-amber-300'
+                  }`}
+                />
+                <span>
+                  {cameraActive
+                    ? 'Persistent Live'
+                    : permissionState === 'denied'
+                    ? 'Blocked'
+                    : 'Standby'}
+                </span>
+              </div>
+            </div>
+
+            {devices.length > 0 && (
+              <div className="flex items-center gap-1.5 rounded-xl bg-black/30 border border-white/15 p-1">
+                <select
+                  value={selectedDeviceId}
+                  onChange={(e) => void switchCamera(e.target.value)}
+                  className="max-w-[190px] truncate rounded-lg bg-transparent px-2 py-1.5 text-xs text-white focus:outline-none"
+                  aria-label="Select webcam"
+                >
+                  {devices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId} className="text-[#2C160C]">
+                      {d.deviceId === defaultDeviceId ? `★ ${d.label} (Default)` : d.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!selectedDeviceId || selectedDeviceId === defaultDeviceId}
+                  onClick={() => {
+                    setDefaultCamera(selectedDeviceId);
+                    notify('ok', 'Default webcam saved. It will auto-open every future session.');
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                    selectedDeviceId && selectedDeviceId === defaultDeviceId
+                      ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 cursor-default'
+                      : 'bg-white/10 text-[#F2C97D] hover:bg-white/20'
+                  }`}
+                  title="Save selected webcam as the default camera"
+                >
+                  <Star
+                    className={`h-3 w-3 ${
+                      selectedDeviceId && selectedDeviceId === defaultDeviceId
+                        ? 'fill-emerald-300 text-emerald-300'
+                        : 'text-[#D4A359]'
+                    }`}
+                  />
+                  {selectedDeviceId && selectedDeviceId === defaultDeviceId ? 'Default' : 'Set Default'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRefreshingCams(true);
+                    void refreshDevices().finally(() => setRefreshingCams(false));
+                  }}
+                  disabled={refreshingCams}
+                  className="inline-flex items-center justify-center rounded-lg bg-white/10 p-1.5 text-white/85 hover:bg-white/20 transition cursor-pointer disabled:opacity-50"
+                  title="Refresh connected cameras"
+                  aria-label="Refresh connected cameras"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingCams ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={() => void loadStatus()}
-              className="p-2 rounded-[10px] border border-light-outline-variant/60 bg-white hover:bg-light-surface-container-low text-light-on-surface cursor-pointer"
-              aria-label="Refresh system status"
+              onClick={() => (cameraActive ? stopStream() : void ensureStream())}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A359] px-3.5 py-2.5 text-xs font-bold text-[#2C160C] hover:bg-[#E2B770] transition cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${loadingStatus ? 'animate-spin' : ''}`} />
+              {cameraActive ? <CameraOff className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+              {cameraActive ? 'Turn Off Camera' : 'Start Camera'}
             </button>
           </div>
         </div>
 
-        {/* Honest Integration Status Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-[12px] border border-light-outline-variant/50 bg-[#FAF6F1] p-3 flex items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-light-on-surface-variant font-label">
-                This Admin PC
-              </p>
-              <p className="text-xs font-semibold text-light-on-surface mt-0.5 truncate">
-                {status?.registeredDevice ? status.registeredDevice.deviceId : 'Not Authorized'}
-              </p>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold uppercase ${badgeClass(
-                status?.registeredDevice ? 'ACTIVE' : 'NOT_CONFIGURED'
-              )}`}
+        {/* Status pills strip */}
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] text-[#FBF6EE]/85 border-t border-white/10 pt-3">
+          <span className="inline-flex items-center gap-1.5">
+            {modelsReady ? (
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4A359]" />
+            )}
+            {modelStatusText}
+          </span>
+          <span className="text-white/30">•</span>
+          <span className="inline-flex items-center gap-1.5">
+            <Lock className="h-3.5 w-3.5 text-[#D4A359]" />
+            {statusData?.enrolledProfileCount ?? 0} Encrypted Face Profile(s)
+          </span>
+          <span className="text-white/30">•</span>
+          <span className="inline-flex items-center gap-1.5">
+            <Laptop className="h-3.5 w-3.5 text-[#D4A359]" />
+            {statusData?.registeredDevice
+              ? `Paired: ${statusData.registeredDevice.label}`
+              : 'Device Not Paired'}
+          </span>
+          <span className="text-white/30">•</span>
+          <span className="inline-flex items-center gap-1.5 text-emerald-300/95">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Camera Auto-Off on Exit
+          </span>
+          <span className="text-white/30">•</span>
+          <button
+            type="button"
+            onClick={() => {
+              pendingProtectedActionRef.current = null;
+              setSecurityModalAction('Admin Security Vault (Password + Face)');
+              setSecurityModalTarget(undefined);
+              setSecurityModalOpen(true);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+              !adminSecurity?.configured
+                ? 'bg-amber-400/20 text-amber-200 border border-amber-300/40 hover:bg-amber-400/30'
+                : adminSecurity.unlocked
+                ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 hover:bg-emerald-500/35'
+                : 'bg-rose-500/25 text-rose-200 border border-rose-400/40 hover:bg-rose-500/35'
+            }`}
+          >
+            {adminSecurity?.unlocked ? (
+              <Unlock className="h-3 w-3" />
+            ) : (
+              <Lock className="h-3 w-3" />
+            )}
+            {!adminSecurity?.configured
+              ? 'Setup Admin Lock (Password + Face)'
+              : adminSecurity.unlocked
+              ? `Admin Unlocked (${unlockRemainingLabel || '15m'})`
+              : 'Admin Locked'}
+          </button>
+          {(adminSecurity?.unreadAlertCount || 0) > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab('audit');
+                void loadAudit();
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white animate-pulse hover:bg-rose-700 cursor-pointer"
             >
-              {status?.registeredDevice ? 'Paired' : 'Unpaired'}
-            </span>
-          </div>
-
-          <div className="rounded-[12px] border border-light-outline-variant/50 bg-[#FAF6F1] p-3 flex items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-light-on-surface-variant font-label">
-                WhatsApp Cloud OTP
-              </p>
-              <p className="text-xs font-semibold text-light-on-surface mt-0.5">
-                {status?.whatsappConfigured ? `Live (${status.whatsappTemplateMode})` : 'Server Keys Missing'}
-              </p>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold uppercase ${badgeClass(
-                status?.whatsappStatus
-              )}`}
-            >
-              {status?.whatsappConfigured ? 'Configured' : 'Not Configured'}
-            </span>
-          </div>
-
-          <div className="rounded-[12px] border border-light-outline-variant/50 bg-[#FAF6F1] p-3 flex items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-light-on-surface-variant font-label">
-                Face &amp; Liveness API
-              </p>
-              <p className="text-xs font-semibold text-light-on-surface mt-0.5">
-                {status?.faceProviderConfigured ? status.faceProvider : 'Manual Review Mode'}
-              </p>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold uppercase ${badgeClass(
-                status?.faceProviderStatus
-              )}`}
-            >
-              {status?.faceProviderConfigured ? 'Configured' : 'Not Configured'}
-            </span>
-          </div>
-
-          <div className="rounded-[12px] border border-light-outline-variant/50 bg-[#FAF6F1] p-3 flex items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-light-on-surface-variant font-label">
-                Attendance Windows
-              </p>
-              <p className="text-xs font-semibold text-light-on-surface mt-0.5">
-                In: {status?.checkInWindowOpen ? 'Open' : 'Closed'} · Out:{' '}
-                {status?.checkOutWindowOpen ? 'Open' : 'Closed'}
-              </p>
-            </div>
-            <Lock className="w-4 h-4 text-light-primary shrink-0" />
-          </div>
-        </div>
-
-        {/* Sub-navigation Tabs */}
-        <div className="flex flex-wrap gap-1.5 pt-2 border-t border-light-outline-variant/40">
-          {navTabs.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
+              <ShieldAlert className="h-3 w-3" />
+              {adminSecurity?.unreadAlertCount} Security Alert(s)
+            </button>
+          )}
+          {queuedOfflineCount > 0 && (
+            <>
+              <span className="text-white/30">•</span>
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-light-primary text-light-on-primary shadow-sm'
-                    : 'bg-light-surface-container-low text-light-on-surface hover:bg-light-surface-container'
-                }`}
+                onClick={() => void handleSyncOffline()}
+                disabled={syncingOffline}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400/20 px-2.5 py-0.5 text-amber-200 hover:bg-amber-400/30 transition cursor-pointer"
               >
-                <Icon className="w-3.5 h-3.5" />
-                {item.label}
+                <WifiOff className="h-3 w-3" />
+                {syncingOffline ? 'Syncing…' : `${queuedOfflineCount} Offline Pending · Sync Now`}
               </button>
-            );
-          })}
+            </>
+          )}
         </div>
-      </section>
+      </div>
 
-      {banner && (
+      {/* Emergency Override Banner (Owner Turned Sub-Admin Face Lock OFF) */}
+      {adminSecurity?.emergencyBypassEnabled && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/70 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <ShieldOff className="h-4 w-4 text-amber-700 shrink-0" />
+            <span>
+              <strong>Emergency Override Active:</strong> Sub-Admin Face Lock is temporarily{' '}
+              <span className="font-bold underline">INACTIVE</span> (by{' '}
+              {adminSecurity.emergencyBypassByEmail || 'Owner'}). Other staff can mark attendance smoothly. Re-activate Face Lock from{' '}
+              <strong>Services &amp; Live Status</strong> once ready.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Toast */}
+      {toast && (
         <div
-          role="alert"
-          className={`rounded-[12px] px-4 py-3 border flex items-start justify-between gap-3 text-xs ${
-            banner.kind === 'error'
-              ? 'bg-[#FDECEB] border-[#8F1D18]/25 text-[#8F1D18]'
-              : banner.kind === 'warning'
-                ? 'bg-[#FFF3E0] border-[#8A4B08]/25 text-[#8A4B08]'
-                : 'bg-[#E6F4EC] border-[#175938]/25 text-[#175938]'
+          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium shadow-sm ${
+            toast.tone === 'ok'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+              : toast.tone === 'warn'
+              ? 'border-amber-300 bg-amber-50 text-amber-900'
+              : 'border-rose-300 bg-rose-50 text-rose-900'
           }`}
         >
-          <span className="font-medium leading-relaxed">{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)} className="cursor-pointer shrink-0">
-            <X className="w-4 h-4" />
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TAB 1: LIVE KIOSK (QR -> WHATSAPP OTP -> LIVE FACE -> APPROVAL)   */}
-      {/* ================================================================= */}
-      {tab === 'kiosk' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left Panel: Dynamic QR Control */}
-          <div className="lg:col-span-5 rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-title text-title-md text-light-on-surface">
-                1. Dynamic QR Session
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {[
+          { label: "Today's Present", value: stats?.checkedInToday ?? 0, tone: 'text-emerald-700', bg: 'bg-emerald-50/70 border-emerald-200/70' },
+          { label: 'Checked Out', value: stats?.checkedOutToday ?? 0, tone: 'text-[#2C160C]', bg: 'bg-[#FFFDF9] border-[#3E2723]/10' },
+          { label: 'Late Arrivals', value: stats?.lateToday ?? 0, tone: 'text-amber-700', bg: 'bg-amber-50/70 border-amber-200/70' },
+          { label: 'Today Absent', value: stats?.absentToday ?? 0, tone: 'text-rose-700', bg: 'bg-rose-50/70 border-rose-200/70' },
+          { label: 'Review Queue', value: pendingReviews.length, tone: 'text-[#6B1D3B]', bg: 'bg-[#6B1D3B]/5 border-[#6B1D3B]/20' },
+          { label: 'Enrolled Faces', value: `${stats?.enrolledEmployees ?? 0}/${stats?.totalActiveEmployees ?? 0}`, tone: 'text-[#8B5E2E]', bg: 'bg-[#FBF6EE] border-[#C98E40]/30' },
+        ].map((kpi) => (
+          <div key={kpi.label} className={`rounded-2xl border p-4 ${kpi.bg}`}>
+            <p className="text-[11px] font-medium text-[#6D4C41]">{kpi.label}</p>
+            <p className={`mt-1 text-2xl font-bold ${kpi.tone}`}>{kpi.value}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-1.5">
+        {(
+          [
+            { key: 'live', label: 'Live Attendance', icon: ScanFace },
+            { key: 'staff', label: 'Staff & Face Registration', icon: Users },
+            { key: 'review', label: `Review Queue (${pendingReviews.length})`, icon: ShieldAlert },
+            { key: 'reports', label: 'Reports & Excel', icon: FileSpreadsheet },
+            { key: 'device', label: 'Registered PC', icon: Laptop },
+            { key: 'settings', label: 'Biometric Settings', icon: Settings2 },
+            {
+              key: 'audit',
+              label: (adminSecurity?.unreadAlertCount || 0) > 0
+                ? `Audit & Alerts (${adminSecurity?.unreadAlertCount})`
+                : 'Audit & Security',
+              icon: ShieldCheck,
+            },
+          ] as const
+        ).map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+              tab === key
+                ? 'bg-[#2C160C] text-[#FBF6EE] shadow-sm'
+                : 'text-[#4E342E] hover:bg-[#F5ECE0]'
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {loading && (
+        <div className="flex items-center justify-center py-12 text-sm text-[#6D4C41]">
+          <Loader2 className="h-5 w-5 animate-spin mr-2 text-[#C98E40]" />
+          Loading attendance console…
+        </div>
+      )}
+
+      {/* ---------------- TAB 1: LIVE ATTENDANCE ---------------- */}
+      {!loading && tab === 'live' && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-7 space-y-4">
+            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-5 shadow-sm space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#2C160C]">Live AI Recognition Camera</h2>
+                  <p className="text-xs text-[#6D4C41]">
+                    Auto-detects, verifies liveness, matches encrypted 128-D embeddings on server, and logs Check-In / Check-Out.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttendanceModeOn((v) => !v)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                    attendanceModeOn
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-[#EFE5D8] text-[#3E2723] hover:bg-[#E4D5C2]'
+                  }`}
+                >
+                  {attendanceModeOn ? 'Auto-Scan ON' : 'Auto-Scan PAUSED'}
+                </button>
+              </div>
+
+              <AttendanceWebcamCapture
+                onVideoReady={handleVideoReady}
+                overlayBox={overlayBox}
+                overlayLandmarks={overlayLandmarks}
+                overlayLabel={overlayLabel}
+                overlayTone={overlayTone}
+                autoStart={attendanceModeOn}
+                aspectClass="aspect-[4/3]"
+                scanning={attendanceModeOn && cameraActive && modelsReady}
+                flashTick={liveFlashTick}
+                guidePose={
+                  challengePrompt
+                    ? challengePrompt.toLowerCase().includes('left')
+                      ? 'LEFT'
+                      : challengePrompt.toLowerCase().includes('right')
+                      ? 'RIGHT'
+                      : 'FRONT'
+                    : null
+                }
+                guideText={challengePrompt || undefined}
+              />
+
+              {/* Live status bar */}
+              <div
+                className={`rounded-2xl border px-4 py-3 text-xs flex items-start gap-2.5 ${
+                  overlayTone === 'ok'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : overlayTone === 'error'
+                    ? 'border-rose-300 bg-rose-50 text-rose-900'
+                    : overlayTone === 'warn'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-[#C98E40]/30 bg-[#FBF6EE] text-[#2C160C]'
+                }`}
+              >
+                {submittingScan ? (
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0 mt-0.5 text-[#C98E40]" />
+                ) : overlayTone === 'ok' ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
+                ) : overlayTone === 'error' ? (
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+                ) : (
+                  <ScanFace className="h-4 w-4 shrink-0 mt-0.5 text-[#8B5E2E]" />
+                )}
+                <div className="flex-1">
+                  <p className="font-semibold">{recognitionBanner}</p>
+                  {challengePrompt && (
+                    <p className="mt-1 text-[11px] font-bold text-[#6B1D3B]">
+                      Challenge: {challengePrompt}
+                    </p>
+                  )}
+                  <div className="mt-1.5 flex flex-wrap gap-3 text-[11px] opacity-80">
+                    <span>Blinks: {liveBlinkCount}</span>
+                    <span>Head Motion: {liveMotionOk ? 'Detected' : 'Waiting'}</span>
+                    <span>Enrolled Staff: {statusData?.enrolledProfileCount ?? 0}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Honest Anti-Spoofing Disclosure */}
+              <div className="rounded-xl bg-[#FBF6EE] border border-[#C98E40]/25 px-3.5 py-2.5 text-[11px] text-[#6D4C41]">
+                <strong className="text-[#2C160C]">Security Transparency:</strong> Standard webcam blink &amp;
+                head-movement checks deter casual photo replay, but do not equal certified hardware 3D passive
+                anti-spoofing. Uncertain matches, similar-looking staff, or flagged glare automatically route to{' '}
+                <span className="font-semibold text-[#6B1D3B]">Manual Verification Queue</span>.
+              </div>
+            </div>
+          </div>
+
+          {/* Right Panel: Recognized Employee Card & Quick Stats */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-5 shadow-sm">
+              <h3 className="text-sm font-bold text-[#2C160C] flex items-center gap-2">
+                <UserCheck className="h-4 w-4 text-[#C98E40]" />
+                Latest Recognition Result
               </h3>
+
+              {!lastResult ? (
+                <div className="mt-4 rounded-2xl border border-dashed border-[#3E2723]/20 bg-[#FBF6EE]/60 p-8 text-center">
+                  <ScanFace className="mx-auto h-10 w-10 text-[#C98E40]/70" />
+                  <p className="mt-2 text-xs font-medium text-[#4E342E]">Waiting for live scan</p>
+                  <p className="mt-1 text-[11px] text-[#6D4C41]">
+                    Recognized employee details will appear here automatically. Zero fake/demo entries shown.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-center gap-3.5">
+                    <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-[#3E2723]/15 bg-[#EFE5D8]">
+                      {lastResult.snapshotDataUrl ? (
+                        <img
+                          src={lastResult.snapshotDataUrl}
+                          alt="Live snap"
+                          className="h-full w-full object-cover scale-x-[-1]"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[#8B5E2E]">
+                          <ScanFace className="h-7 w-7" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span
+                        className={`inline-block rounded-lg px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                          lastResult.response.ok
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : lastResult.response.outcome === 'NEEDS_ADMIN_REVIEW'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {lastResult.response.outcome.replace(/_/g, ' ')}
+                      </span>
+                      <h4 className="mt-1 truncate text-base font-bold text-[#2C160C]">
+                        {lastResult.response.employee?.name || 'Unknown Visitor'}
+                      </h4>
+                      <p className="text-xs text-[#6D4C41]">
+                        {lastResult.response.employee
+                          ? `${lastResult.response.employee.employeeCode} · ${lastResult.response.employee.department}`
+                          : 'Not enrolled in staff database'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-xl bg-[#FBF6EE] p-2.5">
+                      <span className="text-[10px] text-[#6D4C41] block">Confidence</span>
+                      <span className="font-bold text-[#2C160C]">
+                        {lastResult.response.confidencePct !== undefined &&
+                        lastResult.response.confidencePct !== null
+                          ? `${lastResult.response.confidencePct}%`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#FBF6EE] p-2.5">
+                      <span className="text-[10px] text-[#6D4C41] block">Match Distance</span>
+                      <span className="font-mono font-bold text-[#2C160C]">
+                        {lastResult.response.matchDistance !== undefined &&
+                        lastResult.response.matchDistance !== null
+                          ? lastResult.response.matchDistance.toFixed(3)
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#FBF6EE] p-2.5">
+                      <span className="text-[10px] text-[#6D4C41] block">Liveness</span>
+                      <span className="font-bold text-[#2C160C]">
+                        {lastResult.response.livenessStatus || '—'}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#FBF6EE] p-2.5">
+                      <span className="text-[10px] text-[#6D4C41] block">Time (IST)</span>
+                      <span className="font-mono font-bold text-[#2C160C]">
+                        {lastResult.response.record?.serverTimestampIst.split(',')[1]?.trim() ||
+                          lastResult.atTime}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-[#4E342E]">{lastResult.response.message}</p>
+                </div>
+              )}
+            </div>
+
+            {/* Today's recent check-ins */}
+            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[#2C160C]">Recent Activity Today</h3>
+                <button
+                  type="button"
+                  onClick={() => void loadReports()}
+                  className="text-xs font-semibold text-[#8B5E2E] hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" /> Refresh
+                </button>
+              </div>
+              <div className="mt-3 space-y-2 max-h-64 overflow-y-auto pr-1">
+                {records.slice(0, 8).length === 0 ? (
+                  <p className="text-xs text-[#6D4C41] py-4 text-center">
+                    No attendance records recorded yet.
+                  </p>
+                ) : (
+                  records.slice(0, 8).map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex items-center justify-between rounded-xl border border-[#3E2723]/10 bg-[#FBF6EE]/60 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#2C160C] truncate">{r.employeeName}</p>
+                        <p className="text-[11px] text-[#6D4C41]">
+                          {r.attendanceType.replace('_', '-')} · {r.dateKeyIst}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                          r.isLegacyRecord
+                            ? 'bg-slate-200 text-slate-700'
+                            : r.status === 'CONFIRMED' || r.status === 'MANUAL_REVIEW_APPROVED'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {r.isLegacyRecord ? 'LEGACY WA' : r.status}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Today's Completed Attendance Board */}
+          <div className="lg:col-span-12 rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#2C160C] flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  Today&apos;s Staff Attendance Status ({statusData?.dateKeyIst || 'Today IST'})
+                </h3>
+                <p className="text-xs text-[#6D4C41]">
+                  Live view of who completed both Check-In &amp; Check-Out, who is currently on duty, and who is auto-marked Absent / Leave.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                {(
+                  [
+                    { id: 'ALL', label: `All (${todayCompletionRows.length})` },
+                    {
+                      id: 'COMPLETED',
+                      label: `Completed (${todayCompletionRows.filter((r) => r.stage === 'COMPLETED').length})`,
+                    },
+                    {
+                      id: 'CHECKED_IN',
+                      label: `On Duty (${todayCompletionRows.filter((r) => r.stage === 'CHECKED_IN').length})`,
+                    },
+                    {
+                      id: 'ABSENT',
+                      label: `Pending / Leave (${todayCompletionRows.filter((r) => r.stage === 'ABSENT').length})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setTodayFilter(f.id)}
+                    className={`rounded-xl px-3 py-1.5 transition cursor-pointer ${
+                      todayFilter === f.id
+                        ? 'bg-[#2C160C] text-[#FBF6EE]'
+                        : 'bg-[#FBF6EE] text-[#4E342E] border border-[#3E2723]/15 hover:bg-[#F3E7D4]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredTodayCompletionRows.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#3E2723]/15 bg-[#FBF6EE]/60 px-4 py-8 text-center text-xs text-[#6D4C41]">
+                No staff members match this status filter today.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-[#3E2723]/10">
+                <table className="min-w-full text-left text-xs">
+                  <thead className="bg-[#FBF6EE] text-[#4E342E] uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="px-4 py-2.5">Staff</th>
+                      <th className="px-4 py-2.5">Outlet &amp; Role</th>
+                      <th className="px-4 py-2.5">Check-In (IST)</th>
+                      <th className="px-4 py-2.5">Check-Out (IST)</th>
+                      <th className="px-4 py-2.5">Punctuality / OT</th>
+                      <th className="px-4 py-2.5 text-right">Today&apos;s Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#3E2723]/10">
+                    {filteredTodayCompletionRows.map(({ emp, stage, checkIn, checkOut, lateMinutes, overtimeMinutes }) => (
+                      <tr key={emp.id} className="hover:bg-[#FBF6EE]/60">
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-[#2C160C]">{emp.name}</div>
+                          <div className="font-mono text-[10px] text-[#6D4C41]">{emp.employeeCode}</div>
+                        </td>
+                        <td className="px-4 py-2.5 text-[#4E342E]">
+                          <div>{emp.outletName}</div>
+                          <div className="text-[10px] text-[#6D4C41]">{emp.designation}</div>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#2C160C]">
+                          {checkIn ? checkIn.serverTimestampIst.split(',')[1]?.trim() || checkIn.serverTimestampIst : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono text-[11px] text-[#2C160C]">
+                          {checkOut ? checkOut.serverTimestampIst.split(',')[1]?.trim() || checkOut.serverTimestampIst : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-[11px] whitespace-nowrap">
+                          {lateMinutes > 0 && (
+                            <span className="mr-1.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              Late {lateMinutes}m
+                            </span>
+                          )}
+                          {overtimeMinutes > 0 && (
+                            <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                              OT +{overtimeMinutes}m
+                            </span>
+                          )}
+                          {!lateMinutes && !overtimeMinutes && (
+                            <span className="text-[#6D4C41]">{stage === 'ABSENT' ? 'Not scanned' : 'On Time'}</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          {stage === 'COMPLETED' ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white">
+                              <CheckCircle2 className="h-3 w-3" /> Completed
+                            </span>
+                          ) : stage === 'CHECKED_IN' ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-100 px-2.5 py-1 text-[10px] font-bold text-sky-800 border border-sky-200">
+                              <Clock className="h-3 w-3" /> Checked In
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-[10px] font-bold text-rose-700 border border-rose-200">
+                              Absent / Leave
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- TAB 2: STAFF & FACE REGISTRATION ---------------- */}
+      {!loading && tab === 'staff' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#2C160C]">Staff Directory &amp; Face Enrollment</h2>
+              <p className="text-xs text-[#6D4C41]">
+                Auto-generated unique Staff IDs, outlet assignment &amp; automatic multi-pose enrollment (5–10 genuine distinct samples).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {unlinkedStoreStaffCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openAddStaffModal('store')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#C98E40]/50 bg-[#FBF6EE] px-3.5 py-2.5 text-xs font-semibold text-[#6B3E1E] hover:bg-[#F3E7D4] transition cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#C98E40]" />
+                  {unlinkedStoreStaffCount} Existing Staff Ready
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openAddStaffModal('store')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2C160C] px-4 py-2.5 text-xs font-semibold text-[#FBF6EE] hover:bg-[#3E2723] transition cursor-pointer"
+              >
+                <UserPlus className="h-4 w-4 text-[#D4A359]" />
+                Add Staff Member
+              </button>
+            </div>
+          </div>
+
+          {/* Search & Outlet Filter Bar */}
+          {employees.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#3E2723]/10 bg-[#FFFDF9] p-3">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8B5E2E]" />
+                <input
+                  type="text"
+                  value={staffDirSearch}
+                  onChange={(e) => setStaffDirSearch(e.target.value)}
+                  placeholder="Search by name, Staff ID, department, outlet…"
+                  className="w-full rounded-xl border border-[#3E2723]/15 bg-[#FBF6EE] pl-9 pr-3 py-2 text-xs text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                />
+              </div>
+              <select
+                value={staffDirOutletFilter}
+                onChange={(e) => setStaffDirOutletFilter(e.target.value)}
+                className="rounded-xl border border-[#3E2723]/15 bg-[#FBF6EE] px-3 py-2 text-xs text-[#2C160C]"
+                aria-label="Filter by outlet"
+              >
+                <option value="ALL">All Outlets ({employees.length})</option>
+                {Array.from(new Set([...outlets.map((o) => o.name), ...employees.map((e) => e.outletName)])).map(
+                  (name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
+          )}
+
+          {employees.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-[#3E2723]/20 bg-[#FFFDF9] p-10 text-center space-y-3">
+              <Users className="mx-auto h-10 w-10 text-[#C98E40]" />
+              <p className="text-sm font-semibold text-[#2C160C]">No staff enrolled for attendance yet</p>
+              <p className="text-xs text-[#6D4C41] max-w-md mx-auto">
+                Click “Add Staff Member” to pick from your existing {omsStaff.length} store staff member(s) or create a new profile with an auto-generated Unique Staff ID.
+              </p>
+              <button
+                type="button"
+                onClick={() => openAddStaffModal('store')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2C160C] px-4 py-2 text-xs font-semibold text-[#FBF6EE] hover:bg-[#3E2723] cursor-pointer"
+              >
+                <UserPlus className="h-4 w-4 text-[#D4A359]" />
+                Add / Import Staff Member
+              </button>
+            </div>
+          ) : filteredDirectoryEmployees.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-[#3E2723]/20 bg-[#FFFDF9] p-8 text-center text-xs text-[#6D4C41]">
+              No staff members match your current search or outlet filter.
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {filteredDirectoryEmployees.map((emp) => {
+                const sched = (statusData?.schedules || []).find((s) => s.id === emp.scheduleId);
+                return (
+                <div
+                  key={emp.id}
+                  className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 shadow-sm flex flex-col justify-between gap-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#8B5E2E] bg-[#FBF6EE] border border-[#C98E40]/30 rounded-md px-1.5 py-0.5">
+                            {emp.employeeCode}
+                          </span>
+                          {emp.linkedStaffId && (
+                            <span className="rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[9px] font-bold text-sky-800 uppercase">
+                              Linked
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-1 text-base font-bold text-[#2C160C] truncate">{emp.name}</h3>
+                        <p className="text-xs text-[#6D4C41]">
+                          {emp.designation} · {emp.department}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                          emp.active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {emp.active ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 space-y-1 text-[11px] text-[#5D4037] rounded-2xl bg-[#FBF6EE]/70 border border-[#3E2723]/8 px-3 py-2">
+                      <div className="flex items-center gap-1.5 truncate">
+                        <Building2 className="h-3.5 w-3.5 shrink-0 text-[#C98E40]" />
+                        <span className="truncate font-medium">{emp.outletName}</span>
+                      </div>
+                      {sched && (
+                        <div className="flex items-center gap-1.5">
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-[#C98E40]" />
+                          <span>
+                            {sched.name} ({sched.shiftStartIst}–{sched.shiftEndIst})
+                          </span>
+                        </div>
+                      )}
+                      {(emp.whatsappPhone || emp.email) && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-[#6D4C41] pt-0.5">
+                          {emp.whatsappPhone && (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="h-3 w-3" /> {emp.whatsappPhone}
+                            </span>
+                          )}
+                          {emp.email && (
+                            <span className="inline-flex items-center gap-1 truncate max-w-full">
+                              <Mail className="h-3 w-3" /> {emp.email}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+                      <span
+                        className={`rounded-lg px-2.5 py-1 font-semibold ${
+                          emp.faceEnrolled
+                            ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {emp.faceEnrolled
+                          ? `Face Enrolled (${emp.enrolledSampleCount} samples)`
+                          : 'Face Not Enrolled'}
+                      </span>
+                      <span
+                        className={`rounded-lg px-2.5 py-1 font-semibold ${
+                          emp.biometricConsentGranted
+                            ? 'bg-[#FBF6EE] text-[#2C160C] border border-[#C98E40]/30'
+                            : 'bg-rose-50 text-rose-800 border border-rose-200'
+                        }`}
+                      >
+                        {emp.biometricConsentGranted ? 'Consent Granted' : 'Consent Pending'}
+                      </span>
+                      {emp.baseMonthlySalary > 0 && (
+                        <span className="rounded-lg bg-[#EFE5D8]/60 px-2 py-1 text-[10px] font-semibold text-[#4E342E]">
+                          ₹{emp.baseMonthlySalary.toLocaleString('en-IN')}/mo
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#3E2723]/10">
+                    {(() => {
+                      const needsConsent = Boolean(
+                        statusData?.policy.requireBiometricConsent && !emp.biometricConsentGranted
+                      );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!emp.active) {
+                              notify('warn', 'Enable this staff member before enrolling their face.');
+                              return;
+                            }
+                            if (needsConsent) {
+                              setConsentTarget(emp);
+                              setAutoEnrollAfterConsent(true);
+                              setConsentForm({
+                                consentGranted: true,
+                                alternativeProcedureRequested: false,
+                                signedByName: emp.name,
+                                notes: '',
+                              });
+                              return;
+                            }
+                            if (emp.faceEnrolled) {
+                              runWithAdminLock(
+                                `Re-Enroll Face (${emp.name})`,
+                                emp.employeeCode,
+                                () => setEnrollTarget(emp)
+                              );
+                              return;
+                            }
+                            setEnrollTarget(emp);
+                          }}
+                          className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                            needsConsent
+                              ? 'bg-[#C98E40] text-[#2C160C] hover:bg-[#D4A359]'
+                              : 'bg-[#2C160C] text-[#FBF6EE] hover:bg-[#3E2723]'
+                          }`}
+                          title={
+                            needsConsent
+                              ? 'Save consent & immediately launch animated face scanner'
+                              : emp.faceEnrolled
+                              ? 'Protected by Admin Password + Face lock'
+                              : 'Start automatic 6-pose AI face enrollment'
+                          }
+                        >
+                          <ScanFace className={`h-3.5 w-3.5 ${needsConsent ? 'text-[#2C160C]' : 'text-[#D4A359]'}`} />
+                          {emp.faceEnrolled
+                            ? 'Re-Enroll Face'
+                            : needsConsent
+                            ? 'CONSENT & ENROLL FACE'
+                            : 'START FACE ENROLLMENT'}
+                        </button>
+                      );
+                    })()}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        runWithAdminLock(
+                          `Edit Staff Details (${emp.name})`,
+                          emp.employeeCode,
+                          () => setEditTarget(emp)
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#C98E40]/50 bg-[#FBF6EE] px-2.5 py-2 text-xs font-semibold text-[#6B3E1E] hover:bg-[#F3E7D4] transition cursor-pointer"
+                      title={
+                        adminSecurity?.configured && !adminSecurity.unlocked
+                          ? 'Locked — requires Admin Password (+ Face) to edit'
+                          : 'Edit staff details'
+                      }
+                    >
+                      {adminSecurity?.configured && !adminSecurity.unlocked ? (
+                        <Lock className="h-3 w-3" />
+                      ) : (
+                        <Pencil className="h-3 w-3" />
+                      )}
+                      Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoEnrollAfterConsent(false);
+                        setConsentTarget(emp);
+                        setConsentForm({
+                          consentGranted: emp.biometricConsentGranted,
+                          alternativeProcedureRequested: emp.alternativeVerificationAllowed,
+                          signedByName: emp.name,
+                          notes: '',
+                        });
+                      }}
+                      className="rounded-xl border border-[#3E2723]/20 px-2.5 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#F5ECE0] transition cursor-pointer"
+                    >
+                      Consent
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleActive(emp)}
+                      className="rounded-xl border border-[#3E2723]/20 px-2.5 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#F5ECE0] transition cursor-pointer"
+                    >
+                      {emp.active ? 'Disable' : 'Enable'}
+                    </button>
+
+                    {statusData?.isOwner && emp.faceEnrolled && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runWithAdminLock(
+                            `Delete Biometrics (${emp.name})`,
+                            emp.employeeCode,
+                            () => setDeleteBioTarget(emp)
+                          )
+                        }
+                        className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                        title="Delete biometric embeddings (Admin lock protected)"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ---------------- TAB 3: MANUAL VERIFICATION QUEUE ---------------- */}
+      {!loading && tab === 'review' && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-7 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-[#2C160C]">
+                Pending Verification Queue ({pendingReviews.length})
+              </h2>
+              <p className="mt-0.5 text-[11px] text-[#6D4C41]">
+                Server par sirf 1 latest snapshot per staff/shift save hota hai (auto-replace). Approve ya Reject karte hi extra pending photos automatically delete ho jati hain.
+              </p>
+            </div>
+            {pendingReviews.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-[#3E2723]/20 bg-[#FFFDF9] p-10 text-center text-xs text-[#6D4C41]">
+                No scans currently waiting for manual review.
+              </div>
+            ) : (
+              pendingReviews.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-3xl border border-amber-300/70 bg-[#FFFDF9] p-5 shadow-sm space-y-3"
+                >
+                  <div className="flex items-start gap-4">
+                    <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl bg-[#EFE5D8] border border-[#3E2723]/10">
+                      {item.snapshotDataUrl ? (
+                        <img
+                          src={item.snapshotDataUrl}
+                          alt="Review snapshot"
+                          className="h-full w-full object-cover scale-x-[-1]"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[#8B5E2E]">
+                          <ShieldAlert className="h-6 w-6" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                        {item.reasonCode.replace(/_/g, ' ')}
+                      </span>
+                      <h3 className="mt-1 text-sm font-bold text-[#2C160C]">
+                        {item.candidateEmployeeName || 'Unknown'} ({item.candidateEmployeeCode || '—'}) ·{' '}
+                        {item.attendanceType}
+                      </h3>
+                      <p className="text-xs text-[#6D4C41]">{item.reasonMessage}</p>
+                      <p className="mt-1 text-[11px] font-mono text-[#8B5E2E]">
+                        {item.createdAtIst} · Dist: {item.matchDistance?.toFixed(3) ?? '—'} · Runner-up:{' '}
+                        {item.runnerUpDistance?.toFixed(3) ?? '—'}
+                      </p>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Optional note for Approve • Mandatory reason for Reject (e.g. Photo not clear)…"
+                    value={reviewNotes[item.id] || ''}
+                    onChange={(e) => setReviewNotes((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                    className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-[#8B5E2E] mr-0.5">
+                      Reject reason:
+                    </span>
+                    {[
+                      'Photo not clear',
+                      'Wrong person',
+                      'Blurry / Low light',
+                      'Fake / Screen replay',
+                      'Late / Invalid shift',
+                    ].map((preset) => {
+                      const selected = reviewNotes[item.id] === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setReviewNotes((prev) => ({
+                              ...prev,
+                              [item.id]: preset,
+                            }))
+                          }
+                          className={`rounded-lg px-2 py-1 text-[10px] font-semibold border transition cursor-pointer ${
+                            selected
+                              ? 'bg-rose-700 text-white border-rose-700'
+                              : 'bg-[#FBF6EE] text-[#4E342E] border-[#3E2723]/15 hover:bg-rose-50 hover:text-rose-800 hover:border-rose-300'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleResolveReview(item, 'REJECTED')}
+                      className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleResolveReview(item, 'APPROVED')}
+                      className="rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                    >
+                      Approve Attendance
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="lg:col-span-5">
+            <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 shadow-sm space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-[#2C160C]">
+                  Manual Override / Alternative Verification
+                </h2>
+                <p className="text-xs text-[#6D4C41]">
+                  Strictly uses trusted server IST time (no backdating). Supports non-consenting staff via alternative Admin-verified procedure.
+                </p>
+              </div>
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="font-semibold text-[#2C160C] block mb-1">Staff Member</label>
+                  <select
+                    value={manualForm.employeeId}
+                    onChange={(e) => setManualForm({ ...manualForm, employeeId: e.target.value })}
+                    className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                  >
+                    <option value="">Select active staff…</option>
+                    {employees
+                      .filter((e) => e.active)
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.name} ({e.employeeCode})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-[#2C160C] block mb-1">Type</label>
+                  <select
+                    value={manualForm.attendanceType}
+                    onChange={(e) =>
+                      setManualForm({ ...manualForm, attendanceType: e.target.value as AttendanceType })
+                    }
+                    className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                  >
+                    <option value="CHECK_IN">CHECK_IN</option>
+                    <option value="CHECK_OUT">CHECK_OUT</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 text-[#4E342E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={manualForm.alternativeNonBiometric}
+                    onChange={(e) =>
+                      setManualForm({ ...manualForm, alternativeNonBiometric: e.target.checked })
+                    }
+                  />
+                  Mark as Alternative Non-Biometric Verification (for non-consenting staff)
+                </label>
+                <div>
+                  <label className="font-semibold text-[#2C160C] block mb-1">
+                    Mandatory Reason (min 10 chars)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={manualForm.reason}
+                    onChange={(e) => setManualForm({ ...manualForm, reason: e.target.value })}
+                    placeholder="e.g. Verified in person — webcam lighting issue / employee declined biometric consent."
+                    className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={manualBusy}
+                  onClick={() => void handleManualOverride()}
+                  className="w-full rounded-xl bg-[#6B1D3B] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#52152C] disabled:opacity-50 transition cursor-pointer"
+                >
+                  {manualBusy ? 'Recording…' : 'Record with Server Timestamp & Audit Log'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- TAB 4: REPORTS, PERFORMANCE, PAYROLL & PDF/EXCEL EXPORT ---------------- */}
+      {!loading && tab === 'reports' && (
+        <div className="space-y-5">
+          <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-wrap items-end gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-[#2C160C] mb-1">Payroll Month</label>
+                <input
+                  type="month"
+                  value={payrollMonth}
+                  onChange={(e) => {
+                    const m = e.target.value;
+                    setPayrollMonth(m);
+                    if (m) void loadPayroll(m);
+                  }}
+                  className="rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2 font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#2C160C] mb-1">Log From (IST)</label>
+                <input
+                  type="date"
+                  value={reportFrom}
+                  onChange={(e) => setReportFrom(e.target.value)}
+                  className="rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#2C160C] mb-1">Log To (IST)</label>
+                <input
+                  type="date"
+                  value={reportTo}
+                  onChange={(e) => setReportTo(e.target.value)}
+                  className="rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => {
-                  setBanner(null);
-                  setManualOpen(true);
+                  void loadReports();
+                  void loadPayroll();
                 }}
-                className="text-[11px] font-semibold text-[#8F1D18] underline cursor-pointer"
+                className="rounded-xl border border-[#3E2723]/20 px-4 py-2 font-semibold text-[#2C160C] hover:bg-[#F5ECE0] cursor-pointer"
               >
-                Manual Override (No Backdating)
+                Apply Filter
               </button>
             </div>
 
-            {!status?.registeredDevice && (
-              <div className="rounded-[12px] bg-[#FFF3E0] border border-[#8A4B08]/30 p-3.5 text-xs text-[#8A4B08] flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold">This PC is not registered yet.</p>
-                  <p className="mt-0.5">
-                    Go to the <strong>Registered PC</strong> tab to authorize this physical shop computer before generating attendance QR codes.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={Boolean(activeSession)}
-                onClick={() => setAttendanceType('CHECK_IN')}
-                className={`py-2.5 rounded-[10px] text-xs font-semibold border cursor-pointer disabled:opacity-60 ${
-                  attendanceType === 'CHECK_IN'
-                    ? 'bg-light-primary text-light-on-primary border-light-primary'
-                    : 'bg-white text-light-on-surface border-light-outline-variant/60'
-                }`}
+                disabled={exporting}
+                onClick={() => void handleExport('csv')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#3E2723]/20 px-3.5 py-2 text-xs font-semibold text-[#2C160C] hover:bg-[#F5ECE0] disabled:opacity-50 cursor-pointer"
               >
-                Check-In Session
+                <Download className="h-3.5 w-3.5" /> CSV
               </button>
               <button
                 type="button"
-                disabled={Boolean(activeSession)}
-                onClick={() => setAttendanceType('CHECK_OUT')}
-                className={`py-2.5 rounded-[10px] text-xs font-semibold border cursor-pointer disabled:opacity-60 ${
-                  attendanceType === 'CHECK_OUT'
-                    ? 'bg-light-primary text-light-on-primary border-light-primary'
-                    : 'bg-white text-light-on-surface border-light-outline-variant/60'
-                }`}
+                disabled={exporting}
+                onClick={() => void handleExport('xlsx')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
               >
-                Check-Out Session
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                {exporting ? 'Exporting…' : 'Export Excel (.xlsx)'}
+              </button>
+              <button
+                type="button"
+                disabled={exportingPdf}
+                onClick={() => void handleExportPdf()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2C160C] px-4 py-2 text-xs font-semibold text-[#FBF6EE] hover:bg-[#3E2723] disabled:opacity-50 cursor-pointer shadow-xs"
+              >
+                <FileText className="h-3.5 w-3.5 text-[#D4A359]" />
+                {exportingPdf ? 'Generating PDF…' : 'Complete PDF Report'}
               </button>
             </div>
-
-            {!activeSession ? (
-              <div className="rounded-[12px] border border-dashed border-light-outline-variant bg-[#FAF6F1] py-10 px-4 flex flex-col items-center justify-center text-center gap-3">
-                <QrCode className="w-12 h-12 text-light-primary/60" />
-                <p className="text-xs text-light-on-surface-variant max-w-xs">
-                  Generate a fresh single-use 30-second QR bound to this authorized PC. Zero employee data is embedded inside the QR.
-                </p>
-                <button
-                  type="button"
-                  disabled={!status?.registeredDevice}
-                  onClick={() => void handleGenerateQr()}
-                  className="px-5 py-2.5 rounded-[10px] bg-light-primary text-light-on-primary text-xs font-semibold shadow-sm hover:bg-light-primary-container cursor-pointer disabled:opacity-45"
-                >
-                  Generate {attendanceType === 'CHECK_IN' ? 'Check-In' : 'Check-Out'} QR
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-3 rounded-[12px] border border-light-outline-variant/60 bg-[#FAF6F1] p-4">
-                <div className="w-full flex items-center justify-between text-xs">
-                  <span className="font-semibold text-light-primary">
-                    {activeSession.attendanceType === 'CHECK_IN' ? 'CHECK-IN' : 'CHECK-OUT'} ·{' '}
-                    {activeSession.status.replace(/_/g, ' ')}
-                  </span>
-                  <span
-                    className={`font-mono font-bold tabular-nums ${
-                      qrSecondsLeft <= 10 ? 'text-[#8F1D18]' : 'text-[#175938]'
-                    }`}
-                  >
-                    {['ACTIVE', 'OTP_SENT'].includes(activeSession.status)
-                      ? `${qrSecondsLeft}s left`
-                      : activeSession.status === 'EXPIRED'
-                        ? 'Expired'
-                        : activeSession.status === 'CANCELLED'
-                          ? 'Cancelled'
-                          : 'Bound'}
-                  </span>
-                </div>
-
-                {activeSession.status === 'ACTIVE' && (
-                  <>
-                    {activeSession.scannedAtMs && (
-                      <div className="w-full rounded-[8px] bg-[#E6F4EC] border border-[#175938]/25 px-3 py-1.5 text-[11px] font-semibold text-[#175938] text-center">
-                        Mobile phone opened this QR — waiting for employee to request OTP
-                      </div>
-                    )}
-                    <AttendanceQrCode value={activeSession.scanUrl} size={220} />
-                    <p className="text-[11px] text-center text-light-on-surface-variant max-w-xs">
-                      Employee scans this QR using their mobile phone to request a 6-digit OTP on their registered WhatsApp.
-                    </p>
-                    <div className="flex items-center gap-1.5 w-full">
-                      <div className="flex-1 min-w-0 text-[10px] font-mono text-light-on-surface-variant break-all bg-white border border-light-outline-variant/40 rounded px-2 py-1 text-center">
-                        {activeSession.scanUrl}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(activeSession.scanUrl);
-                            setCopiedQrLink(true);
-                            window.setTimeout(() => setCopiedQrLink(false), 1800);
-                            showToast('QR scan URL copied.');
-                          } catch {
-                            // ignore
-                          }
-                        }}
-                        className="px-2.5 py-1.5 rounded bg-white border border-light-outline-variant text-[10px] font-semibold text-light-primary shrink-0 cursor-pointer hover:bg-light-surface-container-low"
-                      >
-                        {copiedQrLink ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                    {/ais-dev-|localhost|127\.0\.0\.1/i.test(activeSession.scanUrl) && (
-                      <p className="text-[10px] text-[#8A4B08] bg-[#FFF3E0] border border-[#8A4B08]/25 rounded-[8px] px-2.5 py-1.5 text-center leading-relaxed">
-                        <strong>Heads up:</strong> This QR currently uses a private preview/local URL ({/ais-dev-/i.test(activeSession.scanUrl) ? 'ais-dev requires Google developer login on phone' : 'localhost is unreachable from phone'}). Set your public/shared URL in <strong>Policies &amp; Setup</strong> so staff phones can open it.
-                      </p>
-                    )}
-                  </>
-                )}
-
-                {activeSession.status === 'EXPIRED' && (
-                  <div className="py-6 text-center flex flex-col items-center gap-2">
-                    <XCircle className="w-10 h-10 text-[#8F1D18]" />
-                    <p className="text-xs font-semibold text-[#8F1D18]">QR Session Expired</p>
-                    <button
-                      type="button"
-                      onClick={() => void handleGenerateQr()}
-                      className="px-4 py-2 rounded-[10px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer"
-                    >
-                      Generate New QR
-                    </button>
-                  </div>
-                )}
-
-                {activeSession.status !== 'ACTIVE' && activeSession.status !== 'EXPIRED' && (
-                  <div className="w-full rounded-[10px] bg-white border border-light-outline-variant/50 p-3 text-xs flex flex-col gap-1">
-                    <p className="font-semibold text-light-on-surface">
-                      {activeSession.employeeName || 'Employee'} ({activeSession.employeeCode})
-                    </p>
-                    <p className="text-light-on-surface-variant">
-                      WhatsApp: {activeSession.maskedPhone || '—'} · Session bound to {activeSession.deviceId}
-                    </p>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => void handleCancelQr()}
-                  className="text-xs font-semibold text-[#8F1D18] hover:underline cursor-pointer"
-                >
-                  Cancel &amp; Invalidate Session
-                </button>
-              </div>
-            )}
-
-            {lastApprovedRecord && (
-              <div className="rounded-[12px] bg-[#E6F4EC] border border-[#175938]/25 p-3.5 text-xs text-[#175938] flex flex-col gap-1">
-                <div className="flex items-center gap-1.5 font-semibold">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Last Recorded: {lastApprovedRecord.employeeName} ({lastApprovedRecord.attendanceType})
-                </div>
-                <p>
-                  Status: {lastApprovedRecord.status} · Server Time: {lastApprovedRecord.serverTimestampIst}
-                </p>
-              </div>
-            )}
           </div>
 
-          {/* Right Panel: Step 2 OTP -> Step 3 Live Photo -> Step 4 Verification & Admin Approval */}
-          <div className="lg:col-span-7 rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-5">
-            {/* Step 2: OTP Entry */}
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between">
-                <h3 className="font-title text-title-md text-light-on-surface">
-                  2. WhatsApp OTP Verification (Enter on Admin PC)
+          {/* Automatic Performance Grade, Leave & Salary Payroll Engine */}
+          <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#2C160C] flex items-center gap-2">
+                  <Award className="h-4 w-4 text-[#C98E40]" />
+                  Auto Performance Grade, Leave Count &amp; Salary Payroll ({payrollReport?.monthKey || payrollMonth})
                 </h3>
-                {activeSession?.otpVerifiedAtMs && (
-                  <span className="px-2 py-0.5 rounded-[6px] border text-[10px] font-bold uppercase bg-[#E6F4EC] text-[#175938] border-[#175938]/20">
-                    OTP Verified
+                <p className="text-xs text-[#6D4C41]">
+                  Zero sub-admin needed — leaves auto-count for unmarked working days, grades compute from presence/punctuality/completion/OT, and salary, bonus &amp; cuts update live.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {payrollReport && (
+                  <span className="rounded-xl bg-[#FBF6EE] border border-[#C98E40]/30 px-3 py-1.5 text-[11px] font-semibold text-[#6B3E1E]">
+                    Working Days: {payrollReport.elapsedWorkingDays}/{payrollReport.workingDaysInMonth}
                   </span>
                 )}
-              </div>
-
-              {activeSession?.status === 'OTP_SENT' ? (
-                <div className="rounded-[12px] bg-[#FAF6F1] border border-light-outline-variant/50 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={otpInput}
-                    onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="Enter 6-digit OTP"
-                    className="flex-1 px-4 py-2.5 rounded-[10px] border border-light-outline-variant bg-white font-mono text-lg tracking-[0.35em] text-center focus:outline-none focus:ring-2 focus:ring-light-primary/30"
-                  />
+                {(statusData?.isOwner || isStoreOwner) && bonusDraft && (
                   <button
                     type="button"
-                    disabled={otpBusy || otpInput.length !== 6}
-                    onClick={() => void handleVerifyOtp()}
-                    className="px-5 py-2.5 rounded-[10px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer disabled:opacity-45"
+                    onClick={() => setShowBonusRules((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#3E2723]/20 px-3 py-1.5 text-[11px] font-semibold text-[#2C160C] hover:bg-[#F5ECE0] cursor-pointer"
                   >
-                    {otpBusy ? 'Verifying…' : 'Verify OTP'}
+                    <Settings2 className="h-3.5 w-3.5" />
+                    {showBonusRules ? 'Hide Rules' : 'Bonus & Cut Rules'}
                   </button>
-                  <span className="text-[11px] text-light-on-surface-variant shrink-0">
-                    Attempts left: {activeSession.otpAttemptsRemaining ?? 3}
-                  </span>
-                </div>
-              ) : activeSession?.otpVerifiedAtMs ? (
-                <p className="text-xs text-[#175938] bg-[#E6F4EC]/70 rounded-[10px] px-3.5 py-2.5 border border-[#175938]/20">
-                  WhatsApp OTP verified for <strong>{activeSession.employeeName}</strong> and immediately invalidated.
-                </p>
-              ) : (
-                <p className="text-xs text-light-on-surface-variant bg-[#FAF6F1] rounded-[10px] px-3.5 py-2.5 border border-light-outline-variant/40">
-                  {status?.whatsappConfigured
-                    ? 'Waiting for employee to scan the active QR on their mobile phone and request OTP.'
-                    : 'WhatsApp Business Cloud API is NOT CONFIGURED on the server. OTP delivery is disabled until WHATSAPP_CLOUD_TOKEN and WHATSAPP_PHONE_NUMBER_ID are set. You may use Manual Override below for testing/exceptions.'}
-                </p>
-              )}
+                )}
+              </div>
             </div>
 
-            {/* Step 3: Live Webcam Capture */}
-            {activeSession?.otpVerifiedAtMs && (
-              <div className="pt-4 border-t border-light-outline-variant/40 flex flex-col gap-3">
-                <h3 className="font-title text-title-md text-light-on-surface">
-                  3. Live Admin PC Webcam Capture &amp; Face Verification
-                </h3>
-                <AttendanceWebcamCapture
-                  capturedPreview={liveCapturePreview}
-                  disabled={captureBusy}
-                  onCapture={(dataUrl) => void handleLiveCapture(dataUrl)}
-                  onRetake={() => setLiveCapturePreview(null)}
-                />
-
-                {activeSession.captureId && !activeSession.faceStatus && (
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      disabled={verifyBusy}
-                      onClick={() => void handleRunFaceVerify(false)}
-                      className="px-4 py-2 rounded-[10px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    >
-                      {verifyBusy ? 'Checking Provider…' : 'Run Face Match & Liveness Check'}
-                    </button>
-                    {status?.policy.allowAlternativeNonBiometric && (
-                      <button
-                        type="button"
-                        disabled={verifyBusy}
-                        onClick={() => void handleRunFaceVerify(true)}
-                        className="px-4 py-2 rounded-[10px] border border-light-outline-variant bg-white text-light-on-surface text-xs font-semibold cursor-pointer disabled:opacity-50"
-                      >
-                        Use Alternative Non-Biometric Verification
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Step 4: Admin Final Approval Panel */}
-            {activeSession?.captureId && activeSession.faceStatus && (
-              <div className="pt-4 border-t border-light-outline-variant/40 flex flex-col gap-3">
-                <h3 className="font-title text-title-md text-light-on-surface">
-                  4. Admin Final Review &amp; Approval
-                </h3>
-
-                <div className="rounded-[12px] border border-light-outline-variant/60 bg-[#FAF6F1] p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="flex flex-col items-center gap-2">
-                    {liveCapturePreview ? (
-                      <img
-                        src={liveCapturePreview}
-                        alt="Live employee photo"
-                        className="w-32 h-32 rounded-[12px] object-cover border border-light-outline-variant/60 shadow-sm"
-                      />
-                    ) : (
-                      <div className="w-32 h-32 rounded-[12px] bg-[#E8DDD0] flex items-center justify-center text-xs text-light-on-surface-variant">
-                        Captured
-                      </div>
-                    )}
-                    <span className="text-[10px] font-mono text-light-on-surface-variant">
-                      SHA: {activeSession.captureSha256?.slice(0, 12)}…
-                    </span>
-                  </div>
-
-                  <div className="sm:col-span-2 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-                    <div>
-                      <span className="text-light-on-surface-variant block">Employee</span>
-                      <strong>{activeSession.employeeName}</strong>
-                    </div>
-                    <div>
-                      <span className="text-light-on-surface-variant block">Employee ID</span>
-                      <strong className="font-mono">{activeSession.employeeCode}</strong>
-                    </div>
-                    <div>
-                      <span className="text-light-on-surface-variant block">Attendance Type</span>
-                      <strong>{activeSession.attendanceType}</strong>
-                    </div>
-                    <div>
-                      <span className="text-light-on-surface-variant block">Device ID</span>
-                      <strong className="font-mono">{activeSession.deviceId}</strong>
-                    </div>
-                    <div>
-                      <span className="text-light-on-surface-variant block">WhatsApp OTP</span>
-                      <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass('VERIFIED')}`}>
-                        VERIFIED
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-light-on-surface-variant block">Face Match</span>
-                      <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass(activeSession.faceStatus)}`}>
-                        {activeSession.faceStatus}
-                        {typeof activeSession.faceMatchScore === 'number'
-                          ? ` (${(activeSession.faceMatchScore * 100).toFixed(1)}%)`
-                          : ''}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-light-on-surface-variant block">Liveness</span>
-                      <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass(activeSession.livenessStatus)}`}>
-                        {activeSession.livenessStatus}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-light-on-surface-variant block">Server Time (IST)</span>
-                      <strong className="font-mono text-[11px]">{liveServerClock}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                {activeSession.faceMessage && (
-                  <p className="text-xs text-[#8A4B08] bg-[#FFF3E0] border border-[#8A4B08]/25 rounded-[10px] px-3.5 py-2.5 leading-relaxed">
-                    {activeSession.faceMessage}
-                  </p>
-                )}
-
-                {!isFaceAutomatedPass && (
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs font-semibold text-light-on-surface">
-                      Mandatory Admin Exception / Visual Verification Reason *
-                    </label>
+            {/* Owner-only Bonus & Deduction Rules Editor */}
+            {showBonusRules && bonusDraft && (statusData?.isOwner || isStoreOwner) && (
+              <div className="rounded-2xl border border-[#C98E40]/40 bg-[#FBF6EE] p-4 space-y-3 text-xs">
+                <p className="font-bold text-[#2C160C]">Automated Salary, Bonus &amp; Leave Deduction Rules (Owner Only)</p>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-[#6D4C41] block">Perfect Bonus (₹)</span>
                     <input
-                      type="text"
-                      value={approveReason}
-                      onChange={(e) => setApproveReason(e.target.value)}
-                      placeholder="e.g. Face API not configured; employee visually verified in person at counter with ID."
-                      className="px-3.5 py-2.5 rounded-[10px] border border-light-outline-variant bg-white text-xs focus:outline-none focus:ring-2 focus:ring-light-primary/30"
+                      type="number"
+                      min={0}
+                      value={bonusDraft.perfectAttendanceBonus}
+                      onChange={(e) => setBonusDraft({ ...bonusDraft, perfectAttendanceBonus: Number(e.target.value || 0) })}
+                      className="w-full rounded-lg border border-[#3E2723]/20 bg-white px-2.5 py-1.5 font-mono"
                     />
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  disabled={approveBusy || (!isFaceAutomatedPass && !approveReason.trim())}
-                  onClick={() => void handleApproveAttendance()}
-                  className="w-full py-3 rounded-[10px] bg-[#1E6B43] text-white text-sm font-semibold shadow-sm hover:opacity-95 cursor-pointer disabled:opacity-45"
-                >
-                  {approveBusy
-                    ? 'Recording with Trusted Server Timestamp…'
-                    : `Confirm ${activeSession.attendanceType === 'CHECK_IN' ? 'Check-In' : 'Check-Out'} Attendance`}
-                </button>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-[#6D4C41] block">Max Late Days</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={bonusDraft.maxLateDaysForBonus}
+                      onChange={(e) => setBonusDraft({ ...bonusDraft, maxLateDaysForBonus: Number(e.target.value || 0) })}
+                      className="w-full rounded-lg border border-[#3E2723]/20 bg-white px-2.5 py-1.5 font-mono"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-[#6D4C41] block">Late Penalty (₹)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={bonusDraft.latePenaltyPerIncident}
+                      onChange={(e) => setBonusDraft({ ...bonusDraft, latePenaltyPerIncident: Number(e.target.value || 0) })}
+                      className="w-full rounded-lg border border-[#3E2723]/20 bg-white px-2.5 py-1.5 font-mono"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-[#6D4C41] block">Absent Cut Factor</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      value={bonusDraft.absentDeductionPerDayFactor}
+                      onChange={(e) => setBonusDraft({ ...bonusDraft, absentDeductionPerDayFactor: Number(e.target.value || 0) })}
+                      className="w-full rounded-lg border border-[#3E2723]/20 bg-white px-2.5 py-1.5 font-mono"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-[#6D4C41] block">Half-Day Cut Factor</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      value={bonusDraft.halfDayDeductionFactor}
+                      onChange={(e) => setBonusDraft({ ...bonusDraft, halfDayDeductionFactor: Number(e.target.value || 0) })}
+                      className="w-full rounded-lg border border-[#3E2723]/20 bg-white px-2.5 py-1.5 font-mono"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-[#6D4C41] block">OT Multiplier (×)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      value={bonusDraft.overtimeHourlyRateMultiplier}
+                      onChange={(e) => setBonusDraft({ ...bonusDraft, overtimeHourlyRateMultiplier: Number(e.target.value || 0) })}
+                      className="w-full rounded-lg border border-[#3E2723]/20 bg-white px-2.5 py-1.5 font-mono"
+                    />
+                  </label>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={savingBonus}
+                    onClick={() => void handleSaveBonusPolicy()}
+                    className="rounded-xl bg-[#2C160C] px-4 py-2 text-xs font-bold text-[#FBF6EE] hover:bg-[#3E2723] disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingBonus ? 'Saving…' : 'Save Rules & Recalculate'}
+                  </button>
+                </div>
               </div>
             )}
+
+            {/* Payroll KPI Strip */}
+            {payrollReport && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="rounded-2xl border border-[#3E2723]/10 bg-[#FBF6EE]/70 p-3.5">
+                  <p className="text-[10px] font-semibold uppercase text-[#6D4C41]">Active Staff</p>
+                  <p className="mt-1 text-xl font-bold text-[#2C160C]">{payrollReport.summary.totalStaff}</p>
+                </div>
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                  <p className="text-[10px] font-semibold uppercase text-emerald-800">Avg Score</p>
+                  <p className="mt-1 text-xl font-bold text-emerald-700">{payrollReport.summary.avgScore}%</p>
+                </div>
+                <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
+                  <p className="text-[10px] font-semibold uppercase text-rose-800">Auto-Leave Days</p>
+                  <p className="mt-1 text-xl font-bold text-rose-700">{payrollReport.summary.totalAutoLeaveDays}</p>
+                </div>
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
+                  <p className="text-[10px] font-semibold uppercase text-amber-800">Bonus + OT Pay</p>
+                  <p className="mt-1 text-xl font-bold text-amber-800">
+                    ₹{Math.round(payrollReport.summary.totalBonusAndOt).toLocaleString('en-IN')}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#2C160C]/20 bg-[#2C160C] p-3.5 text-[#FBF6EE]">
+                  <p className="text-[10px] font-semibold uppercase text-[#D4A359]">Net Payable Payroll</p>
+                  <p className="mt-1 text-xl font-bold">
+                    ₹{Math.round(payrollReport.summary.totalNetPay).toLocaleString('en-IN')}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Performance & Payroll Table */}
+            <div className="overflow-x-auto rounded-2xl border border-[#3E2723]/10">
+              <table className="min-w-full text-left text-xs">
+                <thead className="bg-[#FBF6EE] text-[#4E342E] uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="px-3.5 py-2.5">Staff</th>
+                    <th className="px-3.5 py-2.5">Present / Both</th>
+                    <th className="px-3.5 py-2.5">Auto Leave</th>
+                    <th className="px-3.5 py-2.5">Late / OT</th>
+                    <th className="px-3.5 py-2.5">Grade</th>
+                    <th className="px-3.5 py-2.5 text-right">Base Salary</th>
+                    <th className="px-3.5 py-2.5 text-right">Bonus + OT</th>
+                    <th className="px-3.5 py-2.5 text-right">Deductions</th>
+                    <th className="px-3.5 py-2.5 text-right">Net Pay</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#3E2723]/10">
+                  {!payrollReport || payrollReport.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-8 text-center text-[#6D4C41]">
+                        {payrollReport
+                          ? 'No active staff found for payroll calculation.'
+                          : 'Loading automated performance & payroll summary…'}
+                      </td>
+                    </tr>
+                  ) : (
+                    payrollReport.rows.map((row) => (
+                      <tr key={row.employeeId} className="hover:bg-[#FBF6EE]/60">
+                        <td className="px-3.5 py-2.5">
+                          <div className="font-semibold text-[#2C160C]">{row.name}</div>
+                          <div className="font-mono text-[10px] text-[#6D4C41]">
+                            {row.employeeCode} · {row.outletName}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                          <span className="font-bold text-emerald-700">{row.presentDays}d</span>
+                          <span className="text-[#6D4C41]"> / {row.completedBothDays} full</span>
+                        </td>
+                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                          <span className={`font-bold ${row.autoAbsentLeaveDays > 0 ? 'text-rose-700' : 'text-[#6D4C41]'}`}>
+                            {row.autoAbsentLeaveDays}d
+                          </span>
+                          {row.approvedLeaveDays > 0 && (
+                            <span className="text-[10px] text-[#6D4C41]"> (+{row.approvedLeaveDays} appr.)</span>
+                          )}
+                        </td>
+                        <td className="px-3.5 py-2.5 whitespace-nowrap text-[11px]">
+                          {row.lateDays > 0 && <span className="text-amber-700 mr-1.5">{row.lateDays} late</span>}
+                          {row.overtimeMinutes > 0 && <span className="text-emerald-700">{row.overtimeMinutes}m OT</span>}
+                          {row.lateDays === 0 && row.overtimeMinutes === 0 && 'On Time'}
+                        </td>
+                        <td className="px-3.5 py-2.5 whitespace-nowrap">
+                          <span className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold ${gradeBadgeClass(row.grade)}`}>
+                            {row.grade}
+                          </span>
+                          <span className="ml-1.5 font-mono text-[10px] text-[#6D4C41]">{row.performanceScore}%</span>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-mono">
+                          ₹{Math.round(row.baseMonthlySalary).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-mono text-emerald-700">
+                          +₹{Math.round(row.attendanceBonus + row.overtimePay + row.extraIncentives).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-mono text-rose-700">
+                          -₹{Math.round(row.totalDeductions).toLocaleString('en-IN')}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-mono font-bold text-[#2C160C]">
+                          ₹{Math.round(row.netPay).toLocaleString('en-IN')}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="text-xs font-bold text-[#2C160C] px-1">
+            Detailed Attendance Verification Logs ({records.length})
+          </div>
+
+          <div className="overflow-x-auto rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] shadow-sm">
+            <table className="min-w-full text-left text-xs">
+              <thead className="bg-[#FBF6EE] text-[#4E342E] uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="px-4 py-3">Date / Time (IST)</th>
+                  <th className="px-4 py-3">Staff</th>
+                  <th className="px-4 py-3">Type</th>
+                  <th className="px-4 py-3">Method &amp; Status</th>
+                  <th className="px-4 py-3">Confidence</th>
+                  <th className="px-4 py-3">Late / Early / OT</th>
+                  <th className="px-4 py-3">Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#3E2723]/10">
+                {records.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-[#6D4C41]">
+                      No attendance records found for this date range.
+                    </td>
+                  </tr>
+                ) : (
+                  records.map((r) => (
+                    <tr key={r.id} className="hover:bg-[#FBF6EE]/60">
+                      <td className="px-4 py-3 font-mono whitespace-nowrap">
+                        <div className="font-semibold text-[#2C160C]">{r.dateKeyIst}</div>
+                        <div className="text-[10px] text-[#6D4C41]">{r.serverTimestampIst}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-[#2C160C]">{r.employeeName}</div>
+                        <div className="text-[10px] text-[#6D4C41]">
+                          {r.employeeCode} · {r.department}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-semibold">{r.attendanceType.replace('_', '-')}</td>
+                      <td className="px-4 py-3">
+                        {r.isLegacyRecord ? (
+                          <span className="inline-block rounded-lg bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-800">
+                            LEGACY WHATSAPP VERIFIED ATTENDANCE
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-block rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                              r.verificationMethod === 'FACE_RECOGNITION'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {r.verificationMethod} · {r.status}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono">
+                        {r.confidencePct !== null ? `${r.confidencePct}%` : '—'}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap text-[11px]">
+                        {r.lateMinutes > 0 && <span className="text-amber-700 mr-2">Late {r.lateMinutes}m</span>}
+                        {r.earlyDepartureMinutes > 0 && (
+                          <span className="text-rose-700 mr-2">Early {r.earlyDepartureMinutes}m</span>
+                        )}
+                        {r.overtimeMinutes > 0 && (
+                          <span className="text-emerald-700">OT {r.overtimeMinutes}m</span>
+                        )}
+                        {!r.lateMinutes && !r.earlyDepartureMinutes && !r.overtimeMinutes && 'On Time'}
+                      </td>
+                      <td className="px-4 py-3 text-[11px] text-[#6D4C41] max-w-xs truncate">
+                        {r.reason || '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TAB 2: EMPLOYEES, BIOMETRIC CONSENT & FACE ENROLLMENT             */}
-      {/* ================================================================= */}
-      {tab === 'employees' && (
-        <div className="flex flex-col gap-5">
-          {isStoreOwner && (
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-4">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <h3 className="font-title text-title-md text-light-on-surface flex items-center gap-2">
-                  <UserPlus className="w-5 h-5 text-light-primary" />
-                  Enroll Employee for Smart QR Attendance
-                </h3>
-                {staff.length > 0 && (
-                  <select
-                    value={empLinkedStaffId}
-                    onChange={(e) => {
-                      const picked = staff.find((s) => s.id === e.target.value);
-                      setEmpLinkedStaffId(e.target.value);
-                      if (picked) {
-                        setEmpName(picked.name);
-                        setEmpPhone(picked.phone || '');
-                        setEmpRole(picked.role);
-                        setEmpOutlet(picked.outletName);
-                        setEmpCode(`EMP-${picked.name.slice(0, 3).toUpperCase().replace(/[^A-Z]/g, 'X')}${String(employees.length + 1).padStart(2, '0')}`);
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                  >
-                    <option value="">Quick-fill from OMS Staff…</option>
-                    {staff.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.role})
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-                <input
-                  value={empName}
-                  onChange={(e) => setEmpName(e.target.value)}
-                  placeholder="Full Name *"
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                />
-                <input
-                  value={empCode}
-                  onChange={(e) => setEmpCode(e.target.value.toUpperCase())}
-                  placeholder="Employee ID (e.g. EMP-01) *"
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs font-mono"
-                />
-                <input
-                  value={empPhone}
-                  onChange={(e) => setEmpPhone(e.target.value)}
-                  placeholder="WhatsApp Phone (10 digits) *"
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                />
-                <input
-                  value={empRole}
-                  onChange={(e) => setEmpRole(e.target.value)}
-                  placeholder="Role"
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                />
-                <input
-                  type="number"
-                  value={empSalary}
-                  onChange={(e) => setEmpSalary(e.target.value)}
-                  placeholder="Base Monthly Salary ₹"
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleCreateEmployee()}
-                  className="px-4 py-2 rounded-[8px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer"
-                >
-                  Enroll Employee
-                </button>
-              </div>
-            </section>
-          )}
-
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-light-outline-variant/40 flex items-center justify-between">
-              <h3 className="font-title text-title-md text-light-on-surface">
-                Enrolled Employees ({employees.length})
-              </h3>
-              <span className="text-[11px] text-light-on-surface-variant">
-                Biometric consent is mandatory before enrolling face reference photos.
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#FAF6F1] text-light-on-surface-variant uppercase text-[10px] tracking-wider">
-                  <tr>
-                    <th className="p-3">Employee</th>
-                    <th className="p-3">WhatsApp</th>
-                    <th className="p-3">Role / Outlet</th>
-                    <th className="p-3">Consent</th>
-                    <th className="p-3">Face Enrolled</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant/30">
-                  {employees.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="p-8 text-center text-light-on-surface-variant">
-                        No attendance employees enrolled yet. Add your first employee above.
-                      </td>
-                    </tr>
-                  ) : (
-                    employees.map((emp) => (
-                      <tr key={emp.id} className="hover:bg-[#FAF6F1]/50">
-                        <td className="p-3">
-                          <p className="font-semibold text-light-on-surface">{emp.name}</p>
-                          <p className="font-mono text-[10px] text-light-on-surface-variant">{emp.employeeCode}</p>
-                        </td>
-                        <td className="p-3 font-mono">{emp.whatsappPhone}</td>
-                        <td className="p-3">
-                          <p>{emp.role}</p>
-                          <p className="text-[10px] text-light-on-surface-variant">{emp.outletName}</p>
-                        </td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass(emp.biometricConsentGranted ? 'VERIFIED' : 'CONSENT_REQUIRED')}`}>
-                            {emp.biometricConsentGranted ? 'GRANTED' : 'REQUIRED'}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          {emp.enrolledFaceCaptureId ? (
-                            <span className="text-[#175938] font-semibold">Yes</span>
-                          ) : (
-                            <span className="text-light-on-surface-variant">No</span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass(emp.active ? 'ACTIVE' : 'SUSPENDED')}`}>
-                            {emp.active ? 'ACTIVE' : 'INACTIVE'}
-                          </span>
-                        </td>
-                        <td className="p-3 text-right flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConsentTarget(emp);
-                              setConsentSignedName(emp.name);
-                              setConsentGranted(emp.biometricConsentGranted);
-                              setConsentAltRequested(!emp.biometricConsentGranted);
-                            }}
-                            className="px-2.5 py-1 rounded-[6px] border border-light-outline-variant bg-white text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
-                          >
-                            <FileCheck2 className="w-3 h-3" />
-                            Consent
-                          </button>
-                          {isStoreOwner && (
-                            <button
-                              type="button"
-                              disabled={!emp.biometricConsentGranted}
-                              onClick={() => {
-                                setEnrollTarget(emp);
-                                setEnrollPreview(null);
-                              }}
-                              className="px-2.5 py-1 rounded-[6px] bg-light-primary text-light-on-primary text-[11px] font-semibold cursor-pointer disabled:opacity-40 inline-flex items-center gap-1"
-                            >
-                              <Camera className="w-3 h-3" />
-                              Enroll Face
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {consents.length > 0 && (
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-light-on-surface-variant mb-2">
-                Recent Biometric Consent History (Immutable)
-              </h4>
-              <div className="flex flex-col gap-1.5 text-xs">
-                {consents.slice(0, 8).map((c) => (
-                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-light-outline-variant/30 last:border-0">
-                    <span>
-                      <strong>{c.employeeName}</strong> ({c.employeeCode}) —{' '}
-                      {c.consentGranted ? 'Granted biometric consent' : 'Declined / opted for alternative verification'} ({c.noticeVersion})
-                    </span>
-                    <span className="font-mono text-[10px] text-light-on-surface-variant">
-                      Signed: {c.signedByName} · {new Date(c.recordedAtIso).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 3: REGISTERED AUTHORIZED ADMIN PC DEVICES                     */}
-      {/* ================================================================= */}
-      {tab === 'devices' && (
-        <div className="flex flex-col gap-5">
-          {isStoreOwner && (
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-3">
-              <h3 className="font-title text-title-md text-light-on-surface">
-                Authorize Official Shop Admin PC
-              </h3>
-              <p className="text-xs text-light-on-surface-variant">
-                Single-PC security mode allows only ONE active authorized desktop computer to generate attendance QR sessions. Server verifies a CSPRNG SHA-256 hashed device token — never IP address or browser fingerprint alone.
+      {/* ---------------- TAB 5: REGISTERED PC ---------------- */}
+      {!loading && tab === 'device' && (
+        <div className="space-y-4">
+          <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-[#2C160C]">Authorized Attendance Admin PC</h2>
+              <p className="text-xs text-[#6D4C41]">
+                Bind face recognition attendance operations strictly to this official in-store PC using a server-issued cryptographic token.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input
-                  value={newDeviceLabel}
-                  onChange={(e) => setNewDeviceLabel(e.target.value)}
-                  placeholder="Device Label (e.g. Shop Counter PC)"
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                />
-                <input
-                  value={newDeviceOutlet}
-                  onChange={(e) => setNewDeviceOutlet(e.target.value)}
-                  placeholder="Outlet Location"
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleRegisterDevice()}
-                  className="px-4 py-2 rounded-[8px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer"
-                >
-                  Register &amp; Pair This PC
-                </button>
-              </div>
-
-              {issuedOneTimeToken && (
-                <div className="rounded-[10px] bg-[#E6F4EC] border border-[#175938]/25 p-3 text-xs text-[#175938]">
-                  <strong>Device paired locally to this browser:</strong>{' '}
-                  <span className="font-mono">{issuedOneTimeToken.deviceId}</span>. Token prefix:{' '}
-                  <span className="font-mono">{issuedOneTimeToken.token.slice(0, 6)}••••</span> (full token stored securely on this PC only; hashed on server).
-                </div>
-              )}
-            </section>
-          )}
-
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-light-outline-variant/40 flex items-center justify-between">
-              <h3 className="font-title text-title-md text-light-on-surface">
-                Registered Devices ({devices.length})
-              </h3>
-              {pairing && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearLocalDevicePairing();
-                    void loadStatus();
-                    showToast('Local PC pairing cleared from this browser.');
-                  }}
-                  className="text-xs font-semibold text-[#8F1D18] underline cursor-pointer"
-                >
-                  Unpair This Browser
-                </button>
-              )}
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#FAF6F1] text-light-on-surface-variant uppercase text-[10px] tracking-wider">
-                  <tr>
-                    <th className="p-3">Device ID</th>
-                    <th className="p-3">Label / Outlet</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Registered By</th>
-                    <th className="p-3">Token Prefix</th>
-                    <th className="p-3 text-right">Controls</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant/30">
-                  {devices.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="p-8 text-center text-light-on-surface-variant">
-                        No official attendance PC registered yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    devices.map((d) => (
-                      <tr key={d.id}>
-                        <td className="p-3 font-mono font-semibold">
-                          {d.deviceId}
-                          {pairing?.deviceId === d.deviceId && (
-                            <span className="ml-2 text-[10px] text-[#175938]">(This PC)</span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <p className="font-medium">{d.label}</p>
-                          <p className="text-[10px] text-light-on-surface-variant">{d.outletName}</p>
-                        </td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass(d.status)}`}>
-                            {d.status}
-                          </span>
-                        </td>
-                        <td className="p-3">{d.registeredByEmail}</td>
-                        <td className="p-3 font-mono">{d.tokenPrefix}••••</td>
-                        <td className="p-3 text-right flex items-center justify-end gap-1.5">
-                          {isStoreOwner && d.status === 'ACTIVE' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeviceStatusChange(d.deviceId, 'SUSPENDED')}
-                              className="px-2.5 py-1 rounded-[6px] border border-[#8A4B08]/40 text-[#8A4B08] text-[11px] font-semibold cursor-pointer"
-                            >
-                              Suspend
-                            </button>
-                          )}
-                          {isStoreOwner && d.status === 'SUSPENDED' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeviceStatusChange(d.deviceId, 'ACTIVE')}
-                              className="px-2.5 py-1 rounded-[6px] border border-[#175938]/40 text-[#175938] text-[11px] font-semibold cursor-pointer"
-                            >
-                              Activate
-                            </button>
-                          )}
-                          {isStoreOwner && d.status !== 'REVOKED' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeviceStatusChange(d.deviceId, 'REVOKED')}
-                              className="px-2.5 py-1 rounded-[6px] bg-[#8F1D18] text-white text-[11px] font-semibold cursor-pointer"
-                            >
-                              Revoke
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 4: ATTENDANCE RECORDS, LEAVES & IMMUTABLE AUDIT LOGS          */}
-      {/* ================================================================= */}
-      {tab === 'records' && (
-        <div className="flex flex-col gap-5">
-          {isStoreOwner && employees.length > 0 && (
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm flex flex-wrap items-end gap-3">
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-semibold uppercase text-light-on-surface-variant">
-                  Record Approved Leave
-                </label>
-                <select
-                  value={leaveEmpId}
-                  onChange={(e) => setLeaveEmpId(e.target.value)}
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-                >
-                  <option value="">Select Employee</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="flex flex-wrap items-center gap-3">
               <input
-                type="date"
-                value={leaveDate}
-                onChange={(e) => setLeaveDate(e.target.value)}
-                className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-              />
-              <input
-                value={leaveReason}
-                onChange={(e) => setLeaveReason(e.target.value)}
-                placeholder="Approved Leave Reason"
-                className="flex-1 min-w-[200px] px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
+                type="text"
+                value={newDeviceLabel}
+                onChange={(e) => setNewDeviceLabel(e.target.value)}
+                placeholder="PC label (e.g. Main Counter Admin PC)"
+                className="flex-1 min-w-[220px] rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2 text-xs"
               />
               <button
                 type="button"
-                onClick={() => void handleRecordLeave()}
-                className="px-4 py-2 rounded-[8px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer"
+                onClick={() => void handleRegisterDevice()}
+                className="rounded-xl bg-[#2C160C] px-4 py-2 text-xs font-semibold text-[#FBF6EE] hover:bg-[#3E2723] cursor-pointer"
               >
-                Save Leave
+                Register &amp; Pair This PC
               </button>
-            </section>
-          )}
-
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-light-outline-variant/40">
-              <h3 className="font-title text-title-md text-light-on-surface">
-                Verified Attendance Records ({records.length})
-              </h3>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#FAF6F1] text-light-on-surface-variant uppercase text-[10px] tracking-wider">
-                  <tr>
-                    <th className="p-3">Employee</th>
-                    <th className="p-3">Type</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Server Time (IST)</th>
-                    <th className="p-3">Device / Approver</th>
-                    <th className="p-3">Late / OT</th>
-                    <th className="p-3 text-right">Evidence</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant/30">
-                  {records.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="p-8 text-center text-light-on-surface-variant">
-                        No attendance records captured yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    records.map((r) => (
-                      <tr key={r.id}>
-                        <td className="p-3">
-                          <p className="font-semibold">{r.employeeName}</p>
-                          <p className="font-mono text-[10px] text-light-on-surface-variant">{r.employeeCode}</p>
-                        </td>
-                        <td className="p-3 font-semibold">{r.attendanceType}</td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass(r.status)}`}>
-                            {r.status}
+
+            <div className="space-y-2 pt-2">
+              {pcDevices.length === 0 ? (
+                <p className="text-xs text-[#6D4C41]">
+                  No PC registered yet. (Until one is registered, Admin browser access is allowed; once registered, only paired PC tokens may submit scans.)
+                </p>
+              ) : (
+                pcDevices.map((d) => (
+                  <div
+                    key={d.deviceId}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#3E2723]/10 bg-[#FBF6EE]/70 px-4 py-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-bold text-[#2C160C]">
+                        {d.label}{' '}
+                        {localPairing?.deviceId === d.deviceId && (
+                          <span className="ml-2 rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800">
+                            This PC
                           </span>
-                          {r.reason && (
-                            <p className="text-[10px] text-light-on-surface-variant mt-1 max-w-[200px] truncate" title={r.reason}>
-                              {r.reason}
-                            </p>
-                          )}
-                        </td>
-                        <td className="p-3 font-mono text-[11px]">{r.serverTimestampIst}</td>
-                        <td className="p-3">
-                          <p className="font-mono text-[10px]">{r.deviceId}</p>
-                          <p className="text-[10px] text-light-on-surface-variant">{r.approvedByEmail}</p>
-                        </td>
-                        <td className="p-3 font-mono text-[11px]">
-                          {r.lateMinutes > 0 ? `Late ${r.lateMinutes}m` : 'On time'}
-                          {r.overtimeMinutes > 0 ? ` · OT ${r.overtimeMinutes}m` : ''}
-                        </td>
-                        <td className="p-3 text-right">
+                        )}
+                      </p>
+                      <p className="font-mono text-[11px] text-[#6D4C41]">
+                        {d.deviceId} · Token prefix {d.tokenPrefix}… · {d.status}
+                      </p>
+                    </div>
+                    {statusData?.isOwner && (
+                      <div className="flex items-center gap-2">
+                        {d.status !== 'ACTIVE' && (
                           <button
                             type="button"
-                            onClick={() => void handleInspectPhoto(r)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] border border-light-outline-variant bg-white text-[11px] font-semibold cursor-pointer"
+                            onClick={() => void handleDeviceStatus(d.deviceId, 'ACTIVE')}
+                            className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
                           >
-                            <Eye className="w-3 h-3" />
-                            Photo
+                            Activate
                           </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Immutable Audit Logs */}
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm flex flex-col gap-3">
-            <h3 className="font-title text-title-md text-light-on-surface">
-              Immutable Audit Trail ({auditLogs.length})
-            </h3>
-            <div className="max-h-96 overflow-y-auto divide-y divide-light-outline-variant/30 text-xs">
-              {auditLogs.length === 0 ? (
-                <p className="py-6 text-center text-light-on-surface-variant">No audit events recorded yet.</p>
-              ) : (
-                auditLogs.map((a) => (
-                  <div key={a.id} className="py-2.5 flex flex-col gap-0.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-light-on-surface">
-                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#FAF6F1] border border-light-outline-variant/50 mr-1.5">
-                          {a.action}
-                        </span>
-                        {a.summary}
-                      </span>
-                      <span className="font-mono text-[10px] text-light-on-surface-variant">
-                        {new Date(a.serverTimestampIso).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-light-on-surface-variant">
-                      Actor: {a.actorEmail} ({a.actorRole}) {a.deviceId ? `· Device: ${a.deviceId}` : ''}
-                    </p>
+                        )}
+                        {d.status === 'ACTIVE' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeviceStatus(d.deviceId, 'SUSPENDED')}
+                            className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            Suspend
+                          </button>
+                        )}
+                        {d.status !== 'REVOKED' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeviceStatus(d.deviceId, 'REVOKED')}
+                            className="rounded-lg bg-rose-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))
               )}
             </div>
-          </section>
-
-          {verLogs.length > 0 && (
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-light-on-surface-variant mb-2">
-                Verification Step Log (Recent)
-              </h4>
-              <div className="max-h-60 overflow-y-auto divide-y divide-light-outline-variant/25 text-[11px]">
-                {verLogs.slice(0, 40).map((l) => (
-                  <div key={l.id} className="py-1.5 flex items-center justify-between gap-3">
-                    <span>
-                      <strong className="font-mono">{l.step}</strong>: {l.message}
-                    </span>
-                    <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${badgeClass(l.result)}`}>
-                      {l.result}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+          </div>
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TAB 5: POLICIES, SCHEDULES & PROVIDER SETUP GUIDE                 */}
-      {/* ================================================================= */}
-      {tab === 'policies' && policyDraft && (
-        <div className="flex flex-col gap-5">
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-4">
-            <h3 className="font-title text-title-md text-light-on-surface">
-              Security, Expiry, Biometric &amp; Retention Policy
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <label className="flex flex-col gap-1">
-                <span>QR Expiry (seconds)</span>
-                <input
-                  type="number"
-                  value={policyDraft.qrExpirySeconds}
-                  onChange={(e) => setPolicyDraft({ ...policyDraft, qrExpirySeconds: Number(e.target.value) })}
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span>OTP Expiry (seconds)</span>
-                <input
-                  type="number"
-                  value={policyDraft.otpExpirySeconds}
-                  onChange={(e) => setPolicyDraft({ ...policyDraft, otpExpirySeconds: Number(e.target.value) })}
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span>Face Match Threshold (0–1)</span>
+      {/* ---------------- TAB 6: BIOMETRIC SETTINGS & SHIFTS ---------------- */}
+      {!loading && tab === 'settings' && policyDraft && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 space-y-4">
+            <h2 className="text-base font-bold text-[#2C160C]">Recognition &amp; Liveness Policy</h2>
+            <p className="text-[11px] text-[#6D4C41]">
+              Model: <strong>{FACE_MODEL_NAME}</strong> ({FACE_MODEL_LICENSE})
+            </p>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <label>
+                <span className="font-semibold block mb-1">Max Match Distance (auto-confirm)</span>
                 <input
                   type="number"
                   step="0.01"
-                  value={policyDraft.faceMatchThreshold}
-                  onChange={(e) => setPolicyDraft({ ...policyDraft, faceMatchThreshold: Number(e.target.value) })}
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
+                  value={policyDraft.matchDistanceThreshold}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, matchDistanceThreshold: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
                 />
               </label>
-              <label className="flex flex-col gap-1">
-                <span>Biometric Retention (days)</span>
+              <label>
+                <span className="font-semibold block mb-1">Review Distance Limit</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={policyDraft.reviewDistanceThreshold}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, reviewDistanceThreshold: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                />
+              </label>
+              <label>
+                <span className="font-semibold block mb-1">Ambiguity Margin (similar faces)</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={policyDraft.ambiguityMargin}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, ambiguityMargin: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                />
+              </label>
+              <label>
+                <span className="font-semibold block mb-1">Cooldown Seconds</span>
+                <input
+                  type="number"
+                  value={policyDraft.recognitionCooldownSeconds}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, recognitionCooldownSeconds: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                />
+              </label>
+              <label>
+                <span className="font-semibold block mb-1">Retention Days</span>
                 <input
                   type="number"
                   value={policyDraft.biometricRetentionDays}
-                  onChange={(e) => setPolicyDraft({ ...policyDraft, biometricRetentionDays: Number(e.target.value) })}
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, biometricRetentionDays: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+                />
+              </label>
+              <label>
+                <span className="font-semibold block mb-1">Min Cosine Similarity</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={policyDraft.minCosineSimilarity}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, minCosineSimilarity: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
                 />
               </label>
             </div>
-            <div className="flex flex-wrap gap-5 text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+            <div className="space-y-2 text-xs text-[#3E2723]">
+              <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={policyDraft.enforceStrictAttendanceWindows}
-                  onChange={(e) => setPolicyDraft({ ...policyDraft, enforceStrictAttendanceWindows: e.target.checked })}
+                  checked={policyDraft.requireLivenessBlinkOrMotion}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, requireLivenessBlinkOrMotion: e.target.checked })
+                  }
                 />
-                Enforce Strict Attendance Windows
+                Require eye blink or head movement before auto-confirmation
               </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+              <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={policyDraft.requireBiometricConsent}
-                  onChange={(e) => setPolicyDraft({ ...policyDraft, requireBiometricConsent: e.target.checked })}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, requireBiometricConsent: e.target.checked })
+                  }
                 />
-                Require Biometric Consent Before Face Enrollment
+                Require documented biometric consent prior to face enrollment
               </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+              <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={policyDraft.allowAlternativeNonBiometric}
-                  onChange={(e) => setPolicyDraft({ ...policyDraft, allowAlternativeNonBiometric: e.target.checked })}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, allowAlternativeNonBiometric: e.target.checked })
+                  }
                 />
-                Allow Alternative Non-Biometric Verification
+                Allow alternative Admin-verified attendance for non-consenting employees
               </label>
-            </div>
-            <div className="flex flex-col gap-1 text-xs">
-              <label className="font-semibold text-light-on-surface">
-                Public Mobile QR Scan Base URL (Optional — recommended for staff phones)
-              </label>
-              <input
-                type="url"
-                value={publicScanBaseUrlDraft}
-                onChange={(e) => setPublicScanBaseUrlDraft(e.target.value)}
-                placeholder="https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app"
-                className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white font-mono text-xs"
-              />
-              <span className="text-[11px] text-light-on-surface-variant">
-                Leave empty to use the current browser origin. Use your live public domain or shared HTTPS URL so staff phones never hit a developer login gate.
-              </span>
-            </div>
-            {isStoreOwner && (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => void handleSavePolicy()}
-                  className="px-5 py-2.5 rounded-[10px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer"
-                >
-                  Save Global Policy
-                </button>
-              </div>
-            )}
-          </section>
-
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-4">
-            <h3 className="font-title text-title-md text-light-on-surface">
-              Attendance Windows &amp; Shift Schedules (IST)
-            </h3>
-            <div className="flex flex-col gap-4">
-              {scheduleDrafts.map((sched, idx) => (
-                <div key={sched.id} className="rounded-[12px] border border-light-outline-variant/50 bg-[#FAF6F1] p-4 flex flex-col gap-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <strong>{sched.name}</strong>
-                    {isStoreOwner && (
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveSchedule(sched)}
-                        className="px-3 py-1.5 rounded-[8px] bg-light-primary text-light-on-primary text-[11px] font-semibold cursor-pointer"
-                      >
-                        Update Window
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                    {(
-                      [
-                        ['shiftStartIst', 'Shift Start'],
-                        ['shiftEndIst', 'Shift End'],
-                        ['checkInWindowStartIst', 'Check-In Open'],
-                        ['checkInWindowEndIst', 'Check-In Close'],
-                        ['checkOutWindowStartIst', 'Check-Out Open'],
-                        ['checkOutWindowEndIst', 'Check-Out Close'],
-                      ] as const
-                    ).map(([field, label]) => (
-                      <label key={field} className="flex flex-col gap-1">
-                        <span className="text-[10px] text-light-on-surface-variant">{label}</span>
-                        <input
-                          value={sched[field]}
-                          onChange={(e) => {
-                            const next = [...scheduleDrafts];
-                            next[idx] = { ...sched, [field]: e.target.value };
-                            setScheduleDrafts(next);
-                          }}
-                          className="px-2 py-1.5 rounded border border-light-outline-variant bg-white font-mono"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-col gap-2 text-xs text-light-on-surface-variant">
-            <h3 className="font-title text-title-md text-light-on-surface">
-              Real Provider Configuration (Server Environment Variables)
-            </h3>
-            <p>
-              This system never simulates WhatsApp OTP delivery or fakes face/liveness scores. Configure these variables in your server environment:
-            </p>
-            <div className="rounded-[10px] bg-[#211510] text-[#F7E6CA] p-3.5 font-mono text-[11px] leading-relaxed overflow-x-auto">
-              <div># WhatsApp Business Cloud API (Meta Graph API v21.0)</div>
-              <div>WHATSAPP_CLOUD_TOKEN=your_system_user_token</div>
-              <div>WHATSAPP_PHONE_NUMBER_ID=123456789012345</div>
-              <div>WHATSAPP_OTP_TEMPLATE_NAME=your_approved_auth_template</div>
-              <div className="mt-2"># Face Verification Provider (choose azure-face or facepp)</div>
-              <div>FACE_PROVIDER=azure-face</div>
-              <div>AZURE_FACE_ENDPOINT=https://your-resource.cognitiveservices.azure.com</div>
-              <div>AZURE_FACE_KEY=your_azure_face_key</div>
-              <div className="mt-2"># Cryptographic HMAC secret (32+ random chars)</div>
-              <div>ATTENDANCE_SIGNING_SECRET=your_random_server_secret</div>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 6: PAYROLL & BONUS ENGINE                                     */}
-      {/* ================================================================= */}
-      {tab === 'payroll' && (
-        <div className="flex flex-col gap-5">
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-5 shadow-sm flex flex-wrap items-end justify-between gap-3">
-            <div className="flex items-end gap-3">
-              <label className="flex flex-col gap-1 text-xs">
-                <span className="font-semibold">Payroll Month</span>
+              <label className="flex items-center gap-2 cursor-pointer">
                 <input
-                  type="month"
-                  value={payrollMonth}
-                  onChange={(e) => setPayrollMonth(e.target.value)}
-                  className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
+                  type="checkbox"
+                  checked={policyDraft.enableOfflineQueue}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, enableOfflineQueue: e.target.checked })
+                  }
                 />
+                Enable local offline queue (marked unconfirmed until server sync)
               </label>
-              <button
-                type="button"
-                onClick={() => void handlePreviewPayroll()}
-                className="px-4 py-2 rounded-[8px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer"
-              >
-                Calculate Attendance Payroll Preview
-              </button>
             </div>
-            {bonusPolicy && (
-              <div className="text-[11px] text-light-on-surface-variant">
-                Bonus: ₹{bonusPolicy.perfectAttendanceBonus} (max {bonusPolicy.maxLateDaysForBonus} late) · OT: {bonusPolicy.overtimeHourlyRateMultiplier}x · Late Penalty: ₹{bonusPolicy.latePenaltyPerIncident}
-              </div>
-            )}
-          </section>
-
-          {isStoreOwner && employees.length > 0 && (
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm flex flex-wrap items-end gap-2.5 text-xs">
-              <select
-                value={adjEmpId}
-                onChange={(e) => setAdjEmpId(e.target.value)}
-                className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-              >
-                <option value="">Adjustment Employee</option>
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={adjType}
-                onChange={(e) => setAdjType(e.target.value as typeof adjType)}
-                className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-              >
-                <option value="INCENTIVE">Incentive</option>
-                <option value="PERFORMANCE_BONUS">Performance Bonus</option>
-                <option value="LAWFUL_DEDUCTION">Lawful Deduction</option>
-              </select>
-              <input
-                type="number"
-                value={adjAmount}
-                onChange={(e) => setAdjAmount(e.target.value)}
-                placeholder="Amount ₹"
-                className="w-28 px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-              />
-              <input
-                value={adjReason}
-                onChange={(e) => setAdjReason(e.target.value)}
-                placeholder="Reason *"
-                className="flex-1 min-w-[180px] px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-              />
-              <button
-                type="button"
-                onClick={() => void handleAddAdjustment()}
-                className="px-3.5 py-2 rounded-[8px] bg-light-secondary text-light-on-secondary font-semibold cursor-pointer"
-              >
-                Add Adjustment
-              </button>
-            </section>
-          )}
-
-          <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 overflow-hidden shadow-sm">
-            <div className="p-4 border-b border-light-outline-variant/40">
-              <h3 className="font-title text-title-md text-light-on-surface">
-                Monthly Payroll Sheet ({payrollMonth}) — Never auto-finalized without Owner approval
-              </h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#FAF6F1] text-light-on-surface-variant uppercase text-[10px] tracking-wider">
-                  <tr>
-                    <th className="p-3">Employee</th>
-                    <th className="p-3">P / L / HD / A / LV</th>
-                    <th className="p-3">Base</th>
-                    <th className="p-3">OT + Bonus + Inc</th>
-                    <th className="p-3">Deductions</th>
-                    <th className="p-3">Net Pay</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline-variant/30">
-                  {payrollRecords.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="p-8 text-center text-light-on-surface-variant">
-                        Click &ldquo;Calculate Attendance Payroll Preview&rdquo; to compute this month&rsquo;s sheet.
-                      </td>
-                    </tr>
-                  ) : (
-                    payrollRecords.map((p) => (
-                      <tr key={p.id}>
-                        <td className="p-3 font-semibold">{p.employeeName}</td>
-                        <td className="p-3 font-mono">
-                          {p.presentDays} / {p.lateDays} / {p.halfDays} / {p.absentDays} / {p.approvedLeaveDays}
-                        </td>
-                        <td className="p-3 font-mono">₹{p.baseMonthlySalary.toLocaleString('en-IN')}</td>
-                        <td className="p-3 font-mono text-[#175938]">
-                          +₹{(p.overtimePay + p.attendanceBonus + p.performanceBonus + p.incentives).toLocaleString('en-IN')}
-                        </td>
-                        <td className="p-3 font-mono text-[#8F1D18]">
-                          -₹{p.lawfulDeductions.toLocaleString('en-IN')}
-                        </td>
-                        <td className="p-3 font-mono font-bold">₹{p.netPay.toLocaleString('en-IN')}</td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded-[6px] border text-[10px] font-bold ${badgeClass(p.status)}`}>
-                            {p.status}
-                          </span>
-                        </td>
-                        <td className="p-3 text-right">
-                          {isStoreOwner && p.status === 'DRAFT_PREVIEW' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleApprovePayroll(p.id)}
-                              className="px-3 py-1 rounded-[6px] bg-[#1E6B43] text-white text-[11px] font-semibold cursor-pointer"
-                            >
-                              Approve Final
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {adjustments.length > 0 && (
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 text-xs">
-              <h4 className="font-semibold mb-2">Adjustments ({adjustments.length})</h4>
-              {adjustments.map((a) => (
-                <div key={a.id} className="flex justify-between py-1 border-b border-light-outline-variant/25 last:border-0">
-                  <span>{a.type} — {a.reason}</span>
-                  <span className="font-mono font-semibold">₹{a.amount}</span>
-                </div>
-              ))}
-            </section>
-          )}
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 7: ANALYTICS DASHBOARD                                        */}
-      {/* ================================================================= */}
-      {tab === 'analytics' && dashboard && (
-        <div className="flex flex-col gap-5">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            {[
-              ['Active Staff', dashboard.totalActiveEmployees, 'text-light-on-surface'],
-              ['Checked In Today', dashboard.checkedInToday, 'text-[#175938]'],
-              ['Late Today', dashboard.lateToday, 'text-[#8A4B08]'],
-              ['Absent Today', dashboard.absentToday, 'text-[#8F1D18]'],
-              ['Checked Out Today', dashboard.checkedOutToday, 'text-light-primary'],
-              ['Failures (7d)', dashboard.verificationFailures7d, 'text-[#8F1D18]'],
-              ['Replay Blocks (7d)', dashboard.replayBlocks7d, 'text-[#8F1D18]'],
-              ['Manual Overrides (7d)', dashboard.manualAttendances7d, 'text-[#8A4B08]'],
-            ].map(([label, val, color]) => (
-              <div
-                key={String(label)}
-                className="rounded-[12px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm"
-              >
-                <p className="text-[11px] uppercase tracking-wider text-light-on-surface-variant font-label">
-                  {label}
-                </p>
-                <p className={`text-2xl font-bold font-mono mt-1 ${color}`}>{val}</p>
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm">
-              <h3 className="font-title text-title-md text-light-on-surface mb-3">
-                Recent Verification Failures (7 Days)
-              </h3>
-              {dashboard.recentFailures.length === 0 ? (
-                <p className="text-xs text-light-on-surface-variant py-4">Zero failures logged.</p>
-              ) : (
-                <div className="divide-y divide-light-outline-variant/30 text-xs">
-                  {dashboard.recentFailures.map((f) => (
-                    <div key={f.id} className="py-2">
-                      <p className="font-semibold text-[#8F1D18]">{f.step}</p>
-                      <p className="text-light-on-surface-variant">{f.message}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <section className="rounded-[14px] bg-light-surface-container-lowest border border-light-outline-variant/60 p-4 shadow-sm">
-              <h3 className="font-title text-title-md text-light-on-surface mb-3">
-                ADMIN_MANUAL_ATTENDANCE Reports (7 Days)
-              </h3>
-              {dashboard.manualReports.length === 0 ? (
-                <p className="text-xs text-light-on-surface-variant py-4">No manual overrides recorded.</p>
-              ) : (
-                <div className="divide-y divide-light-outline-variant/30 text-xs">
-                  {dashboard.manualReports.map((m) => (
-                    <div key={m.id} className="py-2">
-                      <p className="font-semibold">
-                        {m.employeeName} ({m.attendanceType}) · {m.serverTimestampIst}
-                      </p>
-                      <p className="text-light-on-surface-variant">Reason: {m.reason}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* MODALS: MANUAL ATTENDANCE, CONSENT, ENROLL FACE, PHOTO INSPECT    */}
-      {/* ================================================================= */}
-      {manualOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-[16px] bg-light-surface-container-lowest border border-light-outline-variant p-5 shadow-2xl flex flex-col gap-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="font-title text-title-lg text-[#8F1D18]">
-                  ADMIN_MANUAL_ATTENDANCE
-                </h3>
-                <p className="text-xs text-light-on-surface-variant mt-0.5">
-                  Uses current trusted server time ONLY (zero backdating). Requires fresh live webcam photo &amp; mandatory reason. Super Admin is notified.
-                </p>
-              </div>
-              <button type="button" onClick={() => setManualOpen(false)} className="cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <select
-                value={manualEmpId}
-                onChange={(e) => setManualEmpId(e.target.value)}
-                className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-              >
-                <option value="">Select Employee *</option>
-                {employees.filter((e) => e.active).map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name} ({e.employeeCode})
-                  </option>
-                ))}
-              </select>
-              <select
-                value={manualType}
-                onChange={(e) => setManualType(e.target.value as AttendanceType)}
-                className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white"
-              >
-                <option value="CHECK_IN">CHECK_IN</option>
-                <option value="CHECK_OUT">CHECK_OUT</option>
-              </select>
-            </div>
-
-            <div className="text-[11px] font-mono bg-[#FAF6F1] border border-light-outline-variant/50 rounded-[8px] px-3 py-2">
-              Locked Server Timestamp: {liveServerClock} (no backdating permitted)
-            </div>
-
-            <AttendanceWebcamCapture
-              capturedPreview={manualCapturePreview}
-              disabled={manualBusy}
-              onCapture={(url) => void handleManualCapture(url)}
-              onRetake={() => {
-                setManualCapturePreview(null);
-                setManualCaptureId(null);
-              }}
-              label="Mandatory Fresh Live Photo"
-            />
-
-            <div className="flex flex-col gap-1">
-              <textarea
-                rows={3}
-                value={manualReason}
-                onChange={(e) => setManualReason(e.target.value)}
-                placeholder="Mandatory reason (min 10 chars, e.g. Attendance window closed / WhatsApp API outage — verified in person)"
-                className="w-full min-h-[72px] shrink-0 px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs leading-relaxed resize-y"
-              />
-              <span className={`text-[11px] ${manualReason.trim().length >= 10 ? 'text-[#175938]' : 'text-light-on-surface-variant'}`}>
-                Reason length: {manualReason.trim().length} / 10 characters minimum
-              </span>
-            </div>
-
             <button
               type="button"
-              disabled={manualBusy || !manualCaptureId || !manualEmpId || manualReason.trim().length < 10}
-              onClick={() => void handleSubmitManualAttendance()}
-              className="w-full py-2.5 rounded-[10px] bg-[#8F1D18] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
+              disabled={savingPolicy || !statusData?.isOwner}
+              onClick={() => void handleSavePolicy()}
+              className="rounded-xl bg-[#2C160C] px-4 py-2.5 text-xs font-semibold text-[#FBF6EE] hover:bg-[#3E2723] disabled:opacity-50 cursor-pointer"
             >
-              {manualBusy ? 'Saving…' : 'Record ADMIN_MANUAL_ATTENDANCE & Alert Super Admin'}
+              {savingPolicy ? 'Saving…' : 'Save Biometric Policy'}
             </button>
+          </div>
+
+          <div className="space-y-4">
+            {(statusData?.schedules || []).map((sched) => (
+              <div
+                key={sched.id}
+                className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#2C160C]">{sched.name}</h3>
+                  <span className="text-[11px] font-mono text-[#8B5E2E]">
+                    {sched.shiftStartIst} – {sched.shiftEndIst} IST
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-[#4E342E]">
+                  <div>Late grace: {sched.lateGraceMinutes} min</div>
+                  <div>Early leave grace: {sched.earlyDepartureGraceMinutes} min</div>
+                  <div>Half-day after: {sched.halfDayThresholdMinutes} min</div>
+                  <div>OT trigger: {sched.overtimeStartsAfterMinutes} min</div>
+                </div>
+                {statusData?.isOwner && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleSaveSchedule({
+                        ...sched,
+                        lateGraceMinutes: sched.lateGraceMinutes === 10 ? 15 : 10,
+                      })
+                    }
+                    className="rounded-xl border border-[#3E2723]/20 px-3 py-1.5 text-[11px] font-semibold text-[#2C160C] hover:bg-[#F5ECE0] cursor-pointer"
+                  >
+                    Toggle Late Grace (10m / 15m)
+                  </button>
+                )}
+              </div>
+            ))}
+
+            <div className="rounded-3xl border border-[#C98E40]/35 bg-[#FBF6EE] p-5 text-xs text-[#4E342E] space-y-2">
+              <h3 className="text-sm font-bold text-[#2C160C]">Privacy &amp; Data Governance Notice</h3>
+              <p>
+                Facial embeddings (128-D numeric vectors) are encrypted at rest with AES-256-GCM and used
+                solely for workplace attendance verification. Raw enrollment photos are NOT permanently stored.
+                Staff may withdraw consent at any time — withdrawal deletes stored biometric vectors immediately
+                and enables the alternative Admin-verified attendance procedure.
+              </p>
+              <p className="text-[11px] text-[#6D4C41]">
+                {statusData?.environmentNote}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- TAB 7: AUDIT LOGS & SECURITY ALERTS ---------------- */}
+      {!loading && tab === 'audit' && (
+        <div className="space-y-6">
+          {/* Intrusion & Failed Admin Access Evidence Panel */}
+          <div className="rounded-3xl border border-rose-200 bg-[#FFFDF9] p-5 space-y-3 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-rose-900 flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-rose-600" />
+                  Security Alerts &amp; Forced-Access Records ({securityIncidents.length})
+                </h2>
+                <p className="text-[11px] text-[#6D4C41]">
+                  Every wrong password, Admin Face mismatch, lockout, and blocked edit is automatically recorded with exact IST time and live webcam photo (when active).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {(adminSecurity?.unreadAlertCount || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAcknowledgeSecurityAlerts()}
+                    className="rounded-xl bg-rose-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-800 cursor-pointer"
+                  >
+                    Mark All Reviewed
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    pendingProtectedActionRef.current = null;
+                    setSecurityModalAction('Manage Admin Security Vault');
+                    setSecurityModalTarget(undefined);
+                    setSecurityModalOpen(true);
+                  }}
+                  className="rounded-xl border border-[#3E2723]/20 px-3 py-1.5 text-[11px] font-semibold text-[#2C160C] hover:bg-[#F5ECE0] cursor-pointer"
+                >
+                  {adminSecurity?.configured ? 'Manage Lock / Admin Face' : 'Setup Admin Lock'}
+                </button>
+              </div>
+            </div>
+
+            {securityIncidents.length === 0 ? (
+              <p className="rounded-2xl border border-dashed border-[#3E2723]/20 bg-[#FBF6EE]/60 py-6 text-center text-xs text-[#6D4C41]">
+                No security events recorded yet. All unauthorized attempts will appear here automatically with photo evidence.
+              </p>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2 max-h-[420px] overflow-y-auto pr-1">
+                {securityIncidents.map((inc) => (
+                  <div
+                    key={inc.id}
+                    className={`rounded-2xl border p-3.5 text-xs flex gap-3 ${
+                      inc.severity === 'CRITICAL'
+                        ? 'border-rose-300 bg-rose-50/70'
+                        : inc.severity === 'WARNING'
+                        ? 'border-amber-300 bg-amber-50/70'
+                        : 'border-emerald-200 bg-emerald-50/40'
+                    }`}
+                  >
+                    <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[#3E2723]/15 bg-[#1F120C] flex items-center justify-center">
+                      {inc.snapshotDataUrl ? (
+                        <img
+                          src={inc.snapshotDataUrl}
+                          alt="Security capture"
+                          className="h-full w-full object-cover scale-x-[-1]"
+                        />
+                      ) : (
+                        <ShieldAlert
+                          className={`h-6 w-6 ${
+                            inc.severity === 'CRITICAL'
+                              ? 'text-rose-400'
+                              : inc.severity === 'WARNING'
+                              ? 'text-amber-300'
+                              : 'text-emerald-300'
+                          }`}
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                            inc.severity === 'CRITICAL'
+                              ? 'bg-rose-700 text-white'
+                              : inc.severity === 'WARNING'
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-emerald-700 text-white'
+                          }`}
+                        >
+                          {inc.incidentType.replace(/_/g, ' ')}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#5D4037]">
+                          {inc.serverTimestampIst}
+                        </span>
+                      </div>
+                      <p className="font-semibold text-[#2C160C] leading-snug">{inc.message}</p>
+                      <p className="text-[10px] text-[#6D4C41] truncate">
+                        Action: {inc.attemptedAction} · Actor: {inc.actorEmail}
+                        {inc.faceConfidencePct !== null && inc.faceConfidencePct !== undefined
+                          ? ` · Face Conf: ${inc.faceConfidencePct}%`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#2C160C]">Immutable Audit Trail</h2>
+            <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+              {auditLogs.map((a) => (
+                <div key={a.id} className="rounded-xl bg-[#FBF6EE] border border-[#3E2723]/10 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#6B1D3B]">{a.action}</span>
+                    <span className="font-mono text-[10px] text-[#6D4C41]">
+                      {new Date(a.serverTimestampIso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[#2C160C]">{a.summary}</p>
+                  <p className="mt-0.5 text-[10px] text-[#6D4C41]">Actor: {a.actorEmail} ({a.actorRole})</p>
+                </div>
+              ))}
+              {auditLogs.length === 0 && (
+                <p className="text-xs text-[#6D4C41] py-6 text-center">No audit entries yet.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 space-y-3">
+            <h2 className="text-sm font-bold text-[#2C160C]">Face Verification &amp; Consent Logs</h2>
+            <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+              {logs.map((l) => (
+                <div key={l.id} className="rounded-xl bg-[#FBF6EE] border border-[#3E2723]/10 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`font-bold ${
+                        l.result === 'SUCCESS'
+                          ? 'text-emerald-700'
+                          : l.result === 'REVIEW'
+                          ? 'text-amber-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {l.step}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#6D4C41]">
+                      {new Date(l.createdAtIso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[#2C160C]">{l.message}</p>
+                </div>
+              ))}
+              {consents.length > 0 && (
+                <div className="pt-2 border-t border-[#3E2723]/10">
+                  <p className="text-[11px] font-bold text-[#2C160C] mb-1.5">
+                    Consent History ({consents.length})
+                  </p>
+                  {consents.slice(0, 6).map((c) => (
+                    <p key={c.id} className="text-[11px] text-[#4E342E]">
+                      • {c.employeeName}: {c.consentGranted ? 'GRANTED' : 'REVOKED'} ({c.noticeVersion})
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- MODALS ---------------- */}
+      {showAddStaff && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+          <div className="w-full max-w-4xl max-h-[92vh] overflow-hidden rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/15 shadow-2xl flex flex-col">
+            {/* Header */}
+            <div className="flex items-center justify-between bg-[#2C160C] px-6 py-4 text-[#FBF6EE] shrink-0">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#D4A359]">
+                  Staff &amp; Outlet Onboarding
+                </p>
+                <h3 className="text-lg font-bold">Add Staff Member to Face Attendance</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddStaff(false)}
+                className="rounded-xl p-2 text-[#FBF6EE]/75 hover:bg-white/10 hover:text-white transition cursor-pointer"
+                aria-label="Close Add Staff modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Responsive 2-column body */}
+            <div className="grid flex-1 overflow-y-auto lg:grid-cols-12">
+              {/* LEFT: Existing Staff List (Store Staff + Already Added) */}
+              <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-[#3E2723]/10 bg-[#FBF6EE]/75 p-5 flex flex-col gap-3">
+                <div className="flex items-center gap-1.5 rounded-xl bg-[#EFE5D8]/80 p-1 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setStaffModalListTab('store')}
+                    className={`flex-1 rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                      staffModalListTab === 'store'
+                        ? 'bg-[#2C160C] text-[#FBF6EE]'
+                        : 'text-[#4E342E] hover:bg-white/60'
+                    }`}
+                  >
+                    Store Staff ({omsStaff.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStaffModalListTab('added')}
+                    className={`flex-1 rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                      staffModalListTab === 'added'
+                        ? 'bg-[#2C160C] text-[#FBF6EE]'
+                        : 'text-[#4E342E] hover:bg-white/60'
+                    }`}
+                  >
+                    Already Added ({employees.length})
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8B5E2E]" />
+                  <input
+                    type="text"
+                    value={staffModalSearch}
+                    onChange={(e) => setStaffModalSearch(e.target.value)}
+                    placeholder={
+                      staffModalListTab === 'store'
+                        ? 'Search existing store staff…'
+                        : 'Search attendance staff…'
+                    }
+                    className="w-full rounded-xl border border-[#3E2723]/15 bg-[#FFFDF9] pl-9 pr-3 py-2 text-xs text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                  />
+                </div>
+
+                <p className="text-[11px] text-[#6D4C41]">
+                  {staffModalListTab === 'store'
+                    ? 'Tap any existing staff member below to auto-fill Name, Role, Outlet, Contact & Unique Staff ID.'
+                    : 'These staff members already have attendance profiles.'}
+                </p>
+
+                <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                  {staffModalListTab === 'store' ? (
+                    (() => {
+                      const q = staffModalSearch.trim().toLowerCase();
+                      const list = omsStaff.filter(
+                        (m) =>
+                          !q ||
+                          m.name.toLowerCase().includes(q) ||
+                          m.role.toLowerCase().includes(q) ||
+                          m.outletName.toLowerCase().includes(q) ||
+                          (m.email || '').toLowerCase().includes(q)
+                      );
+                      if (!list.length) {
+                        return (
+                          <div className="rounded-2xl border border-dashed border-[#3E2723]/20 bg-[#FFFDF9] p-5 text-center text-xs text-[#6D4C41]">
+                            No store staff found matching your search. You can still type a new profile on the right.
+                          </div>
+                        );
+                      }
+                      return list.map((m) => {
+                        const existing = isStoreStaffAdded(m);
+                        const isSelected = newStaff.linkedStaffId === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            disabled={Boolean(existing)}
+                            onClick={() => handleSelectExistingStaff(m)}
+                            className={`w-full text-left rounded-2xl border p-3 transition ${
+                              existing
+                                ? 'border-emerald-200/80 bg-emerald-50/50 opacity-75 cursor-not-allowed'
+                                : isSelected
+                                ? 'border-[#C98E40] bg-[#FFFDF9] ring-2 ring-[#C98E40]/40 cursor-pointer'
+                                : 'border-[#3E2723]/12 bg-[#FFFDF9] hover:border-[#C98E40]/70 hover:shadow-sm cursor-pointer'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xl bg-[#2C160C] text-[#D4A359] flex items-center justify-center text-xs font-bold">
+                                {m.avatarUrl ? (
+                                  <img src={m.avatarUrl} alt={m.name} className="h-full w-full object-cover" />
+                                ) : (
+                                  m.name
+                                    .split(/\s+/)
+                                    .slice(0, 2)
+                                    .map((p) => p[0]?.toUpperCase() || '')
+                                    .join('')
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs font-bold text-[#2C160C] truncate">{m.name}</p>
+                                  <span
+                                    className={`shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold ${
+                                      existing
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : isSelected
+                                        ? 'bg-[#2C160C] text-[#D4A359]'
+                                        : 'bg-[#FBF6EE] text-[#8B5E2E] border border-[#C98E40]/30'
+                                    }`}
+                                  >
+                                    {existing
+                                      ? `Added · ${existing.employeeCode}`
+                                      : isSelected
+                                      ? 'Selected'
+                                      : 'Use'}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-[#6D4C41] truncate">{m.role}</p>
+                                <p className="text-[10px] text-[#8B5E2E] truncate flex items-center gap-1 mt-0.5">
+                                  <Building2 className="h-3 w-3 shrink-0" />
+                                  {m.outletName}
+                                </p>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      });
+                    })()
+                  ) : (
+                    (() => {
+                      const q = staffModalSearch.trim().toLowerCase();
+                      const list = employees.filter(
+                        (e) =>
+                          !q ||
+                          e.name.toLowerCase().includes(q) ||
+                          e.employeeCode.toLowerCase().includes(q) ||
+                          e.outletName.toLowerCase().includes(q) ||
+                          e.department.toLowerCase().includes(q)
+                      );
+                      if (!list.length) {
+                        return (
+                          <div className="rounded-2xl border border-dashed border-[#3E2723]/20 bg-[#FFFDF9] p-5 text-center text-xs text-[#6D4C41]">
+                            No attendance staff profiles added yet.
+                          </div>
+                        );
+                      }
+                      return list.map((e) => (
+                        <div
+                          key={e.id}
+                          className="rounded-2xl border border-[#3E2723]/12 bg-[#FFFDF9] p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-bold text-[#2C160C] truncate">{e.name}</p>
+                            <span className="font-mono text-[10px] font-bold text-[#8B5E2E] shrink-0">
+                              {e.employeeCode}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#6D4C41] truncate">
+                            {e.designation} · {e.department}
+                          </p>
+                          <div className="mt-1 flex items-center justify-between text-[10px]">
+                            <span className="text-[#8B5E2E] truncate">{e.outletName}</span>
+                            <span
+                              className={`shrink-0 font-bold ${
+                                e.faceEnrolled ? 'text-emerald-700' : 'text-amber-700'
+                              }`}
+                            >
+                              {e.faceEnrolled ? `Enrolled (${e.enrolledSampleCount})` : 'Pending Face'}
+                            </span>
+                          </div>
+                        </div>
+                      ));
+                    })()
+                  )}
+                </div>
+              </div>
+
+              {/* RIGHT: Smart Detailed Form */}
+              <div className="lg:col-span-7 p-6 space-y-4">
+                {newStaff.linkedStaffId && (
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#C98E40]/40 bg-[#FBF6EE] px-3.5 py-2 text-[11px] text-[#2C160C]">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                      Auto-filled from existing store staff profile
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNewStaff((p) => ({ ...p, linkedStaffId: '' }))}
+                      className="font-semibold text-[#8B5E2E] hover:underline cursor-pointer"
+                    >
+                      Unlink
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid gap-3.5 sm:grid-cols-2 text-xs">
+                  {/* Full Name */}
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Full Name <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Mustafa Khan"
+                      value={newStaff.name}
+                      onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3.5 py-2.5 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    />
+                  </div>
+
+                  {/* Unique Staff ID (Auto-generated) */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-semibold text-[#2C160C]">
+                        Unique Staff ID <span className="text-rose-600">*</span>
+                      </label>
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
+                        {codeManuallyEdited ? 'CUSTOM' : 'AUTO'}
+                      </span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="OMS-01-001"
+                        value={newStaff.employeeCode}
+                        onChange={(e) => {
+                          setCodeManuallyEdited(true);
+                          setNewStaff({
+                            ...newStaff,
+                            employeeCode: e.target.value.toUpperCase(),
+                          });
+                        }}
+                        className={`flex-1 min-w-0 rounded-xl border px-3 py-2.5 font-mono font-semibold text-[#2C160C] focus:outline-none focus:ring-2 ${
+                          duplicateIdMatch
+                            ? 'border-rose-400 bg-rose-50 focus:ring-rose-300'
+                            : 'border-[#3E2723]/20 bg-[#FBF6EE] focus:ring-[#C98E40]'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCodeManuallyEdited(false);
+                          setNewStaff((p) => ({
+                            ...p,
+                            employeeCode: generateUniqueStaffId(p.outletName),
+                          }));
+                        }}
+                        title="Auto-generate next unique ID"
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#C98E40]/50 bg-[#FBF6EE] px-2.5 py-2 text-[11px] font-bold text-[#6B3E1E] hover:bg-[#F3E7D4] cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Auto
+                      </button>
+                    </div>
+                    {duplicateIdMatch && (
+                      <p className="mt-1 text-[10px] font-semibold text-rose-700">
+                        Already assigned to {duplicateIdMatch.name}. Click Auto for a new ID.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Outlet Dropdown */}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Outlet / Branch <span className="text-rose-600">*</span>
+                    </label>
+                    <select
+                      value={newStaff.outletName}
+                      onChange={(e) => {
+                        const nextOutlet = e.target.value;
+                        setNewStaff((prev) => ({
+                          ...prev,
+                          outletName: nextOutlet,
+                          employeeCode: codeManuallyEdited
+                            ? prev.employeeCode
+                            : generateUniqueStaffId(nextOutlet),
+                        }));
+                      }}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2.5 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    >
+                      {outlets.length > 0 ? (
+                        outlets.map((o) => (
+                          <option key={o.id} value={o.name}>
+                            {o.code ? `[${o.code}] ` : ''}
+                            {o.name}
+                          </option>
+                        ))
+                      ) : (
+                        <option
+                          value={
+                            statusData?.businessSettings.outletName ||
+                            'Renukoot Flagship (Hindalco Mall)'
+                          }
+                        >
+                          {statusData?.businessSettings.outletName ||
+                            'Renukoot Flagship (Hindalco Mall)'}
+                        </option>
+                      )}
+                    </select>
+                  </div>
+
+                  {/* Department */}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Department
+                    </label>
+                    <input
+                      type="text"
+                      list="oms-dept-presets"
+                      value={newStaff.department}
+                      onChange={(e) => setNewStaff({ ...newStaff, department: e.target.value })}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2.5 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    />
+                    <datalist id="oms-dept-presets">
+                      {DEPARTMENT_PRESETS.map((d) => (
+                        <option key={d} value={d} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  {/* Designation */}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Designation / Role
+                    </label>
+                    <input
+                      type="text"
+                      list="oms-desig-presets"
+                      value={newStaff.designation}
+                      onChange={(e) => setNewStaff({ ...newStaff, designation: e.target.value })}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2.5 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    />
+                    <datalist id="oms-desig-presets">
+                      {DESIGNATION_PRESETS.map((d) => (
+                        <option key={d} value={d} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  {/* Shift Schedule */}
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Assigned Shift Schedule
+                    </label>
+                    <select
+                      value={newStaff.scheduleId}
+                      onChange={(e) => setNewStaff({ ...newStaff, scheduleId: e.target.value })}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2.5 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    >
+                      {(statusData?.schedules || []).map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.shiftStartIst}–{s.shiftEndIst} IST · Grace {s.lateGraceMinutes}m)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Optional Contact Details */}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Mobile Number <span className="font-normal text-[#8B5E2E]">(optional record)</span>
+                    </label>
+                    <input
+                      type="tel"
+                      placeholder="+91 98765 43210"
+                      value={newStaff.whatsappPhone}
+                      onChange={(e) => setNewStaff({ ...newStaff, whatsappPhone: e.target.value })}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Email <span className="font-normal text-[#8B5E2E]">(optional record)</span>
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="staff@onemorescoop.in"
+                      value={newStaff.email}
+                      onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    />
+                  </div>
+
+                  {/* Salary */}
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-[#2C160C] mb-1">
+                      Monthly Base Salary <span className="font-normal text-[#8B5E2E]">(optional, ₹)</span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="e.g. 15000"
+                      value={newStaff.baseMonthlySalary}
+                      onChange={(e) => setNewStaff({ ...newStaff, baseMonthlySalary: e.target.value })}
+                      className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
+                    />
+                  </div>
+
+                  {/* Non-biometric alternative */}
+                  <label className="sm:col-span-2 flex items-start gap-2 rounded-xl border border-[#3E2723]/12 bg-[#FBF6EE]/70 px-3 py-2.5 text-[11px] text-[#4E342E] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={newStaff.alternativeVerificationAllowed}
+                      onChange={(e) =>
+                        setNewStaff({
+                          ...newStaff,
+                          alternativeVerificationAllowed: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>
+                      Allow alternative Admin-verified attendance (for staff who prefer non-biometric verification).
+                    </span>
+                  </label>
+                </div>
+
+                {/* Live Summary Preview */}
+                <div className="rounded-2xl border border-[#C98E40]/30 bg-[#FBF6EE] px-4 py-2.5 text-[11px] text-[#4E342E] flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <strong className="text-[#2C160C]">{newStaff.name.trim() || 'New Staff'}</strong> ·{' '}
+                    <span className="font-mono font-bold text-[#8B5E2E]">
+                      {newStaff.employeeCode || 'AUTO'}
+                    </span>
+                  </span>
+                  <span className="text-[#6D4C41] truncate max-w-[260px]">
+                    {newStaff.outletName || 'Outlet'} · {newStaff.department}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddStaff(false)}
+                    className="rounded-xl border border-[#3E2723]/20 px-4 py-2.5 text-xs font-semibold text-[#3E2723] hover:bg-[#F5ECE0] transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!newStaff.name.trim() || Boolean(duplicateIdMatch)}
+                    onClick={() => void handleCreateStaff()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2C160C] px-5 py-2.5 text-xs font-bold text-[#FBF6EE] hover:bg-[#3E2723] disabled:opacity-45 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 text-[#D4A359]" />
+                    Create Staff Profile
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
       {consentTarget && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-[16px] bg-light-surface-container-lowest p-5 shadow-2xl flex flex-col gap-3">
-            <div className="flex justify-between items-center">
-              <h3 className="font-title text-title-md">Biometric Consent — {consentTarget.name}</h3>
-              <button type="button" onClick={() => setConsentTarget(null)} className="cursor-pointer">
-                <X className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/15 p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-[#2C160C]">
+              Biometric Consent — {consentTarget.name}
+            </h3>
+            <p className="text-xs text-[#4E342E] leading-relaxed rounded-2xl bg-[#FBF6EE] p-3 border border-[#C98E40]/30">
+              By granting consent, {consentTarget.name} authorizes One More Scoop to store encrypted 128-D
+              numeric facial embeddings exclusively for automatic workplace attendance verification (retained
+              up to {statusData?.policy.biometricRetentionDays ?? 365} days). Raw photos are not retained.
+              Consent may be withdrawn anytime with immediate biometric deletion.
+            </p>
+            <div className="space-y-2.5 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-[#2C160C]">
+                <input
+                  type="checkbox"
+                  checked={consentForm.consentGranted}
+                  onChange={(e) => setConsentForm({ ...consentForm, consentGranted: e.target.checked })}
+                />
+                Employee grants informed biometric consent
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer text-[#4E342E]">
+                <input
+                  type="checkbox"
+                  checked={consentForm.alternativeProcedureRequested}
+                  onChange={(e) =>
+                    setConsentForm({ ...consentForm, alternativeProcedureRequested: e.target.checked })
+                  }
+                />
+                Request alternative non-biometric Admin-verified attendance
+              </label>
+              <input
+                type="text"
+                placeholder="Employee confirmation / signature name"
+                value={consentForm.signedByName}
+                onChange={(e) => setConsentForm({ ...consentForm, signedByName: e.target.value })}
+                className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConsentTarget(null);
+                  setAutoEnrollAfterConsent(false);
+                }}
+                className="rounded-xl border border-[#3E2723]/20 px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveConsent()}
+                className="rounded-xl bg-[#2C160C] px-4 py-2 text-xs font-semibold text-[#FBF6EE] cursor-pointer"
+              >
+                {autoEnrollAfterConsent && consentForm.consentGranted
+                  ? 'Save Consent & Start Face Scan'
+                  : 'Save Consent Record'}
               </button>
             </div>
-            <p className="text-xs text-light-on-surface-variant leading-relaxed">
-              Notice {status?.policy.privacyNoticeVersion}: Live photos are used solely for shift attendance verification and retained for {status?.policy.biometricRetentionDays} days. Employees may decline biometric matching and request the alternative non-biometric procedure.
+          </div>
+        </div>
+      )}
+
+      {deleteBioTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-3xl bg-[#FFFDF9] border border-rose-200 p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-rose-800">Delete Biometric Data?</h3>
+            <p className="text-xs text-[#4E342E]">
+              This will permanently erase the encrypted facial embeddings for{' '}
+              <strong>{deleteBioTarget.name}</strong> ({deleteBioTarget.employeeCode}). Historical attendance
+              records will remain intact.
             </p>
-            <label className="text-xs inline-flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={consentGranted} onChange={(e) => setConsentGranted(e.target.checked)} />
-              Employee GRANTS consent for biometric face verification
-            </label>
-            <label className="text-xs inline-flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={consentAltRequested} onChange={(e) => setConsentAltRequested(e.target.checked)} />
-              Enable Alternative Non-Biometric Verification
-            </label>
-            <input
-              value={consentSignedName}
-              onChange={(e) => setConsentSignedName(e.target.value)}
-              placeholder="Employee Signed Name *"
-              className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-            />
-            <input
-              value={consentNotes}
-              onChange={(e) => setConsentNotes(e.target.value)}
-              placeholder="Optional witness/notes"
-              className="px-3 py-2 rounded-[8px] border border-light-outline-variant bg-white text-xs"
-            />
-            <button
-              type="button"
-              onClick={() => void handleSaveConsent()}
-              className="py-2.5 rounded-[10px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer"
-            >
-              Record Consent Decision
-            </button>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteBioTarget(null)}
+                className="rounded-xl border border-[#3E2723]/20 px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteBiometrics()}
+                className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+              >
+                Delete Permanently
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {enrollTarget && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-[16px] bg-light-surface-container-lowest p-5 shadow-2xl flex flex-col gap-3">
-            <div className="flex justify-between items-center">
-              <h3 className="font-title text-title-md">Enroll Reference Face — {enrollTarget.name}</h3>
-              <button type="button" onClick={() => setEnrollTarget(null)} className="cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <AttendanceWebcamCapture
-              capturedPreview={enrollPreview}
-              onCapture={setEnrollPreview}
-              onRetake={() => setEnrollPreview(null)}
-              label="Capture Clear Front-Facing Reference Photo"
-            />
-            <button
-              type="button"
-              disabled={!enrollPreview}
-              onClick={() => void handleSaveFaceEnrollment()}
-              className="py-2.5 rounded-[10px] bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer disabled:opacity-45"
-            >
-              Save Enrolled Reference Photo
-            </button>
-          </div>
-        </div>
+        <FaceEnrollmentModal
+          employee={enrollTarget}
+          targetSamples={6}
+          minSharpness={statusData?.policy.minSharpnessScore}
+          minBrightness={statusData?.policy.minBrightness}
+          maxBrightness={statusData?.policy.maxBrightness}
+          duplicateMaxCosine={statusData?.policy.duplicateSampleMaxCosine}
+          onClose={() => setEnrollTarget(null)}
+          onEnrolled={() => {
+            void loadAll();
+          }}
+        />
       )}
 
-      {inspectRecord && (
-        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-[16px] bg-light-surface-container-lowest p-5 shadow-2xl flex flex-col gap-3">
-            <div className="flex justify-between items-center">
-              <h3 className="font-title text-title-md">
-                Evidence — {inspectRecord.employeeName}
-              </h3>
-              <button type="button" onClick={() => setInspectRecord(null)} className="cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            {inspectPhotoUrl ? (
-              <img
-                src={inspectPhotoUrl}
-                alt="Authenticated attendance capture"
-                className="w-full rounded-[12px] border border-light-outline-variant/60 object-cover"
-              />
-            ) : (
-              <div className="h-48 rounded-[12px] bg-[#FAF6F1] flex items-center justify-center text-xs text-light-on-surface-variant">
-                Loading private capture or expired per retention policy…
-              </div>
-            )}
-            <div className="text-xs flex flex-col gap-1">
-              <p><strong>{inspectRecord.attendanceType}</strong> · {inspectRecord.status}</p>
-              <p className="font-mono text-[11px]">{inspectRecord.serverTimestampIst}</p>
-              <p className="text-light-on-surface-variant">SHA-256: {inspectRecord.captureSha256}</p>
-              {inspectRecord.reason && <p>Reason: {inspectRecord.reason}</p>}
-            </div>
-          </div>
-        </div>
+      {enrollingAdminFace && (
+        <FaceEnrollmentModal
+          employee={{
+            id: 'admin-face-owner',
+            employeeCode: 'ADMIN-LOCK',
+            name: 'Store Admin Face Lock',
+            department: 'Administration',
+            designation: 'Authorized Owner',
+            role: 'Store Owner',
+            outletName: activeOutlet?.name || 'Main Outlet',
+            scheduleId: 'shift_morning',
+            baseMonthlySalary: 0,
+            active: true,
+            faceEnrolled: Boolean(adminSecurity?.adminFaceEnrolled),
+            enrolledSampleCount: adminSecurity?.adminFaceSampleCount || 0,
+            biometricConsentGranted: true,
+            alternativeVerificationAllowed: false,
+            createdAtIso: new Date().toISOString(),
+            updatedAtIso: new Date().toISOString(),
+          }}
+          headerLabel="Admin 2-Factor Face Lock Enrollment"
+          targetSamples={5}
+          minSharpness={statusData?.policy.minSharpnessScore}
+          minBrightness={statusData?.policy.minBrightness}
+          maxBrightness={statusData?.policy.maxBrightness}
+          duplicateMaxCosine={statusData?.policy.duplicateSampleMaxCosine}
+          customSubmit={async (samples) => {
+            const res = await attendanceFetch<{
+              ok: boolean;
+              status?: AdminSecurityStatus;
+              error?: string;
+            }>('/admin-security/enroll-face', {
+              method: 'POST',
+              body: { samples },
+            });
+            if (res.ok && res.data.status) {
+              setAdminSecurity(res.data.status);
+              notify('ok', 'Admin Face enrolled! Password + Live Face double lock is now active.');
+              return { ok: true };
+            }
+            return { ok: false, error: res.data.error || 'Admin Face enrollment failed.' };
+          }}
+          onClose={() => setEnrollingAdminFace(false)}
+          onEnrolled={() => {
+            void loadAll();
+          }}
+        />
+      )}
+
+      {editTarget && (
+        <EditStaffModal
+          employee={editTarget}
+          allEmployees={employees}
+          outletNames={outlets.map((o) => o.name)}
+          schedules={statusData?.schedules || []}
+          departmentPresets={DEPARTMENT_PRESETS}
+          designationPresets={DESIGNATION_PRESETS}
+          generateUniqueStaffId={generateUniqueStaffId}
+          onClose={() => setEditTarget(null)}
+          onSaved={(updated) => {
+            setEditTarget(null);
+            notify('ok', `Updated details for ${updated.name} (${updated.employeeCode}).`);
+            void loadAll();
+          }}
+          onRequireUnlock={() => {
+            const target = editTarget;
+            setEditTarget(null);
+            pendingProtectedActionRef.current = () => setEditTarget(target);
+            setSecurityModalAction(`Edit Staff Details (${target.name})`);
+            setSecurityModalTarget(target.employeeCode);
+            setSecurityModalOpen(true);
+          }}
+        />
+      )}
+
+      {securityModalOpen && (
+        <AdminSecurityModal
+          securityStatus={adminSecurity}
+          attemptedAction={securityModalAction}
+          targetEntity={securityModalTarget}
+          isOwner={isStoreOwner || Boolean(statusData?.isOwner)}
+          onClose={() => {
+            pendingProtectedActionRef.current = null;
+            setSecurityModalOpen(false);
+          }}
+          onStatusChanged={(next) => {
+            setAdminSecurity(next);
+            if (next.configured && !next.unlocked) {
+              pendingProtectedActionRef.current = null;
+              clearSensitiveData();
+              notify('ok', 'Face Attendance page locked. Password & Face required to re-open.');
+              return;
+            }
+            if (tab === 'audit') void loadAudit();
+          }}
+          onUnlocked={(next) => {
+            setAdminSecurity(next);
+            setSecurityModalOpen(false);
+            notify(
+              'ok',
+              `Admin verified via ${next.unlockedMode === 'PASSWORD_AND_FACE' ? 'Password + Face' : 'Password'} (valid 15 min).`
+            );
+            const pending = pendingProtectedActionRef.current;
+            pendingProtectedActionRef.current = null;
+            if (pending) pending();
+          }}
+          onRequestAdminFaceEnroll={() => {
+            setSecurityModalOpen(false);
+            setEnrollingAdminFace(true);
+          }}
+        />
       )}
     </div>
+  );
+}
+
+export function AttendanceScreen() {
+  return (
+    <CameraProvider>
+      <AttendanceDashboardInner />
+    </CameraProvider>
   );
 }

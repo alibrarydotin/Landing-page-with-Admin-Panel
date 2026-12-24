@@ -1943,14 +1943,11 @@ async function startServer() {
     }
   );
 
-  // Smart QR + WhatsApp OTP + Live Face Verification Attendance API
+  // Automatic PC Webcam AI Face Recognition Attendance API
   app.use(
     '/api/attendance',
     createAttendanceRouter({
       verifyStaffRequest,
-      getWhatsAppConfig,
-      normalizeWhatsAppPhone,
-      resolvePublicOrigin,
       bootstrappedOwnerEmails: BOOTSTRAPPED_OWNER_EMAILS,
     })
   );

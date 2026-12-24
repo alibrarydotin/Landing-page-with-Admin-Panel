@@ -1875,7 +1875,7 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // 29. Smart QR + WhatsApp OTP + Live Face Attendance Module
+    // 29. Automatic AI Face Recognition Attendance Module
     // ---------------------------------------------------------
     function isAttendanceApprover() {
       return isAdmin() || (
@@ -1885,35 +1885,38 @@ service cloud.firestore {
       );
     }
 
-    // Enrolled attendance employees
-    match /employees/{employeeId} {
-      allow get: if isVerifiedUser() && isValidId(employeeId) && isAttendanceApprover();
-      allow list: if isVerifiedUser() && isAttendanceApprover();
+    // Staff registry (department, designation, enrollment metadata — never raw embeddings)
+    match /staff/{staffId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
       allow create, update: if isAdmin() &&
-        isValidId(employeeId) &&
+        isValidId(staffId) &&
         incoming().keys().hasAll([
-          'id', 'employeeCode', 'name', 'whatsappPhone', 'role',
-          'outletName', 'active', 'biometricConsentGranted',
-          'createdAtIso', 'updatedAtIso'
+          'id', 'employeeCode', 'name', 'department', 'designation',
+          'active', 'biometricConsentGranted', 'faceEnrolled',
+          'enrolledSampleCount', 'createdAtIso', 'updatedAtIso'
         ]) &&
-        incoming().keys().hasOnly([
-          'id', 'employeeCode', 'linkedStaffId', 'name', 'email',
-          'whatsappPhone', 'role', 'outletName', 'scheduleId',
-          'baseMonthlySalary', 'active', 'enrolledFaceCaptureId',
-          'faceEnrolledAtIso', 'biometricConsentId',
-          'biometricConsentGranted', 'alternativeVerificationAllowed',
-          'createdAtIso', 'updatedAtIso'
-        ]) &&
-        incoming().id == employeeId &&
-        isStr(incoming().employeeCode, 3, 32) &&
+        incoming().id == staffId &&
+        isStr(incoming().employeeCode, 2, 32) &&
         isStr(incoming().name, 2, 120) &&
-        isStr(incoming().whatsappPhone, 10, 20) &&
         (incoming().active is bool) &&
-        (incoming().biometricConsentGranted is bool);
+        (incoming().biometricConsentGranted is bool) &&
+        (incoming().faceEnrolled is bool) &&
+        isNum(incoming().enrolledSampleCount, 0, 10);
       allow delete: if false;
     }
 
-    // Registered physical Admin PC devices (tokenHash never exposed publicly; Owner only)
+    // Biometric facial embedding vectors — STRICTLY server/Admin-SDK ONLY (zero browser access)
+    match /staffFaceProfiles/{profileId} {
+      allow read, write: if false;
+    }
+
+    // Legacy collection kept strictly read-only for historical preservation
+    match /employees/{employeeId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update, delete: if false;
+    }
+
+    // Registered physical Admin PC devices (Owner only)
     match /attendanceDevices/{deviceId} {
       allow get, list: if isAdmin();
       allow create, update: if isAdmin() &&
@@ -1922,18 +1925,12 @@ service cloud.firestore {
           'id', 'deviceId', 'label', 'outletName', 'status',
           'tokenHash', 'registeredByUid', 'registeredAtIso'
         ]) &&
-        incoming().keys().hasOnly([
-          'id', 'deviceId', 'label', 'outletName', 'status',
-          'tokenHash', 'tokenPrefix', 'registeredByUid',
-          'registeredByEmail', 'registeredAtIso', 'lastSeenAtIso',
-          'revokedAtIso', 'statusNote'
-        ]) &&
         incoming().status in ['ACTIVE', 'SUSPENDED', 'REVOKED'] &&
         isStr(incoming().tokenHash, 32, 128);
       allow delete: if false;
     }
 
-    // Strictly server / Cloud Functions ONLY — zero direct client access
+    // Legacy QR/OTP/Face profile collections strictly locked (no client read/write)
     match /attendanceQrSessions/{sessionId} {
       allow read, write: if false;
     }
@@ -1946,48 +1943,62 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Immutable attendance verification logs
-    match /attendanceVerificationLogs/{logId} {
+    // AI Face Recognition Attendance Records (immutable, server-timestamped)
+    match /attendance/{recordId} {
       allow get, list: if isVerifiedUser() && isAttendanceApprover();
-      allow create: if isVerifiedUser() && isValidId(logId) && isAttendanceApprover();
-      allow update, delete: if false;
-    }
-
-    // Immutable attendance Check-In / Check-Out records (no edit or delete)
-    match /attendanceRecords/{recordId} {
-      allow get: if isVerifiedUser() && isValidId(recordId) && isAttendanceApprover();
-      allow list: if isVerifiedUser() && isAttendanceApprover();
       allow create: if isVerifiedUser() &&
         isValidId(recordId) &&
         isAttendanceApprover() &&
         incoming().keys().hasAll([
           'id', 'employeeId', 'employeeCode', 'employeeName',
-          'dateKeyIst', 'attendanceType', 'status', 'deviceId',
-          'sessionId', 'captureSha256', 'approvedByUid',
-          'serverTimestampIso', 'serverTimestamp'
-        ]) &&
-        incoming().keys().hasOnly([
-          'id', 'employeeId', 'employeeCode', 'employeeName', 'role',
-          'outletName', 'dateKeyIst', 'attendanceType', 'status',
-          'dayOutcome', 'lateMinutes', 'overtimeMinutes', 'deviceId',
-          'sessionId', 'captureId', 'captureSha256',
-          'whatsappVerified', 'faceStatus', 'livenessStatus',
-          'faceMatchScore', 'livenessScore', 'faceProvider',
-          'alternativeVerificationUsed', 'approvedByUid',
-          'approvedByEmail', 'approvedByRole', 'reason',
-          'superAdminNotified', 'serverTimestampMs',
-          'serverTimestampIso', 'serverTimestampIst',
-          'windowOpenAtCapture', 'serverTimestamp'
+          'dateKeyIst', 'attendanceType', 'status', 'verificationMethod',
+          'deviceId', 'approvedByUid', 'serverTimestampIso', 'serverTimestamp'
         ]) &&
         incoming().id == recordId &&
         incoming().attendanceType in ['CHECK_IN', 'CHECK_OUT'] &&
+        incoming().verificationMethod in [
+          'FACE_RECOGNITION', 'ADMIN_MANUAL_OVERRIDE',
+          'ALTERNATIVE_NON_BIOMETRIC', 'LEGACY_WHATSAPP_VERIFIED_ATTENDANCE'
+        ] &&
         incoming().status in [
-          'VERIFIED', 'MANUAL_REVIEW_APPROVED',
-          'ALTERNATIVE_VERIFICATION', 'ADMIN_MANUAL_ATTENDANCE'
+          'CONFIRMED', 'NEEDS_ADMIN_REVIEW', 'MANUAL_REVIEW_APPROVED',
+          'REJECTED', 'ALTERNATIVE_VERIFICATION', 'ADMIN_MANUAL_ATTENDANCE',
+          'LEGACY_WHATSAPP_VERIFIED_ATTENDANCE'
         ] &&
         incoming().approvedByUid == request.auth.uid &&
         incoming().serverTimestamp == request.time;
       allow update, delete: if false;
+    }
+
+    // Legacy attendanceRecords kept strictly read-only for historical preservation
+    match /attendanceRecords/{recordId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update, delete: if false;
+    }
+
+    // Manual verification review queue
+    match /attendanceReviewQueue/{reviewId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() && isValidId(reviewId) && isAttendanceApprover();
+      allow update: if isVerifiedUser() &&
+        isValidId(reviewId) &&
+        isAttendanceApprover() &&
+        existing().status == 'PENDING' &&
+        incoming().status in ['APPROVED', 'REJECTED'];
+      allow delete: if false;
+    }
+
+    // Immutable face verification logs
+    match /faceVerificationLogs/{logId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create: if isVerifiedUser() && isValidId(logId) && isAttendanceApprover();
+      allow update, delete: if false;
+    }
+
+    // Legacy verification logs kept read-only
+    match /attendanceVerificationLogs/{logId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update, delete: if false;
     }
 
     // Immutable attendance event stream
@@ -1997,22 +2008,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Documented correction/annotation requests (never overwrite original record)
-    match /attendanceCorrections/{correctionId} {
-      allow get, list: if isVerifiedUser() && isAttendanceApprover();
-      allow create: if isVerifiedUser() &&
-        isValidId(correctionId) &&
-        isAttendanceApprover() &&
-        incoming().requestedByUid == request.auth.uid &&
-        incoming().status == 'PENDING' &&
-        isStr(incoming().reason, 5, 300);
-      allow update: if isAdmin() &&
-        isValidId(correctionId) &&
-        incoming().status in ['APPROVED', 'REJECTED'];
-      allow delete: if false;
-    }
-
-    // Owner-configured attendance policies & shift schedules
+    // Policies & work schedules (Owner writes)
     match /attendancePolicies/{policyId} {
       allow get, list: if isVerifiedUser() && isAttendanceApprover();
       allow create, update: if isAdmin() && isValidId(policyId);
@@ -2025,7 +2021,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Immutable biometric consent grant/withdrawal history
+    // Immutable biometric consent records
     match /biometricConsentRecords/{consentId} {
       allow get, list: if isVerifiedUser() && isAttendanceApprover();
       allow create: if isVerifiedUser() &&
@@ -2036,18 +2032,11 @@ service cloud.firestore {
           'noticeVersion', 'signedByName', 'recordedByUid',
           'recordedAtIso'
         ]) &&
-        incoming().keys().hasOnly([
-          'id', 'employeeId', 'employeeCode', 'employeeName',
-          'consentGranted', 'alternativeProcedureRequested',
-          'noticeVersion', 'retentionDaysAgreed', 'signedByName',
-          'recordedByUid', 'recordedByEmail', 'notes',
-          'recordedAtIso', 'revokedAtIso'
-        ]) &&
         incoming().recordedByUid == request.auth.uid;
       allow update, delete: if false;
     }
 
-    // Performance, Bonus Policy, Adjustments & Payroll (Owner approves final)
+    // Payroll & bonus collections
     match /performanceRecords/{recordId} {
       allow get, list: if isVerifiedUser() && isAttendanceApprover();
       allow create, update: if isAdmin() && isValidId(recordId);
@@ -2076,7 +2065,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Strictly immutable anti-tampering audit trail (append-only, never editable or deletable)
+    // Strictly immutable anti-tampering audit trail
     match /auditLogs/{logId} {
       allow get, list: if isVerifiedUser() && isAttendanceApprover();
       allow create: if isVerifiedUser() &&
@@ -2086,12 +2075,6 @@ service cloud.firestore {
           'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
           'entityType', 'entityId', 'summary',
           'serverTimestampIso', 'createdAt'
-        ]) &&
-        incoming().keys().hasOnly([
-          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
-          'entityType', 'entityId', 'summary', 'previousValue',
-          'newValue', 'deviceId', 'serverTimestampIso',
-          'immutable', 'createdAt'
         ]) &&
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ScanFace } from 'lucide-react';
 import { TeamChatPanel } from './TeamChatPanel';
 import { PageIconDisplay } from './PageIconDisplay';
 import { useAuth } from '../context/AuthContext';
@@ -36,7 +37,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'reports', label: 'Analytics, Social & SEO', icon: 'bar_chart', section: 'Customers & Growth' },
   { id: 'branches', label: 'Branches & Zones', icon: 'store', section: 'Team & Governance' },
   { id: 'planner-chat', label: 'Planner & Team Chat', icon: 'calendar_month', section: 'Team & Governance' },
-  { id: 'attendance', label: 'Attendance & QR Kiosk', icon: 'qr_code_scanner', section: 'Team & Governance' },
+  { id: 'attendance', label: 'Face Attendance', icon: 'face', section: 'Team & Governance' },
   { id: 'api-vault', label: 'API Keys & Licenses', icon: 'vpn_key', section: 'Team & Governance' },
   { id: 'certifications', label: 'Licences & Awards', icon: 'workspace_premium', section: 'Team & Governance' },
   { id: 'services', label: 'Services & Live Status', icon: 'toggle_on', section: 'Team & Governance' },
@@ -68,7 +69,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   'vendors-venues': 'Vendors, Venues, Halls & Equipment Conflict Directory',
   'quotations-payments': 'Event Quotations, A4 PDF Proposals & Payment Ledger',
   'media-library': 'Universal Cloud Media Library & Upload Router',
-  attendance: 'Smart QR, WhatsApp OTP & Live Face Attendance Kiosk',
+  attendance: 'Automatic PC Webcam AI Face Recognition Attendance',
   settings: 'Landing Theme, Role Controls & Config',
   'storefront-preview': 'Live Customer Storefront & Catering Portal',
 };
@@ -286,14 +287,22 @@ export function LayoutShell({
                   }`}
                 >
                   <span className="flex items-center gap-gutter-md min-w-0">
-                    <span
-                      className={`material-symbols-outlined text-title-md shrink-0 ${
-                        isActive ? 'material-symbols-filled' : ''
-                      }`}
-                      aria-hidden="true"
-                    >
-                      {item.icon}
-                    </span>
+                    {item.id === 'attendance' ? (
+                      <ScanFace
+                        className="w-[18px] h-[18px] shrink-0"
+                        strokeWidth={isActive ? 2.4 : 2}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        className={`material-symbols-outlined text-title-md shrink-0 ${
+                          isActive ? 'material-symbols-filled' : ''
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {item.icon}
+                      </span>
+                    )}
                     <span className="truncate whitespace-nowrap">{item.label}</span>
                   </span>
                   {item.id === 'orders' && (

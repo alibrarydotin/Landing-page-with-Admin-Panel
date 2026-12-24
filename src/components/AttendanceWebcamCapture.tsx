@@ -1,350 +1,454 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, RefreshCw, AlertCircle, CheckCircle2, Copy, Check } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Camera,
+  CameraOff,
+  Maximize2,
+  RefreshCw,
+  ScanFace,
+} from 'lucide-react';
+import { useCamera } from '../context/CameraContext';
+import type { EnrollmentPose } from '../types/attendance';
+import type { FaceBox } from '../utils/faceEngine';
 
 interface AttendanceWebcamCaptureProps {
-  onCapture: (dataUrl: string) => void;
-  capturedPreview?: string | null;
-  onRetake?: () => void;
-  label?: string;
+  onVideoReady?: (video: HTMLVideoElement | null) => void;
+  overlayBox?: FaceBox | null;
+  overlayLandmarks?: Array<{ x: number; y: number }> | null;
+  overlayLabel?: string;
+  overlayTone?: 'ok' | 'warn' | 'error' | 'idle';
   autoStart?: boolean;
-  disabled?: boolean;
+  aspectClass?: string;
+  className?: string;
+  showControls?: boolean;
+  showScanGuide?: boolean;
+  scanning?: boolean;
+  progressPct?: number; // 0..100 for enrollment progress ring
+  guidePose?: EnrollmentPose | null;
+  guideText?: string;
+  flashTick?: number; // increment to trigger emerald capture flash ring
+}
+
+const JAW_RANGE = [0, 17];
+const LEFT_EYE_RANGE = [36, 42];
+const RIGHT_EYE_RANGE = [42, 48];
+const NOSE_RANGE = [27, 36];
+const LIPS_RANGE = [48, 60];
+
+function drawPolyline(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<{ x: number; y: number }>,
+  vw: number,
+  start: number,
+  end: number,
+  closed = false
+) {
+  if (pts.length < end) return;
+  ctx.beginPath();
+  for (let i = start; i < end; i++) {
+    const mx = vw - pts[i].x;
+    const my = pts[i].y;
+    if (i === start) ctx.moveTo(mx, my);
+    else ctx.lineTo(mx, my);
+  }
+  if (closed) ctx.closePath();
+  ctx.stroke();
 }
 
 export function AttendanceWebcamCapture({
-  onCapture,
-  capturedPreview,
-  onRetake,
-  label = 'Live Admin PC Webcam Capture',
+  onVideoReady,
+  overlayBox,
+  overlayLandmarks,
+  overlayLabel,
+  overlayTone = 'idle',
   autoStart = true,
-  disabled = false,
+  aspectClass = 'aspect-[4/3]',
+  className = '',
+  showControls = false,
+  showScanGuide = true,
+  scanning = false,
+  progressPct,
+  guidePose = null,
+  guideText,
+  flashTick = 0,
 }: AttendanceWebcamCaptureProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const {
+    stream,
+    status,
+    permissionState,
+    errorMessage,
+    isActive,
+    ensureStream,
+    stopStream,
+    attachToVideo,
+  } = useCamera();
 
-  const [cameraState, setCameraState] = useState<'idle' | 'starting' | 'active' | 'error'>('idle');
-  const [errorMessage, setErrorMessage] = useState<string>('');
-  const [errorHint, setErrorHint] = useState<string>('');
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
-  const [copiedUrl, setCopiedUrl] = useState(false);
-
-  const isInIframe = (() => {
-    try {
-      return window.self !== window.top;
-    } catch {
-      return true;
-    }
-  })();
-
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-  }, []);
-
-  const refreshDevices = useCallback(async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    try {
-      const all = await navigator.mediaDevices.enumerateDevices();
-      const cams = all.filter((d) => d.kind === 'videoinput');
-      setDevices(cams);
-      if (!selectedDeviceId && cams[0]?.deviceId) {
-        setSelectedDeviceId(cams[0].deviceId);
-      }
-    } catch {
-      // ignore enumeration errors
-    }
-  }, [selectedDeviceId]);
-
-  const startCamera = useCallback(
-    async (explicitDeviceId?: string) => {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setCameraState('error');
-        setErrorMessage('Webcam API is unavailable in this browser.');
-        setErrorHint('Open this Admin Panel in Chrome or Edge over HTTPS on the registered PC.');
-        return;
-      }
-
-      stopCamera();
-      setCameraState('starting');
-      setErrorMessage('');
-      setErrorHint('');
-
-      const targetDeviceId = explicitDeviceId ?? selectedDeviceId;
-      const primaryConstraints: MediaStreamConstraints = targetDeviceId
-        ? {
-            video: {
-              deviceId: { exact: targetDeviceId },
-              width: { ideal: 640 },
-              height: { ideal: 480 },
-            },
-            audio: false,
-          }
-        : {
-            video: {
-              facingMode: 'user',
-              width: { ideal: 640 },
-              height: { ideal: 480 },
-            },
-            audio: false,
-          };
-
-      let stream: MediaStream | null = null;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia(primaryConstraints);
-      } catch (firstErr) {
-        // Desktop USB cameras often reject facingMode/resolution constraints; retry plain video
-        if (
-          firstErr instanceof DOMException &&
-          (firstErr.name === 'OverconstrainedError' || firstErr.name === 'ConstraintNotSatisfiedError')
-        ) {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-          } catch (fallbackErr) {
-            firstErr = fallbackErr;
-          }
-        }
-
-        if (!stream) {
-          const errName = firstErr instanceof Error ? firstErr.name : '';
-          const rawMsg = firstErr instanceof Error ? firstErr.message : '';
-          const isPolicyBlocked = /permissions policy|disallowed by policy|feature policy/i.test(rawMsg);
-
-          setCameraState('error');
-          if (isPolicyBlocked || (errName === 'NotAllowedError' && isInIframe)) {
-            setErrorMessage(
-              'Camera access was blocked by the browser or embedded preview frame.'
-            );
-            setErrorHint(
-              'Reload the preview after allowing camera permission, OR open this Admin Console directly in a new Chrome/Edge tab using the URL below and click Allow.'
-            );
-          } else if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-            setErrorMessage(
-              'Camera permission denied. Allow webcam access on this Admin PC.'
-            );
-            setErrorHint(
-              'Click the camera/site-settings icon in the left side of your browser address bar, set Camera to Allow, then click Retry Camera.'
-            );
-          } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-            setErrorMessage('No webcam detected on this computer.');
-            setErrorHint('Connect a USB webcam or enable the built-in camera, then click Retry Camera.');
-          } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
-            setErrorMessage('Webcam is currently busy in another app or tab.');
-            setErrorHint('Close Zoom, Teams, WhatsApp Desktop, or another tab using the camera and retry.');
-          } else {
-            setErrorMessage('Unable to access the webcam.');
-            setErrorHint(rawMsg || 'Verify a camera is connected and allowed in browser settings.');
-          }
-          return;
-        }
-      }
-
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => {});
-      }
-      setCameraState('active');
-      void refreshDevices();
-    },
-    [isInIframe, refreshDevices, selectedDeviceId, stopCamera]
-  );
-
+  // Auto-ensure stream ONCE (reuses persistent default camera while on Attendance page)
   useEffect(() => {
-    if (autoStart && !capturedPreview && !disabled) {
-      void startCamera();
+    if (autoStart && status === 'idle' && permissionState !== 'denied') {
+      void ensureStream();
     }
-    return () => {
-      stopCamera();
-    };
-  }, [autoStart, capturedPreview, disabled, startCamera, stopCamera]);
+  }, [autoStart, status, permissionState, ensureStream]);
 
-  const handleCaptureFrame = () => {
-    const video = videoRef.current;
+  // Attach shared singleton stream to this <video> without stopping tracks on tab/modal switch
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    attachToVideo(el);
+    onVideoReady?.(stream && isActive ? el : null);
+  }, [stream, isActive, attachToVideo, onVideoReady]);
+
+  // Draw crisp mirrored biometric face box + 68-point facial mesh overlay
+  useEffect(() => {
     const canvas = canvasRef.current;
-    if (!video || !canvas || video.readyState < 2) return;
-
-    const width = video.videoWidth || 640;
-    const height = video.videoHeight || 480;
-    canvas.width = width;
-    canvas.height = height;
+    const video = videoRef.current;
+    if (!canvas || !video) return;
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    if (canvas.width !== vw || canvas.height !== vh) {
+      canvas.width = vw;
+      canvas.height = vh;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.clearRect(0, 0, vw, vh);
 
-    ctx.drawImage(video, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-    stopCamera();
-    setCameraState('idle');
-    onCapture(dataUrl);
-  };
+    const stroke =
+      overlayTone === 'ok'
+        ? '#10B981'
+        : overlayTone === 'warn'
+        ? '#F59E0B'
+        : overlayTone === 'error'
+        ? '#EF4444'
+        : '#FFFFFF';
 
-  const handleCopyUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      setCopiedUrl(true);
-      window.setTimeout(() => setCopiedUrl(false), 2000);
-    } catch {
-      // ignore clipboard errors
+    // Delicate, Apple-grade 68-point neural landmark mesh (subtle, non-distracting)
+    if (overlayLandmarks && overlayLandmarks.length >= 68) {
+      ctx.save();
+      ctx.strokeStyle =
+        overlayTone === 'ok'
+          ? 'rgba(52, 211, 153, 0.36)'
+          : overlayTone === 'error'
+          ? 'rgba(248, 113, 113, 0.32)'
+          : overlayTone === 'warn'
+          ? 'rgba(251, 191, 36, 0.28)'
+          : 'rgba(255, 255, 255, 0.26)';
+      ctx.lineWidth = 0.9;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      drawPolyline(ctx, overlayLandmarks, vw, JAW_RANGE[0], JAW_RANGE[1]);
+      drawPolyline(ctx, overlayLandmarks, vw, LEFT_EYE_RANGE[0], LEFT_EYE_RANGE[1], true);
+      drawPolyline(ctx, overlayLandmarks, vw, RIGHT_EYE_RANGE[0], RIGHT_EYE_RANGE[1], true);
+      drawPolyline(ctx, overlayLandmarks, vw, NOSE_RANGE[0], NOSE_RANGE[1]);
+      drawPolyline(ctx, overlayLandmarks, vw, LIPS_RANGE[0], LIPS_RANGE[1], true);
+
+      ctx.fillStyle =
+        overlayTone === 'ok'
+          ? 'rgba(110, 231, 183, 0.85)'
+          : overlayTone === 'error'
+          ? 'rgba(252, 165, 165, 0.8)'
+          : overlayTone === 'warn'
+          ? 'rgba(253, 230, 138, 0.8)'
+          : 'rgba(255, 255, 255, 0.72)';
+      for (let i = 0; i < overlayLandmarks.length; i += 2) {
+        const mx = vw - overlayLandmarks[i].x;
+        const my = overlayLandmarks[i].y;
+        ctx.beginPath();
+        ctx.arc(mx, my, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
-  };
+
+    // Only draw rectangular bounding box when the oval scan guide is disabled
+    if (showScanGuide || !overlayBox) return;
+
+    const mx = vw - (overlayBox.x + overlayBox.width);
+    const my = overlayBox.y;
+    const mw = overlayBox.width;
+    const mh = overlayBox.height;
+
+    const corner = Math.min(24, mw * 0.2, mh * 0.2);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(mx, my + corner);
+    ctx.lineTo(mx, my);
+    ctx.lineTo(mx + corner, my);
+    ctx.moveTo(mx + mw - corner, my);
+    ctx.lineTo(mx + mw, my);
+    ctx.lineTo(mx + mw, my + corner);
+    ctx.moveTo(mx, my + mh - corner);
+    ctx.lineTo(mx, my + mh);
+    ctx.lineTo(mx + corner, my + mh);
+    ctx.moveTo(mx + mw - corner, my + mh);
+    ctx.lineTo(mx + mw, my + mh);
+    ctx.lineTo(mx + mw, my + mh - corner);
+    ctx.stroke();
+  }, [overlayBox, overlayLandmarks, overlayTone, showScanGuide]);
+
+  // SVG progress oval ring geometry (matches rx=118, ry=158 in 240x320 viewBox)
+  const hasProgress = typeof progressPct === 'number' && progressPct >= 0;
+  const ringPerimeter = 2 * Math.PI * Math.sqrt((118 ** 2 + 158 ** 2) / 2);
+  const clampedPct = hasProgress ? Math.max(0, Math.min(100, progressPct!)) : 0;
+  const dashOffset = ringPerimeter * (1 - clampedPct / 100);
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-label text-label-md text-light-on-surface flex items-center gap-1.5">
-          <Camera className="w-4 h-4 text-light-primary" />
-          {label}
-        </span>
-        <div className="flex items-center gap-2">
-          {!capturedPreview && devices.length > 1 && (
-            <select
-              value={selectedDeviceId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setSelectedDeviceId(nextId);
-                void startCamera(nextId);
+    <div
+      className={`relative overflow-hidden rounded-2xl bg-[#1F120C] border border-[#3E2723]/30 ${aspectClass} ${className}`}
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        muted
+        playsInline
+        className={`h-full w-full object-cover scale-x-[-1] transition-opacity duration-200 ${
+          isActive ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
+      {/* Studio-Grade Biometric Viewfinder (Calm, Minimal, Zero Clutter) */}
+      {isActive && showScanGuide && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+          {/* Subtle outer viewfinder frame corners */}
+          <div className="absolute inset-4 rounded-xl" aria-hidden="true">
+            <span className="absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-[1.5px] border-t-[1.5px] border-white/40" />
+            <span className="absolute right-0 top-0 h-4 w-4 rounded-tr-md border-r-[1.5px] border-t-[1.5px] border-white/40" />
+            <span className="absolute left-0 bottom-0 h-4 w-4 rounded-bl-md border-l-[1.5px] border-b-[1.5px] border-white/40" />
+            <span className="absolute right-0 bottom-0 h-4 w-4 rounded-br-md border-r-[1.5px] border-b-[1.5px] border-white/40" />
+          </div>
+
+          {/* Precision Still Oval Cutout with Soft Matte Vignette */}
+          <div
+            className="relative h-[78%] max-h-[340px] aspect-[3/4] rounded-[50%]"
+            style={{
+              boxShadow: '0 0 0 9999px rgba(10, 7, 5, 0.56)',
+            }}
+          >
+            {/* Soft breathing ambient outer halo (NO rotation!) */}
+            <div
+              className={`${scanning && !hasProgress ? 'oms-oval-breathe ' : ''}absolute -inset-[5px] rounded-[50%] transition-colors duration-300`}
+              style={{
+                border: `1px solid ${
+                  overlayTone === 'ok'
+                    ? 'rgba(52, 211, 153, 0.5)'
+                    : overlayTone === 'error'
+                    ? 'rgba(248, 113, 113, 0.48)'
+                    : overlayTone === 'warn'
+                    ? 'rgba(251, 191, 36, 0.42)'
+                    : 'rgba(255, 255, 255, 0.25)'
+                }`,
               }}
-              aria-label="Select webcam"
-              className="text-[11px] px-2 py-1 rounded-md border border-light-outline-variant bg-white text-light-on-surface max-w-[180px]"
-            >
-              {devices.map((cam, idx) => (
-                <option key={cam.deviceId || idx} value={cam.deviceId}>
-                  {cam.label || `Camera ${idx + 1}`}
-                </option>
-              ))}
-            </select>
+            />
+
+            {/* Single Razor-Sharp Precision Oval Stroke */}
+            <div
+              className="absolute inset-0 rounded-[50%] transition-all duration-300"
+              style={{
+                border: `2.5px solid ${
+                  overlayTone === 'ok'
+                    ? '#10B981'
+                    : overlayTone === 'error'
+                    ? '#EF4444'
+                    : overlayTone === 'warn'
+                    ? '#F59E0B'
+                    : hasProgress
+                    ? 'rgba(255, 255, 255, 0.35)'
+                    : 'rgba(255, 255, 255, 0.92)'
+                }`,
+                boxShadow:
+                  overlayTone === 'ok'
+                    ? '0 0 28px rgba(16, 185, 129, 0.45), inset 0 0 24px rgba(16, 185, 129, 0.14)'
+                    : overlayTone === 'error'
+                    ? '0 0 26px rgba(239, 68, 68, 0.4), inset 0 0 20px rgba(239, 68, 68, 0.12)'
+                    : overlayTone === 'warn'
+                    ? '0 0 24px rgba(245, 158, 11, 0.32)'
+                    : '0 0 22px rgba(0, 0, 0, 0.35)',
+              }}
+            />
+
+            {/* Smooth Clockwise Progress Stroke for Face Enrollment */}
+            {hasProgress && (
+              <svg
+                viewBox="0 0 240 320"
+                className="absolute -inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)] overflow-visible"
+                aria-hidden="true"
+              >
+                <ellipse
+                  cx="120"
+                  cy="160"
+                  rx="118"
+                  ry="158"
+                  fill="none"
+                  stroke={overlayTone === 'ok' ? '#10B981' : '#F5C469'}
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  strokeDasharray={ringPerimeter}
+                  strokeDashoffset={dashOffset}
+                  transform="rotate(-90 120 160)"
+                  style={{
+                    filter:
+                      overlayTone === 'ok'
+                        ? 'drop-shadow(0 0 8px rgba(16,185,129,0.75))'
+                        : 'drop-shadow(0 0 8px rgba(245,196,105,0.65))',
+                  }}
+                  className="transition-all duration-500 ease-out"
+                />
+              </svg>
+            )}
+
+            {/* Silky Glassmorphic Gradient Scan Sheen (no harsh bar!) */}
+            {scanning && (
+              <div className="absolute inset-[2px] overflow-hidden rounded-[50%]">
+                <div
+                  className="oms-scan-sweep absolute inset-0"
+                  style={{
+                    background:
+                      overlayTone === 'ok'
+                        ? 'linear-gradient(180deg, transparent 0%, transparent 42%, rgba(16, 185, 129, 0.22) 78%, rgba(110, 231, 183, 0.55) 96%, transparent 100%)'
+                        : overlayTone === 'warn'
+                        ? 'linear-gradient(180deg, transparent 0%, transparent 46%, rgba(245, 158, 11, 0.14) 80%, rgba(253, 230, 138, 0.4) 96%, transparent 100%)'
+                        : overlayTone === 'error'
+                        ? 'linear-gradient(180deg, transparent 0%, transparent 46%, rgba(239, 68, 68, 0.14) 80%, rgba(252, 165, 165, 0.38) 96%, transparent 100%)'
+                        : 'linear-gradient(180deg, transparent 0%, transparent 44%, rgba(255, 255, 255, 0.12) 80%, rgba(255, 255, 255, 0.46) 96%, transparent 100%)',
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Dynamic-Island Style Floating Status Pill (Always clean at top — never covers face!) */}
+          {overlayLabel ? (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 rounded-full bg-[#120C09]/80 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  overlayTone === 'ok'
+                    ? 'bg-emerald-400 shadow-[0_0_8px_#34D399]'
+                    : overlayTone === 'error'
+                    ? 'bg-rose-400 shadow-[0_0_8px_#FB7185]'
+                    : overlayTone === 'warn'
+                    ? 'bg-amber-400 shadow-[0_0_8px_#FBBF24]'
+                    : 'bg-white/80 animate-pulse'
+                }`}
+              />
+              <span>{overlayLabel}</span>
+            </div>
+          ) : guidePose === 'FRONT' && scanning ? (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-[#120C09]/80 px-3.5 py-1.5 text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+              <ScanFace className="h-3.5 w-3.5 text-[#F5C469]" />
+              <span>Keep Face Centered</span>
+            </div>
+          ) : guidePose === 'CENTER_CLOSE' ? (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3.5 py-1.5 text-[11px] font-semibold text-emerald-300 shadow-lg ring-1 ring-emerald-400/35 backdrop-blur-md animate-pulse">
+              <Maximize2 className="h-3.5 w-3.5" />
+              <span>Move Slightly Closer</span>
+            </div>
+          ) : guidePose === 'UP' ? (
+            <div className="oms-nudge-up absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3.5 py-1.5 text-[11px] font-semibold text-[#F5C469] shadow-lg ring-1 ring-[#F5C469]/35 backdrop-blur-md">
+              <ArrowUp className="h-3.5 w-3.5" />
+              <span>Tilt Slightly Up</span>
+            </div>
+          ) : null}
+
+          {/* Side Directional Cues (Enrollment Only — sleek dark glass) */}
+          {guidePose === 'LEFT' && (
+            <div className="oms-nudge-left absolute left-4 top-1/2 -translate-y-1/2 flex items-center gap-1.5 rounded-full bg-[#120C09]/85 ring-1 ring-white/20 px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md">
+              <ArrowLeft className="h-3.5 w-3.5 text-[#F5C469]" />
+              <span>Turn Left</span>
+            </div>
           )}
-          {!capturedPreview && cameraState === 'active' && (
-            <span className="text-[11px] font-medium text-[#1E6B43]">Live stream active</span>
+          {guidePose === 'RIGHT' && (
+            <div className="oms-nudge-right absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-1.5 rounded-full bg-[#120C09]/85 ring-1 ring-white/20 px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md">
+              <span>Turn Right</span>
+              <ArrowRight className="h-3.5 w-3.5 text-[#F5C469]" />
+            </div>
+          )}
+
+          {/* Sleek Bottom Guidance Caption */}
+          {guideText && (
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[90%] truncate rounded-full bg-[#120C09]/80 px-3.5 py-1.5 text-[11px] font-medium text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+              {guideText}
+            </div>
           )}
         </div>
-      </div>
+      )}
 
-      <div className="relative w-full aspect-[4/3] max-w-md mx-auto rounded-xl overflow-hidden bg-[#1E130D] border border-light-outline-variant/60 shadow-inner">
-        {capturedPreview ? (
-          <>
-            <img
-              src={capturedPreview}
-              alt="Captured live attendance frame"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1E6B43] text-white text-xs font-medium shadow">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Fresh live frame captured
-            </div>
-          </>
-        ) : (
-          <>
-            <video
-              ref={videoRef}
-              autoPlay
-              muted
-              playsInline
-              className="w-full h-full object-cover scale-x-[-1]"
-            />
-            {/* Oval Face Positioning Guide */}
-            {cameraState === 'active' && (
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <div className="w-[46%] h-[68%] rounded-full border-2 border-dashed border-[#F7E6CA]/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.28)]" />
-                <span className="mt-2 px-2.5 py-0.5 rounded bg-black/55 text-[#FFF8F0] text-[11px] font-medium">
-                  Align face inside guide · Good lighting
-                </span>
-              </div>
-            )}
+      {/* 68-Point Landmark Mesh & Face Bounding Box Canvas */}
+      <canvas
+        ref={canvasRef}
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+      />
 
-            {cameraState === 'starting' && (
-              <div className="absolute inset-0 flex items-center justify-center bg-[#1E130D]/90 text-[#FFF8F0] text-sm">
-                Starting Admin PC webcam…
-              </div>
-            )}
+      {/* Emerald Confirmation Flash Pulse on Capture / Match */}
+      {flashTick > 0 && (
+        <div
+          key={flashTick}
+          className="oms-capture-flash pointer-events-none absolute inset-0 rounded-2xl border-4 border-emerald-400 bg-emerald-400/20"
+        />
+      )}
 
-            {cameraState === 'idle' && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#1E130D]/95 text-[#FFF8F0] p-4 text-center">
-                <Camera className="w-9 h-9 text-[#D7A16B]" />
-                <p className="text-xs text-[#E8D5C4]">
-                  Camera is off. Click below to start live capture.
-                </p>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => void startCamera()}
-                  className="px-4 py-2 rounded-lg bg-[#D7A16B] text-[#2B1408] text-xs font-semibold hover:opacity-95 cursor-pointer disabled:opacity-50"
-                >
-                  Open Live Camera
-                </button>
-              </div>
-            )}
+      {!isActive && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-[#FBF6EE]">
+          {status === 'requesting' ? (
+            <>
+              <RefreshCw className="h-8 w-8 animate-spin text-[#D4A359] mb-3" />
+              <p className="text-sm font-medium">Activating Admin PC Webcam…</p>
+              <p className="mt-1 text-xs text-[#FBF6EE]/70">
+                Allow camera access once — it stays live inside Attendance and auto-turns off when you leave.
+              </p>
+            </>
+          ) : status === 'error' ? (
+            <>
+              <AlertCircle className="h-9 w-9 text-rose-400 mb-3" />
+              <p className="text-sm font-semibold text-rose-200">Camera Unavailable</p>
+              <p className="mt-1 max-w-sm text-xs text-[#FBF6EE]/80">{errorMessage}</p>
+              <button
+                type="button"
+                onClick={() => void ensureStream()}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#C98E40] px-4 py-2 text-xs font-semibold text-[#1F120C] hover:bg-[#D4A359] transition cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry Camera
+              </button>
+            </>
+          ) : (
+            <>
+              <CameraOff className="h-9 w-9 text-[#D4A359]/80 mb-3" />
+              <p className="text-sm font-semibold">Webcam Off</p>
+              <p className="mt-1 max-w-xs text-xs text-[#FBF6EE]/70">
+                Click Start Camera to activate your default connected webcam.
+              </p>
+              <button
+                type="button"
+                onClick={() => void ensureStream()}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#C98E40] px-4 py-2 text-xs font-semibold text-[#1F120C] hover:bg-[#D4A359] transition cursor-pointer"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                Start Camera
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
-            {cameraState === 'error' && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#2A1111] text-[#FFE8E8] p-4 text-center">
-                <AlertCircle className="w-7 h-7 text-[#F2A6A6] shrink-0" />
-                <p className="text-xs font-semibold leading-snug">{errorMessage}</p>
-                {errorHint && (
-                  <p className="text-[11px] text-[#F7D7D7]/90 leading-relaxed max-w-xs">
-                    {errorHint}
-                  </p>
-                )}
-                <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void startCamera()}
-                    className="px-3.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium cursor-pointer"
-                  >
-                    Retry Camera
-                  </button>
-                  {isInIframe && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyUrl()}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#D7A16B] text-[#2B1408] text-xs font-semibold cursor-pointer"
-                    >
-                      {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedUrl ? 'URL Copied' : 'Copy Direct Tab URL'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      <canvas ref={canvasRef} className="hidden" />
-
-      <div className="flex items-center justify-center gap-2.5">
-        {capturedPreview ? (
+      {showControls && isActive && (
+        <div className="absolute bottom-3 right-3 flex items-center gap-2">
           <button
             type="button"
-            disabled={disabled}
-            onClick={() => {
-              onRetake?.();
-              void startCamera();
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-light-outline-variant bg-white text-light-on-surface text-xs font-semibold hover:bg-light-surface-container-low cursor-pointer disabled:opacity-50"
+            onClick={stopStream}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-black/60 backdrop-blur-sm px-3 py-1.5 text-[11px] font-medium text-white hover:bg-black/80 transition cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Retake Live Photo
+            <CameraOff className="h-3.5 w-3.5" />
+            Turn Off Camera
           </button>
-        ) : (
-          <button
-            type="button"
-            disabled={disabled || cameraState !== 'active'}
-            onClick={handleCaptureFrame}
-            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-light-primary text-light-on-primary text-xs font-semibold shadow-sm hover:bg-light-primary-container cursor-pointer disabled:opacity-45"
-          >
-            <Camera className="w-4 h-4" />
-            Capture Live Photo
-          </button>
-        )}
-      </div>
-      <p className="text-[11px] text-center text-light-on-surface-variant">
-        Direct live camera frame only — gallery/file uploads are disabled for attendance verification.
-      </p>
+        </div>
+      )}
     </div>
   );
 }

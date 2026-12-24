@@ -301,6 +301,73 @@ textarea:focus-visible {
   opacity: 0.7;
 }
 
+/* Premium Biometric Face Scan Animations (Apple Face ID / Stripe Identity aesthetic) */
+@keyframes oms-scan-sweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  82% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+.oms-scan-sweep {
+  animation: oms-scan-sweep 2.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes oms-oval-breathe {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.012);
+  }
+}
+
+.oms-oval-breathe {
+  animation: oms-oval-breathe 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes oms-arrow-nudge-left {
+  0%, 100% { transform: translateX(0); opacity: 0.75; }
+  50% { transform: translateX(-10px); opacity: 1; }
+}
+
+@keyframes oms-arrow-nudge-right {
+  0%, 100% { transform: translateX(0); opacity: 0.75; }
+  50% { transform: translateX(10px); opacity: 1; }
+}
+
+@keyframes oms-arrow-nudge-up {
+  0%, 100% { transform: translateY(0); opacity: 0.75; }
+  50% { transform: translateY(-9px); opacity: 1; }
+}
+
+.oms-nudge-left { animation: oms-arrow-nudge-left 1.05s ease-in-out infinite; }
+.oms-nudge-right { animation: oms-arrow-nudge-right 1.05s ease-in-out infinite; }
+.oms-nudge-up { animation: oms-arrow-nudge-up 1.05s ease-in-out infinite; }
+
+@keyframes oms-capture-flash {
+  0% { opacity: 0.72; }
+  100% { opacity: 0; }
+}
+
+.oms-capture-flash {
+  animation: oms-capture-flash 0.55s ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

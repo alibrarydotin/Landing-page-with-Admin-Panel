@@ -2,59 +2,82 @@ export type AttendanceType = 'CHECK_IN' | 'CHECK_OUT';
 
 export type AttendanceDeviceStatus = 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
 
-export type AttendanceQrStatus =
-  | 'ACTIVE'
-  | 'OTP_SENT'
-  | 'OTP_VERIFIED'
-  | 'PHOTO_CAPTURED'
-  | 'VERIFICATION_DONE'
-  | 'COMPLETED'
-  | 'CANCELLED'
-  | 'EXPIRED';
-
-export type FaceVerificationStatus =
-  | 'VERIFIED'
-  | 'FAILED'
-  | 'MANUAL_REVIEW_REQUIRED'
-  | 'NOT_CONFIGURED'
-  | 'ALTERNATIVE_VERIFICATION'
-  | 'CONSENT_REQUIRED'
-  | 'PENDING';
+export type AttendanceVerificationMethod =
+  | 'FACE_RECOGNITION'
+  | 'ADMIN_MANUAL_OVERRIDE'
+  | 'ALTERNATIVE_NON_BIOMETRIC'
+  | 'LEGACY_WHATSAPP_VERIFIED_ATTENDANCE';
 
 export type AttendanceRecordStatus =
-  | 'VERIFIED'
+  | 'CONFIRMED'
+  | 'NEEDS_ADMIN_REVIEW'
   | 'MANUAL_REVIEW_APPROVED'
+  | 'REJECTED'
   | 'ALTERNATIVE_VERIFICATION'
-  | 'ADMIN_MANUAL_ATTENDANCE';
+  | 'ADMIN_MANUAL_ATTENDANCE'
+  | 'LEGACY_WHATSAPP_VERIFIED_ATTENDANCE';
 
 export type AttendanceDayOutcome =
   | 'PRESENT'
   | 'LATE'
+  | 'EARLY_DEPARTURE'
   | 'HALF_DAY'
   | 'ABSENT'
   | 'APPROVED_LEAVE';
 
-export type FaceProviderId = 'azure-face' | 'facepp' | 'none';
+export type LivenessStatus =
+  | 'PASS'
+  | 'FAIL'
+  | 'UNCERTAIN'
+  | 'NOT_APPLICABLE'
+  | 'LEGACY';
+
+export type EnrollmentPose = 'FRONT' | 'LEFT' | 'RIGHT' | 'UP' | 'CENTER_CLOSE';
 
 export interface AttendanceEmployee {
   id: string;
-  employeeCode: string;
+  employeeCode: string; // Unique Staff ID, e.g., OMS-EMP-001
   linkedStaffId?: string;
   name: string;
   email?: string;
-  whatsappPhone: string;
+  department: string;
+  designation: string;
+  whatsappPhone?: string; // Optional contact only — never used for attendance auth
   role: string;
   outletName: string;
   scheduleId: string;
   baseMonthlySalary: number;
   active: boolean;
-  enrolledFaceCaptureId?: string;
+  // Face enrollment metadata (raw 128-D embeddings are NEVER sent to browser)
+  faceEnrolled: boolean;
+  enrolledSampleCount: number;
+  enrollmentModel?: string;
   faceEnrolledAtIso?: string;
+  faceProfileUpdatedAtIso?: string;
+  // Privacy & consent
   biometricConsentId?: string;
   biometricConsentGranted: boolean;
   alternativeVerificationAllowed: boolean;
   createdAtIso: string;
   updatedAtIso: string;
+}
+
+export interface FaceProfileSummary {
+  staffId: string;
+  employeeCode: string;
+  sampleCount: number;
+  modelName: string;
+  modelLicense: string;
+  descriptorLength: number;
+  encryptedAtRest: boolean;
+  enrolledAtIso: string;
+  updatedAtIso: string;
+  qualityStats: {
+    avgBrightness: number;
+    avgSharpness: number;
+    minPairwiseDistance: number;
+    maxPairwiseDistance: number;
+  };
 }
 
 export interface AttendanceDevice {
@@ -69,80 +92,40 @@ export interface AttendanceDevice {
   lastSeenAtIso?: string;
   revokedAtIso?: string;
   statusNote?: string;
-  tokenPrefix: string; // first 6 chars for admin recognition only, never full secret
-}
-
-export interface AttendanceQrSessionSummary {
-  sessionId: string;
-  deviceId: string;
-  attendanceType: AttendanceType;
-  status: AttendanceQrStatus;
-  scanUrl: string;
-  createdAtMs: number;
-  expiresAtMs: number;
-  scannedAtMs?: number;
-  formGraceExpiresAtMs?: number;
-  employeeId?: string;
-  employeeCode?: string;
-  employeeName?: string;
-  maskedPhone?: string;
-  otpSentAtMs?: number;
-  otpExpiresAtMs?: number;
-  otpAttemptsRemaining?: number;
-  otpVerifiedAtMs?: number;
-  captureId?: string;
-  captureSha256?: string;
-  capturedAtMs?: number;
-  faceStatus?: FaceVerificationStatus;
-  livenessStatus?: FaceVerificationStatus;
-  faceMatchScore?: number | null;
-  livenessScore?: number | null;
-  faceProvider?: FaceProviderId;
-  faceMessage?: string;
-  alternativeVerificationUsed?: boolean;
-  windowWarning?: string;
-  completedRecordId?: string;
-  cancelledAtMs?: number;
-}
-
-export interface PublicQrSessionStatus {
-  ok: boolean;
-  sessionId: string;
-  status: AttendanceQrStatus;
-  valid: boolean;
-  attendanceType?: AttendanceType;
-  expiresAtMs?: number;
-  scannedAtMs?: number;
-  serverNowMs: number;
-  otpExpiresAtMs?: number;
-  otpSent?: boolean;
-  resendCooldownSec?: number;
-  maskedPhone?: string;
-  whatsappConfigured: boolean;
-  faceProviderConfigured: boolean;
-  privacyNoticeVersion: string;
-  businessName: string;
-  error?: string;
+  tokenPrefix: string;
 }
 
 export interface AttendanceVerificationLog {
   id: string;
-  sessionId: string;
   employeeId?: string;
   employeeCode?: string;
+  employeeName?: string;
   deviceId: string;
   step:
-    | 'QR_CREATED'
-    | 'QR_CANCELLED'
-    | 'OTP_REQUESTED'
-    | 'OTP_FAILED'
-    | 'OTP_VERIFIED'
-    | 'LIVE_PHOTO_CAPTURED'
-    | 'LIVE_PHOTO_REJECTED_REPLAY'
-    | 'FACE_VERIFY'
-    | 'ATTENDANCE_APPROVED'
-    | 'MANUAL_ATTENDANCE';
-  result: 'SUCCESS' | 'FAILED' | 'WARNING' | 'NOT_CONFIGURED';
+    | 'FACE_ENROLLED'
+    | 'FACE_ENROLL_REJECTED'
+    | 'BIOMETRICS_DELETED'
+    | 'CONSENT_UPDATED'
+    | 'FACE_RECOGNIZED_CHECK_IN'
+    | 'FACE_RECOGNIZED_CHECK_OUT'
+    | 'UNKNOWN_FACE_REJECTED'
+    | 'AMBIGUOUS_MATCH_REVIEW'
+    | 'LIVENESS_FAILED_REVIEW'
+    | 'MULTI_FACE_REJECTED'
+    | 'COOLDOWN_BLOCKED'
+    | 'DUPLICATE_BLOCKED'
+    | 'MANUAL_REVIEW_APPROVED'
+    | 'MANUAL_REVIEW_REJECTED'
+    | 'ADMIN_MANUAL_ATTENDANCE'
+    | 'ALTERNATIVE_VERIFICATION'
+    | 'OFFLINE_SYNC_CONFIRMED'
+    | 'OFFLINE_SYNC_REJECTED'
+    | 'LEGACY_IMPORT_PRESERVED';
+  result: 'SUCCESS' | 'FAILED' | 'WARNING' | 'REVIEW';
+  matchDistance?: number | null;
+  confidencePct?: number | null;
+  runnerUpDistance?: number | null;
+  livenessStatus?: LivenessStatus;
   message: string;
   createdAtIso: string;
 }
@@ -152,49 +135,88 @@ export interface AttendanceRecord {
   employeeId: string;
   employeeCode: string;
   employeeName: string;
+  department: string;
+  designation: string;
   role: string;
   outletName: string;
   dateKeyIst: string; // YYYY-MM-DD in IST
   attendanceType: AttendanceType;
   status: AttendanceRecordStatus;
+  verificationMethod: AttendanceVerificationMethod;
   dayOutcome?: AttendanceDayOutcome;
   lateMinutes: number;
+  earlyDepartureMinutes: number;
   overtimeMinutes: number;
   deviceId: string;
-  sessionId: string;
-  captureId: string;
-  captureSha256: string;
-  whatsappVerified: boolean;
-  faceStatus: FaceVerificationStatus;
-  livenessStatus: FaceVerificationStatus;
-  faceMatchScore: number | null;
+  matchDistance: number | null;
+  cosineSimilarity: number | null;
+  confidencePct: number | null;
+  runnerUpDistance: number | null;
+  livenessStatus: LivenessStatus;
   livenessScore: number | null;
-  faceProvider: FaceProviderId;
+  livenessDetails?: string;
+  modelName?: string;
+  reviewSnapshotDataUrl?: string; // Optional temporary snapshot for manual review / recent card only
   alternativeVerificationUsed: boolean;
   approvedByUid: string;
   approvedByEmail: string;
   approvedByRole: string;
   reason?: string;
+  offlineQueued?: boolean;
   superAdminNotified: boolean;
   serverTimestampMs: number;
   serverTimestampIso: string;
   serverTimestampIst: string;
   windowOpenAtCapture: boolean;
+  isLegacyRecord?: boolean;
+  legacyLabel?: string;
 }
 
-export interface AttendanceCorrection {
+export interface AttendanceReviewItem {
   id: string;
-  recordId: string;
-  employeeId: string;
-  requestedByUid: string;
-  requestedByEmail: string;
-  correctionType: 'NOTE_ANNOTATION' | 'LEAVE_LINK' | 'OVERTIME_ADJUSTMENT' | 'EXCEPTION_REVIEW';
-  reason: string;
+  dateKeyIst: string;
+  attendanceType: AttendanceType;
+  candidateEmployeeId?: string;
+  candidateEmployeeCode?: string;
+  candidateEmployeeName?: string;
+  candidateDepartment?: string;
+  runnerUpEmployeeCode?: string;
+  runnerUpEmployeeName?: string;
+  matchDistance: number | null;
+  cosineSimilarity: number | null;
+  confidencePct: number | null;
+  runnerUpDistance: number | null;
+  livenessStatus: LivenessStatus;
+  livenessScore: number | null;
+  reasonCode:
+    | 'LOW_CONFIDENCE'
+    | 'AMBIGUOUS_SIMILAR_FACE'
+    | 'LIVENESS_UNCERTAIN'
+    | 'REPLAY_SUSPECTED'
+    | 'OFFLINE_QUEUED_CHECK';
+  reasonMessage: string;
+  deviceId: string;
+  snapshotDataUrl?: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
-  reviewedByUid?: string;
-  reviewedByEmail?: string;
   createdAtIso: string;
-  reviewedAtIso?: string;
+  createdAtIst: string;
+  resolvedByEmail?: string;
+  resolvedAtIso?: string;
+  resolutionNote?: string;
+  resultingRecordId?: string;
+}
+
+export interface AttendanceEvent {
+  id: string;
+  eventType: string;
+  employeeId?: string;
+  employeeCode?: string;
+  attendanceType?: AttendanceType;
+  recordId?: string;
+  deviceId: string;
+  serverTimestampIso: string;
+  serverTimestampIst: string;
+  summary: string;
 }
 
 export interface WorkSchedule {
@@ -207,24 +229,34 @@ export interface WorkSchedule {
   checkOutWindowStartIst: string; // HH:mm
   checkOutWindowEndIst: string; // HH:mm
   lateGraceMinutes: number;
+  earlyDepartureGraceMinutes: number;
   halfDayThresholdMinutes: number;
   overtimeStartsAfterMinutes: number;
   weeklyOffDays: number[]; // 0=Sun..6=Sat
 }
 
-export interface AttendancePolicy {
-  qrExpirySeconds: number;
-  otpExpirySeconds: number;
-  otpMaxAttempts: number;
-  otpResendCooldownSeconds: number;
-  otpMaxPerHour: number;
-  faceMatchThreshold: number;
-  faceLivenessThreshold: number;
-  biometricRetentionDays: number;
+export interface FaceAttendancePolicy {
+  matchDistanceThreshold: number; // Euclidean distance max for auto-confirm (default 0.48)
+  reviewDistanceThreshold: number; // Max distance to queue for admin review (default 0.58)
+  ambiguityMargin: number; // Min gap between best and 2nd-best match (default 0.06)
+  minCosineSimilarity: number; // Min cosine similarity for auto-confirm (default 0.86)
+  minEnrollmentSamples: number; // Default 5
+  maxEnrollmentSamples: number; // Default 10
+  duplicateSampleMaxCosine: number; // Reject near-duplicate frames above this (default 0.996)
+  recognitionCooldownSeconds: number; // Cooldown per staff (default 60)
+  minHoursBetweenCheckInAndOut: number; // Prevent accidental immediate check-out (default 0.02 = ~1 min in config, adjustable)
+  requireLivenessBlinkOrMotion: boolean;
+  challengeMode: 'AUTO_ON_UNCERTAIN' | 'ALWAYS' | 'PASSIVE_ONLY';
+  livenessEarBlinkThreshold: number; // Default 0.22
+  minSharpnessScore: number; // Blur threshold (default 14)
+  minBrightness: number; // Default 45
+  maxBrightness: number; // Default 230
+  biometricRetentionDays: number; // Default 365
   requireBiometricConsent: boolean;
   allowAlternativeNonBiometric: boolean;
   allowAdminManualOutsideWindow: boolean;
   enforceStrictAttendanceWindows: boolean;
+  enableOfflineQueue: boolean;
   privacyNoticeVersion: string;
   updatedAtIso: string;
   updatedByEmail: string;
@@ -263,6 +295,190 @@ export interface AttendanceAuditLog {
   immutable: true;
 }
 
+export interface AttendanceBusinessSettings {
+  businessName: string;
+  outletName: string;
+  enforceSingleActivePc: boolean;
+  superAdminAlertEmails: string[];
+}
+
+export interface AttendanceSystemStatus {
+  ok: boolean;
+  serverNowMs: number;
+  serverNowIso: string;
+  serverNowIst: string;
+  dateKeyIst: string;
+  modelName: string;
+  modelLicense: string;
+  modelWeightsPath: string;
+  descriptorDimension: number;
+  enrolledProfileCount: number;
+  encryptionAtRestEnabled: boolean;
+  persistenceMode: 'LOCAL_FILE_JSON' | 'FIRESTORE_TEMPLATE_READY';
+  activeDeviceCount: number;
+  registeredDevice: AttendanceDevice | null;
+  policy: FaceAttendancePolicy;
+  schedules: WorkSchedule[];
+  businessSettings: AttendanceBusinessSettings;
+  checkInWindowOpen: boolean;
+  checkOutWindowOpen: boolean;
+  pendingReviewCount: number;
+  legacyRecordCount: number;
+  currentRole: string;
+  isOwner: boolean;
+  environmentNote: string;
+  adminSecurity?: AdminSecurityStatus;
+}
+
+export type SecurityIncidentType =
+  | 'WRONG_PASSWORD'
+  | 'FACE_MISMATCH'
+  | 'FACE_MISSING'
+  | 'LOCKOUT_TRIGGERED'
+  | 'LOCKED_ATTEMPT'
+  | 'UNAUTHORIZED_ACCESS'
+  | 'ADMIN_UNLOCK_SUCCESS'
+  | 'ADMIN_PASSWORD_CHANGED'
+  | 'ADMIN_FACE_ENROLLED'
+  | 'OWNER_EMERGENCY_OVERRIDE'
+  | 'DELEGATED_ADMIN_UPDATED';
+
+export interface AdminSecurityStatus {
+  configured: boolean;
+  adminFaceEnrolled: boolean;
+  adminFaceSampleCount: number;
+  adminFaceUpdatedAtIso?: string;
+  requireBothPasswordAndFace: boolean;
+  emergencyBypassEnabled?: boolean;
+  emergencyBypassUpdatedAtIso?: string;
+  emergencyBypassByEmail?: string;
+  authorizedAdminFaceEmployeeIds?: string[];
+  authorizedAdminFaceNames?: string[];
+  unlocked: boolean;
+  unlockExpiresAtMs?: number;
+  unlockExpiresAtIst?: string;
+  unlockedMode?: 'PASSWORD_AND_FACE' | 'PASSWORD_ONLY' | 'OWNER_EMERGENCY_BYPASS';
+  failedAttemptsCount: number;
+  lockoutUntilMs?: number;
+  lockoutRemainingSeconds: number;
+  unreadAlertCount: number;
+  passwordUpdatedAtIso?: string;
+}
+
+export interface DelegatedAdminFaceStaff {
+  id: string;
+  employeeCode: string;
+  name: string;
+  department: string;
+  designation: string;
+  outletName: string;
+  faceEnrolled: boolean;
+  enrolledSampleCount: number;
+  active: boolean;
+  authorizedForAdminFace: boolean;
+}
+
+export interface SecurityIncident {
+  id: string;
+  incidentType: SecurityIncidentType;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  attemptedAction: string;
+  targetEntity?: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  ipAddress?: string;
+  userAgent?: string;
+  faceDistance?: number | null;
+  faceConfidencePct?: number | null;
+  snapshotDataUrl?: string;
+  message: string;
+  serverTimestampMs: number;
+  serverTimestampIso: string;
+  serverTimestampIst: string;
+  reviewed: boolean;
+}
+
+export interface AttendanceDashboardStats {
+  dateKeyIst: string;
+  totalActiveEmployees: number;
+  enrolledEmployees: number;
+  checkedInToday: number;
+  checkedOutToday: number;
+  lateToday: number;
+  earlyDeparturesToday: number;
+  absentToday: number;
+  pendingReviews: number;
+  legacyRecordsTotal: number;
+  verificationFailures7d: number;
+  manualAttendances7d: number;
+  activeDevices: number;
+  recentLogs: AttendanceVerificationLog[];
+  manualReports: AttendanceRecord[];
+}
+
+export interface LivenessTelemetry {
+  blinksDetected: number;
+  headMoved: boolean;
+  yawDelta: number;
+  pitchDelta: number;
+  challengePrompt?: string;
+  challengePassed: boolean;
+  motionVariance: number;
+  sharpness: number;
+  brightness: number;
+  glareRatio: number;
+  frameCountAnalyzed: number;
+  faceCount: number;
+  replaySuspected: boolean;
+  replayReason?: string;
+}
+
+export interface RecognizeResponse {
+  ok: boolean;
+  outcome:
+    | 'CHECK_IN_CONFIRMED'
+    | 'CHECK_OUT_CONFIRMED'
+    | 'NEEDS_ADMIN_REVIEW'
+    | 'UNKNOWN_FACE'
+    | 'REJECTED_MULTI_FACE'
+    | 'REJECTED_COOLDOWN'
+    | 'REJECTED_DUPLICATE'
+    | 'REJECTED_INACTIVE'
+    | 'REJECTED_NO_PROFILES'
+    | 'REJECTED_INVALID'
+    | 'REJECTED_OUTSIDE_WINDOW';
+  message: string;
+  employee?: {
+    id: string;
+    employeeCode: string;
+    name: string;
+    department: string;
+    designation: string;
+  };
+  matchDistance?: number | null;
+  cosineSimilarity?: number | null;
+  confidencePct?: number | null;
+  runnerUpDistance?: number | null;
+  livenessStatus?: LivenessStatus;
+  attendanceType?: AttendanceType;
+  record?: AttendanceRecord;
+  reviewItem?: AttendanceReviewItem;
+  cooldownRemainingSeconds?: number;
+  error?: string;
+}
+
+export interface OfflinePendingItem {
+  id: string;
+  queuedAtIso: string;
+  descriptor: number[];
+  liveness: LivenessTelemetry;
+  snapshotDataUrl?: string;
+  requestedType?: AttendanceType;
+  status: 'QUEUED' | 'SYNCING' | 'CONFIRMED' | 'REJECTED';
+  resultMessage?: string;
+}
+
 export interface BonusPolicy {
   id: string;
   name: string;
@@ -270,15 +486,15 @@ export interface BonusPolicy {
   maxLateDaysForBonus: number;
   overtimeHourlyRateMultiplier: number;
   latePenaltyPerIncident: number;
-  absentDeductionPerDayFactor: number; // e.g., 1.0 = 1/workingDays
-  halfDayDeductionFactor: number; // e.g., 0.5
+  absentDeductionPerDayFactor: number;
+  halfDayDeductionFactor: number;
   updatedAtIso: string;
 }
 
 export interface SalaryAdjustment {
   id: string;
   employeeId: string;
-  monthKey: string; // YYYY-MM
+  monthKey: string;
   type: 'INCENTIVE' | 'PERFORMANCE_BONUS' | 'LAWFUL_DEDUCTION';
   amount: number;
   reason: string;
@@ -314,50 +530,63 @@ export interface PayrollRecord {
   approvedAtIso?: string;
 }
 
-export interface AttendanceBusinessSettings {
-  businessName: string;
+export type PerformanceGrade = 'A+' | 'A' | 'B' | 'C' | 'D';
+
+export interface StaffPerformanceRow {
+  employeeId: string;
+  employeeCode: string;
+  name: string;
+  department: string;
+  designation: string;
   outletName: string;
-  enforceSingleActivePc: boolean;
-  superAdminAlertEmails: string[];
-  publicScanBaseUrl?: string;
+  active: boolean;
+  faceEnrolled: boolean;
+  baseMonthlySalary: number;
+  workingDaysInMonth: number;
+  elapsedWorkingDays: number;
+  presentDays: number;
+  completedBothDays: number;
+  onTimeDays: number;
+  lateDays: number;
+  totalLateMinutes: number;
+  earlyDepartureDays: number;
+  totalEarlyMinutes: number;
+  halfDays: number;
+  approvedLeaveDays: number;
+  autoAbsentLeaveDays: number;
+  overtimeMinutes: number;
+  attendanceRatePct: number;
+  punctualityRatePct: number;
+  performanceScore: number;
+  grade: PerformanceGrade;
+  perDayRate: number;
+  absentDeduction: number;
+  halfDayDeduction: number;
+  lateDeduction: number;
+  overtimePay: number;
+  attendanceBonus: number;
+  extraIncentives: number;
+  extraDeductions: number;
+  grossEarnings: number;
+  totalDeductions: number;
+  netPay: number;
 }
 
-export interface AttendanceSystemStatus {
-  ok: boolean;
-  serverNowMs: number;
-  serverNowIso: string;
-  serverNowIst: string;
-  dateKeyIst: string;
-  whatsappConfigured: boolean;
-  whatsappStatus: 'CONFIGURED' | 'NOT_CONFIGURED';
-  whatsappTemplateMode: 'TEMPLATE' | 'TEXT' | 'NONE';
-  faceProviderConfigured: boolean;
-  faceProvider: FaceProviderId;
-  faceProviderStatus: 'CONFIGURED' | 'NOT_CONFIGURED';
-  activeDeviceCount: number;
-  registeredDevice: AttendanceDevice | null;
-  policy: AttendancePolicy;
-  schedules: WorkSchedule[];
-  businessSettings: AttendanceBusinessSettings;
-  checkInWindowOpen: boolean;
-  checkOutWindowOpen: boolean;
-  currentRole: string;
-  isOwner: boolean;
-  environmentNote: string;
-}
-
-export interface AttendanceDashboardStats {
-  dateKeyIst: string;
-  totalActiveEmployees: number;
-  checkedInToday: number;
-  checkedOutToday: number;
-  lateToday: number;
-  absentToday: number;
-  verificationFailures7d: number;
-  manualAttendances7d: number;
-  replayBlocks7d: number;
-  activeDevices: number;
-  pendingCorrections: number;
-  recentFailures: AttendanceVerificationLog[];
-  manualReports: AttendanceRecord[];
+export interface PerformancePayrollReport {
+  monthKey: string;
+  workingDaysInMonth: number;
+  elapsedWorkingDays: number;
+  generatedAtIst: string;
+  bonusPolicy: BonusPolicy;
+  summary: {
+    totalStaff: number;
+    avgScore: number;
+    totalBaseSalary: number;
+    totalAutoLeaveDays: number;
+    totalBonusAndOt: number;
+    totalDeductions: number;
+    totalNetPay: number;
+    gradeCounts: Record<PerformanceGrade, number>;
+  };
+  rows: StaffPerformanceRow[];
 }
