@@ -4,13 +4,16 @@ import { useOms } from '../../context/OmsContext';
 import {
   appendMediaUploadLog,
   listCloudMediaRecords,
+  normalizeMediaUrlKey,
   partitionUniqueAndDuplicateMedia,
   saveCloudMediaRecord,
 } from '../../services/cloudMediaLibraryService';
 import type { CloudMediaFileKind, CloudMediaRecord, CloudStorageProviderId } from '../../types/oms';
 import {
   ALLOWED_MEDIA_ACCEPT,
+  fetchCloudinaryRemoteFiles,
   fetchCloudProviderStatus,
+  fetchImageKitRemoteFiles,
   formatFileBytes,
   getProviderDisplayName,
   uploadFileToCloudProvider,
@@ -48,6 +51,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
   const [selectedProvider, setSelectedProvider] = useState<CloudStorageProviderId | 'all'>('all');
 
   const [uploadProvider, setUploadProvider] = useState<CloudStorageProviderId | ''>('');
+  const [configuredSyncProviders, setConfiguredSyncProviders] = useState<Array<'cloudinary' | 'imagekit'>>([]);
   const [canUpload, setCanUpload] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -78,14 +82,21 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
       try {
         const [statusResult, listResult] = await Promise.allSettled([
           fetchCloudProviderStatus(),
-          listCloudMediaRecords(100),
+          listCloudMediaRecords(150),
         ]);
 
         if (reqId !== requestIdRef.current) return;
 
+        let activeSyncProviders: Array<'cloudinary' | 'imagekit'> = [];
+        let userCanUpload = false;
         if (statusResult.status === 'fulfilled' && statusResult.value.ok) {
           const res = statusResult.value;
+          userCanUpload = res.canUpload;
           setCanUpload(res.canUpload);
+          activeSyncProviders = (['cloudinary', 'imagekit'] as const).filter((id) =>
+            res.providers.some((p) => p.id === id && p.configured)
+          );
+          setConfiguredSyncProviders(activeSyncProviders);
           const preferred = defaultProviderRef.current;
           const validPreferred = preferred
             ? res.providers.find((p) => p.id === preferred && p.configured)
@@ -95,9 +106,87 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
         }
 
         if (listResult.status === 'fulfilled') {
-          setRecords(listResult.value);
-          if (isRefresh) {
-            showToastRef.current('Media library refreshed');
+          let currentRecords = listResult.value;
+          setRecords(currentRecords);
+
+          // On explicit Refresh click, also sync new remote files from ImageKit/Cloudinary
+          // just like the main Media Library page's Sync button.
+          if (isRefresh && userCanUpload && activeSyncProviders.length > 0) {
+            const targetProviders =
+              selectedProvider === 'cloudinary' || selectedProvider === 'imagekit'
+                ? activeSyncProviders.filter((id) => id === selectedProvider)
+                : activeSyncProviders;
+
+            if (targetProviders.length > 0) {
+              const existingById = new Set(
+                currentRecords.map((r) => `${r.provider}:${r.providerFileId.trim().toLowerCase()}`)
+              );
+              const existingByUrl = new Set(
+                currentRecords.map((r) => normalizeMediaUrlKey(r.publicUrl))
+              );
+              let added = 0;
+              let totalRemote = 0;
+              const syncedNames: string[] = [];
+
+              for (const providerId of targetProviders) {
+                try {
+                  const remoteFiles =
+                    providerId === 'cloudinary'
+                      ? await fetchCloudinaryRemoteFiles()
+                      : await fetchImageKitRemoteFiles();
+                  totalRemote += remoteFiles.length;
+                  syncedNames.push(getProviderDisplayName(providerId));
+
+                  for (const f of remoteFiles) {
+                    const idKey = `${providerId}:${f.providerFileId.trim().toLowerCase()}`;
+                    const urlKey = normalizeMediaUrlKey(f.publicUrl);
+                    if (existingById.has(idKey) || existingByUrl.has(urlKey)) continue;
+                    existingById.add(idKey);
+                    existingByUrl.add(urlKey);
+                    await saveCloudMediaRecord({
+                      fileName: f.fileName,
+                      publicUrl: f.publicUrl,
+                      provider: providerId,
+                      providerFileId: f.providerFileId,
+                      resourceType:
+                        f.resourceType ||
+                        (f.fileKind === 'video' ? 'video' : f.fileKind === 'document' ? 'raw' : 'image'),
+                      mimeType: f.mimeType,
+                      fileKind: f.fileKind,
+                      category: f.category,
+                      sizeBytes: f.sizeBytes,
+                      width: f.width,
+                      height: f.height,
+                      verified: true,
+                      uploadedByUid: uploaderUid,
+                      uploadedByEmail: uploaderEmail,
+                    });
+                    added += 1;
+                  }
+                } catch {
+                  // Continue refreshing remaining providers & Firestore list
+                }
+              }
+
+              if (reqId !== requestIdRef.current) return;
+              if (added > 0) {
+                currentRecords = await listCloudMediaRecords(150);
+                if (reqId !== requestIdRef.current) return;
+                setRecords(currentRecords);
+              }
+              const label = syncedNames.join(' & ');
+              showToastRef.current(
+                added > 0
+                  ? `Synced ${added} new file(s) from ${label}.`
+                  : label
+                  ? `Refreshed — all ${totalRemote} file(s) from ${label} are already synced.`
+                  : 'Media library refreshed.'
+              );
+            } else {
+              showToastRef.current('Media library refreshed.');
+            }
+          } else if (isRefresh) {
+            showToastRef.current('Media library refreshed.');
           }
         } else {
           const err = listResult.reason;
@@ -110,7 +199,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
         }
       }
     },
-    []
+    [selectedProvider, uploaderUid, uploaderEmail]
   );
 
   useEffect(() => {
@@ -119,7 +208,9 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
     return () => {
       requestIdRef.current += 1;
     };
-  }, [open, loadMediaData]);
+    // Only re-fetch when drawer opens; manual filter switches stay instant client-side.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const handlePcFileSelected = async (file: File) => {
     if (!canUpload) {
@@ -381,8 +472,12 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
             type="button"
             disabled={loading || refreshing || uploading}
             onClick={() => void loadMediaData({ isRefresh: true })}
-            aria-label="Refresh media library"
-            title="Refresh media library"
+            aria-label="Sync and refresh media library"
+            title={
+              configuredSyncProviders.length > 0 && canUpload
+                ? 'Sync new uploads from connected cloud & refresh library'
+                : 'Refresh media library'
+            }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-light-outline-variant bg-white text-xs font-label font-semibold text-light-on-surface hover:border-light-primary hover:text-light-primary disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
           >
             <span
@@ -390,9 +485,13 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
                 loading || refreshing ? 'animate-spin' : ''
               }`}
             >
-              refresh
+              {configuredSyncProviders.length > 0 && canUpload ? 'sync' : 'refresh'}
             </span>
-            {refreshing ? 'Refreshing...' : 'Refresh'}
+            {refreshing
+              ? 'Syncing...'
+              : configuredSyncProviders.length > 0 && canUpload
+              ? 'Sync & Refresh'
+              : 'Refresh'}
           </button>
         </div>
 
