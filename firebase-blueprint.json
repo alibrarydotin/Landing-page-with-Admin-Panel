@@ -1106,6 +1106,18 @@
     "/businessSettings/{settingId}": {
       "schema": { "type": "object" },
       "description": "Organization attendance defaults and Super Admin alert recipients."
+    },
+    "/system_security/firewall_config": {
+      "schema": { "type": "object" },
+      "description": "Master website firewall kill-switch, bot rate-limit shield, read-only safe mode, USD/INR rate, and auto-cutoff threshold."
+    },
+    "/system_security/vault_auth": {
+      "schema": { "type": "object" },
+      "description": "Owner-only Google Authenticator TOTP 2FA configuration with AES-GCM encrypted secret and brute-force lockout state."
+    },
+    "/system_stats/{statId}": {
+      "schema": { "type": "object" },
+      "description": "Daily atomic Firestore quota usage telemetry (daily_YYYY_MM_DD) for Spark/Blaze free-tier tracking and India 18% GST billing estimation."
     }
   }
 }

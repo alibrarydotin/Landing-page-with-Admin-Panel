@@ -1,0 +1,126 @@
+import React, { useEffect, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { Lock, ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
+import { db } from '../../firebase';
+import { subscribeSharedChannel } from '../../utils/firestoreSubscriptionHub';
+import {
+  DEFAULT_AUTO_CUTOFF_READS,
+  DEFAULT_USD_TO_INR,
+  syncRuntimeFirewallState,
+} from '../../utils/firebaseQuotaTracker';
+
+export interface FirewallConfig {
+  killSwitchEnabled: boolean;
+  rateLimitShieldEnabled: boolean;
+  readOnlySafeModeEnabled: boolean;
+  usdToInrRate: number;
+  autoCutoffReadsPerDay: number;
+  maintenanceMessage?: string;
+}
+
+export const DEFAULT_FIREWALL_CONFIG: FirewallConfig = {
+  killSwitchEnabled: false,
+  rateLimitShieldEnabled: false,
+  readOnlySafeModeEnabled: false,
+  usdToInrRate: DEFAULT_USD_TO_INR,
+  autoCutoffReadsPerDay: DEFAULT_AUTO_CUTOFF_READS,
+  maintenanceMessage:
+    'We are performing a quick scheduled security upgrade. Please check back shortly.',
+};
+
+export function useFirewallConfig(): { config: FirewallConfig; loaded: boolean } {
+  const [config, setConfig] = useState<FirewallConfig>(DEFAULT_FIREWALL_CONFIG);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeSharedChannel<FirewallConfig>(
+      'system_security:firewall_config',
+      (emit) =>
+        onSnapshot(
+          doc(db, 'system_security', 'firewall_config'),
+          (snap) => {
+            if (!snap.exists()) {
+              syncRuntimeFirewallState(DEFAULT_FIREWALL_CONFIG);
+              emit(DEFAULT_FIREWALL_CONFIG);
+              return;
+            }
+            const d = snap.data() as Record<string, unknown>;
+            const next: FirewallConfig = {
+              killSwitchEnabled: Boolean(d.killSwitchEnabled),
+              rateLimitShieldEnabled: Boolean(d.rateLimitShieldEnabled),
+              readOnlySafeModeEnabled: Boolean(d.readOnlySafeModeEnabled),
+              usdToInrRate:
+                typeof d.usdToInrRate === 'number' && Number.isFinite(d.usdToInrRate)
+                  ? d.usdToInrRate
+                  : DEFAULT_USD_TO_INR,
+              autoCutoffReadsPerDay:
+                typeof d.autoCutoffReadsPerDay === 'number' &&
+                Number.isFinite(d.autoCutoffReadsPerDay)
+                  ? d.autoCutoffReadsPerDay
+                  : DEFAULT_AUTO_CUTOFF_READS,
+              maintenanceMessage:
+                typeof d.maintenanceMessage === 'string' && d.maintenanceMessage.trim()
+                  ? d.maintenanceMessage.trim()
+                  : DEFAULT_FIREWALL_CONFIG.maintenanceMessage,
+            };
+            syncRuntimeFirewallState(next);
+            emit(next);
+          },
+          () => {
+            // If rules aren't deployed yet or network is offline, stay safely open with defaults
+            syncRuntimeFirewallState(DEFAULT_FIREWALL_CONFIG);
+            emit(DEFAULT_FIREWALL_CONFIG);
+          }
+        ),
+      (val) => {
+        setConfig(val);
+        setLoaded(true);
+      },
+      { initialValue: DEFAULT_FIREWALL_CONFIG }
+    );
+
+    return unsub;
+  }, []);
+
+  return { config, loaded };
+}
+
+export const PublicMaintenanceScreen: React.FC<{ message?: string }> = ({ message }) => {
+  return (
+    <div className="min-h-screen w-full bg-[#070B14] text-slate-100 flex items-center justify-center p-6">
+      <div className="w-full max-w-lg rounded-2xl border border-rose-500/30 bg-[#0F172A]/95 p-8 sm:p-10 text-center shadow-2xl">
+        <div className="w-16 h-16 mx-auto mb-5 rounded-2xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-400">
+          <ShieldAlert className="w-8 h-8" />
+        </div>
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold tracking-wider uppercase mb-4">
+          <Wrench className="w-3.5 h-3.5" />
+          Scheduled Maintenance
+        </div>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mb-3">
+          Temporarily Under Maintenance
+        </h1>
+        <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+          {message || DEFAULT_FIREWALL_CONFIG.maintenanceMessage}
+        </p>
+        <div className="mt-8 pt-6 border-t border-slate-800 flex items-center justify-center gap-2 text-xs text-slate-400">
+          <Lock className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Protected by Website Firewall &amp; Traffic Control</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const PublicReadOnlyBanner: React.FC = () => {
+  return (
+    <div
+      role="status"
+      className="w-full bg-amber-950/95 border-b border-amber-500/40 text-amber-100 px-4 py-2 text-xs sm:text-sm flex items-center justify-center gap-2 sticky top-0 z-50 backdrop-blur-xs"
+    >
+      <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+      <span className="font-medium text-center">
+        Read-Only Safe Mode is active — you can browse freely, while new form submissions and uploads are briefly paused.
+      </span>
+    </div>
+  );
+};

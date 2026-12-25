@@ -38,6 +38,12 @@ import { TopPicksReviewsScreen } from './screens/TopPicksReviewsScreen';
 import { QuotationsPaymentsScreen } from './screens/QuotationsPaymentsScreen';
 import { VendorsVenuesScreen } from './screens/VendorsVenuesScreen';
 import { AttendanceScreen } from './screens/AttendanceScreen';
+import {
+  PublicMaintenanceScreen,
+  PublicReadOnlyBanner,
+  useFirewallConfig,
+} from './components/firewall/PublicFirewallBanner';
+import { setQuotaCloudFlushEnabled } from './utils/firebaseQuotaTracker';
 import { resolveCustomPages } from './utils/customPages';
 
 function ActiveScreenRouter() {
@@ -152,9 +158,14 @@ function isAdminHash(hash: string): boolean {
 
 function UnifiedAppRouter() {
   const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
+  const { config: firewallConfig } = useFirewallConfig();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     isAdminHash(window.location.hash)
   );
+
+  useEffect(() => {
+    setQuotaCloudFlushEnabled(Boolean(authReady && firebaseUser?.uid && isAuthorizedAdmin));
+  }, [authReady, firebaseUser?.uid, isAuthorizedAdmin]);
 
   const openAdminRoute = () => {
     if (!isAdminHash(window.location.hash)) {
@@ -199,7 +210,15 @@ function UnifiedAppRouter() {
 
   // Default Route (/): Clean Public Customer Website with ZERO visible Admin UI
   if (!isAdminRoute) {
-    return <StorefrontPreviewScreen mode="public" onEnterAdmin={openAdminRoute} />;
+    if (firewallConfig.killSwitchEnabled && !isAuthorizedAdmin) {
+      return <PublicMaintenanceScreen message={firewallConfig.maintenanceMessage} />;
+    }
+    return (
+      <>
+        {firewallConfig.readOnlySafeModeEnabled && <PublicReadOnlyBanner />}
+        <StorefrontPreviewScreen mode="public" onEnterAdmin={openAdminRoute} />
+      </>
+    );
   }
 
   // Private Admin Route (#/oms-console): Strict Firebase Auth + Role Gate
