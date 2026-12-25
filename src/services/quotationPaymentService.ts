@@ -1,14 +1,16 @@
 import {
   collection,
   doc,
-  getDoc,
   limit,
-  onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   where,
 } from 'firebase/firestore';
+import {
+  getDoc,
+  onSnapshot,
+  setDoc,
+} from '../utils/trackedFirestore';
 import {
   auth,
   db,

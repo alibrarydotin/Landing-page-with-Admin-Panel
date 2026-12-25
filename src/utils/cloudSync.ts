@@ -1,4 +1,5 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, serverTimestamp } from 'firebase/firestore';
+import { getDoc, setDoc } from './trackedFirestore';
 import { db, isQuotaExceededError } from '../firebase';
 
 export type WorkspaceModuleKey =

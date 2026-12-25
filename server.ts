@@ -2063,6 +2063,92 @@ async function startServer() {
     }
   });
 
+  // Cached live USD -> INR FX rate for India 18% GST billing estimator (Store Owner only)
+  const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+  let fxRateCache: {
+    rate: number;
+    source: string;
+    rateDate: string;
+    fetchedAtMs: number;
+  } | null = null;
+
+  app.get('/api/vault/fx-rate', async (req: Request, res: Response) => {
+    try {
+      const authCheck = await verifyStaffRequest(req);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ ok: false, error: authCheck.error });
+        return;
+      }
+      if (!authCheck.isOwner) {
+        res.status(403).json({ ok: false, error: 'Store Owner access required.' });
+        return;
+      }
+
+      const forceRefresh = req.query.refresh === '1';
+      if (!forceRefresh && fxRateCache && Date.now() - fxRateCache.fetchedAtMs < FX_CACHE_TTL_MS) {
+        res.json({ ok: true, ...fxRateCache, cached: true });
+        return;
+      }
+
+      const providers = [
+        {
+          url: 'https://open.er-api.com/v6/latest/USD',
+          source: 'open.er-api.com',
+          parse: (d: any) => ({
+            rate: Number(d?.rates?.INR),
+            rateDate: String(d?.time_last_update_utc || new Date().toISOString()),
+          }),
+        },
+        {
+          url: 'https://api.frankfurter.app/latest?from=USD&to=INR',
+          source: 'frankfurter.app',
+          parse: (d: any) => ({
+            rate: Number(d?.rates?.INR),
+            rateDate: String(d?.date || new Date().toISOString()),
+          }),
+        },
+      ];
+
+      for (const p of providers) {
+        try {
+          const upstream = await fetch(p.url, { signal: AbortSignal.timeout(5000) });
+          if (!upstream.ok) continue;
+          const json = await upstream.json();
+          const parsed = p.parse(json);
+          if (Number.isFinite(parsed.rate) && parsed.rate >= 50 && parsed.rate <= 200) {
+            fxRateCache = {
+              rate: Number(parsed.rate.toFixed(2)),
+              source: p.source,
+              rateDate: parsed.rateDate,
+              fetchedAtMs: Date.now(),
+            };
+            res.json({ ok: true, ...fxRateCache, cached: false });
+            return;
+          }
+        } catch {
+          // Try next provider
+        }
+      }
+
+      if (fxRateCache) {
+        res.json({ ok: true, ...fxRateCache, cached: true, stale: true });
+        return;
+      }
+      res.json({
+        ok: true,
+        rate: 92.95,
+        source: 'fallback',
+        rateDate: new Date().toISOString(),
+        fetchedAtMs: Date.now(),
+        cached: false,
+        stale: true,
+      });
+    } catch (err) {
+      console.error('Vault fx-rate error:', err);
+      res.status(500).json({ ok: false, error: 'Failed to fetch live USD/INR exchange rate.' });
+    }
+  });
+
   // Automatic PC Webcam AI Face Recognition Attendance API
   app.use(
     '/api/attendance',

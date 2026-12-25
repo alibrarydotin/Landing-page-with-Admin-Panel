@@ -1,16 +1,18 @@
 import {
   collection,
-  deleteDoc,
   doc,
-  getDoc,
   limit,
-  onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
+import {
+  deleteDoc,
+  getDoc,
+  onSnapshot,
+  setDoc,
+  writeBatch,
+} from '../utils/trackedFirestore';
 import {
   buildInitialEquipmentAssets,
   buildInitialMasterVendors,

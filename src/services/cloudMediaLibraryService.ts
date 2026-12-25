@@ -1,16 +1,18 @@
 import {
   collection,
-  deleteDoc,
   doc,
-  getDocs,
   limit,
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
-  updateDoc,
   where,
 } from 'firebase/firestore';
+import {
+  deleteDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+} from '../utils/trackedFirestore';
 import {
   db,
   handleFirestoreError,

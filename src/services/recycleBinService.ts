@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, serverTimestamp } from 'firebase/firestore';
+import { deleteDoc, setDoc } from '../utils/trackedFirestore';
 import { auth, db, logFirestoreError, OperationType } from '../firebase';
 import {
   MasterCataloguePageDoc,

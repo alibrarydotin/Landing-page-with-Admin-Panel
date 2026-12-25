@@ -14,7 +14,7 @@ export const FIREBASE_OVERAGE_USD_PER_100K = {
   deletes: 0.02,
 } as const;
 
-export const DEFAULT_USD_TO_INR = 84.5;
+export const DEFAULT_USD_TO_INR = 92.95;
 export const DEFAULT_AUTO_CUTOFF_READS = 45_000;
 export const RATE_LIMIT_MAX_PER_MINUTE = 15;
 export const SHIELDED_QUERY_LIMIT = 20;
@@ -113,9 +113,74 @@ const pending: PendingDelta = {
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let canFlushToCloud = false;
+let isFlushing = false;
+let lifecycleListenersAttached = false;
+const pendingListeners = new Set<(total: number) => void>();
+
+function getPendingTotal(): number {
+  return (
+    pending.reads +
+    pending.writes +
+    pending.deletes +
+    pending.blockedRequests +
+    pending.rateLimitedRequests
+  );
+}
+
+function notifyPendingListeners(): void {
+  const total = getPendingTotal();
+  pendingListeners.forEach((cb) => {
+    try {
+      cb(total);
+    } catch {
+      // ignore subscriber errors
+    }
+  });
+}
+
+export function getPendingQuotaCount(): number {
+  return getPendingTotal();
+}
+
+export function subscribePendingQuotaCount(listener: (total: number) => void): () => void {
+  pendingListeners.add(listener);
+  listener(getPendingTotal());
+  return () => {
+    pendingListeners.delete(listener);
+  };
+}
+
+function attachLifecycleFlushListeners(): void {
+  if (lifecycleListenersAttached || typeof window === 'undefined') return;
+  lifecycleListenersAttached = true;
+
+  const flushOnHide = () => {
+    if (canFlushToCloud && getPendingTotal() > 0) {
+      void flushQuotaDeltas();
+    }
+  };
+
+  window.addEventListener('pagehide', flushOnHide);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushOnHide();
+    }
+  });
+}
 
 export function setQuotaCloudFlushEnabled(enabled: boolean): void {
   canFlushToCloud = enabled;
+  if (enabled) {
+    attachLifecycleFlushListeners();
+    if (flushTimer === null && getPendingTotal() > 0) {
+      flushTimer = setTimeout(() => {
+        void flushQuotaDeltas();
+      }, 25_000);
+    }
+  } else if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
 }
 
 export async function flushQuotaDeltas(): Promise<void> {
@@ -123,7 +188,7 @@ export async function flushQuotaDeltas(): Promise<void> {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  if (!canFlushToCloud) return;
+  if (!canFlushToCloud || isFlushing) return;
 
   const snapshot: PendingDelta = { ...pending };
   if (
@@ -141,7 +206,9 @@ export async function flushQuotaDeltas(): Promise<void> {
   pending.deletes = 0;
   pending.blockedRequests = 0;
   pending.rateLimitedRequests = 0;
+  notifyPendingListeners();
 
+  isFlushing = true;
   try {
     const dateKey = getTodayDateKey();
     const docId = getDailyStatsDocId(dateKey);
@@ -165,6 +232,9 @@ export async function flushQuotaDeltas(): Promise<void> {
     pending.deletes += snapshot.deletes;
     pending.blockedRequests += snapshot.blockedRequests;
     pending.rateLimitedRequests += snapshot.rateLimitedRequests;
+    notifyPendingListeners();
+  } finally {
+    isFlushing = false;
   }
 }
 
@@ -174,10 +244,11 @@ export function trackFirestoreOps(
 ): void {
   if (!Number.isFinite(count) || count <= 0) return;
   pending[kind] += Math.floor(count);
+  notifyPendingListeners();
   if (flushTimer === null && canFlushToCloud) {
     flushTimer = setTimeout(() => {
       void flushQuotaDeltas();
-    }, 15_000);
+    }, 25_000);
   }
 }
 

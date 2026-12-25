@@ -1,16 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   collection,
-  deleteDoc,
   doc,
   limit,
-  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+} from 'firebase/firestore';
+import {
+  deleteDoc,
+  onSnapshot,
   setDoc,
   updateDoc,
-} from 'firebase/firestore';
+} from '../utils/trackedFirestore';
 import { TeamChatPanel } from '../components/TeamChatPanel';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';

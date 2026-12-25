@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { onSnapshot } from '../../utils/trackedFirestore';
 import { Lock, ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
 import { db } from '../../firebase';
 import { subscribeSharedChannel } from '../../utils/firestoreSubscriptionHub';

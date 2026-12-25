@@ -12,19 +12,21 @@ import {
 } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   deleteField,
   doc,
-  getDoc,
-  getDocs,
   limit,
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
-  updateDoc,
   where,
 } from 'firebase/firestore';
+import {
+  deleteDoc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+} from '../utils/trackedFirestore';
 import {
   auth,
   db,

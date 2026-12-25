@@ -2,16 +2,18 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   arrayUnion,
   collection,
-  deleteDoc,
   doc,
   limit,
-  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+} from 'firebase/firestore';
+import {
+  deleteDoc,
+  onSnapshot,
   setDoc,
   updateDoc,
-} from 'firebase/firestore';
+} from '../utils/trackedFirestore';
 import { useAuth } from './AuthContext';
 import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../firebase';
 

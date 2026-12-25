@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
-  deleteDoc,
   doc,
-  getDoc,
-  increment,
   limit,
-  onSnapshot,
   query,
   serverTimestamp,
+} from 'firebase/firestore';
+import {
+  deleteDoc,
+  getDoc,
+  onSnapshot,
   setDoc,
   updateDoc,
-} from 'firebase/firestore';
+} from '../utils/trackedFirestore';
 import QRCode from 'qrcode';
 import {
   Activity,
@@ -71,8 +72,10 @@ import {
   DEFAULT_USD_TO_INR,
   FIREBASE_FREE_LIMITS,
   FIREBASE_OVERAGE_USD_PER_100K,
+  flushQuotaDeltas,
   getDailyStatsDocId,
   getTodayDateKey,
+  subscribePendingQuotaCount,
   syncObservedDailyReads,
   syncRuntimeFirewallState,
   type DailyQuotaStats,
@@ -307,6 +310,10 @@ export function ApiLicenseVaultScreen() {
   const [firewall, setFirewall] = useState<FirewallConfig>(DEFAULT_FIREWALL_CONFIG);
   const [savingFirewall, setSavingFirewall] = useState(false);
   const [usdRateDraft, setUsdRateDraft] = useState(String(DEFAULT_USD_TO_INR));
+  const [liveFxRate, setLiveFxRate] = useState<number | null>(null);
+  const [liveFxMeta, setLiveFxMeta] = useState<{ source: string; rateDate: string; stale?: boolean } | null>(null);
+  const [fxLoading, setFxLoading] = useState(false);
+  const [useManualFxRate, setUseManualFxRate] = useState(false);
   const [autoCutoffDraft, setAutoCutoffDraft] = useState(String(DEFAULT_AUTO_CUTOFF_READS));
   const [maintenanceMsgDraft, setMaintenanceMsgDraft] = useState(
     DEFAULT_FIREWALL_CONFIG.maintenanceMessage || ''
@@ -325,7 +332,12 @@ export function ApiLicenseVaultScreen() {
     rateLimitedRequests: 0,
   });
   const [statsLoading, setStatsLoading] = useState(false);
-  const [testingIncrement, setTestingIncrement] = useState(false);
+  const [flushingPending, setFlushingPending] = useState(false);
+  const [pendingOpsCount, setPendingOpsCount] = useState(0);
+
+  useEffect(() => {
+    return subscribePendingQuotaCount(setPendingOpsCount);
+  }, []);
 
   // -------------------------------------------------------------------------
   // Module 4: Env Inventory + Firestore Vault Entries State
@@ -510,7 +522,9 @@ export function ApiLicenseVaultScreen() {
               : DEFAULT_FIREWALL_CONFIG.maintenanceMessage,
         };
         setFirewall(next);
-        setUsdRateDraft(String(next.usdToInrRate));
+        if (!useManualFxRate && liveFxRate === null) {
+          setUsdRateDraft(String(next.usdToInrRate));
+        }
         setAutoCutoffDraft(String(next.autoCutoffReadsPerDay));
         setMaintenanceMsgDraft(next.maintenanceMessage || '');
         syncRuntimeFirewallState(next);
@@ -637,9 +651,48 @@ export function ApiLicenseVaultScreen() {
     }
   }, [firebaseUser]);
 
+  const fetchLiveFxRate = useCallback(
+    async (forceRefresh = false) => {
+      if (!firebaseUser) return;
+      setFxLoading(true);
+      try {
+        const idToken = await firebaseUser.getIdToken();
+        const res = await fetch(`/api/vault/fx-rate${forceRefresh ? '?refresh=1' : ''}`, {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          rate?: number;
+          source?: string;
+          rateDate?: string;
+          stale?: boolean;
+        };
+        if (res.ok && data.ok && typeof data.rate === 'number' && Number.isFinite(data.rate)) {
+          setLiveFxRate(data.rate);
+          setLiveFxMeta({
+            source: data.source || 'live',
+            rateDate: data.rateDate || '',
+            stale: data.stale,
+          });
+          setUseManualFxRate(false);
+          setUsdRateDraft(data.rate.toFixed(2));
+          if (forceRefresh) {
+            showToastRef.current(`Live USD → INR updated: ₹${data.rate.toFixed(2)}`);
+          }
+        }
+      } catch {
+        // Keep last valid rate quietly
+      } finally {
+        setFxLoading(false);
+      }
+    },
+    [firebaseUser]
+  );
+
   useEffect(() => {
     if (!isUnlocked || !isStoreOwner || !firebaseUid) return;
     void fetchEnvInventory();
+    void fetchLiveFxRate(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isUnlocked, isStoreOwner, firebaseUid]);
 
@@ -948,27 +1001,18 @@ export function ApiLicenseVaultScreen() {
     showToastRef.current('Downloaded hardened firestore.rules & storage.rules');
   };
 
-  const handleTestAtomicIncrement = async () => {
+  const handleFlushPendingUsage = async () => {
     if (!firebaseUid) return;
-    setTestingIncrement(true);
+    setFlushingPending(true);
     try {
-      const dateKey = getTodayDateKey();
-      const docId = getDailyStatsDocId(dateKey);
-      await setDoc(
-        doc(db, 'system_stats', docId),
-        {
-          dateKey,
-          reads: increment(1),
-          writes: increment(1),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
+      await flushQuotaDeltas();
+      showToastRef.current(
+        pendingOpsCount > 0
+          ? 'Buffered usage counts synced to system_stats'
+          : 'Usage counter is already up to date'
       );
-      showToastRef.current('Atomic daily counter incremented (+1 read, +1 write)');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'system_stats');
     } finally {
-      setTestingIncrement(false);
+      setFlushingPending(false);
     }
   };
 
@@ -1100,10 +1144,13 @@ export function ApiLicenseVaultScreen() {
     });
   }, [entries, categoryFilter, searchQuery]);
 
-  // Billing estimate
+  // Billing estimate (uses live server FX rate automatically unless manually overridden)
+  const effectiveUsdToInr = useManualFxRate
+    ? Number(usdRateDraft) || liveFxRate || firewall.usdToInrRate
+    : liveFxRate ?? firewall.usdToInrRate;
   const billing = useMemo(
-    () => calculateIndiaBillingEstimate(dailyStats, firewall.usdToInrRate),
-    [dailyStats, firewall.usdToInrRate]
+    () => calculateIndiaBillingEstimate(dailyStats, effectiveUsdToInr),
+    [dailyStats, effectiveUsdToInr]
   );
 
   // Theme helper classes
@@ -1664,7 +1711,7 @@ export function ApiLicenseVaultScreen() {
                   Firebase Usage &amp; Billing Health (India)
                 </h2>
                 <p className={`text-xs ${t.muted}`}>
-                  Counter doc: <code className="font-mono">system_stats/{getDailyStatsDocId(dailyStats.dateKey)}</code> (IST daily window)
+                  Live auto-tracking • <code className="font-mono">system_stats/{getDailyStatsDocId(dailyStats.dateKey)}</code> (IST, batched every 25s • official bill in Google Cloud Console)
                 </p>
               </div>
             </div>
@@ -1683,12 +1730,16 @@ export function ApiLicenseVaultScreen() {
               )}
               <button
                 type="button"
-                disabled={testingIncrement}
-                onClick={() => void handleTestAtomicIncrement()}
+                disabled={flushingPending}
+                onClick={() => void handleFlushPendingUsage()}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${t.ghostBtn}`}
               >
-                <Zap className="w-3.5 h-3.5" />
-                {testingIncrement ? 'Updating...' : 'Ping +1 Counter'}
+                <RefreshCw className={`w-3.5 h-3.5 ${flushingPending ? 'animate-spin' : ''}`} />
+                {flushingPending
+                  ? 'Syncing...'
+                  : pendingOpsCount > 0
+                  ? `Sync Now (+${pendingOpsCount})`
+                  : 'Live Sync Active'}
               </button>
             </div>
           </div>
@@ -1778,15 +1829,20 @@ export function ApiLicenseVaultScreen() {
                 );
               })}
 
-              <div className={`${t.subCard} sm:col-span-2 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs`}>
-                <span className={t.muted}>
-                  Blocked by Kill-Switch/Read-Only:{' '}
-                  <strong className={t.heading}>{dailyStats.blockedRequests}</strong>
-                </span>
-                <span className={t.muted}>
-                  Throttled by Bot Shield:{' '}
-                  <strong className="text-amber-400">{dailyStats.rateLimitedRequests}</strong>
-                </span>
+              <div className={`${t.subCard} sm:col-span-2 px-4 py-3 flex flex-col gap-2 text-xs`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className={t.muted}>
+                    Blocked by Kill-Switch/Read-Only:{' '}
+                    <strong className={t.heading}>{dailyStats.blockedRequests}</strong>
+                  </span>
+                  <span className={t.muted}>
+                    Throttled by Bot Shield:{' '}
+                    <strong className="text-amber-400">{dailyStats.rateLimitedRequests}</strong>
+                  </span>
+                </div>
+                <p className={`text-[11px] ${t.muted} leading-relaxed`}>
+                  Note: App counter tracks today&apos;s IST browser operations after tracking started. Firebase Console Overview shows Pacific Time (PT) day totals, plus <code className="font-mono">firestore.rules</code> lookups &amp; other devices/visitors.
+                </p>
               </div>
             </div>
 
@@ -1805,16 +1861,35 @@ export function ApiLicenseVaultScreen() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className={`block text-[11px] font-semibold ${t.muted} mb-1`}>
-                      USD → INR Rate (₹)
-                    </label>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className={`text-[11px] font-semibold ${t.muted}`}>
+                        USD → INR (₹)
+                      </label>
+                      <button
+                        type="button"
+                        disabled={fxLoading}
+                        onClick={() => void fetchLiveFxRate(true)}
+                        title={
+                          liveFxMeta
+                            ? `Source: ${liveFxMeta.source} • ${liveFxMeta.rateDate}`
+                            : 'Fetch live USD to INR rate'
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-2.5 h-2.5 ${fxLoading ? 'animate-spin' : ''}`} />
+                        {useManualFxRate ? 'Use Live' : liveFxRate ? 'Live' : 'Sync'}
+                      </button>
+                    </div>
                     <input
                       type="number"
                       step="0.01"
                       min={50}
                       max={200}
                       value={usdRateDraft}
-                      onChange={(e) => setUsdRateDraft(e.target.value)}
+                      onChange={(e) => {
+                        setUseManualFxRate(true);
+                        setUsdRateDraft(e.target.value);
+                      }}
                       className={`w-full px-3 py-1.5 text-sm font-mono ${t.input}`}
                     />
                   </div>

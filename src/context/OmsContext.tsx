@@ -1,20 +1,22 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
-  deleteDoc,
   deleteField,
   doc,
-  getDoc,
-  getDocs,
   limit,
-  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
-  updateDoc,
   where,
 } from 'firebase/firestore';
+import {
+  deleteDoc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from '../utils/trackedFirestore';
 import { useAuth } from './AuthContext';
 import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../firebase';
 import { moveToRecycleBin } from '../services/recycleBinService';

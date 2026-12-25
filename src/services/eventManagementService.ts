@@ -1,15 +1,17 @@
 import {
   collection,
-  deleteDoc,
   doc,
-  getDoc,
   limit,
-  onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   where,
 } from 'firebase/firestore';
+import {
+  deleteDoc,
+  getDoc,
+  onSnapshot,
+  setDoc,
+} from '../utils/trackedFirestore';
 import {
   auth,
   db,
