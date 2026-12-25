@@ -26,6 +26,9 @@ interface CentralMediaUploadDrawerProps {
   onSelectUrl: (url: string, record: CloudMediaRecord) => void;
   kindFilter?: CloudMediaFileKind | 'all';
   title?: string;
+  preferredProvider?: CloudStorageProviderId;
+  defaultCategory?: string;
+  strictProvider?: boolean;
 }
 
 export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> = ({
@@ -34,6 +37,9 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
   onSelectUrl,
   kindFilter = 'all',
   title = 'Select or Upload from PC',
+  preferredProvider,
+  defaultCategory,
+  strictProvider = false,
 }) => {
   const { userProfile, firebaseUser } = useAuth();
   const { setActiveModule, settings, showToast } = useOms();
@@ -43,9 +49,9 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const showToastRef = useRef(showToast);
-  const defaultProviderRef = useRef(settings.defaultMediaProvider);
+  const defaultProviderRef = useRef(preferredProvider || settings.defaultMediaProvider);
   showToastRef.current = showToast;
-  defaultProviderRef.current = settings.defaultMediaProvider;
+  defaultProviderRef.current = preferredProvider || settings.defaultMediaProvider;
   const [search, setSearch] = useState('');
   const [selectedKind, setSelectedKind] = useState<CloudMediaFileKind | 'all'>(kindFilter);
   const [selectedProvider, setSelectedProvider] = useState<CloudStorageProviderId | 'all'>('all');
@@ -82,7 +88,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
       try {
         const [statusResult, listResult] = await Promise.allSettled([
           fetchCloudProviderStatus(),
-          listCloudMediaRecords(150),
+          listCloudMediaRecords(150, { forceRefresh: isRefresh }),
         ]);
 
         if (reqId !== requestIdRef.current) return;
@@ -97,12 +103,16 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
             res.providers.some((p) => p.id === id && p.configured)
           );
           setConfiguredSyncProviders(activeSyncProviders);
-          const preferred = defaultProviderRef.current;
+          const preferred = preferredProvider || defaultProviderRef.current;
           const validPreferred = preferred
             ? res.providers.find((p) => p.id === preferred && p.configured)
             : undefined;
-          const firstExternal = res.providers.find((p) => !p.optional && p.configured);
-          setUploadProvider(validPreferred?.id || firstExternal?.id || '');
+          if (strictProvider && preferredProvider) {
+            setUploadProvider(validPreferred ? preferredProvider : '');
+          } else {
+            const firstExternal = res.providers.find((p) => !p.optional && p.configured);
+            setUploadProvider(validPreferred?.id || firstExternal?.id || '');
+          }
         }
 
         if (listResult.status === 'fulfilled') {
@@ -127,6 +137,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
               let added = 0;
               let totalRemote = 0;
               const syncedNames: string[] = [];
+              const newlySaved: CloudMediaRecord[] = [];
 
               for (const providerId of targetProviders) {
                 try {
@@ -143,7 +154,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
                     if (existingById.has(idKey) || existingByUrl.has(urlKey)) continue;
                     existingById.add(idKey);
                     existingByUrl.add(urlKey);
-                    await saveCloudMediaRecord({
+                    const created = await saveCloudMediaRecord({
                       fileName: f.fileName,
                       publicUrl: f.publicUrl,
                       provider: providerId,
@@ -161,6 +172,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
                       uploadedByUid: uploaderUid,
                       uploadedByEmail: uploaderEmail,
                     });
+                    newlySaved.push(created);
                     added += 1;
                   }
                 } catch {
@@ -170,8 +182,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
 
               if (reqId !== requestIdRef.current) return;
               if (added > 0) {
-                currentRecords = await listCloudMediaRecords(150);
-                if (reqId !== requestIdRef.current) return;
+                currentRecords = [...newlySaved.reverse(), ...currentRecords];
                 setRecords(currentRecords);
               }
               const label = syncedNames.join(' & ');
@@ -227,6 +238,13 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
       return;
     }
 
+    const targetCategory =
+      defaultCategory || (check.fileKind === 'document' ? 'certifications-pdf' : check.fileKind === 'video' ? 'hero-banners' : 'products');
+    if (kindFilter === 'document' && check.fileKind !== 'document') {
+      setUploadError('Please select a valid .PDF document.');
+      return;
+    }
+
     setUploading(true);
     setUploadProgress(5);
     setUploadStage('Starting upload...');
@@ -236,7 +254,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
     try {
       const result = await uploadFileToCloudProvider(file, {
         provider: uploadProvider,
-        category: check.fileKind === 'video' ? 'hero-banners' : 'products',
+        category: targetCategory,
         onProgress: (pct, label) => {
           setUploadProgress(pct);
           setUploadStage(label);
@@ -253,7 +271,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
         resourceType: result.resourceType,
         mimeType: result.mimeType,
         fileKind: result.fileKind,
-        category: check.fileKind === 'video' ? 'hero-banners' : 'products',
+        category: targetCategory,
         sizeBytes: result.sizeBytes,
         width: result.width,
         height: result.height,
@@ -365,7 +383,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
             <input
               ref={fileInputRef}
               type="file"
-              accept={ALLOWED_MEDIA_ACCEPT}
+              accept={kindFilter === 'document' ? '.pdf,application/pdf' : ALLOWED_MEDIA_ACCEPT}
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

@@ -43,7 +43,7 @@ import {
   PublicReadOnlyBanner,
   useFirewallConfig,
 } from './components/firewall/PublicFirewallBanner';
-import { setQuotaCloudFlushEnabled } from './utils/firebaseQuotaTracker';
+import { setQuotaCloudFlushEnabled, setRuntimeUserIsAdmin } from './utils/firebaseQuotaTracker';
 import { resolveCustomPages } from './utils/customPages';
 
 function ActiveScreenRouter() {
@@ -164,7 +164,9 @@ function UnifiedAppRouter() {
   );
 
   useEffect(() => {
-    setQuotaCloudFlushEnabled(Boolean(authReady && firebaseUser?.uid && isAuthorizedAdmin));
+    const adminActive = Boolean(authReady && firebaseUser?.uid && isAuthorizedAdmin);
+    setQuotaCloudFlushEnabled(adminActive);
+    setRuntimeUserIsAdmin(adminActive);
   }, [authReady, firebaseUser?.uid, isAuthorizedAdmin]);
 
   const openAdminRoute = () => {

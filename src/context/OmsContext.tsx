@@ -248,6 +248,16 @@ function hydrateGiftItemsList(items: GiftCatalogItem[]): GiftCatalogItem[] {
 }
 
 const STORAGE_KEY = 'oms_admin_state_v3';
+const TRUST_CREDENTIALS_CACHE_TTL_MS = 10 * 60 * 1000;
+const PUBLIC_STOREFRONT_CACHE_TTL_MS = 5 * 60 * 1000;
+
+let adminTrustCredsCache: { creds: TrustCredential[]; fetchedAtMs: number } | null = null;
+let publicStorefrontCache: { updates: Partial<PersistedData>; fetchedAtMs: number } | null = null;
+
+function invalidateTrustCredsCache(): void {
+  adminTrustCredsCache = null;
+  publicStorefrontCache = null;
+}
 const LEGACY_STORAGE_KEY = 'oms_admin_state_v2';
 
 function buildDefaultData(): PersistedData {
@@ -909,6 +919,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     void setDoc(doc(db, 'trustCredentials', cred.id), payload)
       .then(() => {
         pendingLocalCredIdsRef.current.delete(cred.id);
+        invalidateTrustCredsCache();
       })
       .catch((err) => {
         if (isQuotaExceededError(err)) {
@@ -1619,6 +1630,35 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     const baselineOrder = new Map(INITIAL_TRUST_CREDENTIALS.map((c, idx) => [c.id, idx]));
 
     const loadTrustCredentialsOnce = async () => {
+      // Reuse in-memory session cache to avoid re-reading heavy base64 PDF trustCredentials docs
+      if (
+        adminTrustCredsCache &&
+        Date.now() - adminTrustCredsCache.fetchedAtMs < TRUST_CREDENTIALS_CACHE_TTL_MS
+      ) {
+        const cachedCreds = adminTrustCredsCache.creds;
+        if (!active || cachedCreds.length === 0) return;
+        const deletedIds = getDeletedCredentialIds();
+        setData((prev) => {
+          const mergedMap = new Map<string, TrustCredential>();
+          cachedCreds.forEach((c) => {
+            if (!deletedIds.has(c.id)) mergedMap.set(c.id, c);
+          });
+          prev.trustCredentials.forEach((c) => {
+            if (
+              !mergedMap.has(c.id) &&
+              !deletedIds.has(c.id) &&
+              (pendingLocalCredIdsRef.current.has(c.id) || !baselineIds.has(c.id))
+            ) {
+              mergedMap.set(c.id, c);
+            }
+          });
+          return {
+            ...prev,
+            trustCredentials: Array.from(mergedMap.values()),
+          };
+        });
+        return;
+      }
       try {
         const qCreds = query(collection(db, 'trustCredentials'), limit(25));
         const snapshot = await getDocs(qCreds);
@@ -1645,6 +1685,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
             uploadedAt: typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
           };
         });
+        adminTrustCredsCache = { creds: remoteCreds, fetchedAtMs: Date.now() };
 
         const remoteIds = new Set(remoteCreds.map((c) => c.id));
         const deletedIds = getDeletedCredentialIds();
@@ -1735,6 +1776,19 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     let active = true;
 
     const loadPublicStorefrontData = async () => {
+      if (
+        publicStorefrontCache &&
+        Date.now() - publicStorefrontCache.fetchedAtMs < PUBLIC_STOREFRONT_CACHE_TTL_MS
+      ) {
+        if (active) {
+          setData((prev) => ({
+            ...prev,
+            ...publicStorefrontCache!.updates,
+          }));
+        }
+        return;
+      }
+
       const publicKeys: WorkspaceModuleKey[] = [
         'settings',
         'menu',
@@ -1907,6 +1961,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         // Fallback to local seed credentials if offline or quota-limited
       }
 
+      if (hasAnyUpdate) {
+        publicStorefrontCache = { updates: remoteUpdates, fetchedAtMs: Date.now() };
+      }
       if (active && hasAnyUpdate) {
         setData((prev) => ({
           ...prev,
@@ -4844,6 +4901,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       trustCredentials: prev.trustCredentials.filter((c) => c.id !== id),
     }));
     if (firebaseUser && isStoreOwner && !quotaPausedRef.current) {
+      invalidateTrustCredsCache();
       void deleteDoc(doc(db, 'trustCredentials', id)).catch((err) => {
         if (isQuotaExceededError(err)) {
           quotaPausedRef.current = true;

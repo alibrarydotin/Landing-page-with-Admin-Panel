@@ -1,10 +1,18 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { CentralMediaUploadDrawer } from '../components/media/CentralMediaUploadDrawer';
 import { PdfCredentialViewerModal } from '../components/PdfCredentialViewerModal';
 import { PdfThumbnailPreview } from '../components/PdfThumbnailPreview';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { TrustCredential, TrustCredentialCategory } from '../types/oms';
-import { processPdfDocumentFile } from '../utils/mediaTools';
+import {
+  appendMediaUploadLog,
+  saveCloudMediaRecord,
+} from '../services/cloudMediaLibraryService';
+import type { CloudMediaRecord, TrustCredential, TrustCredentialCategory } from '../types/oms';
+import {
+  uploadFileToCloudProvider,
+  validateMediaFileClient,
+} from '../utils/cloudMediaRouter';
 import {
   downloadCredentialPdf,
   downloadCredentialsRegisterA4Pdf,
@@ -56,7 +64,7 @@ function getTodayIso(): string {
 }
 
 export function CertificationsAwardsScreen() {
-  const { userProfile } = useAuth();
+  const { userProfile, firebaseUser } = useAuth();
   const {
     trustCredentials,
     settings,
@@ -70,14 +78,22 @@ export function CertificationsAwardsScreen() {
     showToast,
   } = useOms();
 
+  const uploaderUid = userProfile?.uid || firebaseUser?.uid || '';
+  const uploaderEmail = userProfile?.email || firebaseUser?.email || '';
+
   const [categoryFilter, setCategoryFilter] = useState<'All' | TrustCredentialCategory>('All');
   const [search, setSearch] = useState('');
   const [viewingCred, setViewingCred] = useState<TrustCredential | null>(null);
   const [exportingPortfolio, setExportingPortfolio] = useState(false);
 
-  // Quick PDF replace directly from card
+  // Quick Cloudinary PDF replace directly from card
   const quickPdfInputRef = useRef<HTMLInputElement | null>(null);
   const [quickPdfTargetId, setQuickPdfTargetId] = useState<string | null>(null);
+  const [quickUploadingId, setQuickUploadingId] = useState<string | null>(null);
+
+  // Central Media Library picker drawer state (card quick-pick or modal pick)
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryTargetCredId, setLibraryTargetCredId] = useState<string | null>(null);
 
   // Add / Edit modal state
   const modalPdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -97,6 +113,7 @@ export function CertificationsAwardsScreen() {
   const [pdfFileName, setPdfFileName] = useState<string | undefined>(undefined);
   const [pdfSizeKb, setPdfSizeKb] = useState<number | undefined>(undefined);
   const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [uploadStage, setUploadStage] = useState('');
 
   const activeOutlet = useMemo(
     () =>
@@ -162,25 +179,88 @@ export function CertificationsAwardsScreen() {
     setModalOpen(true);
   };
 
+  const uploadPdfToCloudinary = async (
+    file: File,
+    onProgress?: (pct: number, stage: string) => void
+  ): Promise<{ url: string; fileName: string; sizeKb: number }> => {
+    const check = validateMediaFileClient(file);
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
+    if (check.fileKind !== 'document') {
+      throw new Error('Please choose a valid .PDF document.');
+    }
+    const headerSlice = await file.slice(0, 5).text();
+    if (!headerSlice.startsWith('%PDF')) {
+      throw new Error('Selected file is not a valid PDF document.');
+    }
+
+    const uploaded = await uploadFileToCloudProvider(file, {
+      provider: 'cloudinary',
+      category: 'certifications-pdf',
+      onProgress,
+    });
+
+    try {
+      await saveCloudMediaRecord({
+        fileName: file.name,
+        publicUrl: uploaded.publicUrl,
+        provider: 'cloudinary',
+        providerFileId: uploaded.providerFileId,
+        resourceType: uploaded.resourceType || 'raw',
+        mimeType: uploaded.mimeType,
+        fileKind: 'document',
+        category: 'certifications-pdf',
+        sizeBytes: uploaded.sizeBytes,
+        verified: uploaded.verified,
+        uploadedByUid: uploaderUid,
+        uploadedByEmail: uploaderEmail,
+      });
+      await appendMediaUploadLog({
+        action: 'upload',
+        provider: 'cloudinary',
+        fileName: file.name,
+        publicUrl: uploaded.publicUrl,
+        status: 'success',
+        errorMessage: uploaded.verificationWarning,
+        uploadedByUid: uploaderUid,
+        uploadedByEmail: uploaderEmail,
+      });
+    } catch {
+      // Cloudinary upload succeeded; don't block attaching its verified URL if library log write hits quota
+    }
+
+    return {
+      url: uploaded.publicUrl,
+      fileName: file.name,
+      sizeKb: Math.max(1, Math.round(uploaded.sizeBytes / 1024)),
+    };
+  };
+
   const handleModalPdfChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setUploadingPdf(true);
+    setUploadStage('Uploading PDF to Cloudinary...');
     try {
-      const processed = await processPdfDocumentFile(file);
-      setPdfDataUrl(processed.dataUrl);
-      setPdfFileName(processed.fileName);
-      setPdfSizeKb(processed.sizeKb);
-      showToast(`Attached official PDF: ${processed.fileName} (${processed.sizeKb} KB)`);
+      const uploaded = await uploadPdfToCloudinary(file, (pct, stage) => {
+        setUploadStage(`${stage} (${pct}%)`);
+      });
+      setPdfDataUrl(uploaded.url);
+      setPdfFileName(uploaded.fileName);
+      setPdfSizeKb(uploaded.sizeKb);
+      showToast(`Uploaded to Cloudinary: ${uploaded.fileName} (${uploaded.sizeKb} KB)`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Please choose a valid .pdf file under 600 KB');
+      showToast(err instanceof Error ? err.message : 'Cloudinary PDF upload failed.');
     } finally {
       setUploadingPdf(false);
+      setUploadStage('');
     }
   };
 
   const triggerQuickPdfUpload = (credId: string) => {
+    if (quickUploadingId) return;
     setQuickPdfTargetId(credId);
     if (quickPdfInputRef.current) {
       quickPdfInputRef.current.value = '';
@@ -196,19 +276,56 @@ export function CertificationsAwardsScreen() {
     if (!file || !targetId) return;
     const found = trustCredentials.find((c) => c.id === targetId);
     if (!found) return;
+    setQuickUploadingId(targetId);
     try {
-      const processed = await processPdfDocumentFile(file);
+      const uploaded = await uploadPdfToCloudinary(file);
       updateTrustCredential({
         ...found,
-        pdfDataUrl: processed.dataUrl,
-        pdfFileName: processed.fileName,
-        pdfSizeKb: processed.sizeKb,
+        pdfDataUrl: uploaded.url,
+        pdfFileName: uploaded.fileName,
+        pdfSizeKb: uploaded.sizeKb,
         uploadedAt: getTodayIso(),
       });
-      showToast(`Uploaded official PDF (${processed.sizeKb} KB) for "${found.title}"`);
+      showToast(`Saved to Cloudinary (${uploaded.sizeKb} KB) for "${found.title}"`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Invalid PDF file');
+      showToast(err instanceof Error ? err.message : 'Cloudinary PDF upload failed.');
+    } finally {
+      setQuickUploadingId(null);
     }
+  };
+
+  const openLibraryForCard = (credId: string) => {
+    setLibraryTargetCredId(credId);
+    setLibraryOpen(true);
+  };
+
+  const openLibraryForModal = () => {
+    setLibraryTargetCredId(null);
+    setLibraryOpen(true);
+  };
+
+  const handleLibraryPdfSelected = (url: string, rec: CloudMediaRecord) => {
+    const sizeKb = Math.max(1, Math.round((rec.sizeBytes || 1024) / 1024));
+    const fileName = rec.fileName || 'certificate.pdf';
+    if (libraryTargetCredId) {
+      const found = trustCredentials.find((c) => c.id === libraryTargetCredId);
+      if (found) {
+        updateTrustCredential({
+          ...found,
+          pdfDataUrl: url,
+          pdfFileName: fileName,
+          pdfSizeKb: sizeKb,
+          uploadedAt: getTodayIso(),
+        });
+        showToast(`Linked cloud PDF "${fileName}" to "${found.title}"`);
+      }
+      setLibraryTargetCredId(null);
+      return;
+    }
+    setPdfDataUrl(url);
+    setPdfFileName(fileName);
+    setPdfSizeKb(sizeKb);
+    showToast(`Selected PDF from Library: ${fileName} (${sizeKb} KB)`);
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -545,40 +662,76 @@ export function CertificationsAwardsScreen() {
                 </p>
 
                 {/* PDF Document Attachment Status Strip */}
-                <div className="rounded-md border border-dashed border-light-primary/35 bg-light-surface-container-low/60 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`material-symbols-outlined text-xl shrink-0 ${
-                        cred.pdfDataUrl ? 'text-light-error' : 'text-light-primary'
-                      }`}
-                      aria-hidden="true"
-                    >
-                      picture_as_pdf
-                    </span>
-                    <div className="min-w-0">
-                      <p className="font-label text-xs font-semibold text-light-on-surface truncate">
-                        {cred.pdfDataUrl
-                          ? `Uploaded Official PDF: ${cred.pdfFileName || 'document.pdf'}`
-                          : 'Auto-Generated Branded Verification PDF Ready'}
-                      </p>
-                      <p className="font-body text-[11px] text-light-on-surface-variant">
-                        {cred.pdfDataUrl
-                          ? `${cred.pdfSizeKb ?? '?'} KB · Synced to Cloud & Landing Page`
-                          : 'Upload your original scanned .pdf file anytime for direct display'}
-                      </p>
+                {(() => {
+                  const isCloudinaryPdf = Boolean(cred.pdfDataUrl?.includes('res.cloudinary.com'));
+                  const isCloudUrlPdf = Boolean(cred.pdfDataUrl?.startsWith('https://'));
+                  const isLegacyBase64 = Boolean(cred.pdfDataUrl?.startsWith('data:application/pdf'));
+                  const isThisUploading = quickUploadingId === cred.id;
+                  return (
+                    <div className="rounded-md border border-dashed border-light-primary/35 bg-light-surface-container-low/60 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`material-symbols-outlined text-xl shrink-0 ${
+                            cred.pdfDataUrl ? 'text-light-error' : 'text-light-primary'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          picture_as_pdf
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-label text-xs font-semibold text-light-on-surface truncate">
+                            {cred.pdfDataUrl
+                              ? `Uploaded Official PDF: ${cred.pdfFileName || 'document.pdf'}`
+                              : 'Auto-Generated Branded Verification PDF Ready'}
+                          </p>
+                          <p className="font-body text-[11px] text-light-on-surface-variant">
+                            {isCloudinaryPdf
+                              ? `${cred.pdfSizeKb ?? '?'} KB · Saved on Cloudinary (Light Firestore)`
+                              : isCloudUrlPdf
+                                ? `${cred.pdfSizeKb ?? '?'} KB · Cloud PDF URL (Light Firestore)`
+                                : isLegacyBase64
+                                  ? `${cred.pdfSizeKb ?? '?'} KB · Old Firestore Base64 — Replace/Library se Cloudinary par shift karein`
+                                  : 'Upload .pdf directly to Cloudinary or choose from Library'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={Boolean(quickUploadingId)}
+                          onClick={() => openLibraryForCard(cred.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-surface-bright border border-light-outline-variant text-light-on-surface font-label text-label-sm hover:border-light-primary hover:text-light-primary transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                          title="Choose PDF certificate from Central Media Library"
+                        >
+                          <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                            perm_media
+                          </span>
+                          <span>Library</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(quickUploadingId)}
+                          onClick={() => triggerQuickPdfUpload(cred.id)}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-light-surface-bright border border-light-outline-variant text-light-primary font-label text-label-sm hover:bg-light-primary hover:text-light-on-primary transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        >
+                          <span
+                            className={`material-symbols-outlined text-sm ${isThisUploading ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          >
+                            {isThisUploading ? 'progress_activity' : 'upload_file'}
+                          </span>
+                          <span>
+                            {isThisUploading
+                              ? 'Uploading...'
+                              : cred.pdfDataUrl
+                                ? 'Replace PDF'
+                                : 'Upload .PDF'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => triggerQuickPdfUpload(cred.id)}
-                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-light-surface-bright border border-light-outline-variant text-light-primary font-label text-label-sm hover:bg-light-primary hover:text-light-on-primary transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-sm" aria-hidden="true">
-                      upload_file
-                    </span>
-                    <span>{cred.pdfDataUrl ? 'Replace PDF' : 'Upload .PDF'}</span>
-                  </button>
-                </div>
+                  );
+                })()}
               </div>
 
               {/* Card Action Footer */}
@@ -787,34 +940,57 @@ export function CertificationsAwardsScreen() {
                     <p className="font-label text-label-md text-light-on-surface truncate">
                       {pdfDataUrl
                         ? `Attached: ${pdfFileName || 'official-document.pdf'} (${pdfSizeKb ?? '?'} KB)`
-                        : 'Upload Official .PDF Certificate / Licence (Optional)'}
+                        : 'Upload Official .PDF Certificate / Licence (Cloudinary)'}
                     </p>
                     <p className="font-body text-body-sm text-light-on-surface-variant">
-                      PDF format only (up to 600 KB). If left blank, a crystal-clear branded verification PDF is auto-generated.
+                      {uploadingPdf && uploadStage
+                        ? uploadStage
+                        : pdfDataUrl?.includes('res.cloudinary.com')
+                          ? 'Saved on Cloudinary — Firestore stores only the lightweight HTTPS URL.'
+                          : pdfDataUrl?.startsWith('data:application/pdf')
+                            ? 'Old Firestore Base64 PDF — click Change PDF or Library to move it to Cloudinary.'
+                            : 'PDF uploads directly to Cloudinary (up to 25 MB) and saves only its URL in Firestore.'}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={uploadingPdf}
+                    onClick={openLibraryForModal}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-light-outline-variant bg-light-surface-bright text-light-on-surface font-label text-label-sm hover:border-light-primary hover:text-light-primary disabled:opacity-50 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-base" aria-hidden="true">
+                      perm_media
+                    </span>
+                    <span>Library</span>
+                  </button>
                   <button
                     type="button"
                     disabled={uploadingPdf}
                     onClick={() => modalPdfInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm hover:opacity-95 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-light-secondary text-light-on-secondary font-label text-label-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-base" aria-hidden="true">
-                      upload_file
+                    <span
+                      className={`material-symbols-outlined text-base ${uploadingPdf ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {uploadingPdf ? 'progress_activity' : 'upload_file'}
                     </span>
-                    <span>{uploadingPdf ? 'Reading PDF...' : pdfDataUrl ? 'Change PDF' : 'Choose .PDF File'}</span>
+                    <span>
+                      {uploadingPdf ? 'Uploading...' : pdfDataUrl ? 'Change PDF' : 'Choose .PDF File'}
+                    </span>
                   </button>
                   {pdfDataUrl && (
                     <button
                       type="button"
+                      disabled={uploadingPdf}
                       onClick={() => {
                         setPdfDataUrl(undefined);
                         setPdfFileName(undefined);
                         setPdfSizeKb(undefined);
                       }}
-                      className="text-xs font-semibold text-light-error underline cursor-pointer"
+                      className="text-xs font-semibold text-light-error underline cursor-pointer disabled:opacity-50"
                     >
                       Remove
                     </button>
@@ -887,6 +1063,21 @@ export function CertificationsAwardsScreen() {
         settings={settings}
         outlet={activeOutlet}
         onClose={() => setViewingCred(null)}
+      />
+
+      {/* Central Media Library PDF Picker (strictly uploads to Cloudinary) */}
+      <CentralMediaUploadDrawer
+        open={libraryOpen}
+        onClose={() => {
+          setLibraryOpen(false);
+          setLibraryTargetCredId(null);
+        }}
+        onSelectUrl={handleLibraryPdfSelected}
+        kindFilter="document"
+        preferredProvider="cloudinary"
+        strictProvider
+        defaultCategory="certifications-pdf"
+        title="Select or Upload PDF Certificate (Cloudinary)"
       />
     </div>
   );

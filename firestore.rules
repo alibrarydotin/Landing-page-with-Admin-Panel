@@ -112,6 +112,20 @@ service cloud.firestore {
       return isAdmin() || staffOutletMatches(targetOutletId);
     }
 
+    function isFirewallKillSwitchOff() {
+      return !exists(/databases/$(database)/documents/system_security/firewall_config) ||
+        get(/databases/$(database)/documents/system_security/firewall_config).data.killSwitchEnabled != true;
+    }
+
+    function isFirewallReadOnlyOff() {
+      return !exists(/databases/$(database)/documents/system_security/firewall_config) ||
+        get(/databases/$(database)/documents/system_security/firewall_config).data.readOnlySafeModeEnabled != true;
+    }
+
+    function canWriteUnderFirewall() {
+      return isAdmin() || (isFirewallKillSwitchOff() && isFirewallReadOnlyOff());
+    }
+
     // ---------------------------------------------------------
     // Validation Blueprints (Anti-Update-Gap)
     // ---------------------------------------------------------
@@ -387,6 +401,7 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser() &&
         isValidId(orderId) &&
+        canWriteUnderFirewall() &&
         isValidOrder(incoming()) &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
@@ -406,12 +421,14 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
+            canWriteUnderFirewall() &&
             canAccessOutlet(existing().outletId) &&
             !(existing().status in ['Completed', 'Cancelled']) &&
             incoming().status != 'Cancelled' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'prepMinutesElapsed', 'itemsSummary', 'items', 'customerName', 'customerPhone', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'paymentMethod', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'updatedByUid', 'updatedAt'])
           ) ||
           (
+            canWriteUnderFirewall() &&
             canAccessOutlet(existing().outletId) &&
             incoming().status == existing().status &&
             incoming().diff(existing()).affectedKeys().hasOnly(['reprintCount', 'updatedByUid', 'updatedAt'])
@@ -434,6 +451,7 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser() &&
         isValidId(inquiryId) &&
+        canWriteUnderFirewall() &&
         isValidCateringInquiry(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -451,6 +469,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
+            canWriteUnderFirewall() &&
             isStaff() &&
             !(existing().status in ['Completed', 'Cancelled']) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'estimatedBudget', 'updatedAt'])
@@ -1080,6 +1099,7 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser() &&
         isValidId(enquiryId) &&
+        canWriteUnderFirewall() &&
         isValidCustomerEnquiry(incoming(), enquiryId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -1091,6 +1111,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() &&
         isValidId(enquiryId) &&
         isStaff() &&
+        canWriteUnderFirewall() &&
         isValidCustomerEnquiry(incoming(), enquiryId) &&
         incoming().id == existing().id &&
         incoming().customerUid == existing().customerUid &&
@@ -2109,12 +2130,16 @@ service cloud.firestore {
 
     function isValidFirewallConfig(data) {
       return data.keys().hasAll(['killSwitchEnabled', 'rateLimitShieldEnabled', 'readOnlySafeModeEnabled', 'usdToInrRate', 'autoCutoffReadsPerDay', 'updatedBy', 'updatedAt']) &&
-        data.keys().hasOnly(['killSwitchEnabled', 'rateLimitShieldEnabled', 'readOnlySafeModeEnabled', 'usdToInrRate', 'autoCutoffReadsPerDay', 'maintenanceMessage', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['killSwitchEnabled', 'rateLimitShieldEnabled', 'readOnlySafeModeEnabled', 'usdToInrRate', 'autoCutoffReadsPerDay', 'rateLimitMaxPerMinute', 'shieldQueryLimit', 'alertReadsThreshold', 'alertBlockedThreshold', 'maintenanceMessage', 'updatedBy', 'updatedAt']) &&
         data.killSwitchEnabled is bool &&
         data.rateLimitShieldEnabled is bool &&
         data.readOnlySafeModeEnabled is bool &&
         isNum(data.usdToInrRate, 50, 200) &&
         isNum(data.autoCutoffReadsPerDay, 1000, 500000) &&
+        (!('rateLimitMaxPerMinute' in data) || isNum(data.rateLimitMaxPerMinute, 5, 200)) &&
+        (!('shieldQueryLimit' in data) || isNum(data.shieldQueryLimit, 5, 200)) &&
+        (!('alertReadsThreshold' in data) || isNum(data.alertReadsThreshold, 1000, 200000)) &&
+        (!('alertBlockedThreshold' in data) || isNum(data.alertBlockedThreshold, 1, 500)) &&
         isOptStr(data, 'maintenanceMessage', 300) &&
         data.updatedBy is string && data.updatedBy == request.auth.uid && data.updatedBy.size() <= 128 &&
         data.updatedAt is timestamp;

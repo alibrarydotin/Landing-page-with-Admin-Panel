@@ -180,11 +180,11 @@ export function MediaLibraryScreen() {
     setProvidersLoading(false);
   }, []);
 
-  const refreshLibrary = useCallback(async (showSpinner = false) => {
+  const refreshLibrary = useCallback(async (showSpinner = false, forceRefresh = false) => {
     if (showSpinner) setRecordsLoading(true);
     setLibraryError(null);
     try {
-      const list = await listCloudMediaRecords(150);
+      const list = await listCloudMediaRecords(150, { forceRefresh });
       setRecords(list);
       setRulesBlocked(false);
       setQuotaBlocked(false);
@@ -236,7 +236,7 @@ export function MediaLibraryScreen() {
     setSyncingImageKit(true);
     setLibraryError(null);
     try {
-      const latestRecords = await listCloudMediaRecords(200);
+      const latestRecords = await listCloudMediaRecords(150);
       const existingById = new Set(
         latestRecords.map((r) => `${r.provider}:${r.providerFileId.trim().toLowerCase()}`)
       );
@@ -247,6 +247,7 @@ export function MediaLibraryScreen() {
       let added = 0;
       let totalRemote = 0;
       const syncedNames: string[] = [];
+      const newlySaved: CloudMediaRecord[] = [];
 
       for (const providerId of targets) {
         const remoteFiles =
@@ -262,7 +263,7 @@ export function MediaLibraryScreen() {
           if (existingById.has(idKey) || existingByUrl.has(urlKey)) continue;
           existingById.add(idKey);
           existingByUrl.add(urlKey);
-          await saveCloudMediaRecord({
+          const created = await saveCloudMediaRecord({
             fileName: f.fileName,
             publicUrl: f.publicUrl,
             provider: providerId,
@@ -280,13 +281,18 @@ export function MediaLibraryScreen() {
             uploadedByUid: uploaderUid,
             uploadedByEmail: uploaderEmail,
           });
+          newlySaved.push(created);
           added += 1;
         }
       }
 
       setRulesBlocked(false);
       setQuotaBlocked(false);
-      await refreshLibrary(true);
+      if (newlySaved.length > 0) {
+        setRecords([...newlySaved.reverse(), ...latestRecords]);
+      } else {
+        setRecords(latestRecords);
+      }
       const label = syncedNames.join(' & ');
       showToast(
         added > 0
@@ -328,12 +334,13 @@ export function MediaLibraryScreen() {
     }
   };
 
-  const refreshLogs = useCallback(async (showSpinner = false) => {
+  const refreshLogs = useCallback(async (showSpinner = false, forceRefresh = false) => {
     if (showSpinner) setLogsLoading(true);
     try {
       const list = await listMediaUploadLogs(30, {
         isOwner: isStoreOwnerRef.current,
         uid: uploaderUidRef.current,
+        forceRefresh,
       });
       setLogs(list);
     } catch (err) {
@@ -547,7 +554,7 @@ export function MediaLibraryScreen() {
         });
         setRecords((prev) => [savedRec, ...prev.filter((r) => r.id !== savedRec.id)]);
 
-        await appendMediaUploadLog({
+        const logEntry = await appendMediaUploadLog({
           action: 'upload',
           provider: result.provider,
           fileName: item.file.name,
@@ -557,6 +564,9 @@ export function MediaLibraryScreen() {
           uploadedByUid: uploaderUid,
           uploadedByEmail: uploaderEmail,
         });
+        if (logEntry) {
+          setLogs((prev) => [logEntry, ...prev.filter((l) => l.id !== logEntry.id)].slice(0, 60));
+        }
 
         successCount += 1;
         setQueue((prev) =>
@@ -591,7 +601,7 @@ export function MediaLibraryScreen() {
         } else if (isPermError) {
           setRulesBlocked(true);
         } else {
-          await appendMediaUploadLog({
+          const errLog = await appendMediaUploadLog({
             action: 'error',
             provider: selectedProvider,
             fileName: item.file.name,
@@ -601,6 +611,9 @@ export function MediaLibraryScreen() {
             uploadedByUid: uploaderUid,
             uploadedByEmail: uploaderEmail,
           });
+          if (errLog) {
+            setLogs((prev) => [errLog, ...prev.filter((l) => l.id !== errLog.id)].slice(0, 60));
+          }
         }
 
         setQueue((prev) =>
@@ -621,7 +634,7 @@ export function MediaLibraryScreen() {
 
     setIsUploadingBatch(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
-    await Promise.all([refreshProviderStatus(), refreshLibrary(true), refreshLogs(true)]);
+    await refreshProviderStatus();
     if (successCount > 0 && failCount === 0) {
       const msg = `${successCount} file${successCount === 1 ? '' : 's'} uploaded & saved to Central Media Library.`;
       setLastUploadNotice(msg);
@@ -681,13 +694,13 @@ export function MediaLibraryScreen() {
         .map((t) => t.trim())
         .filter(Boolean)
         .slice(0, 15);
-      await updateCloudMediaRecord(editRecord, {
+      const updated = await updateCloudMediaRecord(editRecord, {
         fileName: editFileName.trim() || editRecord.fileName,
         category: editCategory,
         altText: editAltText.trim(),
         tags,
       });
-      await refreshLibrary();
+      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setEditRecord(null);
       showToast('Media metadata updated.');
     } catch (err) {
@@ -729,7 +742,7 @@ export function MediaLibraryScreen() {
         },
       });
 
-      await updateCloudMediaRecord(replaceRecord, {
+      const updated = await updateCloudMediaRecord(replaceRecord, {
         fileName: replaceFile.name,
         publicUrl: uploaded.publicUrl,
         provider: uploaded.provider,
@@ -742,8 +755,9 @@ export function MediaLibraryScreen() {
         height: uploaded.height,
         verified: uploaded.verified,
       });
+      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
 
-      await appendMediaUploadLog({
+      const logEntry = await appendMediaUploadLog({
         action: 'replace',
         provider: uploaded.provider,
         fileName: `${replaceRecord.fileName} → ${replaceFile.name}`,
@@ -752,14 +766,16 @@ export function MediaLibraryScreen() {
         uploadedByUid: uploaderUid,
         uploadedByEmail: uploaderEmail,
       });
+      if (logEntry) {
+        setLogs((prev) => [logEntry, ...prev.filter((l) => l.id !== logEntry.id)].slice(0, 60));
+      }
 
-      await Promise.all([refreshLibrary(), refreshLogs()]);
       setReplaceRecord(null);
       showToast('File replaced and verified. Update any hardcoded URLs if needed.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Replace failed.';
       setReplaceError(msg);
-      await appendMediaUploadLog({
+      const errLog = await appendMediaUploadLog({
         action: 'error',
         provider: replaceProvider,
         fileName: replaceFile.name,
@@ -768,6 +784,9 @@ export function MediaLibraryScreen() {
         uploadedByUid: uploaderUid,
         uploadedByEmail: uploaderEmail,
       });
+      if (errLog) {
+        setLogs((prev) => [errLog, ...prev.filter((l) => l.id !== errLog.id)].slice(0, 60));
+      }
     } finally {
       setReplacing(false);
     }
@@ -801,7 +820,8 @@ export function MediaLibraryScreen() {
     try {
       await deleteFileFromCloudProvider(deleteTarget);
       await deleteCloudMediaRecord(deleteTarget.id);
-      await appendMediaUploadLog({
+      const deletedId = deleteTarget.id;
+      const logEntry = await appendMediaUploadLog({
         action: 'delete',
         provider: deleteTarget.provider,
         fileName: deleteTarget.fileName,
@@ -810,7 +830,8 @@ export function MediaLibraryScreen() {
         uploadedByUid: uploaderUid,
         uploadedByEmail: uploaderEmail,
       });
-      await Promise.all([refreshLibrary(), refreshLogs()]);
+      setRecords((prev) => prev.filter((r) => r.id !== deletedId));
+      if (logEntry) setLogs((prev) => [logEntry, ...prev]);
       setDeleteTarget(null);
       showToast('File permanently deleted from cloud provider & library.');
     } catch (err) {
@@ -901,8 +922,8 @@ export function MediaLibraryScreen() {
             <button
               type="button"
               onClick={() => {
-                void refreshLibrary(true);
-                void refreshLogs(true);
+                void refreshLibrary(true, true);
+                void refreshLogs(true, true);
               }}
               className="px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-rose-900 font-semibold hover:bg-rose-100 cursor-pointer whitespace-nowrap"
             >
@@ -940,8 +961,8 @@ export function MediaLibraryScreen() {
             <button
               type="button"
               onClick={() => {
-                void refreshLibrary();
-                void refreshLogs();
+                void refreshLibrary(true, true);
+                void refreshLogs(true, true);
               }}
               className="px-3 py-1.5 rounded-lg border border-amber-400 bg-white text-amber-900 font-semibold hover:bg-amber-100 cursor-pointer whitespace-nowrap"
             >
@@ -981,8 +1002,8 @@ export function MediaLibraryScreen() {
           type="button"
           onClick={() => {
             void refreshProviderStatus();
-            void refreshLibrary();
-            void refreshLogs();
+            void refreshLibrary(true, true);
+            void refreshLogs(true, true);
           }}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-light-outline-variant bg-white text-xs font-label font-semibold text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
         >

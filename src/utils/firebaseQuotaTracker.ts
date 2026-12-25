@@ -16,9 +16,15 @@ export const FIREBASE_OVERAGE_USD_PER_100K = {
 
 export const DEFAULT_USD_TO_INR = 92.95;
 export const DEFAULT_AUTO_CUTOFF_READS = 45_000;
-export const RATE_LIMIT_MAX_PER_MINUTE = 15;
-export const SHIELDED_QUERY_LIMIT = 20;
+export const DEFAULT_RATE_LIMIT_MAX_PER_MIN = 15;
+export const DEFAULT_SHIELD_QUERY_LIMIT = 20;
+export const DEFAULT_ALERT_READS_THRESHOLD = 10_000;
+export const DEFAULT_ALERT_BLOCKED_THRESHOLD = 10;
+export const RATE_LIMIT_MAX_PER_MINUTE = DEFAULT_RATE_LIMIT_MAX_PER_MIN;
+export const SHIELDED_QUERY_LIMIT = DEFAULT_SHIELD_QUERY_LIMIT;
 export const INDIA_GST_RATE = 0.18;
+
+export type FirewallEventCode = 'kill_switch' | 'read_only' | 'auto_cutoff' | 'rate_limit';
 
 export interface DailyQuotaStats {
   dateKey: string;
@@ -253,27 +259,79 @@ export function trackFirestoreOps(
 }
 
 // ---------------------------------------------------------------------------
-// Session Rate-Limit Shield (>15 requests/minute per session)
+// Session Rate-Limit Shield & Real-Time Runtime Enforcement
 // ---------------------------------------------------------------------------
 const sessionTimestamps: number[] = [];
+const lastReportAtMs = new Map<FirewallEventCode, number>();
+const REPORT_THROTTLE_MS = 10_000;
+
+let runtimeIsAdmin = false;
 let runtimeRateLimitShield = false;
 let runtimeReadOnlyMode = false;
 let runtimeKillSwitch = false;
 let runtimeAutoCutoffReads = DEFAULT_AUTO_CUTOFF_READS;
+let runtimeRateLimitMax = DEFAULT_RATE_LIMIT_MAX_PER_MIN;
+let runtimeShieldQueryLimit = DEFAULT_SHIELD_QUERY_LIMIT;
 let runtimeObservedReads = 0;
+
+function clampRuntimeInt(raw: number | undefined, min: number, max: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(raw)));
+}
+
+export function setRuntimeUserIsAdmin(isAdmin: boolean): void {
+  runtimeIsAdmin = Boolean(isAdmin);
+}
+
+export function isRuntimeUserAdmin(): boolean {
+  return runtimeIsAdmin;
+}
+
+export function resetFirewallRateLimitWindow(): void {
+  sessionTimestamps.length = 0;
+}
+
+export function getRuntimeFirewallLimits(): {
+  rateLimitMaxPerMinute: number;
+  shieldQueryLimit: number;
+  autoCutoffReadsPerDay: number;
+} {
+  return {
+    rateLimitMaxPerMinute: runtimeRateLimitMax,
+    shieldQueryLimit: runtimeShieldQueryLimit,
+    autoCutoffReadsPerDay: runtimeAutoCutoffReads,
+  };
+}
 
 export function syncRuntimeFirewallState(cfg: {
   killSwitchEnabled: boolean;
   rateLimitShieldEnabled: boolean;
   readOnlySafeModeEnabled: boolean;
   autoCutoffReadsPerDay?: number;
+  rateLimitMaxPerMinute?: number;
+  shieldQueryLimit?: number;
 }): void {
   runtimeKillSwitch = Boolean(cfg.killSwitchEnabled);
   runtimeRateLimitShield = Boolean(cfg.rateLimitShieldEnabled);
   runtimeReadOnlyMode = Boolean(cfg.readOnlySafeModeEnabled);
-  if (typeof cfg.autoCutoffReadsPerDay === 'number' && cfg.autoCutoffReadsPerDay > 0) {
-    runtimeAutoCutoffReads = cfg.autoCutoffReadsPerDay;
-  }
+  runtimeAutoCutoffReads = clampRuntimeInt(
+    cfg.autoCutoffReadsPerDay,
+    1_000,
+    500_000,
+    runtimeAutoCutoffReads
+  );
+  runtimeRateLimitMax = clampRuntimeInt(
+    cfg.rateLimitMaxPerMinute,
+    5,
+    200,
+    DEFAULT_RATE_LIMIT_MAX_PER_MIN
+  );
+  runtimeShieldQueryLimit = clampRuntimeInt(
+    cfg.shieldQueryLimit,
+    5,
+    200,
+    DEFAULT_SHIELD_QUERY_LIMIT
+  );
 }
 
 export function syncObservedDailyReads(reads: number): void {
@@ -282,40 +340,73 @@ export function syncObservedDailyReads(reads: number): void {
 
 export function getEffectiveQueryLimit(defaultLimit: number): number {
   if (runtimeRateLimitShield) {
-    return Math.min(defaultLimit, SHIELDED_QUERY_LIMIT);
+    return Math.min(defaultLimit, runtimeShieldQueryLimit);
   }
   return defaultLimit;
+}
+
+function reportFirewallEventThrottled(
+  eventType: FirewallEventCode,
+  path: string | undefined,
+  detail: string
+): void {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+  const now = Date.now();
+  const prev = lastReportAtMs.get(eventType) ?? 0;
+  if (now - prev < REPORT_THROTTLE_MS) return;
+  lastReportAtMs.set(eventType, now);
+
+  void fetch('/api/firewall/report-event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      eventType,
+      path: (path || window.location.pathname || '/').slice(0, 120),
+      detail: detail.slice(0, 200),
+    }),
+  }).catch(() => {
+    // Never interrupt caller or throw on best-effort security telemetry
+  });
 }
 
 export function checkFirewallGuard(options: {
   operation: 'read' | 'write';
   isAdmin?: boolean;
   essential?: boolean;
-}): { allowed: boolean; reason?: string } {
+  path?: string;
+  skipReport?: boolean;
+}): { allowed: boolean; code?: FirewallEventCode; reason?: string } {
   if (options.isAdmin) return { allowed: true };
 
   if (runtimeKillSwitch) {
     trackFirestoreOps('blockedRequests', 1);
-    return {
-      allowed: false,
-      reason: 'Website is temporarily paused for maintenance by the administrator.',
-    };
+    const reason = 'Website is temporarily paused for maintenance by the administrator.';
+    if (!options.skipReport) {
+      reportFirewallEventThrottled('kill_switch', options.path, `Blocked ${options.operation} (Kill-Switch ON)`);
+    }
+    return { allowed: false, code: 'kill_switch', reason };
   }
 
   if (options.operation === 'write' && runtimeReadOnlyMode) {
     trackFirestoreOps('blockedRequests', 1);
-    return {
-      allowed: false,
-      reason: 'Read-Only Safe Mode is active. New submissions and uploads are paused.',
-    };
+    const reason = 'Read-Only Safe Mode is active. New submissions and uploads are paused.';
+    if (!options.skipReport) {
+      reportFirewallEventThrottled('read_only', options.path, 'Blocked write (Read-Only Safe Mode ON)');
+    }
+    return { allowed: false, code: 'read_only', reason };
   }
 
   if (options.operation === 'read' && !options.essential && runtimeObservedReads >= runtimeAutoCutoffReads) {
     trackFirestoreOps('blockedRequests', 1);
-    return {
-      allowed: false,
-      reason: 'Daily safety quota cutoff reached. Showing cached data to prevent billing overages.',
-    };
+    const reason = 'Daily safety quota cutoff reached. Showing cached data to prevent billing overages.';
+    if (!options.skipReport) {
+      reportFirewallEventThrottled(
+        'auto_cutoff',
+        options.path,
+        `Blocked read at ${runtimeObservedReads}/${runtimeAutoCutoffReads} reads/day`
+      );
+    }
+    return { allowed: false, code: 'auto_cutoff', reason };
   }
 
   if (runtimeRateLimitShield) {
@@ -324,12 +415,17 @@ export function checkFirewallGuard(options: {
     while (sessionTimestamps.length > 0 && sessionTimestamps[0] < cutoff) {
       sessionTimestamps.shift();
     }
-    if (sessionTimestamps.length >= RATE_LIMIT_MAX_PER_MINUTE) {
+    if (sessionTimestamps.length >= runtimeRateLimitMax) {
       trackFirestoreOps('rateLimitedRequests', 1);
-      return {
-        allowed: false,
-        reason: `Rate limit active (${RATE_LIMIT_MAX_PER_MINUTE} requests/min). Please wait a moment.`,
-      };
+      const reason = `Rate limit active (${runtimeRateLimitMax} requests/min). Please wait a moment.`;
+      if (!options.skipReport) {
+        reportFirewallEventThrottled(
+          'rate_limit',
+          options.path,
+          `Throttled ${options.operation} above ${runtimeRateLimitMax} req/min`
+        );
+      }
+      return { allowed: false, code: 'rate_limit', reason };
     }
     sessionTimestamps.push(now);
   }

@@ -1308,7 +1308,7 @@ export interface TrustCredential {
   verified: boolean;
   showOnLandingPage: boolean;
   featuredOnHome?: boolean;
-  pdfDataUrl?: string; // data:application/pdf;base64,...
+  pdfDataUrl?: string; // Cloudinary HTTPS PDF URL (preferred) or legacy data:application/pdf;base64,...
   pdfFileName?: string;
   pdfSizeKb?: number;
   uploadedAt?: string;

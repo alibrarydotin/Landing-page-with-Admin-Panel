@@ -39,6 +39,72 @@ import type {
 
 const MEDIA_COLLECTION = 'cloudMediaLibrary';
 const LOGS_COLLECTION = 'mediaUploadLogs';
+const MEDIA_CACHE_TTL_MS = 5 * 60 * 1000;
+const LOGS_CACHE_TTL_MS = 3 * 60 * 1000;
+const USAGE_CACHE_TTL_MS = 3 * 60 * 1000;
+const MEDIA_SS_KEY = 'oms_cloud_media_cache_v1';
+
+let mediaListCache: { records: CloudMediaRecord[]; maxCount: number; fetchedAtMs: number } | null = null;
+let inFlightMediaList: Promise<CloudMediaRecord[]> | null = null;
+let logsListCache: { key: string; logs: MediaUploadLogEntry[]; fetchedAtMs: number } | null = null;
+let usageCollectionsCache: {
+  venues: VenueProfileDoc[];
+  equipmentAssets: EquipmentAssetDoc[];
+  cataloguePages: MasterCataloguePageDoc[];
+  catalogueItems: CatalogueItemDoc[];
+  fetchedAtMs: number;
+} | null = null;
+
+function readMediaSessionCache(): { records: CloudMediaRecord[]; maxCount: number; fetchedAtMs: number } | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.sessionStorage.getItem(MEDIA_SS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      records?: CloudMediaRecord[];
+      maxCount?: number;
+      fetchedAtMs?: number;
+    };
+    if (
+      !Array.isArray(parsed.records) ||
+      typeof parsed.fetchedAtMs !== 'number' ||
+      Date.now() - parsed.fetchedAtMs > MEDIA_CACHE_TTL_MS
+    ) {
+      return null;
+    }
+    return {
+      records: parsed.records,
+      maxCount: Number(parsed.maxCount) || parsed.records.length,
+      fetchedAtMs: parsed.fetchedAtMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeMediaCache(records: CloudMediaRecord[], maxCount: number): void {
+  const entry = { records, maxCount, fetchedAtMs: Date.now() };
+  mediaListCache = entry;
+  try {
+    if (typeof window !== 'undefined' && records.length <= 200) {
+      window.sessionStorage.setItem(MEDIA_SS_KEY, JSON.stringify(entry));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function invalidateCloudMediaCache(): void {
+  mediaListCache = null;
+  logsListCache = null;
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(MEDIA_SS_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -55,23 +121,57 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
   return cleaned as T;
 }
 
-export async function listCloudMediaRecords(maxCount = 50): Promise<CloudMediaRecord[]> {
-  try {
-    const q = query(
-      collection(db, MEDIA_COLLECTION),
-      orderBy('createdAt', 'desc'),
-      limit(maxCount)
-    );
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => d.data() as CloudMediaRecord)
-      .sort((a, b) =>
-        String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))
-      );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, MEDIA_COLLECTION);
-    return [];
+export async function listCloudMediaRecords(
+  maxCount = 50,
+  options?: { forceRefresh?: boolean }
+): Promise<CloudMediaRecord[]> {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  if (!forceRefresh) {
+    if (
+      mediaListCache &&
+      Date.now() - mediaListCache.fetchedAtMs < MEDIA_CACHE_TTL_MS &&
+      mediaListCache.maxCount >= maxCount
+    ) {
+      return mediaListCache.records.slice(0, maxCount);
+    }
+    const ss = readMediaSessionCache();
+    if (ss && ss.maxCount >= maxCount) {
+      mediaListCache = ss;
+      return ss.records.slice(0, maxCount);
+    }
+    if (inFlightMediaList) {
+      const shared = await inFlightMediaList;
+      return shared.slice(0, maxCount);
+    }
   }
+
+  const fetchPromise = (async () => {
+    try {
+      const q = query(
+        collection(db, MEDIA_COLLECTION),
+        orderBy('createdAt', 'desc'),
+        limit(maxCount)
+      );
+      const snap = await getDocs(q);
+      const sorted = snap.docs
+        .map((d) => d.data() as CloudMediaRecord)
+        .sort((a, b) =>
+          String(b.createdAtIso || '').localeCompare(String(a.createdAtIso || ''))
+        );
+      writeMediaCache(sorted, maxCount);
+      return sorted;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, MEDIA_COLLECTION);
+      return [];
+    } finally {
+      inFlightMediaList = null;
+    }
+  })();
+
+  if (!forceRefresh) {
+    inFlightMediaList = fetchPromise;
+  }
+  return fetchPromise;
 }
 
 export function normalizeMediaUrlKey(raw: string): string {
@@ -172,6 +272,10 @@ export async function saveCloudMediaRecord(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (mediaListCache) {
+      const next = [payload, ...mediaListCache.records.filter((r) => r.id !== payload.id)];
+      writeMediaCache(next, Math.max(mediaListCache.maxCount, next.length));
+    }
     return payload;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `${MEDIA_COLLECTION}/${id}`);
@@ -244,6 +348,10 @@ export async function updateCloudMediaRecord(
       updatedAtIso: nowIso,
       updatedAt: serverTimestamp(),
     });
+    if (mediaListCache) {
+      const nextList = mediaListCache.records.map((r) => (r.id === next.id ? next : r));
+      writeMediaCache(nextList, mediaListCache.maxCount);
+    }
     return next;
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `${MEDIA_COLLECTION}/${existing.id}`);
@@ -254,6 +362,10 @@ export async function updateCloudMediaRecord(
 export async function deleteCloudMediaRecord(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, MEDIA_COLLECTION, id));
+    if (mediaListCache) {
+      const nextList = mediaListCache.records.filter((r) => r.id !== id);
+      writeMediaCache(nextList, mediaListCache.maxCount);
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `${MEDIA_COLLECTION}/${id}`);
     throw err;
@@ -295,6 +407,12 @@ export async function appendMediaUploadLog(input: {
       ...stripUndefined(entry as unknown as Record<string, unknown>),
       createdAt: serverTimestamp(),
     });
+    if (logsListCache) {
+      logsListCache = {
+        ...logsListCache,
+        logs: [entry, ...logsListCache.logs.filter((l) => l.id !== entry.id)].slice(0, 50),
+      };
+    }
     return entry;
   } catch (err) {
     // Log silently so audit log failures never hide the real upload error
@@ -305,8 +423,17 @@ export async function appendMediaUploadLog(input: {
 
 export async function listMediaUploadLogs(
   maxCount = 30,
-  options?: { isOwner?: boolean; uid?: string }
+  options?: { isOwner?: boolean; uid?: string; forceRefresh?: boolean }
 ): Promise<MediaUploadLogEntry[]> {
+  const cacheKey = `${options?.isOwner ? 'owner' : options?.uid || 'anon'}:${maxCount}`;
+  if (
+    !options?.forceRefresh &&
+    logsListCache &&
+    logsListCache.key === cacheKey &&
+    Date.now() - logsListCache.fetchedAtMs < LOGS_CACHE_TTL_MS
+  ) {
+    return logsListCache.logs;
+  }
   try {
     const colRef = collection(db, LOGS_COLLECTION);
     const q =
@@ -319,7 +446,9 @@ export async function listMediaUploadLogs(
           )
         : query(colRef, orderBy('createdAt', 'desc'), limit(maxCount));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as MediaUploadLogEntry);
+    const list = snap.docs.map((d) => d.data() as MediaUploadLogEntry);
+    logsListCache = { key: cacheKey, logs: list, fetchedAtMs: Date.now() };
+    return list;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, LOGS_COLLECTION);
     return [];
@@ -329,6 +458,12 @@ export async function listMediaUploadLogs(
 export async function deleteMediaUploadLog(id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, LOGS_COLLECTION, id));
+    if (logsListCache) {
+      logsListCache = {
+        ...logsListCache,
+        logs: logsListCache.logs.filter((l) => l.id !== id),
+      };
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `${LOGS_COLLECTION}/${id}`);
     throw err;
@@ -455,28 +590,43 @@ export function findMediaUrlUsages(
  */
 export async function findMediaUrlUsagesFull(
   targetUrl: string,
-  baseCtx: WebsiteUsageScanContext
+  baseCtx: WebsiteUsageScanContext,
+  options?: { forceRefresh?: boolean }
 ): Promise<string[]> {
-  const [venuesSnap, eqSnap, pagesSnap, itemsSnap] = await Promise.all([
-    getDocs(query(collection(db, 'venues'), limit(100))).catch(() => null),
-    getDocs(query(collection(db, 'equipmentAssets'), limit(100))).catch(() => null),
-    getDocs(query(collection(db, 'cataloguePages'), limit(50))).catch(() => null),
-    getDocs(query(collection(db, 'catalogueItems'), limit(200))).catch(() => null),
-  ]);
+  const isFresh =
+    !options?.forceRefresh &&
+    usageCollectionsCache &&
+    Date.now() - usageCollectionsCache.fetchedAtMs < USAGE_CACHE_TTL_MS;
+
+  if (!isFresh) {
+    const [venuesSnap, eqSnap, pagesSnap, itemsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'venues'), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'equipmentAssets'), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'cataloguePages'), limit(50))).catch(() => null),
+      getDocs(query(collection(db, 'catalogueItems'), limit(200))).catch(() => null),
+    ]);
+    usageCollectionsCache = {
+      venues: venuesSnap
+        ? venuesSnap.docs.map((d) => d.data() as VenueProfileDoc)
+        : baseCtx.venues ?? [],
+      equipmentAssets: eqSnap
+        ? eqSnap.docs.map((d) => d.data() as EquipmentAssetDoc)
+        : baseCtx.equipmentAssets ?? [],
+      cataloguePages: pagesSnap
+        ? pagesSnap.docs.map((d) => d.data() as MasterCataloguePageDoc)
+        : baseCtx.cataloguePages ?? [],
+      catalogueItems: itemsSnap
+        ? itemsSnap.docs.map((d) => d.data() as CatalogueItemDoc)
+        : baseCtx.catalogueItems ?? [],
+      fetchedAtMs: Date.now(),
+    };
+  }
 
   return findMediaUrlUsages(targetUrl, {
     ...baseCtx,
-    venues: venuesSnap
-      ? venuesSnap.docs.map((d) => d.data() as VenueProfileDoc)
-      : baseCtx.venues,
-    equipmentAssets: eqSnap
-      ? eqSnap.docs.map((d) => d.data() as EquipmentAssetDoc)
-      : baseCtx.equipmentAssets,
-    cataloguePages: pagesSnap
-      ? pagesSnap.docs.map((d) => d.data() as MasterCataloguePageDoc)
-      : baseCtx.cataloguePages,
-    catalogueItems: itemsSnap
-      ? itemsSnap.docs.map((d) => d.data() as CatalogueItemDoc)
-      : baseCtx.catalogueItems,
+    venues: usageCollectionsCache?.venues ?? baseCtx.venues,
+    equipmentAssets: usageCollectionsCache?.equipmentAssets ?? baseCtx.equipmentAssets,
+    cataloguePages: usageCollectionsCache?.cataloguePages ?? baseCtx.cataloguePages,
+    catalogueItems: usageCollectionsCache?.catalogueItems ?? baseCtx.catalogueItems,
   });
 }

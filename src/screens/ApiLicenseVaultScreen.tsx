@@ -47,7 +47,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
-import { db, handleFirestoreError, isQuotaExceededError, OperationType } from '../firebase';
+import {
+  db,
+  FIRESTORE_UPGRADE_URL,
+  handleFirestoreError,
+  isQuotaExceededError,
+  OperationType,
+} from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   DEFAULT_FIREWALL_CONFIG,
@@ -68,7 +74,11 @@ import {
 } from '../utils/totp';
 import {
   calculateIndiaBillingEstimate,
+  DEFAULT_ALERT_BLOCKED_THRESHOLD,
+  DEFAULT_ALERT_READS_THRESHOLD,
   DEFAULT_AUTO_CUTOFF_READS,
+  DEFAULT_RATE_LIMIT_MAX_PER_MIN,
+  DEFAULT_SHIELD_QUERY_LIMIT,
   DEFAULT_USD_TO_INR,
   FIREBASE_FREE_LIMITS,
   FIREBASE_OVERAGE_USD_PER_100K,
@@ -79,6 +89,7 @@ import {
   syncObservedDailyReads,
   syncRuntimeFirewallState,
   type DailyQuotaStats,
+  type FirewallEventCode,
 } from '../utils/firebaseQuotaTracker';
 import {
   buildHardenedFirestoreRulesBundle,
@@ -132,6 +143,17 @@ interface StoredVaultTotpDoc {
   failedAttempts: number;
   lockoutUntilMs: number;
   lastVerifiedAtIso?: string;
+}
+
+interface FirewallAlertItem {
+  id: string;
+  eventType: FirewallEventCode;
+  path: string;
+  detail: string;
+  ip: string;
+  userAgent: string;
+  count: number;
+  timestampIso: string;
 }
 
 const VAULT_CATEGORIES: VaultCategory[] = [
@@ -315,9 +337,20 @@ export function ApiLicenseVaultScreen() {
   const [fxLoading, setFxLoading] = useState(false);
   const [useManualFxRate, setUseManualFxRate] = useState(false);
   const [autoCutoffDraft, setAutoCutoffDraft] = useState(String(DEFAULT_AUTO_CUTOFF_READS));
+  const [rateLimitDraft, setRateLimitDraft] = useState(String(DEFAULT_RATE_LIMIT_MAX_PER_MIN));
+  const [shieldLimitDraft, setShieldLimitDraft] = useState(String(DEFAULT_SHIELD_QUERY_LIMIT));
+  const [alertReadsDraft, setAlertReadsDraft] = useState(String(DEFAULT_ALERT_READS_THRESHOLD));
+  const [alertBlockedDraft, setAlertBlockedDraft] = useState(String(DEFAULT_ALERT_BLOCKED_THRESHOLD));
   const [maintenanceMsgDraft, setMaintenanceMsgDraft] = useState(
     DEFAULT_FIREWALL_CONFIG.maintenanceMessage || ''
   );
+
+  // Zero-Firestore-write server ring-buffer security alerts
+  const [securityAlerts, setSecurityAlerts] = useState<FirewallAlertItem[]>([]);
+  const [alertsTotalBlocked, setAlertsTotalBlocked] = useState(0);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [alertsClearing, setAlertsClearing] = useState(false);
+  const [alertsError, setAlertsError] = useState<string | null>(null);
 
   // -------------------------------------------------------------------------
   // Module 3: Daily Quota & India GST Billing State
@@ -334,6 +367,7 @@ export function ApiLicenseVaultScreen() {
   const [statsLoading, setStatsLoading] = useState(false);
   const [flushingPending, setFlushingPending] = useState(false);
   const [pendingOpsCount, setPendingOpsCount] = useState(0);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
 
   useEffect(() => {
     return subscribePendingQuotaCount(setPendingOpsCount);
@@ -437,7 +471,12 @@ export function ApiLicenseVaultScreen() {
         setSetupError(
           'Missing or insufficient permissions: the updated firestore.rules have not been published to Firebase yet.'
         );
-      } else if (!isQuotaExceededError(err)) {
+      } else if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+        setOtpError(
+          'Firestore daily free read quota (50,000 read units) is exhausted. Resets at midnight Pacific Time (1:30 PM IST).'
+        );
+      } else {
         console.error('Vault TOTP load notice:', err);
         setOtpError('Could not reach system_security/vault_auth. Publish updated firestore.rules first.');
       }
@@ -498,6 +537,7 @@ export function ApiLicenseVaultScreen() {
     const unsub = onSnapshot(
       doc(db, 'system_security', 'firewall_config'),
       (snap) => {
+        setQuotaExceeded(false);
         if (!snap.exists()) {
           setFirewall(DEFAULT_FIREWALL_CONFIG);
           syncRuntimeFirewallState(DEFAULT_FIREWALL_CONFIG);
@@ -516,6 +556,22 @@ export function ApiLicenseVaultScreen() {
             typeof d.autoCutoffReadsPerDay === 'number' && Number.isFinite(d.autoCutoffReadsPerDay)
               ? d.autoCutoffReadsPerDay
               : DEFAULT_AUTO_CUTOFF_READS,
+          rateLimitMaxPerMinute:
+            typeof d.rateLimitMaxPerMinute === 'number' && Number.isFinite(d.rateLimitMaxPerMinute)
+              ? Math.min(200, Math.max(5, Math.floor(d.rateLimitMaxPerMinute)))
+              : DEFAULT_RATE_LIMIT_MAX_PER_MIN,
+          shieldQueryLimit:
+            typeof d.shieldQueryLimit === 'number' && Number.isFinite(d.shieldQueryLimit)
+              ? Math.min(200, Math.max(5, Math.floor(d.shieldQueryLimit)))
+              : DEFAULT_SHIELD_QUERY_LIMIT,
+          alertReadsThreshold:
+            typeof d.alertReadsThreshold === 'number' && Number.isFinite(d.alertReadsThreshold)
+              ? Math.min(200_000, Math.max(1_000, Math.floor(d.alertReadsThreshold)))
+              : DEFAULT_ALERT_READS_THRESHOLD,
+          alertBlockedThreshold:
+            typeof d.alertBlockedThreshold === 'number' && Number.isFinite(d.alertBlockedThreshold)
+              ? Math.min(500, Math.max(1, Math.floor(d.alertBlockedThreshold)))
+              : DEFAULT_ALERT_BLOCKED_THRESHOLD,
           maintenanceMessage:
             typeof d.maintenanceMessage === 'string' && d.maintenanceMessage.trim()
               ? d.maintenanceMessage.trim()
@@ -526,11 +582,17 @@ export function ApiLicenseVaultScreen() {
           setUsdRateDraft(String(next.usdToInrRate));
         }
         setAutoCutoffDraft(String(next.autoCutoffReadsPerDay));
+        setRateLimitDraft(String(next.rateLimitMaxPerMinute ?? DEFAULT_RATE_LIMIT_MAX_PER_MIN));
+        setShieldLimitDraft(String(next.shieldQueryLimit ?? DEFAULT_SHIELD_QUERY_LIMIT));
+        setAlertReadsDraft(String(next.alertReadsThreshold ?? DEFAULT_ALERT_READS_THRESHOLD));
+        setAlertBlockedDraft(String(next.alertBlockedThreshold ?? DEFAULT_ALERT_BLOCKED_THRESHOLD));
         setMaintenanceMsgDraft(next.maintenanceMessage || '');
         syncRuntimeFirewallState(next);
       },
       (err) => {
-        if (!isQuotaExceededError(err)) {
+        if (isQuotaExceededError(err)) {
+          setQuotaExceeded(true);
+        } else {
           console.warn('Firewall config listener waiting for rules:', err);
         }
       }
@@ -550,6 +612,7 @@ export function ApiLicenseVaultScreen() {
       doc(db, 'system_stats', docId),
       (snap) => {
         setStatsLoading(false);
+        setQuotaExceeded(false);
         if (!snap.exists()) {
           setDailyStats({
             dateKey,
@@ -578,7 +641,9 @@ export function ApiLicenseVaultScreen() {
       },
       (err) => {
         setStatsLoading(false);
-        if (!isQuotaExceededError(err)) {
+        if (isQuotaExceededError(err)) {
+          setQuotaExceeded(true);
+        } else {
           console.warn('Daily stats listener waiting for rules:', err);
         }
       }
@@ -612,7 +677,10 @@ export function ApiLicenseVaultScreen() {
         setEntries(list);
       },
       (err) => {
-        if (isQuotaExceededError(err)) return;
+        if (isQuotaExceededError(err)) {
+          setQuotaExceeded(true);
+          return;
+        }
         handleFirestoreError(err, OperationType.LIST, 'integrationVault');
       }
     );
@@ -689,10 +757,59 @@ export function ApiLicenseVaultScreen() {
     [firebaseUser]
   );
 
+  const fetchSecurityAlerts = useCallback(async () => {
+    if (!firebaseUser) return;
+    setAlertsLoading(true);
+    setAlertsError(null);
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const res = await fetch('/api/firewall/alerts', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        alerts?: FirewallAlertItem[];
+        totalBlocked?: number;
+      };
+      if (!res.ok || !data.ok) {
+        setAlertsError(data.error || 'Could not load live security alerts.');
+        return;
+      }
+      setSecurityAlerts(Array.isArray(data.alerts) ? data.alerts : []);
+      setAlertsTotalBlocked(Number(data.totalBlocked) || 0);
+    } catch (err) {
+      setAlertsError(err instanceof Error ? err.message : 'Network error loading alerts.');
+    } finally {
+      setAlertsLoading(false);
+    }
+  }, [firebaseUser]);
+
+  const handleClearSecurityAlerts = useCallback(async () => {
+    if (!firebaseUser) return;
+    setAlertsClearing(true);
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const res = await fetch('/api/firewall/alerts', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!res.ok) throw new Error('Could not clear alerts.');
+      setSecurityAlerts([]);
+      setAlertsTotalBlocked(0);
+      showToastRef.current('Cleared live security alert feed');
+    } catch (err) {
+      showToastRef.current(err instanceof Error ? err.message : 'Failed to clear alerts.');
+    } finally {
+      setAlertsClearing(false);
+    }
+  }, [firebaseUser]);
+
   useEffect(() => {
     if (!isUnlocked || !isStoreOwner || !firebaseUid) return;
     void fetchEnvInventory();
     void fetchLiveFxRate(false);
+    void fetchSecurityAlerts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isUnlocked, isStoreOwner, firebaseUid]);
 
@@ -940,25 +1057,66 @@ export function ApiLicenseVaultScreen() {
       ...firewall,
       ...patch,
     };
+    const safeRate = Math.min(200, Math.max(50, Number(merged.usdToInrRate) || DEFAULT_USD_TO_INR));
+    const safeCutoff = Math.min(
+      500_000,
+      Math.max(1_000, Math.floor(Number(merged.autoCutoffReadsPerDay) || DEFAULT_AUTO_CUTOFF_READS))
+    );
+    const safeRateLimit = Math.min(
+      200,
+      Math.max(5, Math.floor(Number(merged.rateLimitMaxPerMinute) || DEFAULT_RATE_LIMIT_MAX_PER_MIN))
+    );
+    const safeShieldLimit = Math.min(
+      200,
+      Math.max(5, Math.floor(Number(merged.shieldQueryLimit) || DEFAULT_SHIELD_QUERY_LIMIT))
+    );
+    const safeAlertReads = Math.min(
+      200_000,
+      Math.max(1_000, Math.floor(Number(merged.alertReadsThreshold) || DEFAULT_ALERT_READS_THRESHOLD))
+    );
+    const safeAlertBlocked = Math.min(
+      500,
+      Math.max(1, Math.floor(Number(merged.alertBlockedThreshold) || DEFAULT_ALERT_BLOCKED_THRESHOLD))
+    );
+    const normalized: FirewallConfig = {
+      ...merged,
+      usdToInrRate: safeRate,
+      autoCutoffReadsPerDay: safeCutoff,
+      rateLimitMaxPerMinute: safeRateLimit,
+      shieldQueryLimit: safeShieldLimit,
+      alertReadsThreshold: safeAlertReads,
+      alertBlockedThreshold: safeAlertBlocked,
+      maintenanceMessage: (
+        merged.maintenanceMessage || DEFAULT_FIREWALL_CONFIG.maintenanceMessage || ''
+      ).slice(0, 300),
+    };
     try {
       await setDoc(doc(db, 'system_security', 'firewall_config'), {
-        killSwitchEnabled: Boolean(merged.killSwitchEnabled),
-        rateLimitShieldEnabled: Boolean(merged.rateLimitShieldEnabled),
-        readOnlySafeModeEnabled: Boolean(merged.readOnlySafeModeEnabled),
-        usdToInrRate: Math.min(200, Math.max(50, Number(merged.usdToInrRate) || DEFAULT_USD_TO_INR)),
-        autoCutoffReadsPerDay: Math.min(
-          500_000,
-          Math.max(1_000, Math.floor(Number(merged.autoCutoffReadsPerDay) || DEFAULT_AUTO_CUTOFF_READS))
-        ),
-        maintenanceMessage: (merged.maintenanceMessage || DEFAULT_FIREWALL_CONFIG.maintenanceMessage || '').slice(0, 300),
+        killSwitchEnabled: Boolean(normalized.killSwitchEnabled),
+        rateLimitShieldEnabled: Boolean(normalized.rateLimitShieldEnabled),
+        readOnlySafeModeEnabled: Boolean(normalized.readOnlySafeModeEnabled),
+        usdToInrRate: safeRate,
+        autoCutoffReadsPerDay: safeCutoff,
+        rateLimitMaxPerMinute: safeRateLimit,
+        shieldQueryLimit: safeShieldLimit,
+        alertReadsThreshold: safeAlertReads,
+        alertBlockedThreshold: safeAlertBlocked,
+        maintenanceMessage: normalized.maintenanceMessage,
         updatedBy: firebaseUid,
         updatedAt: serverTimestamp(),
       });
-      setFirewall(merged);
-      syncRuntimeFirewallState(merged);
+      setFirewall(normalized);
+      syncRuntimeFirewallState(normalized);
       showToastRef.current(toastMsg);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'system_security/firewall_config');
+      if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+        showToastRef.current(
+          'Firestore daily free quota is exhausted (resets 1:30 PM IST / midnight PT). Change could not be saved right now.'
+        );
+      } else {
+        handleFirestoreError(err, OperationType.WRITE, 'system_security/firewall_config');
+      }
     } finally {
       setSavingFirewall(false);
     }
@@ -968,6 +1126,10 @@ export function ApiLicenseVaultScreen() {
     e.preventDefault();
     const rate = Number(usdRateDraft);
     const cutoff = Number(autoCutoffDraft);
+    const rateLimitMax = Number(rateLimitDraft);
+    const shieldLimit = Number(shieldLimitDraft);
+    const alertReads = Number(alertReadsDraft);
+    const alertBlocked = Number(alertBlockedDraft);
     if (!Number.isFinite(rate) || rate < 50 || rate > 200) {
       showToastRef.current('Enter a valid USD → INR rate between 50 and 200.');
       return;
@@ -976,13 +1138,33 @@ export function ApiLicenseVaultScreen() {
       showToastRef.current('Enter a valid auto-cutoff threshold between 1,000 and 500,000 reads.');
       return;
     }
+    if (!Number.isFinite(rateLimitMax) || rateLimitMax < 5 || rateLimitMax > 200) {
+      showToastRef.current('Rate limit must be between 5 and 200 requests/min.');
+      return;
+    }
+    if (!Number.isFinite(shieldLimit) || shieldLimit < 5 || shieldLimit > 200) {
+      showToastRef.current('Shield query limit must be between 5 and 200 docs.');
+      return;
+    }
+    if (!Number.isFinite(alertReads) || alertReads < 1000 || alertReads > 200_000) {
+      showToastRef.current('Daily read alert threshold must be between 1,000 and 200,000.');
+      return;
+    }
+    if (!Number.isFinite(alertBlocked) || alertBlocked < 1 || alertBlocked > 500) {
+      showToastRef.current('Attack alert count must be between 1 and 500 blocked events.');
+      return;
+    }
     await persistFirewallConfig(
       {
         usdToInrRate: rate,
         autoCutoffReadsPerDay: Math.floor(cutoff),
+        rateLimitMaxPerMinute: Math.floor(rateLimitMax),
+        shieldQueryLimit: Math.floor(shieldLimit),
+        alertReadsThreshold: Math.floor(alertReads),
+        alertBlockedThreshold: Math.floor(alertBlocked),
         maintenanceMessage: maintenanceMsgDraft.trim(),
       },
-      'Billing rate & auto-cutoff settings saved'
+      'Firewall limits, billing rate & auto-cutoff saved'
     );
   };
 
@@ -1466,6 +1648,53 @@ export function ApiLicenseVaultScreen() {
   return (
     <div className={t.shell}>
       <div className="flex flex-col gap-6">
+        {quotaExceeded && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-amber-500/50 bg-amber-500/15 px-5 py-4 text-amber-100 flex flex-wrap items-start justify-between gap-3"
+          >
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-xs leading-relaxed">
+                <p className="font-bold text-amber-300 text-sm">
+                  Firebase Free Daily Read Quota Warning (HTTP 429)
+                </p>
+                <p className="mt-1">
+                  Google Firestore server ne <strong>abhi</strong> <code className="font-mono">HTTP 429 RESOURCE_EXHAUSTED</code> return kiya hai — is project ke <strong>50,000 free read units/day</strong> sachmuch khatam ho chuke hain. Aapka saved data bilkul safe hai. Purana counter sirf <strong>1 read/doc</strong> ginta tha (isliye kam dikhta tha); ab app <strong>4 KiB Enterprise Read Units</strong> count karega.
+                </p>
+                <p className="mt-1 text-amber-200/80">
+                  Reset: <strong>midnight Pacific Time (1:30 PM IST)</strong> • Details:{' '}
+                  <a
+                    href="https://firebase.google.com/pricing#cloud-firestore"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline font-semibold hover:text-white"
+                  >
+                    Firestore Enterprise (Spark) Pricing
+                  </a>
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setQuotaExceeded(false)}
+                className="px-3 py-2 rounded-lg border border-amber-400/40 text-amber-200 hover:bg-amber-500/20 font-semibold text-xs cursor-pointer"
+              >
+                Dismiss
+              </button>
+              <a
+                href={FIRESTORE_UPGRADE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors"
+              >
+                Open Firebase Quota
+              </a>
+            </div>
+          </div>
+        )}
+
         {/* ================================================================= */}
         {/* MODULE 2: MASTER WEBSITE FIREWALL & TRAFFIC CONTROL               */}
         {/* ================================================================= */}
@@ -1627,7 +1856,7 @@ export function ApiLicenseVaultScreen() {
                     void persistFirewallConfig(
                       { rateLimitShieldEnabled: !firewall.rateLimitShieldEnabled },
                       !firewall.rateLimitShieldEnabled
-                        ? 'Bot shield active (>15 req/min + limit 20)'
+                        ? `Bot shield active (>${firewall.rateLimitMaxPerMinute ?? DEFAULT_RATE_LIMIT_MAX_PER_MIN} req/min + limit ${firewall.shieldQueryLimit ?? DEFAULT_SHIELD_QUERY_LIMIT})`
                         : 'Bot shield disabled'
                     )
                   }
@@ -1643,7 +1872,7 @@ export function ApiLicenseVaultScreen() {
                 </button>
               </div>
               <p className={`text-xs ${t.muted} mt-2 leading-relaxed`}>
-                Throttles sessions above <strong>15 requests/min</strong> and enforces strict pagination (<code className="font-mono">limit(20)</code>).
+                Throttles sessions above <strong>{firewall.rateLimitMaxPerMinute ?? DEFAULT_RATE_LIMIT_MAX_PER_MIN} requests/min</strong> and enforces strict pagination (<code className="font-mono">limit({firewall.shieldQueryLimit ?? DEFAULT_SHIELD_QUERY_LIMIT})</code>).
               </p>
             </div>
 
@@ -1711,7 +1940,7 @@ export function ApiLicenseVaultScreen() {
                   Firebase Usage &amp; Billing Health (India)
                 </h2>
                 <p className={`text-xs ${t.muted}`}>
-                  Live auto-tracking • <code className="font-mono">system_stats/{getDailyStatsDocId(dailyStats.dateKey)}</code> (IST, batched every 25s • official bill in Google Cloud Console)
+                  Live 4 KiB read-unit estimate • <code className="font-mono">system_stats/{getDailyStatsDocId(dailyStats.dateKey)}</code> (IST tracker; Google quota resets midnight PT / 1:30 PM IST)
                 </p>
               </div>
             </div>
@@ -1922,6 +2151,68 @@ export function ApiLicenseVaultScreen() {
                   />
                 </div>
 
+                {/* Manual Configurable Firewall Limits & Alert Thresholds */}
+                <div className={`border-t ${t.divider} pt-3 flex flex-col gap-2.5`}>
+                  <span className={`text-[11px] font-bold uppercase tracking-wider ${t.muted}`}>
+                    Manual Firewall Limits &amp; Alerts
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className={`block text-[11px] font-semibold ${t.muted} mb-1`}>
+                        Rate Limit (req/min)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={200}
+                        value={rateLimitDraft}
+                        onChange={(e) => setRateLimitDraft(e.target.value)}
+                        className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[11px] font-semibold ${t.muted} mb-1`}>
+                        Shield Query limit(N)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={200}
+                        value={shieldLimitDraft}
+                        onChange={(e) => setShieldLimitDraft(e.target.value)}
+                        className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[11px] font-semibold ${t.muted} mb-1`}>
+                        Daily Read Alert
+                      </label>
+                      <input
+                        type="number"
+                        step="500"
+                        min={1000}
+                        max={200000}
+                        value={alertReadsDraft}
+                        onChange={(e) => setAlertReadsDraft(e.target.value)}
+                        className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-[11px] font-semibold ${t.muted} mb-1`}>
+                        Attack Alert Count
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={alertBlockedDraft}
+                        onChange={(e) => setAlertBlockedDraft(e.target.value)}
+                        className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className={`border-t ${t.divider} pt-3 flex flex-col gap-1.5 text-xs`}>
                   <div className="flex items-center justify-between">
                     <span className={t.muted}>Base Estimated Charge (USD)</span>
@@ -1955,11 +2246,187 @@ export function ApiLicenseVaultScreen() {
                 disabled={savingFirewall}
                 className="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
               >
-                {savingFirewall ? 'Saving...' : 'Save Billing Rate & Auto-Cutoff'}
+                {savingFirewall ? 'Saving...' : 'Save Limits, Rate & Auto-Cutoff'}
               </button>
             </form>
           </div>
         </section>
+
+        {/* ================================================================= */}
+        {/* MODULE 3B: ATTACK DETECTION & LIVE SECURITY ALERTS (ZERO-WRITE)   */}
+        {/* ================================================================= */}
+        {(() => {
+          const readAlertLimit = firewall.alertReadsThreshold ?? DEFAULT_ALERT_READS_THRESHOLD;
+          const blockedAlertLimit = firewall.alertBlockedThreshold ?? DEFAULT_ALERT_BLOCKED_THRESHOLD;
+          const isReadSpike = dailyStats.reads >= readAlertLimit;
+          const totalTodayBlocked = dailyStats.blockedRequests + dailyStats.rateLimitedRequests;
+          const isBlockedSpike =
+            totalTodayBlocked >= blockedAlertLimit || alertsTotalBlocked >= blockedAlertLimit;
+          const hasAnyAlert = isReadSpike || isBlockedSpike || securityAlerts.length > 0;
+
+          const eventBadge = (evt: FirewallEventCode) => {
+            switch (evt) {
+              case 'kill_switch':
+                return { label: 'Kill-Switch', cls: 'bg-rose-500/20 text-rose-400 border-rose-500/40' };
+              case 'read_only':
+                return { label: 'Read-Only', cls: 'bg-amber-500/20 text-amber-400 border-amber-500/40' };
+              case 'auto_cutoff':
+                return { label: 'Auto-Cutoff', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
+              case 'rate_limit':
+                return { label: 'Rate-Limit', cls: 'bg-sky-500/20 text-sky-400 border-sky-500/40' };
+            }
+          };
+
+          return (
+            <section className={`${t.card} overflow-hidden`}>
+              <div className={`px-5 py-4 border-b ${t.divider} flex flex-wrap items-center justify-between gap-3`}>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                      hasAnyAlert
+                        ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                        : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                    }`}
+                  >
+                    {hasAnyAlert ? (
+                      <ShieldAlert className="w-5 h-5" />
+                    ) : (
+                      <ShieldCheck className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className={`text-base font-bold ${t.heading}`}>
+                        Attack Detection &amp; Live Security Alerts
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                          hasAnyAlert
+                            ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
+                            : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                        }`}
+                      >
+                        {hasAnyAlert ? 'Alert: Spike / Blocked Activity' : 'All Clear'}
+                      </span>
+                    </div>
+                    <p className={`text-xs ${t.muted}`}>
+                      ₹0 Firestore write cost • In-memory server buffer (last 50 events) • Alert at{' '}
+                      <strong>{readAlertLimit.toLocaleString('en-IN')}</strong> reads/day or{' '}
+                      <strong>{blockedAlertLimit}</strong> blocked attempts
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={rulesActionBusy === 'copy'}
+                    onClick={() => void handleFetchFullProjectRules('copy')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${t.ghostBtn}`}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {rulesActionBusy === 'copy' ? 'Copying...' : 'Copy Rules'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={alertsLoading}
+                    onClick={() => void fetchSecurityAlerts()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${t.ghostBtn}`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${alertsLoading ? 'animate-spin' : ''}`} />
+                    Refresh Alerts
+                  </button>
+                  {securityAlerts.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={alertsClearing}
+                      onClick={() => void handleClearSecurityAlerts()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/15 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-5 flex flex-col gap-3">
+                {(isReadSpike || isBlockedSpike) && (
+                  <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>
+                        {isReadSpike &&
+                          `Daily reads (${dailyStats.reads.toLocaleString('en-IN')}) crossed your alert limit (${readAlertLimit.toLocaleString('en-IN')}). `}
+                        {isBlockedSpike &&
+                          `Blocked/throttled attempts (${Math.max(totalTodayBlocked, alertsTotalBlocked)}) crossed your alert limit (${blockedAlertLimit}).`}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {alertsError && (
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{alertsError}</span>
+                  </div>
+                )}
+
+                {securityAlerts.length === 0 ? (
+                  <div className={`${t.subCard} p-6 text-center text-xs ${t.muted}`}>
+                    No blocked requests, rate-limit throttles, or kill-switch hits recorded in the live buffer yet.
+                    <div className="mt-1.5 text-[11px]">
+                      Tip: Republish updated <code className="font-mono">firestore.rules</code> in Firebase Console (via <strong>Copy Rules</strong>) to also enforce Kill-Switch &amp; Read-Only directly on public orders, catering inquiries, and enquiries.
+                    </div>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse min-w-[640px]">
+                      <thead>
+                        <tr className={`border-b ${t.divider} text-[11px] uppercase tracking-wider ${t.muted}`}>
+                          <th className="py-2.5 px-3">Event</th>
+                          <th className="py-2.5 px-3">IP Address</th>
+                          <th className="py-2.5 px-3">Target Path &amp; Detail</th>
+                          <th className="py-2.5 px-3 text-center">Hits</th>
+                          <th className="py-2.5 px-3 text-right">Time (IST)</th>
+                        </tr>
+                      </thead>
+                      <tbody className={`divide-y ${t.divider} text-xs`}>
+                        {securityAlerts.map((item) => {
+                          const badge = eventBadge(item.eventType);
+                          return (
+                            <tr key={item.id} className={t.rowHover}>
+                              <td className="py-2.5 px-3">
+                                <span className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-bold ${badge.cls}`}>
+                                  {badge.label}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-emerald-400">
+                                {item.ip}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className={`font-mono text-[11px] ${t.heading}`}>{item.path}</div>
+                                <div className={`text-[11px] ${t.muted}`}>{item.detail}</div>
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-700/40 font-mono font-bold text-[11px]">
+                                  ×{item.count}
+                                </span>
+                              </td>
+                              <td className={`py-2.5 px-3 text-right font-mono text-[11px] ${t.muted}`}>
+                                {new Date(item.timestampIso).toLocaleTimeString('en-IN')}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* ================================================================= */}
         {/* MODULE 4: PRE-POPULATED SECURE API KEYS & LICENSE VAULT           */}

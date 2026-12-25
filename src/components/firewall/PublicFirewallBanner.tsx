@@ -5,7 +5,11 @@ import { Lock, ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
 import { db } from '../../firebase';
 import { subscribeSharedChannel } from '../../utils/firestoreSubscriptionHub';
 import {
+  DEFAULT_ALERT_BLOCKED_THRESHOLD,
+  DEFAULT_ALERT_READS_THRESHOLD,
   DEFAULT_AUTO_CUTOFF_READS,
+  DEFAULT_RATE_LIMIT_MAX_PER_MIN,
+  DEFAULT_SHIELD_QUERY_LIMIT,
   DEFAULT_USD_TO_INR,
   syncRuntimeFirewallState,
 } from '../../utils/firebaseQuotaTracker';
@@ -16,6 +20,10 @@ export interface FirewallConfig {
   readOnlySafeModeEnabled: boolean;
   usdToInrRate: number;
   autoCutoffReadsPerDay: number;
+  rateLimitMaxPerMinute?: number;
+  shieldQueryLimit?: number;
+  alertReadsThreshold?: number;
+  alertBlockedThreshold?: number;
   maintenanceMessage?: string;
 }
 
@@ -25,9 +33,18 @@ export const DEFAULT_FIREWALL_CONFIG: FirewallConfig = {
   readOnlySafeModeEnabled: false,
   usdToInrRate: DEFAULT_USD_TO_INR,
   autoCutoffReadsPerDay: DEFAULT_AUTO_CUTOFF_READS,
+  rateLimitMaxPerMinute: DEFAULT_RATE_LIMIT_MAX_PER_MIN,
+  shieldQueryLimit: DEFAULT_SHIELD_QUERY_LIMIT,
+  alertReadsThreshold: DEFAULT_ALERT_READS_THRESHOLD,
+  alertBlockedThreshold: DEFAULT_ALERT_BLOCKED_THRESHOLD,
   maintenanceMessage:
     'We are performing a quick scheduled security upgrade. Please check back shortly.',
 };
+
+function clampInt(raw: unknown, min: number, max: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(raw)));
+}
 
 export function useFirewallConfig(): { config: FirewallConfig; loaded: boolean } {
   const [config, setConfig] = useState<FirewallConfig>(DEFAULT_FIREWALL_CONFIG);
@@ -54,11 +71,36 @@ export function useFirewallConfig(): { config: FirewallConfig; loaded: boolean }
                 typeof d.usdToInrRate === 'number' && Number.isFinite(d.usdToInrRate)
                   ? d.usdToInrRate
                   : DEFAULT_USD_TO_INR,
-              autoCutoffReadsPerDay:
-                typeof d.autoCutoffReadsPerDay === 'number' &&
-                Number.isFinite(d.autoCutoffReadsPerDay)
-                  ? d.autoCutoffReadsPerDay
-                  : DEFAULT_AUTO_CUTOFF_READS,
+              autoCutoffReadsPerDay: clampInt(
+                d.autoCutoffReadsPerDay,
+                1_000,
+                500_000,
+                DEFAULT_AUTO_CUTOFF_READS
+              ),
+              rateLimitMaxPerMinute: clampInt(
+                d.rateLimitMaxPerMinute,
+                5,
+                200,
+                DEFAULT_RATE_LIMIT_MAX_PER_MIN
+              ),
+              shieldQueryLimit: clampInt(
+                d.shieldQueryLimit,
+                5,
+                200,
+                DEFAULT_SHIELD_QUERY_LIMIT
+              ),
+              alertReadsThreshold: clampInt(
+                d.alertReadsThreshold,
+                1_000,
+                200_000,
+                DEFAULT_ALERT_READS_THRESHOLD
+              ),
+              alertBlockedThreshold: clampInt(
+                d.alertBlockedThreshold,
+                1,
+                500,
+                DEFAULT_ALERT_BLOCKED_THRESHOLD
+              ),
               maintenanceMessage:
                 typeof d.maintenanceMessage === 'string' && d.maintenanceMessage.trim()
                   ? d.maintenanceMessage.trim()

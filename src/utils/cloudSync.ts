@@ -39,17 +39,45 @@ export const STAFF_WRITABLE_MODULE_KEYS: WorkspaceModuleKey[] = [
 ];
 
 export const MEDIA_REF_PREFIX = 'oms-media://';
-const INLINE_DATA_URL_THRESHOLD = 20_000;
-const MAX_MEDIA_ASSET_CHARS = 880_000;
+const INLINE_DATA_URL_THRESHOLD = 10_000;
+const MAX_MEDIA_ASSET_CHARS = 320_000;
 const LOCAL_MEDIA_CACHE_PREFIX = 'oms_media_cache_v1_';
+const UPLOADED_IDS_STORAGE_KEY = 'oms_media_uploaded_ids_v1';
+const MAX_PERSISTED_UPLOADED_IDS = 300;
 const IDB_NAME = 'oms_media_assets_idb_v1';
 const IDB_STORE = 'assets';
 
 const mediaDataCache = new Map<string, string>();
-const uploadedAssetIds = new Set<string>();
+const uploadedAssetIds = new Set<string>(loadPersistedUploadedAssetIds());
 const inFlightMediaGets = new Map<string, Promise<string>>();
 let mediaQuotaExhausted = false;
 let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+function loadPersistedUploadedAssetIds(): string[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(UPLOADED_IDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(-MAX_PERSISTED_UPLOADED_IDS)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function markAssetUploadedPersisted(assetId: string): void {
+  if (!assetId) return;
+  uploadedAssetIds.add(assetId);
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const arr = Array.from(uploadedAssetIds).slice(-MAX_PERSISTED_UPLOADED_IDS);
+    localStorage.setItem(UPLOADED_IDS_STORAGE_KEY, JSON.stringify(arr));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function openMediaIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -156,16 +184,16 @@ async function compactOversizedImageDataUrl(dataUrl: string, maxChars: number): 
       el.src = dataUrl;
     });
 
-    let width = img.naturalWidth || 1280;
-    let height = img.naturalHeight || 720;
-    const maxDim = 1280;
+    let width = img.naturalWidth || 960;
+    let height = img.naturalHeight || 640;
+    const maxDim = 960;
     if (width > maxDim || height > maxDim) {
       const scale = Math.min(maxDim / width, maxDim / height);
       width = Math.max(1, Math.round(width * scale));
       height = Math.max(1, Math.round(height * scale));
     }
 
-    for (const quality of [0.82, 0.72, 0.6]) {
+    for (const quality of [0.76, 0.66, 0.56]) {
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
@@ -271,7 +299,7 @@ export async function offloadMediaAssetsForCloud<T>(value: T, uid: string): Prom
           throw err;
         }
       }
-      uploadedAssetIds.add(assetId);
+      markAssetUploadedPersisted(assetId);
     }
 
     return `${MEDIA_REF_PREFIX}${assetId}` as unknown as T;
@@ -301,7 +329,7 @@ async function resolveMediaAssetRef(assetId: string): Promise<string> {
   const localCached = readLocalMediaCache(assetId);
   if (localCached) {
     mediaDataCache.set(assetId, localCached);
-    uploadedAssetIds.add(assetId);
+    markAssetUploadedPersisted(assetId);
     void writeIdbMediaCache(assetId, localCached);
     return localCached;
   }
@@ -309,7 +337,7 @@ async function resolveMediaAssetRef(assetId: string): Promise<string> {
   const idbCached = await readIdbMediaCache(assetId);
   if (idbCached) {
     mediaDataCache.set(assetId, idbCached);
-    uploadedAssetIds.add(assetId);
+    markAssetUploadedPersisted(assetId);
     return idbCached;
   }
 
@@ -328,7 +356,7 @@ async function resolveMediaAssetRef(assetId: string): Promise<string> {
         if (dataUrl) {
           mediaDataCache.set(assetId, dataUrl);
           writeLocalMediaCache(assetId, dataUrl);
-          uploadedAssetIds.add(assetId);
+          markAssetUploadedPersisted(assetId);
           return dataUrl;
         }
       }

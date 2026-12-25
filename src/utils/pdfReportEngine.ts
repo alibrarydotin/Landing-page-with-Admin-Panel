@@ -2149,6 +2149,33 @@ async function buildGeneratedCredentialDoc(params: {
   return { doc, refCode };
 }
 
+const remotePdfBytesCache = new Map<string, Uint8Array>();
+
+async function fetchRemotePdfBytes(url: string): Promise<Uint8Array> {
+  const cached = remotePdfBytesCache.get(url);
+  if (cached) return cached;
+  const res = await fetch(url, { credentials: 'omit' });
+  if (!res.ok) {
+    throw new Error(`Unable to fetch cloud PDF (HTTP ${res.status}).`);
+  }
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (
+    buf.length < 5 ||
+    buf[0] !== 0x25 || // %
+    buf[1] !== 0x50 || // P
+    buf[2] !== 0x44 || // D
+    buf[3] !== 0x46    // F
+  ) {
+    throw new Error('Remote cloud file is not a valid PDF document.');
+  }
+  if (remotePdfBytesCache.size >= 25) {
+    const firstKey = remotePdfBytesCache.keys().next().value;
+    if (firstKey) remotePdfBytesCache.delete(firstKey);
+  }
+  remotePdfBytesCache.set(url, buf);
+  return buf;
+}
+
 export async function buildCredentialPdfBytes(params: {
   credential: TrustCredential;
   settings: StoreSettings;
@@ -2157,6 +2184,20 @@ export async function buildCredentialPdfBytes(params: {
   const { credential, settings, outlet } = params;
   const safeSlug = slugifyToken(`${credential.category}_${credential.title}`);
   const regSlug = slugifyToken(credential.registrationNo || credential.id);
+  const filename =
+    credential.pdfFileName?.toLowerCase().endsWith('.pdf')
+      ? credential.pdfFileName
+      : `OMS_${safeSlug}_${regSlug}.pdf`;
+
+  if (credential.pdfDataUrl && credential.pdfDataUrl.startsWith('https://')) {
+    const bytes = await fetchRemotePdfBytes(credential.pdfDataUrl);
+    return {
+      bytes,
+      filename,
+      refCode: credential.registrationNo || credential.id,
+      isUploadedOriginal: true,
+    };
+  }
 
   if (credential.pdfDataUrl && credential.pdfDataUrl.startsWith('data:application/pdf')) {
     const parts = credential.pdfDataUrl.split(',');
@@ -2166,10 +2207,6 @@ export async function buildCredentialPdfBytes(params: {
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    const filename =
-      credential.pdfFileName?.toLowerCase().endsWith('.pdf')
-        ? credential.pdfFileName
-        : `OMS_${safeSlug}_${regSlug}.pdf`;
     return {
       bytes,
       filename,
@@ -2181,10 +2218,10 @@ export async function buildCredentialPdfBytes(params: {
   const { doc, refCode } = await buildGeneratedCredentialDoc({ credential, settings, outlet });
   const arrayBuffer = doc.output('arraybuffer');
   const bytes = new Uint8Array(arrayBuffer);
-  const filename = buildSearchableFilename(credential.category, credential.title, refCode);
+  const generatedFilename = buildSearchableFilename(credential.category, credential.title, refCode);
   return {
     bytes,
-    filename,
+    filename: generatedFilename,
     refCode,
     isUploadedOriginal: false,
   };
@@ -2198,16 +2235,29 @@ export async function buildCredentialPdfBlobUrl(params: {
   const { credential, settings, outlet } = params;
   const safeSlug = slugifyToken(`${credential.category}_${credential.title}`);
   const regSlug = slugifyToken(credential.registrationNo || credential.id);
+  const fallbackFilename =
+    credential.pdfFileName?.toLowerCase().endsWith('.pdf')
+      ? credential.pdfFileName
+      : `OMS_${safeSlug}_${regSlug}.pdf`;
+
+  if (credential.pdfDataUrl && credential.pdfDataUrl.startsWith('https://')) {
+    const bytes = await fetchRemotePdfBytes(credential.pdfDataUrl);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], { type: 'application/pdf' });
+    return {
+      blobUrl: URL.createObjectURL(blob),
+      filename: fallbackFilename,
+      refCode: credential.registrationNo || credential.id,
+      isUploadedOriginal: true,
+    };
+  }
 
   if (credential.pdfDataUrl && credential.pdfDataUrl.startsWith('data:application/pdf')) {
     const blobUrl = pdfDataUrlToBlobUrl(credential.pdfDataUrl);
-    const filename =
-      credential.pdfFileName?.toLowerCase().endsWith('.pdf')
-        ? credential.pdfFileName
-        : `OMS_${safeSlug}_${regSlug}.pdf`;
     return {
       blobUrl,
-      filename,
+      filename: fallbackFilename,
       refCode: credential.registrationNo || credential.id,
       isUploadedOriginal: true,
     };
