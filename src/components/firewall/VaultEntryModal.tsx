@@ -981,7 +981,7 @@ export function VaultEntryModal({
                         </div>
                       </div>
 
-                      {!field.isSecret && (
+                      {!field.isSecret ? (
                         <input
                           type="text"
                           value={fieldValues[field.key] || ''}
@@ -991,6 +991,34 @@ export function VaultEntryModal({
                           placeholder={`${field.placeholder} (optional reference)`}
                           className={`w-full px-2.5 py-1.5 text-xs font-mono ${t.input}`}
                         />
+                      ) : (
+                        <div
+                          className={`w-full px-2.5 py-1.5 rounded-lg border border-dashed flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                            configured
+                              ? 'border-emerald-500/35 bg-emerald-500/5 text-emerald-300'
+                              : 'border-amber-500/35 bg-slate-950/60 text-amber-200/90'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <Lock className="w-3 h-3 shrink-0" />
+                            <span className="truncate">
+                              {configured
+                                ? `Stored securely on server (${status?.maskedValue || 'hidden'})`
+                                : 'Protected field — set value in Vercel or AI Studio Secrets'}
+                            </span>
+                          </span>
+                          {!configured && (
+                            <a
+                              href="https://vercel.com/dashboard"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200 hover:bg-amber-500/25 text-[10px] font-semibold whitespace-nowrap shrink-0"
+                            >
+                              Set on Vercel
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          )}
+                        </div>
                       )}
                     </div>
                   );

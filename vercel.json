@@ -1,6 +1,6 @@
 {
   "functions": {
-    "api/**/*.ts": {
+    "api/index.ts": {
       "includeFiles": "{firebase-applet-config.json,firestore.rules}"
     }
   },
@@ -36,6 +36,10 @@
     {
       "source": "/api/attendance/:path*",
       "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/attendance/:path*"
+    },
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.ts?__route=$1"
     },
     {
       "source": "/((?!api(?:/|$)).*)",
