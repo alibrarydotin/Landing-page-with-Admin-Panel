@@ -77,6 +77,7 @@ export function AttendanceWebcamCapture({
 }: AttendanceWebcamCaptureProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const autoStartAttemptedRef = useRef(false);
   const {
     stream,
     status,
@@ -88,9 +89,19 @@ export function AttendanceWebcamCapture({
     attachToVideo,
   } = useCamera();
 
-  // Auto-ensure stream ONCE (reuses persistent default camera while on Attendance page)
+  // Only auto-start when the browser already reports persistent 'granted' permission
+  // so opening Face Attendance never spams repeated "Allow Camera" popups.
   useEffect(() => {
-    if (autoStart && status === 'idle' && permissionState !== 'denied') {
+    if (!autoStart) {
+      autoStartAttemptedRef.current = false;
+      return;
+    }
+    if (
+      !autoStartAttemptedRef.current &&
+      status === 'idle' &&
+      permissionState === 'granted'
+    ) {
+      autoStartAttemptedRef.current = true;
       void ensureStream();
     }
   }, [autoStart, status, permissionState, ensureStream]);
@@ -422,7 +433,9 @@ export function AttendanceWebcamCapture({
               <CameraOff className="h-9 w-9 text-[#D4A359]/80 mb-3" />
               <p className="text-sm font-semibold">Webcam Off</p>
               <p className="mt-1 max-w-xs text-xs text-[#FBF6EE]/70">
-                Click Start Camera to activate your default connected webcam.
+                {permissionState === 'denied'
+                  ? 'Camera permission is blocked. Allow it in your browser site settings, then retry.'
+                  : 'Click Start Camera once and choose "Allow while visiting the site" so your browser won\'t ask again.'}
               </p>
               <button
                 type="button"
