@@ -1,19 +1,44 @@
 {
+  "functions": {
+    "api/**/*.ts": {
+      "includeFiles": "{firebase-applet-config.json,firestore.rules}"
+    }
+  },
   "rewrites": [
     {
-      "source": "/api/analytics/collect",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/analytics/collect"
+      "source": "/api/analytics/:path*",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/analytics/:path*"
     },
     {
-      "source": "/api/hosting/heartbeat",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/hosting/heartbeat"
+      "source": "/api/hosting/:path*",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/hosting/:path*"
     },
     {
-      "source": "/api/firewall/report-event",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/firewall/report-event"
+      "source": "/api/firewall/:path*",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/firewall/:path*"
     },
     {
-      "source": "/(.*)",
+      "source": "/api/invoices/:path*",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/invoices/:path*"
+    },
+    {
+      "source": "/api/enquiries/:path*",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/enquiries/:path*"
+    },
+    {
+      "source": "/api/cake-designs/submissions",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/cake-designs/submissions"
+    },
+    {
+      "source": "/api/cake-designs/image/:filename",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/cake-designs/image/:filename"
+    },
+    {
+      "source": "/api/attendance/:path*",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/attendance/:path*"
+    },
+    {
+      "source": "/((?!api(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]

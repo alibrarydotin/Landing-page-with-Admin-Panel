@@ -18,6 +18,8 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Database,
   Download,
@@ -52,6 +54,7 @@ import {
   FIRESTORE_UPGRADE_URL,
   handleFirestoreError,
   isQuotaExceededError,
+  logFirestoreError,
   OperationType,
 } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -64,6 +67,13 @@ import {
 } from '../components/firewall/PublicFirewallBanner';
 import { updateSharedChannelValue } from '../utils/firestoreSubscriptionHub';
 import { HostingAndMediaAuditPanel } from '../components/firewall/HostingAndMediaAuditPanel';
+import {
+  detectServicePresetId,
+  VAULT_SERVICE_PRESETS,
+  VaultEntryModal,
+  type VaultEntryDraft,
+  type VaultSavePayload,
+} from '../components/firewall/VaultEntryModal';
 import {
   buildOtpAuthUri,
   decryptTotpSecret,
@@ -141,6 +151,113 @@ interface EnvInventoryItem {
   maskedValue: string;
   description: string;
   serverOnly: boolean;
+}
+
+interface EnvServiceGroup {
+  groupId: string;
+  label: string;
+  category: string;
+  description: string;
+  presetId?: string;
+  items: EnvInventoryItem[];
+  configuredCount: number;
+  isMultiKey: boolean;
+}
+
+function resolveEnvServiceGroupMeta(item: EnvInventoryItem): {
+  groupId: string;
+  label: string;
+  category: string;
+  description: string;
+  presetId?: string;
+} {
+  const key = item.envVar.toUpperCase();
+  if (key.startsWith('CLOUDINARY_')) {
+    return {
+      groupId: 'cloudinary',
+      label: 'Cloudinary',
+      category: 'Media & Storage',
+      description: 'Videos, PDFs & Customer Cake Order images (server-signed uploads).',
+      presetId: 'cloudinary',
+    };
+  }
+  if (key.startsWith('IMAGEKIT_')) {
+    return {
+      groupId: 'imagekit',
+      label: 'ImageKit',
+      category: 'Media & Storage',
+      description: 'Menu, banner & storefront image CDN (HMAC-SHA1 signed uploads).',
+      presetId: 'imagekit',
+    };
+  }
+  if (key.startsWith('R2_')) {
+    return {
+      groupId: 'r2',
+      label: 'Cloudflare R2',
+      category: 'Media & Storage',
+      description: 'Zero-egress object storage bucket (AWS SigV4 presigned uploads).',
+      presetId: 'r2',
+    };
+  }
+  if (key.startsWith('RAZORPAY_')) {
+    return {
+      groupId: 'razorpay',
+      label: 'Razorpay',
+      category: 'Payment Gateway',
+      description: 'Online checkout orders and payment webhook signature verification.',
+      presetId: 'razorpay',
+    };
+  }
+  if (key.startsWith('WHATSAPP_')) {
+    return {
+      groupId: 'whatsapp',
+      label: 'WhatsApp Cloud',
+      category: 'Messaging & Social',
+      description: 'Direct A4 PDF invoice dispatch & Meta webhook verification.',
+      presetId: 'whatsapp',
+    };
+  }
+  if (key === 'GOOGLE_MAPS_API_KEY' || key === 'VITE_GOOGLE_MAPS_API_KEY') {
+    return {
+      groupId: 'maps',
+      label: 'Google Maps',
+      category: 'Maps & Delivery',
+      description: 'Store location map, geocoding & delivery distance tracking.',
+      presetId: 'maps',
+    };
+  }
+  if (key.startsWith('FIREBASE_') || key.startsWith('VITE_FIREBASE_')) {
+    return {
+      groupId: 'firebase',
+      label: 'Firebase & Cloud',
+      category: 'Firebase & Cloud',
+      description: 'Firebase project, Firestore Enterprise DB, Auth & owner allowlist.',
+    };
+  }
+  if (key.startsWith('GEMINI_')) {
+    return {
+      groupId: 'gemini',
+      label: 'Gemini AI',
+      category: 'AI & LLM Keys',
+      description: 'Server-side AI integrations (never exposed to browser).',
+      presetId: 'gemini',
+    };
+  }
+  return {
+    groupId: item.envVar,
+    label: item.label,
+    category: item.category,
+    description: item.description,
+  };
+}
+
+function getEntryDisplayCategory(entry: IntegrationKeyEntry): string {
+  const presetId = detectServicePresetId(entry.envVarName, entry.shortName);
+  if (presetId !== 'custom') {
+    const preset = VAULT_SERVICE_PRESETS.find((p) => p.id === presetId);
+    if (preset?.displayGroup) return preset.displayGroup;
+  }
+  return entry.category;
 }
 
 interface StoredVaultTotpDoc {
@@ -460,6 +577,7 @@ export function ApiLicenseVaultScreen() {
   const [envError, setEnvError] = useState<string | null>(null);
   const [envScannedAt, setEnvScannedAt] = useState<string>('');
   const [vaultTab, setVaultTab] = useState<'env' | 'custom'>('env');
+  const [expandedEnvGroups, setExpandedEnvGroups] = useState<Record<string, boolean>>({});
 
   const [entries, setEntries] = useState<IntegrationKeyEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -468,16 +586,20 @@ export function ApiLicenseVaultScreen() {
 
   // Add/Edit Vault Entry Modal
   const [entryModalOpen, setEntryModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [shortName, setShortName] = useState('');
-  const [category, setCategory] = useState<VaultCategory>('AI & LLM Keys');
-  const [description, setDescription] = useState('');
-  const [keyReference, setKeyReference] = useState('');
-  const [envVarName, setEnvVarName] = useState('');
-  const [endpointOrDomain, setEndpointOrDomain] = useState('');
-  const [expiryDate, setExpiryDate] = useState('');
-  const [enabled, setEnabled] = useState(true);
+  const [entryDraft, setEntryDraft] = useState<VaultEntryDraft>({
+    id: null,
+    shortName: '',
+    category: 'Business License',
+    description: '',
+    keyReference: '',
+    envVarName: '',
+    endpointOrDomain: '',
+    expiryDate: '',
+    enabled: true,
+  });
   const [savingEntry, setSavingEntry] = useState(false);
+  const [entrySaveError, setEntrySaveError] = useState<string | null>(null);
+  const [vaultLoadError, setVaultLoadError] = useState<string | null>(null);
 
   // Tick every second only for TOTP window & lockout countdown
   useEffect(() => {
@@ -713,13 +835,19 @@ export function ApiLicenseVaultScreen() {
           };
         });
         setEntries(list);
+        setVaultLoadError(null);
       },
       (err) => {
         if (isQuotaExceededError(err)) {
           setQuotaExceeded(true);
           return;
         }
-        handleFirestoreError(err, OperationType.LIST, 'integrationVault');
+        logFirestoreError(err, OperationType.LIST, 'integrationVault');
+        setVaultLoadError(
+          isPermissionDeniedError(err)
+            ? 'Firestore permission denied reading integrationVault. Publish the latest firestore.rules in Firebase Console.'
+            : 'Could not load saved Vault records right now.'
+        );
       }
     );
 
@@ -1346,73 +1474,100 @@ export function ApiLicenseVaultScreen() {
   // Custom Vault CRUD Handlers
   // -------------------------------------------------------------------------
   const openAddModal = () => {
-    setEditingId(null);
-    setShortName('');
-    setCategory('AI & LLM Keys');
-    setDescription('');
-    setKeyReference('');
-    setEnvVarName('');
-    setEndpointOrDomain('');
-    setExpiryDate('');
-    setEnabled(true);
+    setEntrySaveError(null);
+    setEntryDraft({
+      id: null,
+      shortName: '',
+      category: 'Business License',
+      description: '',
+      keyReference: '',
+      envVarName: '',
+      endpointOrDomain: '',
+      expiryDate: '',
+      enabled: true,
+    });
     setEntryModalOpen(true);
   };
 
   const openEditModal = (entry: IntegrationKeyEntry) => {
-    setEditingId(entry.id);
-    setShortName(entry.shortName);
-    setCategory(entry.category);
-    setDescription(entry.description);
-    setKeyReference(entry.keyReference);
-    setEnvVarName(entry.envVarName ?? '');
-    setEndpointOrDomain(entry.endpointOrDomain ?? '');
-    setExpiryDate(entry.expiryDate ?? '');
-    setEnabled(entry.enabled);
+    setEntrySaveError(null);
+    setEntryDraft({
+      id: entry.id,
+      shortName: entry.shortName,
+      category: entry.category,
+      description: entry.description,
+      keyReference: entry.keyReference,
+      envVarName: entry.envVarName ?? '',
+      endpointOrDomain: entry.endpointOrDomain ?? '',
+      expiryDate: entry.expiryDate ?? '',
+      enabled: entry.enabled,
+    });
     setEntryModalOpen(true);
   };
 
-  const handleSaveEntry = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!firebaseUid || !shortName.trim() || !description.trim() || !keyReference.trim()) return;
+  const handleSaveEntry = async (payload: VaultSavePayload, targetEditingId: string | null) => {
+    if (!firebaseUid) {
+      setEntrySaveError('Please sign in as Store Owner before saving to Vault.');
+      return;
+    }
     setSavingEntry(true);
+    setEntrySaveError(null);
 
-    // Map new display categories to allowed firestore.rules enum values cleanly
-    const safeCategory = FIRESTORE_ALLOWED_CATEGORIES.has(category) ? category : 'Other API';
+    const safeCategory = FIRESTORE_ALLOWED_CATEGORIES.has(payload.category)
+      ? payload.category
+      : 'Other API';
 
     const basePayload: Record<string, unknown> = {
-      shortName: shortName.trim().slice(0, 80),
+      shortName: payload.shortName.trim().slice(0, 80),
       category: safeCategory,
-      description: description.trim().slice(0, 500),
-      keyReference: keyReference.trim().slice(0, 400),
-      enabled,
+      description: payload.description.trim().slice(0, 500),
+      keyReference: payload.keyReference.trim().slice(0, 400),
+      enabled: Boolean(payload.enabled),
       updatedBy: firebaseUid,
       updatedAt: serverTimestamp(),
     };
-    if (envVarName.trim()) basePayload.envVarName = envVarName.trim().slice(0, 80);
-    if (endpointOrDomain.trim()) {
-      basePayload.endpointOrDomain = endpointOrDomain.trim().slice(0, 250);
+    if (payload.envVarName?.trim()) {
+      basePayload.envVarName = payload.envVarName.trim().slice(0, 80);
     }
-    if (expiryDate.trim()) basePayload.expiryDate = expiryDate.trim().slice(0, 30);
+    if (payload.endpointOrDomain?.trim()) {
+      basePayload.endpointOrDomain = payload.endpointOrDomain.trim().slice(0, 250);
+    }
+    if (payload.expiryDate?.trim()) {
+      basePayload.expiryDate = payload.expiryDate.trim().slice(0, 30);
+    }
 
     try {
-      if (editingId) {
-        await updateDoc(doc(db, 'integrationVault', editingId), basePayload);
-        showToastRef.current(`Updated "${shortName}" in Vault`);
+      if (targetEditingId) {
+        await updateDoc(doc(db, 'integrationVault', targetEditingId), basePayload);
+        showToastRef.current(`Updated "${payload.shortName}" in Vault`);
       } else {
-        const newId = `key_${Date.now()}_${firebaseUid.slice(0, 6)}`;
+        const safeUid = firebaseUid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'owner';
+        const newId = `key_${Date.now()}_${safeUid}`;
         await setDoc(doc(db, 'integrationVault', newId), {
           ...basePayload,
           createdAt: serverTimestamp(),
         });
-        showToastRef.current(`Added "${shortName}" to Vault`);
+        showToastRef.current(`Saved "${payload.shortName}" to Vault`);
       }
+      setVaultLoadError(null);
+      setVaultTab('custom');
       setEntryModalOpen(false);
     } catch (err) {
-      handleFirestoreError(
-        err,
-        editingId ? OperationType.UPDATE : OperationType.CREATE,
-        editingId ? `integrationVault/${editingId}` : 'integrationVault'
-      );
+      const path = targetEditingId ? `integrationVault/${targetEditingId}` : 'integrationVault';
+      logFirestoreError(err, targetEditingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      if (isQuotaExceededError(err)) {
+        setQuotaExceeded(true);
+        setEntrySaveError(
+          'Firestore daily free write quota is exhausted (resets 1:30 PM IST / midnight PT). Try again after reset.'
+        );
+      } else if (isPermissionDeniedError(err)) {
+        setEntrySaveError(
+          'Permission denied by live Firestore rules. Click "Copy Rules" at the top of this page and Publish the latest firestore.rules in Firebase Console, then click Save to Vault again.'
+        );
+      } else {
+        const msg = err instanceof Error ? err.message : 'Unable to save record right now.';
+        setEntrySaveError(`Save failed: ${msg}`);
+      }
     } finally {
       setSavingEntry(false);
     }
@@ -1428,7 +1583,12 @@ export function ApiLicenseVaultScreen() {
       });
       showToastRef.current(`${entry.shortName} ${!entry.enabled ? 'enabled' : 'disabled'}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `integrationVault/${entry.id}`);
+      logFirestoreError(err, OperationType.UPDATE, `integrationVault/${entry.id}`);
+      showToastRef.current(
+        isPermissionDeniedError(err)
+          ? 'Permission denied. Publish latest firestore.rules in Firebase Console.'
+          : 'Failed to update Vault record status.'
+      );
     }
   };
 
@@ -1437,35 +1597,158 @@ export function ApiLicenseVaultScreen() {
       await deleteDoc(doc(db, 'integrationVault', entry.id));
       showToastRef.current(`Removed "${entry.shortName}" from Vault`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `integrationVault/${entry.id}`);
+      logFirestoreError(err, OperationType.DELETE, `integrationVault/${entry.id}`);
+      showToastRef.current(
+        isPermissionDeniedError(err)
+          ? 'Permission denied. Publish latest firestore.rules in Firebase Console.'
+          : 'Failed to delete Vault record.'
+      );
     }
   };
 
-  // Filtered lists
-  const filteredEnvItems = useMemo(() => {
+  // Grouped & filtered environment services
+  const groupedEnvServices = useMemo<EnvServiceGroup[]>(() => {
+    const buckets = new Map<string, EnvServiceGroup>();
+    for (const item of envItems) {
+      const meta = resolveEnvServiceGroupMeta(item);
+      const existing = buckets.get(meta.groupId);
+      if (existing) {
+        existing.items.push(item);
+        if (item.configured) existing.configuredCount += 1;
+        existing.isMultiKey = existing.items.length > 1;
+      } else {
+        buckets.set(meta.groupId, {
+          ...meta,
+          items: [item],
+          configuredCount: item.configured ? 1 : 0,
+          isMultiKey: false,
+        });
+      }
+    }
+    return Array.from(buckets.values());
+  }, [envItems]);
+
+  const filteredEnvGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return envItems.filter((item) => {
-      if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
+    return groupedEnvServices.filter((group) => {
+      if (categoryFilter !== 'All' && group.category !== categoryFilter) return false;
       if (!q) return true;
-      return (
-        item.envVar.toLowerCase().includes(q) ||
-        item.label.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q)
+      if (
+        group.label.toLowerCase().includes(q) ||
+        group.category.toLowerCase().includes(q) ||
+        group.description.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return group.items.some(
+        (item) =>
+          item.envVar.toLowerCase().includes(q) ||
+          item.label.toLowerCase().includes(q) ||
+          item.description.toLowerCase().includes(q)
       );
     });
-  }, [envItems, categoryFilter, searchQuery]);
+  }, [groupedEnvServices, categoryFilter, searchQuery]);
+
+  const findVaultEntryForGroup = useCallback(
+    (group: EnvServiceGroup): IntegrationKeyEntry | undefined => {
+      if (group.presetId) {
+        const byPreset = entries.find(
+          (entry) => detectServicePresetId(entry.envVarName, entry.shortName) === group.presetId
+        );
+        if (byPreset) return byPreset;
+      }
+      const envSet = new Set(group.items.map((it) => it.envVar.toUpperCase()));
+      return entries.find((entry) => {
+        const primary = (entry.envVarName || '').trim().toUpperCase();
+        if (primary && envSet.has(primary)) return true;
+        const refUpper = (entry.keyReference || '').toUpperCase();
+        for (const envName of envSet) {
+          if (refUpper.includes(`ENV_BOUND:${envName}`)) return true;
+        }
+        return false;
+      });
+    },
+    [entries]
+  );
+
+  const openGroupVaultModal = useCallback(
+    (group: EnvServiceGroup) => {
+      setEntrySaveError(null);
+      const existing = findVaultEntryForGroup(group);
+      if (existing) {
+        setEntryDraft({
+          id: existing.id,
+          presetId: group.presetId,
+          shortName: existing.shortName,
+          category: existing.category,
+          description: existing.description,
+          keyReference: existing.keyReference,
+          envVarName: existing.envVarName ?? '',
+          endpointOrDomain: existing.endpointOrDomain ?? '',
+          expiryDate: existing.expiryDate ?? '',
+          enabled: existing.enabled,
+        });
+        setEntryModalOpen(true);
+        return;
+      }
+
+      if (group.presetId) {
+        const preset = VAULT_SERVICE_PRESETS.find((p) => p.id === group.presetId);
+        if (preset) {
+          setEntryDraft({
+            id: null,
+            presetId: preset.id,
+            shortName: preset.defaultName,
+            category: preset.displayGroup,
+            description: preset.description,
+            keyReference: '',
+            envVarName: preset.primaryEnvVar,
+            endpointOrDomain: '',
+            expiryDate: '',
+            enabled: group.configuredCount > 0,
+          });
+          setEntryModalOpen(true);
+          return;
+        }
+      }
+
+      const first = group.items[0];
+      setEntryDraft({
+        id: null,
+        presetId: 'custom',
+        shortName: group.label,
+        category: group.category || 'Other API',
+        description: group.description,
+        keyReference: group.items.map((i) => `ENV_BOUND:${i.envVar}`).join(' | '),
+        envVarName: first?.envVar || '',
+        endpointOrDomain: '',
+        expiryDate: '',
+        enabled: group.configuredCount > 0,
+      });
+      setEntryModalOpen(true);
+    },
+    [findVaultEntryForGroup]
+  );
 
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return entries.filter((item) => {
-      if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
+      const displayCat = getEntryDisplayCategory(item);
+      if (
+        categoryFilter !== 'All' &&
+        item.category !== categoryFilter &&
+        displayCat !== categoryFilter
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.shortName.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q) ||
-        (item.envVarName ?? '').toLowerCase().includes(q)
+        displayCat.toLowerCase().includes(q) ||
+        (item.envVarName ?? '').toLowerCase().includes(q) ||
+        item.keyReference.toLowerCase().includes(q)
       );
     });
   }, [entries, categoryFilter, searchQuery]);
@@ -2906,7 +3189,7 @@ export function ApiLicenseVaultScreen() {
                 }`}
               >
                 <Server className="w-3.5 h-3.5" />
-                Environment Inventory ({envItems.length})
+                Environment Inventory ({groupedEnvServices.length} Services · {envItems.length} Keys)
               </button>
               <button
                 type="button"
@@ -2968,82 +3251,250 @@ export function ApiLicenseVaultScreen() {
                 <table className="w-full text-left border-collapse min-w-[720px]">
                   <thead>
                     <tr className={`border-b ${t.divider} text-[11px] uppercase tracking-wider ${t.muted}`}>
-                      <th className="py-3 px-5">Key Name</th>
+                      <th className="py-3 px-5">Service / Key Name</th>
                       <th className="py-3 px-3">Category</th>
-                      <th className="py-3 px-3">Masked Value</th>
+                      <th className="py-3 px-3">Details / Value</th>
                       <th className="py-3 px-3">Scope</th>
                       <th className="py-3 px-3">Status</th>
                       <th className="py-3 px-5 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${t.divider} text-xs`}>
-                    {filteredEnvItems.map((item) => (
-                      <tr key={item.envVar} className={t.rowHover}>
-                        <td className="py-3 px-5">
-                          <div className={`font-semibold ${t.heading}`}>{item.label}</div>
-                          <code className={`text-[11px] font-mono ${t.muted}`}>{item.envVar}</code>
-                        </td>
-                        <td className="py-3 px-3">
-                          <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${t.subCard}`}>
-                            {item.category}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3">
-                          <code className="font-mono text-[11px] text-emerald-400">
-                            {item.maskedValue}
-                          </code>
-                        </td>
-                        <td className="py-3 px-3">
-                          <span className={`text-[11px] ${t.muted}`}>{item.scope}</span>
-                        </td>
-                        <td className="py-3 px-3">
-                          {item.configured ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-semibold">
-                              <CheckCircle2 className="w-3 h-3" />
-                              Configured
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-400 text-[11px] font-semibold">
-                              Not Set
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(item.envVar);
-                                showToastRef.current(`Copied variable name: ${item.envVar}`);
-                              }}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${t.ghostBtn}`}
-                            >
-                              <Copy className="w-3 h-3" />
-                              Name
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingId(null);
-                                setShortName(item.label);
-                                setCategory((item.category as VaultCategory) || 'Other API');
-                                setDescription(item.description);
-                                setKeyReference(`ENV_BOUND:${item.envVar}`);
-                                setEnvVarName(item.envVar);
-                                setEndpointOrDomain('');
-                                setExpiryDate('');
-                                setEnabled(item.configured);
-                                setEntryModalOpen(true);
-                              }}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${t.ghostBtn}`}
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Track
-                            </button>
-                          </div>
+                    {filteredEnvGroups.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className={`py-8 text-center text-xs ${t.muted}`}>
+                          No matching services or environment variables found.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredEnvGroups.map((group) => {
+                        const existingEntry = findVaultEntryForGroup(group);
+                        const hasSearchMatchInChild =
+                          Boolean(searchQuery.trim()) &&
+                          group.items.some((item) =>
+                            item.envVar.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
+                            item.label.toLowerCase().includes(searchQuery.trim().toLowerCase())
+                          );
+                        const isExpanded =
+                          group.isMultiKey &&
+                          (Boolean(expandedEnvGroups[group.groupId]) || hasSearchMatchInChild);
+                        const allConfigured = group.configuredCount === group.items.length;
+                        const someConfigured = group.configuredCount > 0 && !allConfigured;
+                        const singleItem = !group.isMultiKey ? group.items[0] : null;
+                        const allScopes = Array.from(new Set(group.items.map((i) => i.scope)));
+                        const scopeLabel =
+                          allScopes.length === 1 ? allScopes[0] : 'Server + Web';
+
+                        return (
+                          <React.Fragment key={group.groupId}>
+                            <tr
+                              className={`${t.rowHover} ${group.isMultiKey ? 'cursor-pointer' : ''}`}
+                              onClick={
+                                group.isMultiKey
+                                  ? () =>
+                                      setExpandedEnvGroups((prev) => ({
+                                        ...prev,
+                                        [group.groupId]: !prev[group.groupId],
+                                      }))
+                                  : undefined
+                              }
+                            >
+                              <td className="py-3 px-5">
+                                <div className="flex items-start gap-2">
+                                  {group.isMultiKey ? (
+                                    <button
+                                      type="button"
+                                      aria-label={isExpanded ? `Collapse ${group.label}` : `Expand ${group.label}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setExpandedEnvGroups((prev) => ({
+                                          ...prev,
+                                          [group.groupId]: !prev[group.groupId],
+                                        }));
+                                      }}
+                                      className={`mt-0.5 p-0.5 rounded hover:bg-slate-700/50 ${t.muted} cursor-pointer shrink-0`}
+                                    >
+                                      {isExpanded ? (
+                                        <ChevronDown className="w-4 h-4 text-emerald-400" />
+                                      ) : (
+                                        <ChevronRight className="w-4 h-4" />
+                                      )}
+                                    </button>
+                                  ) : (
+                                    <span className="w-5 shrink-0" />
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className={`font-semibold ${t.heading}`}>
+                                        {group.label}
+                                      </span>
+                                      {group.isMultiKey && (
+                                        <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] font-semibold whitespace-nowrap">
+                                          {group.items.length} keys
+                                        </span>
+                                      )}
+                                      {existingEntry && (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-semibold whitespace-nowrap">
+                                          <CheckCircle2 className="w-2.5 h-2.5" />
+                                          Tracked
+                                        </span>
+                                      )}
+                                    </div>
+                                    {group.isMultiKey ? (
+                                      <div className={`text-[11px] ${t.muted} mt-0.5`}>
+                                        Click to view all {group.items.length} keys ({group.items.map((i) => i.envVar).slice(0, 2).join(', ')}{group.items.length > 2 ? ', …' : ''})
+                                      </div>
+                                    ) : (
+                                      <code className={`text-[11px] font-mono ${t.muted}`}>
+                                        {singleItem?.envVar}
+                                      </code>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span className={`inline-block whitespace-nowrap px-2 py-0.5 rounded-md text-[11px] font-medium ${t.subCard}`}>
+                                  {group.category}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3">
+                                {group.isMultiKey ? (
+                                  <span className={`text-[11px] font-medium ${t.muted}`}>
+                                    {group.configuredCount} of {group.items.length} variables set
+                                  </span>
+                                ) : (
+                                  <code className="font-mono text-[11px] text-emerald-400">
+                                    {singleItem?.maskedValue}
+                                  </code>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span className={`text-[11px] ${t.muted}`}>{scopeLabel}</span>
+                              </td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                {allConfigured ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-semibold whitespace-nowrap">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    {group.isMultiKey
+                                      ? `${group.configuredCount}/${group.items.length} Configured`
+                                      : 'Configured'}
+                                  </span>
+                                ) : someConfigured ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[11px] font-semibold whitespace-nowrap">
+                                    {group.configuredCount}/{group.items.length} Partial
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-400 text-[11px] font-semibold whitespace-nowrap">
+                                    {group.isMultiKey
+                                      ? `0/${group.items.length} Not Set`
+                                      : 'Not Set'}
+                                  </span>
+                                )}
+                              </td>
+                              <td
+                                className="py-3 px-5 text-right whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const text = group.isMultiKey
+                                        ? group.items
+                                            .map((i) => `${i.envVar}=<set-value-in-vercel>`)
+                                            .join('\n')
+                                        : group.items[0]?.envVar || '';
+                                      void navigator.clipboard?.writeText(text);
+                                      showToastRef.current(
+                                        group.isMultiKey
+                                          ? `Copied all ${group.items.length} ${group.label} env var names`
+                                          : `Copied variable name: ${text}`
+                                      );
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${t.ghostBtn}`}
+                                    title={
+                                      group.isMultiKey
+                                        ? `Copy all ${group.items.length} ${group.label} env vars`
+                                        : `Copy ${singleItem?.envVar}`
+                                    }
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    {group.isMultiKey ? 'Copy All' : 'Name'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openGroupVaultModal(group)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                                      existingEntry
+                                        ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 hover:bg-emerald-500/25'
+                                        : `${t.ghostBtn}`
+                                    }`}
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    {existingEntry ? 'Manage' : group.isMultiKey ? 'Setup' : 'Track'}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+
+                            {isExpanded &&
+                              group.items.map((item) => (
+                                <tr
+                                  key={item.envVar}
+                                  className="bg-slate-900/35 border-t border-slate-800/50"
+                                >
+                                  <td className="py-2.5 pl-12 pr-5">
+                                    <div className={`text-[12px] font-medium ${t.heading}`}>
+                                      {item.label}
+                                    </div>
+                                    <code className={`text-[10px] font-mono ${t.muted}`}>
+                                      {item.envVar}
+                                    </code>
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <span className={`text-[10px] ${t.muted}`}>
+                                      {item.serverOnly ? 'Server Secret' : 'Public / ID'}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <code className="font-mono text-[11px] text-emerald-400/90">
+                                      {item.maskedValue}
+                                    </code>
+                                  </td>
+                                  <td className="py-2.5 px-3 whitespace-nowrap">
+                                    <span className={`text-[10px] ${t.muted}`}>{item.scope}</span>
+                                  </td>
+                                  <td className="py-2.5 px-3 whitespace-nowrap">
+                                    {item.configured ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-semibold">
+                                        <CheckCircle2 className="w-2.5 h-2.5" />
+                                        Configured
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-400 text-[10px] font-semibold">
+                                        Not Set
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-5 text-right whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void navigator.clipboard?.writeText(item.envVar);
+                                        showToastRef.current(`Copied variable name: ${item.envVar}`);
+                                      }}
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold cursor-pointer ${t.ghostBtn}`}
+                                    >
+                                      <Copy className="w-2.5 h-2.5" />
+                                      Copy Name
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                          </React.Fragment>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               )}
@@ -3054,6 +3505,12 @@ export function ApiLicenseVaultScreen() {
           ) : (
             /* Tab 2: Firestore Custom Vault Entries (Full Existing CRUD) */
             <div className="overflow-x-auto">
+              {vaultLoadError && (
+                <div className="m-4 p-3 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{vaultLoadError}</span>
+                </div>
+              )}
               {filteredEntries.length === 0 ? (
                 <div className="p-10 text-center flex flex-col items-center gap-2">
                   <KeyRound className={`w-10 h-10 ${t.muted} opacity-50`} />
@@ -3061,7 +3518,7 @@ export function ApiLicenseVaultScreen() {
                     No custom vault entries yet
                   </p>
                   <p className={`text-xs ${t.muted}`}>
-                    Add payment gateway references, SSL domains, or FSSAI/GST business licenses.
+                    Click &ldquo;Add Key / License&rdquo; to set up Cloudinary, ImageKit, Razorpay, WhatsApp, SSL, or FSSAI/GST records.
                   </p>
                 </div>
               ) : (
@@ -3086,6 +3543,11 @@ export function ApiLicenseVaultScreen() {
                             <div className={`text-[11px] ${t.muted} max-w-xs truncate`}>
                               {entry.description}
                             </div>
+                            {entry.endpointOrDomain && (
+                              <div className="text-[10px] font-mono text-sky-400/90 mt-0.5 truncate max-w-xs">
+                                {entry.endpointOrDomain}
+                              </div>
+                            )}
                             {entry.expiryDate && (
                               <span
                                 className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-mono ${
@@ -3098,38 +3560,142 @@ export function ApiLicenseVaultScreen() {
                               </span>
                             )}
                           </td>
-                          <td className="py-3 px-3">
-                            <span className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${t.subCard}`}>
-                              {entry.category}
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span className={`inline-block whitespace-nowrap px-2.5 py-0.5 rounded-md text-[11px] font-medium ${t.subCard}`}>
+                              {getEntryDisplayCategory(entry)}
                             </span>
                           </td>
                           <td className="py-3 px-3">
-                            <div className="flex items-center gap-1.5">
-                              <code className="px-2 py-1 rounded bg-slate-800/40 font-mono text-[11px] text-emerald-400">
-                                {isShown ? entry.keyReference : maskSecret(entry.keyReference)}
-                              </code>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setRevealedIds((p) => ({ ...p, [entry.id]: !p[entry.id] }))
-                                }
-                                className={`p-1 rounded cursor-pointer ${t.ghostBtn}`}
-                                aria-label={isShown ? 'Hide value' : 'Reveal value'}
-                              >
-                                {isShown ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void navigator.clipboard?.writeText(entry.keyReference);
-                                  showToastRef.current(`Copied ${entry.shortName}`);
-                                }}
-                                className={`p-1 rounded cursor-pointer ${t.ghostBtn}`}
-                                aria-label="Copy value"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                            {entry.keyReference.includes('=') && entry.keyReference.includes('|') ? (
+                              <div className="flex flex-col gap-1 min-w-[260px] max-w-[440px]">
+                                {entry.keyReference
+                                  .split('|')
+                                  .map((seg) => seg.trim())
+                                  .filter(Boolean)
+                                  .map((seg, idx) => {
+                                    const eqIdx = seg.indexOf('=');
+                                    if (eqIdx < 0) return null;
+                                    const rawKey = seg.slice(0, eqIdx).trim();
+                                    const rawVal = seg.slice(eqIdx + 1).trim();
+                                    const label = rawKey
+                                      .replace(/_/g, ' ')
+                                      .replace(/\b\w/g, (c) => c.toUpperCase());
+                                    const boundMatch = rawVal.match(
+                                      /^ENV_BOUND:([A-Z0-9_]+)(?:\((.*)\))?$/i
+                                    );
+                                    if (boundMatch) {
+                                      const envName = boundMatch[1].toUpperCase();
+                                      const innerHint = (boundMatch[2] || '').trim();
+                                      const cleanHint = innerHint
+                                        ? `••••${innerHint.replace(/^[•*\s]+/, '').slice(-4)}`
+                                        : '';
+                                      const envLive = envItems.find(
+                                        (it) => it.envVar.toUpperCase() === envName
+                                      );
+                                      const isLive = Boolean(envLive?.configured);
+                                      return (
+                                        <div
+                                          key={`${entry.id}_${idx}`}
+                                          className={`flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded ${t.subCard} text-[11px]`}
+                                        >
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+                                            <span className={`font-semibold ${t.heading}`}>{label}:</span>
+                                            <code className="font-mono text-[10px] text-slate-300 truncate">
+                                              {envName}
+                                            </code>
+                                            {cleanHint && (
+                                              <code className="font-mono text-[10px] text-emerald-400">
+                                                ({cleanHint})
+                                              </code>
+                                            )}
+                                          </div>
+                                          <span
+                                            className={`shrink-0 px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                                              isLive
+                                                ? 'bg-emerald-500/15 text-emerald-400'
+                                                : 'bg-amber-500/15 text-amber-300'
+                                            }`}
+                                          >
+                                            {isLive ? 'Server Live' : 'Set in Env'}
+                                          </span>
+                                        </div>
+                                      );
+                                    }
+                                    return (
+                                      <div
+                                        key={`${entry.id}_${idx}`}
+                                        className={`flex items-center justify-between gap-2 px-2 py-1 rounded ${t.subCard} text-[11px]`}
+                                      >
+                                        <span className={`font-semibold ${t.heading}`}>{label}:</span>
+                                        <code className="font-mono text-[11px] text-emerald-400 truncate">
+                                          {isShown ? rawVal : maskSecret(rawVal)}
+                                        </code>
+                                      </div>
+                                    );
+                                  })}
+                                <div className="flex items-center gap-1.5 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRevealedIds((p) => ({ ...p, [entry.id]: !p[entry.id] }))
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${t.ghostBtn}`}
+                                    aria-label={isShown ? 'Hide values' : 'Reveal public values'}
+                                  >
+                                    {isShown ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                                    {isShown ? 'Hide' : 'Show IDs'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const envLines = entry.keyReference
+                                        .split('|')
+                                        .map((s) => s.trim())
+                                        .map((s) => {
+                                          const m = s.match(/ENV_BOUND:([A-Z0-9_]+)/i);
+                                          return m ? `${m[1].toUpperCase()}=<set-in-vercel>` : s;
+                                        })
+                                        .join('\n');
+                                      void navigator.clipboard?.writeText(envLines);
+                                      showToastRef.current(`Copied ${entry.shortName} env checklist`);
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${t.ghostBtn}`}
+                                    aria-label="Copy env checklist"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    Copy Env
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <code className="px-2 py-1 rounded bg-slate-800/40 font-mono text-[11px] text-emerald-400">
+                                  {isShown ? entry.keyReference : maskSecret(entry.keyReference)}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRevealedIds((p) => ({ ...p, [entry.id]: !p[entry.id] }))
+                                  }
+                                  className={`p-1 rounded cursor-pointer ${t.ghostBtn}`}
+                                  aria-label={isShown ? 'Hide value' : 'Reveal value'}
+                                >
+                                  {isShown ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(entry.keyReference);
+                                    showToastRef.current(`Copied ${entry.shortName}`);
+                                  }}
+                                  className={`p-1 rounded cursor-pointer ${t.ghostBtn}`}
+                                  aria-label="Copy value"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-3">
                             <button
@@ -3176,150 +3742,23 @@ export function ApiLicenseVaultScreen() {
         </section>
       </div>
 
-      {/* Add / Edit Key Modal */}
-      {entryModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className={`w-full max-w-lg ${t.card} p-6 shadow-2xl`}>
-            <div className={`flex items-center justify-between pb-3 border-b ${t.divider}`}>
-              <h3 className={`text-lg font-bold ${t.heading}`}>
-                {editingId ? 'Edit API Key / License' : 'Add Key or License to Vault'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEntryModalOpen(false)}
-                className={`p-1 rounded-md cursor-pointer ${t.ghostBtn}`}
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEntry} className="mt-4 flex flex-col gap-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className={`block text-xs font-semibold ${t.muted} mb-1`}>Key Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={shortName}
-                    onChange={(e) => setShortName(e.target.value)}
-                    placeholder="e.g. Razorpay Live"
-                    className={`w-full px-3 py-2 text-sm ${t.input}`}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-xs font-semibold ${t.muted} mb-1`}>Category</label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as VaultCategory)}
-                    className={`w-full px-3 py-2 text-sm ${t.input}`}
-                  >
-                    {VAULT_CATEGORIES.filter((c) => FIRESTORE_ALLOWED_CATEGORIES.has(c)).map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className={`block text-xs font-semibold ${t.muted} mb-1`}>Description</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Where this key or license is used..."
-                  className={`w-full px-3 py-2 text-sm ${t.input}`}
-                />
-              </div>
-
-              <div>
-                <label className={`block text-xs font-semibold ${t.muted} mb-1`}>
-                  Value / License Number / Env Reference
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={keyReference}
-                  onChange={(e) => setKeyReference(e.target.value)}
-                  placeholder="e.g. ENV_BOUND:RAZORPAY_KEY_ID or FSSAI-12724..."
-                  className={`w-full px-3 py-2 text-sm font-mono ${t.input}`}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className={`block text-xs font-semibold ${t.muted} mb-1`}>
-                    Server Env Var (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={envVarName}
-                    onChange={(e) => setEnvVarName(e.target.value)}
-                    placeholder="RAZORPAY_KEY_ID"
-                    className={`w-full px-3 py-2 text-sm font-mono ${t.input}`}
-                  />
-                </div>
-                <div>
-                  <label className={`block text-xs font-semibold ${t.muted} mb-1`}>
-                    Expiry / Renewal Date
-                  </label>
-                  <input
-                    type="date"
-                    value={expiryDate}
-                    onChange={(e) => setExpiryDate(e.target.value)}
-                    className={`w-full px-3 py-2 text-sm font-mono ${t.input}`}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className={`block text-xs font-semibold ${t.muted} mb-1`}>
-                  HTTPS Domain / Endpoint (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={endpointOrDomain}
-                  onChange={(e) => setEndpointOrDomain(e.target.value)}
-                  placeholder="https://onemorescoop.in"
-                  className={`w-full px-3 py-2 text-sm font-mono ${t.input}`}
-                />
-              </div>
-
-              <label className="inline-flex items-center gap-2 cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  onChange={(e) => setEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-500"
-                />
-                <span className={`text-xs font-semibold ${t.heading}`}>
-                  Mark integration / license as Active
-                </span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEntryModalOpen(false)}
-                  className={`px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer ${t.ghostBtn}`}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingEntry}
-                  className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold disabled:opacity-50 cursor-pointer"
-                >
-                  {savingEntry ? 'Saving...' : editingId ? 'Update Key' : 'Save to Vault'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Add / Edit Key or Cloud Service Preset Modal */}
+      <VaultEntryModal
+        open={entryModalOpen}
+        draft={entryDraft}
+        envItems={envItems}
+        envLoading={envLoading}
+        saving={savingEntry}
+        saveError={entrySaveError}
+        theme={t}
+        onClose={() => {
+          setEntrySaveError(null);
+          setEntryModalOpen(false);
+        }}
+        onSave={handleSaveEntry}
+        onRescanEnv={() => void fetchEnvInventory()}
+        onCopyToast={(msg) => showToastRef.current(msg)}
+      />
 
       {/* Rotate 2FA Secret Modal */}
       {rotateModalOpen && (
