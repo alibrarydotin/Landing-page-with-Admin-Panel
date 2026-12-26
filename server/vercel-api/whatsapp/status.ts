@@ -5,7 +5,7 @@ import {
   setNoStoreHeaders,
   type VercelRequestLike,
   type VercelResponseLike,
-} from '../_lib/shared';
+} from '../_lib/shared.js';
 
 export default function handler(req: VercelRequestLike, res: VercelResponseLike) {
   if (!ensureMethod(req, res, ['GET'])) return;

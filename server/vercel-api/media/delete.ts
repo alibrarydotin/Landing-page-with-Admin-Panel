@@ -12,7 +12,7 @@ import {
   type ExternalMediaProviderId,
   type VercelRequestLike,
   type VercelResponseLike,
-} from '../_lib/shared';
+} from '../_lib/shared.js';
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   if (!ensureMethod(req, res, ['POST'])) return;

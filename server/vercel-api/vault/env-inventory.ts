@@ -7,7 +7,7 @@ import {
   verifyStaffRequest,
   type VercelRequestLike,
   type VercelResponseLike,
-} from '../_lib/shared';
+} from '../_lib/shared.js';
 
 function maskEnvVal(raw: string | undefined, isPublic: boolean): string {
   const val = (raw || '').trim();

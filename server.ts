@@ -2190,4 +2190,9 @@ async function startServer() {
   });
 }
 
-void startServer();
+const isVercelServerless =
+  process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+
+if (!isVercelServerless) {
+  void startServer();
+}

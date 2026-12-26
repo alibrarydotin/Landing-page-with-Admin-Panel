@@ -664,14 +664,21 @@ function createEmptyStore(ownerEmails: string[]): AttendanceStore {
 
 export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
   const router = Router();
+  const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
   const dataDir = process.env.ATTENDANCE_DATA_DIR
     ? path.resolve(process.env.ATTENDANCE_DATA_DIR)
-    : path.resolve(process.cwd(), '.tmp_attendance');
+    : path.resolve(isVercel ? '/tmp' : process.cwd(), '.tmp_attendance');
   const storePath = path.join(dataDir, 'store.json');
   const keyFilePath = path.join(dataDir, '.face_enc_key');
 
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
+  let storageWritable = true;
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+  } catch (err) {
+    storageWritable = false;
+    console.warn('Attendance dataDir not writable, falling back to in-memory mode:', err);
   }
 
   // Resolve encryption key for biometric vectors at rest (never hardcoded)
@@ -679,16 +686,29 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
   const envSecret = (process.env.ATTENDANCE_SIGNING_SECRET || '').trim();
   if (envSecret.length >= 16) {
     encryptionKey = crypto.createHash('sha256').update(envSecret).digest();
-  } else if (fs.existsSync(keyFilePath)) {
-    const raw = fs.readFileSync(keyFilePath, 'utf8').trim();
-    encryptionKey = Buffer.from(raw, 'hex');
-    if (encryptionKey.length !== 32) {
-      encryptionKey = crypto.randomBytes(32);
-      fs.writeFileSync(keyFilePath, encryptionKey.toString('hex'), { mode: 0o600 });
-    }
   } else {
-    encryptionKey = crypto.randomBytes(32);
-    fs.writeFileSync(keyFilePath, encryptionKey.toString('hex'), { mode: 0o600 });
+    let loadedKey: Buffer | null = null;
+    try {
+      if (fs.existsSync(keyFilePath)) {
+        const raw = fs.readFileSync(keyFilePath, 'utf8').trim();
+        const buf = Buffer.from(raw, 'hex');
+        if (buf.length === 32) loadedKey = buf;
+      }
+    } catch {
+      loadedKey = null;
+    }
+    if (loadedKey) {
+      encryptionKey = loadedKey;
+    } else {
+      encryptionKey = crypto.randomBytes(32);
+      if (storageWritable) {
+        try {
+          fs.writeFileSync(keyFilePath, encryptionKey.toString('hex'), { mode: 0o600 });
+        } catch {
+          storageWritable = false;
+        }
+      }
+    }
   }
 
   function encryptJson(obj: unknown): EncryptedPayload {
@@ -912,7 +932,13 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
       }
 
       base.schemaVersion = 2;
-      fs.writeFileSync(storePath, JSON.stringify(base, null, 2), { mode: 0o600 });
+      if (storageWritable) {
+        try {
+          fs.writeFileSync(storePath, JSON.stringify(base, null, 2), { mode: 0o600 });
+        } catch {
+          storageWritable = false;
+        }
+      }
       return base;
     } catch (err) {
       console.error('Failed to load attendance store, starting clean:', err);
@@ -923,9 +949,18 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
   let store: AttendanceStore = loadAndMigrateStore();
 
   function saveStore(): void {
-    const tmpPath = `${storePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), { mode: 0o600 });
-    fs.renameSync(tmpPath, storePath);
+    if (!storageWritable) return;
+    try {
+      if (!fs.existsSync(dataDir)) {
+        fs.mkdirSync(dataDir, { recursive: true });
+      }
+      const tmpPath = `${storePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), { mode: 0o600 });
+      fs.renameSync(tmpPath, storePath);
+    } catch (err) {
+      storageWritable = false;
+      console.warn('Attendance store write skipped on read-only filesystem:', err);
+    }
   }
 
   function addAudit(entry: Omit<StoredAuditLog, 'id' | 'serverTimestampIso' | 'immutable'>): void {

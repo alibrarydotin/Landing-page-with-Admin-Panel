@@ -6,7 +6,7 @@ import {
   verifyStaffRequest,
   type VercelRequestLike,
   type VercelResponseLike,
-} from '../_lib/shared';
+} from '../_lib/shared.js';
 
 const FX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let fxRateCache: {

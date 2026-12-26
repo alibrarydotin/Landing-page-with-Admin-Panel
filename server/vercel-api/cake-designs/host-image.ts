@@ -11,7 +11,7 @@ import {
   setNoStoreHeaders,
   type VercelRequestLike,
   type VercelResponseLike,
-} from '../_lib/shared';
+} from '../_lib/shared.js';
 
 const CAKE_ORDER_FOLDER = 'Cake Design Order';
 

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export type ExternalMediaProviderId = 'cloudinary' | 'cloudflare-r2' | 'imagekit';
 
@@ -74,10 +75,17 @@ let cachedFirebaseConfig: FirebaseAppletConfig | null = null;
 
 export function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   if (cachedFirebaseConfig) return cachedFirebaseConfig;
-  const candidates = [
+  const candidates: string[] = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
   ];
+  try {
+    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    candidates.push(path.resolve(moduleDir, '..', '..', '..', 'firebase-applet-config.json'));
+    candidates.push(path.resolve(moduleDir, '..', '..', 'firebase-applet-config.json'));
+  } catch {
+    // ignore if import.meta.url unavailable in CJS bundle
+  }
   for (const filePath of candidates) {
     try {
       if (fs.existsSync(filePath)) {
@@ -134,6 +142,9 @@ export function sendJson(res: VercelResponseLike, status: number, payload: unkno
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.statusCode = status;
+  if (typeof res.status === 'function') {
+    res.status(status);
+  }
   if (typeof res.json === 'function') {
     res.json(payload);
     return;
@@ -150,6 +161,9 @@ export function sendText(
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', contentType);
   res.statusCode = status;
+  if (typeof res.status === 'function') {
+    res.status(status);
+  }
   if (typeof res.send === 'function') {
     res.send(body);
     return;
@@ -281,22 +295,35 @@ export async function verifyStaffRequest(req: VercelRequestLike): Promise<StaffA
       : (firebaseConfig.firestoreDatabaseId || '(default)').trim());
 
   if (!apiKey || !projectId) {
+    const missing: string[] = [];
+    if (!apiKey) missing.push('VITE_FIREBASE_API_KEY');
+    if (!projectId) missing.push('VITE_FIREBASE_PROJECT_ID');
     return {
       ok: false,
       status: 500,
-      error: 'Firebase authentication configuration is unavailable on server.',
+      error: `Firebase authentication configuration is unavailable on server (missing ${missing.join(', ')} or firebase-applet-config.json).`,
     };
   }
 
   // 1. Verify Firebase ID Token signature and validity via Identity Toolkit
-  const lookupRes = await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken }),
-    }
-  );
+  let lookupRes: Response;
+  try {
+    lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+  } catch (err) {
+    console.error('Firebase Identity Toolkit request failed:', err);
+    return {
+      ok: false,
+      status: 502,
+      error: 'Unable to reach Firebase authentication service from server.',
+    };
+  }
   if (!lookupRes.ok) {
     return {
       ok: false,
@@ -305,9 +332,20 @@ export async function verifyStaffRequest(req: VercelRequestLike): Promise<StaffA
     };
   }
 
-  const lookupJson = (await lookupRes.json()) as {
+  let lookupJson: {
     users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
   };
+  try {
+    lookupJson = (await lookupRes.json()) as {
+      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error: 'Invalid response received from Firebase authentication service.',
+    };
+  }
   const user = lookupJson.users?.[0];
   if (!user?.localId) {
     return { ok: false, status: 401, error: 'Unable to verify staff account.' };
@@ -320,9 +358,19 @@ export async function verifyStaffRequest(req: VercelRequestLike): Promise<StaffA
 
   // 2. Confirm staff role from the caller's own Firestore user profile document
   const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(user.localId)}`;
-  const profileRes = await fetch(docUrl, {
-    headers: { Authorization: `Bearer ${idToken}` },
-  });
+  let profileRes: Response;
+  try {
+    profileRes = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+  } catch (err) {
+    console.error('Firestore profile verification request failed:', err);
+    return {
+      ok: false,
+      status: 502,
+      error: 'Unable to verify staff role from Firestore.',
+    };
+  }
   if (!profileRes.ok) {
     return {
       ok: false,
@@ -331,9 +379,18 @@ export async function verifyStaffRequest(req: VercelRequestLike): Promise<StaffA
     };
   }
 
-  const profileJson = (await profileRes.json()) as {
-    fields?: { role?: { stringValue?: string } };
-  };
+  let profileJson: { fields?: { role?: { stringValue?: string } } };
+  try {
+    profileJson = (await profileRes.json()) as {
+      fields?: { role?: { stringValue?: string } };
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      error: 'Invalid staff profile response from Firestore.',
+    };
+  }
   const role = profileJson.fields?.role?.stringValue || '';
   if (!STAFF_ROLES.has(role)) {
     return {

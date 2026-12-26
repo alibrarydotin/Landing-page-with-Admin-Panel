@@ -6,38 +6,6 @@
   },
   "rewrites": [
     {
-      "source": "/api/analytics/:path*",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/analytics/:path*"
-    },
-    {
-      "source": "/api/hosting/:path*",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/hosting/:path*"
-    },
-    {
-      "source": "/api/firewall/:path*",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/firewall/:path*"
-    },
-    {
-      "source": "/api/invoices/:path*",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/invoices/:path*"
-    },
-    {
-      "source": "/api/enquiries/:path*",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/enquiries/:path*"
-    },
-    {
-      "source": "/api/cake-designs/submissions",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/cake-designs/submissions"
-    },
-    {
-      "source": "/api/cake-designs/image/:filename",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/cake-designs/image/:filename"
-    },
-    {
-      "source": "/api/attendance/:path*",
-      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/attendance/:path*"
-    },
-    {
       "source": "/api/(.*)",
       "destination": "/api/index.ts?__route=$1"
     },

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ensureMethod,
   sendJson,
@@ -8,7 +9,7 @@ import {
   verifyStaffRequest,
   type VercelRequestLike,
   type VercelResponseLike,
-} from '../_lib/shared';
+} from '../_lib/shared.js';
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   if (!ensureMethod(req, res, ['GET'])) return;
@@ -25,11 +26,24 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       return;
     }
 
-    const candidates = [
+    const candidates: string[] = [
       path.resolve(process.cwd(), 'firestore.rules'),
       path.resolve(process.cwd(), '..', 'firestore.rules'),
     ];
-    const rulesPath = candidates.find((p) => fs.existsSync(p));
+    try {
+      const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+      candidates.push(path.resolve(moduleDir, '..', '..', '..', 'firestore.rules'));
+      candidates.push(path.resolve(moduleDir, '..', '..', 'firestore.rules'));
+    } catch {
+      // ignore if import.meta.url unavailable in CJS bundle
+    }
+    const rulesPath = candidates.find((p) => {
+      try {
+        return fs.existsSync(p);
+      } catch {
+        return false;
+      }
+    });
     if (!rulesPath) {
       sendJson(res, 404, { ok: false, error: 'firestore.rules file not found.' });
       return;

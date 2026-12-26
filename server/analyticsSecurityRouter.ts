@@ -18,7 +18,8 @@ export interface StaffAuthFailure {
 
 export type VerifyStaffFn = (req: Request) => Promise<StaffAuthResult | StaffAuthFailure>;
 
-const DATA_DIR = path.resolve(process.cwd(), '.tmp_analytics');
+const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+const DATA_DIR = path.resolve(IS_VERCEL ? '/tmp' : process.cwd(), '.tmp_analytics');
 const ANALYTICS_FILE = path.join(DATA_DIR, 'traffic-analytics.json');
 const MAX_DAYS_RETAINED = 90;
 const MAX_TRACKED_PAGES = 120;

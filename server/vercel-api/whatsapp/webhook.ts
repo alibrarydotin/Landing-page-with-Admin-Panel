@@ -8,7 +8,7 @@ import {
   sendText,
   type VercelRequestLike,
   type VercelResponseLike,
-} from '../_lib/shared';
+} from '../_lib/shared.js';
 
 export const config = {
   api: {

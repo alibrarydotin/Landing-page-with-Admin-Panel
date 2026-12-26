@@ -1,0 +1,439 @@
+{
+  "schemaVersion": 2,
+  "employees": {
+    "emp_my4ms7sx_246845c7": {
+      "id": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "linkedStaffId": "staff-4",
+      "name": "Deepak Keshari",
+      "email": "deepak.pos@onemorescoop.in",
+      "department": "POS Counter",
+      "designation": "POS Cashier",
+      "role": "POS Cashier",
+      "outletName": "Outlet #01: Renukoot Flagship",
+      "scheduleId": "shift_morning",
+      "baseMonthlySalary": 12000,
+      "active": true,
+      "faceEnrolled": true,
+      "enrolledSampleCount": 6,
+      "enrollmentModel": "@vladmandic/face-api (ResNet-34 128-D + 68-Landmark)",
+      "faceEnrolledAtIso": "2026-12-26T16:27:06.526Z",
+      "faceProfileUpdatedAtIso": "2026-12-26T16:27:06.526Z",
+      "biometricConsentId": "cns_my4mso1i_6bc5497a",
+      "biometricConsentGranted": true,
+      "alternativeVerificationAllowed": true,
+      "createdAtIso": "2026-12-26T16:25:42.272Z",
+      "updatedAtIso": "2026-12-26T16:27:06.526Z"
+    }
+  },
+  "faceProfiles": {
+    "emp_my4ms7sx_246845c7": {
+      "staffId": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "modelName": "@vladmandic/face-api (ResNet-34 128-D + 68-Landmark)",
+      "modelLicense": "MIT License",
+      "descriptorLength": 128,
+      "sampleCount": 6,
+      "encryptedSamples": {
+        "iv": "/numrpWgMODa4ObA",
+        "tag": "2HtwAlG3BO2GfcnyLPIung==",
+        "ciphertext": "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"
+      },
+      "encryptedCentroid": {
+        "iv": "5lx1aU6H4cFktlM7",
+        "tag": "8D92moY0vufSiyL4M7/F8A==",
+        "ciphertext": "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"
+      },
+      "qualityStats": {
+        "avgBrightness": 139.2,
+        "avgSharpness": 19.3,
+        "minPairwiseDistance": 0.1977,
+        "maxPairwiseDistance": 0.5863
+      },
+      "enrolledAtIso": "2026-12-26T16:27:06.526Z",
+      "updatedAtIso": "2026-12-26T16:27:06.526Z",
+      "updatedByUid": "aK9HYVJCLEfUlLitPM783iFBN9E2"
+    }
+  },
+  "devices": {
+    "oms-pc-4e4b0779": {
+      "id": "oms-pc-4e4b0779",
+      "deviceId": "oms-pc-4e4b0779",
+      "label": "Main Counter Admin PC",
+      "outletName": "Renukoot Flagship (Hindalco Mall)",
+      "status": "ACTIVE",
+      "registeredByUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "registeredByEmail": "alibrary.in@gmail.com",
+      "registeredAtIso": "2026-12-26T16:32:21.946Z",
+      "lastSeenAtIso": "2026-12-26T16:32:22.525Z",
+      "tokenHash": "b9610d80fb643d593f6b8a218270a2e9fcf7a648a58537568edc3894057d7b56",
+      "tokenPrefix": "e3f120"
+    }
+  },
+  "records": [
+    {
+      "id": "att_my4mux7k_3835bf50",
+      "employeeId": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "employeeName": "Deepak Keshari",
+      "department": "POS Counter",
+      "designation": "POS Cashier",
+      "role": "POS Cashier",
+      "outletName": "Outlet #01: Renukoot Flagship",
+      "dateKeyIst": "2026-12-26",
+      "attendanceType": "CHECK_IN",
+      "status": "CONFIRMED",
+      "verificationMethod": "FACE_RECOGNITION",
+      "dayOutcome": "HALF_DAY",
+      "lateMinutes": 777,
+      "earlyDepartureMinutes": 0,
+      "overtimeMinutes": 0,
+      "deviceId": "unpaired-admin-pc",
+      "matchDistance": 0.2455,
+      "cosineSimilarity": 0.9854,
+      "confidencePct": 77.7,
+      "runnerUpDistance": null,
+      "livenessStatus": "PASS",
+      "livenessScore": 0.55,
+      "livenessDetails": "challenge passed",
+      "modelName": "@vladmandic/face-api (ResNet-34 128-D + 68-Landmark)",
+      "reviewSnapshotDataUrl": "data:image/jpeg;base64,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",
+      "alternativeVerificationUsed": false,
+      "approvedByUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "approvedByEmail": "alibrary.in@gmail.com",
+      "approvedByRole": "Store Owner",
+      "offlineQueued": false,
+      "superAdminNotified": false,
+      "serverTimestampMs": 1798302468510,
+      "serverTimestampIso": "2026-12-26T16:27:48.510Z",
+      "serverTimestampIst": "26 Dec 2026, 09:57:48 pm IST",
+      "windowOpenAtCapture": false
+    }
+  ],
+  "reviewQueue": [],
+  "verificationLogs": [
+    {
+      "employeeId": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "employeeName": "Deepak Keshari",
+      "deviceId": "unpaired-admin-pc",
+      "step": "FACE_RECOGNIZED_CHECK_IN",
+      "result": "SUCCESS",
+      "matchDistance": 0.2455,
+      "confidencePct": 77.7,
+      "runnerUpDistance": null,
+      "livenessStatus": "PASS",
+      "message": "CHECK-IN confirmed for Deepak Keshari (dist 0.245, conf 77.7%).",
+      "id": "vlog_my4mux7l_21929574",
+      "createdAtIso": "2026-12-26T16:27:48.513Z"
+    },
+    {
+      "employeeId": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "employeeName": "Deepak Keshari",
+      "deviceId": "oms-pc-1022965e",
+      "step": "FACE_ENROLLED",
+      "result": "SUCCESS",
+      "message": "Enrolled 6 distinct 128-D embeddings (AES-256-GCM encrypted) for Deepak Keshari.",
+      "id": "vlog_my4mu0tb_250aad58",
+      "createdAtIso": "2026-12-26T16:27:06.527Z"
+    },
+    {
+      "employeeId": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "employeeName": "Deepak Keshari",
+      "deviceId": "oms-pc-1022965e",
+      "step": "CONSENT_UPDATED",
+      "result": "SUCCESS",
+      "message": "Informed biometric consent recorded for Deepak Keshari (2026-12-v2-face).",
+      "id": "vlog_my4mso1j_da85a39c",
+      "createdAtIso": "2026-12-26T16:26:03.319Z"
+    }
+  ],
+  "events": [
+    {
+      "id": "evt_my4mux7l_c9c3b31f",
+      "eventType": "AUTO_CHECK_IN",
+      "summary": "Deepak Keshari (OMS-EMP-001) CHECK-IN confirmed via AI Face Recognition.",
+      "employeeId": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "attendanceType": "CHECK_IN",
+      "recordId": "att_my4mux7k_3835bf50",
+      "deviceId": "unpaired-admin-pc",
+      "serverTimestampIso": "2026-12-26T16:27:48.513Z",
+      "serverTimestampIst": "26 Dec 2026, 09:57:48 pm IST"
+    }
+  ],
+  "consents": [
+    {
+      "id": "cns_my4mso1i_6bc5497a",
+      "employeeId": "emp_my4ms7sx_246845c7",
+      "employeeCode": "OMS-EMP-001",
+      "employeeName": "Deepak Keshari",
+      "consentGranted": true,
+      "alternativeProcedureRequested": true,
+      "noticeVersion": "2026-12-v2-face",
+      "retentionDaysAgreed": 365,
+      "signedByName": "Deepak Keshari",
+      "recordedByUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "recordedByEmail": "alibrary.in@gmail.com",
+      "recordedAtIso": "2026-12-26T16:26:03.318Z"
+    }
+  ],
+  "auditLogs": [
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "SECURITY_DELEGATED_ADMIN_UPDATED",
+      "entityType": "adminSecurity",
+      "entityId": "sec_my4n1mad_73bd5525",
+      "summary": "Owner granted Admin Face panel unlock access to Deepak Keshari (OMS-EMP-001). [Action: Grant Delegated Admin Face]",
+      "id": "aud_my4n1mad_230b533e",
+      "serverTimestampIso": "2026-12-26T16:33:00.949Z",
+      "immutable": true
+    },
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "DEVICE_REGISTERED",
+      "entityType": "attendanceDevices",
+      "entityId": "oms-pc-4e4b0779",
+      "summary": "Registered official attendance PC \"Main Counter Admin PC\" (oms-pc-4e4b0779).",
+      "deviceId": "oms-pc-4e4b0779",
+      "id": "aud_my4n0s6z_f2f2e5ef",
+      "serverTimestampIso": "2026-12-26T16:32:21.947Z",
+      "immutable": true
+    },
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "SECURITY_ADMIN_UNLOCK_SUCCESS",
+      "entityType": "adminSecurity",
+      "entityId": "sec_my4n0fkg_c4f9a2c3",
+      "summary": "Admin unlocked via Password (valid 15 min). [Action: Open Face Attendance Page]",
+      "id": "aud_my4n0fkh_f147b388",
+      "serverTimestampIso": "2026-12-26T16:32:05.585Z",
+      "immutable": true
+    },
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "SECURITY_ADMIN_PASSWORD_CHANGED",
+      "entityType": "adminSecurity",
+      "entityId": "sec_my4mvd9b_b18f592e",
+      "summary": "Admin Security Lock configured (Password). [Action: Initial Admin Security Setup]",
+      "id": "aud_my4mvd9c_7c0fa5ad",
+      "serverTimestampIso": "2026-12-26T16:28:09.312Z",
+      "immutable": true
+    },
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "FACE_CHECK_IN_CONFIRMED",
+      "entityType": "attendance",
+      "entityId": "att_my4mux7k_3835bf50",
+      "summary": "Deepak Keshari (OMS-EMP-001) CHECK_IN confirmed at 26 Dec 2026, 09:57:48 pm IST (dist=0.245, liveness=PASS).",
+      "deviceId": "unpaired-admin-pc",
+      "id": "aud_my4mux7l_c76137c6",
+      "serverTimestampIso": "2026-12-26T16:27:48.513Z",
+      "immutable": true
+    },
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "STAFF_FACE_ENROLLED",
+      "entityType": "staffFaceProfiles",
+      "entityId": "emp_my4ms7sx_246845c7",
+      "summary": "Saved 6 encrypted facial embeddings for Deepak Keshari (OMS-EMP-001). No raw photos persisted.",
+      "deviceId": "oms-pc-1022965e",
+      "id": "aud_my4mu0tb_b3b36158",
+      "serverTimestampIso": "2026-12-26T16:27:06.527Z",
+      "immutable": true
+    },
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "BIOMETRIC_CONSENT_GRANTED",
+      "entityType": "biometricConsentRecords",
+      "entityId": "cns_my4mso1i_6bc5497a",
+      "summary": "Deepak Keshari (OMS-EMP-001): consentGranted=true, altRequested=true, biometricsDeleted=false.",
+      "id": "aud_my4mso1j_2d28a2f8",
+      "serverTimestampIso": "2026-12-26T16:26:03.319Z",
+      "immutable": true
+    },
+    {
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "action": "STAFF_CREATED",
+      "entityType": "staff",
+      "entityId": "emp_my4ms7sx_246845c7",
+      "summary": "Created staff profile Deepak Keshari (OMS-EMP-001) at Outlet #01: Renukoot Flagship — POS Counter.",
+      "id": "aud_my4ms7sx_92cd324e",
+      "serverTimestampIso": "2026-12-26T16:25:42.273Z",
+      "immutable": true
+    }
+  ],
+  "schedules": [
+    {
+      "id": "shift_morning",
+      "name": "Morning Opening Shift",
+      "shiftStartIst": "09:00",
+      "shiftEndIst": "17:00",
+      "checkInWindowStartIst": "08:00",
+      "checkInWindowEndIst": "11:30",
+      "checkOutWindowStartIst": "16:30",
+      "checkOutWindowEndIst": "19:30",
+      "lateGraceMinutes": 10,
+      "earlyDepartureGraceMinutes": 10,
+      "halfDayThresholdMinutes": 120,
+      "overtimeStartsAfterMinutes": 30,
+      "weeklyOffDays": [
+        0
+      ]
+    },
+    {
+      "id": "shift_evening",
+      "name": "Evening Parlour Shift",
+      "shiftStartIst": "14:00",
+      "shiftEndIst": "22:30",
+      "checkInWindowStartIst": "13:00",
+      "checkInWindowEndIst": "16:00",
+      "checkOutWindowStartIst": "21:30",
+      "checkOutWindowEndIst": "23:59",
+      "lateGraceMinutes": 10,
+      "earlyDepartureGraceMinutes": 10,
+      "halfDayThresholdMinutes": 120,
+      "overtimeStartsAfterMinutes": 30,
+      "weeklyOffDays": [
+        1
+      ]
+    }
+  ],
+  "policy": {
+    "matchDistanceThreshold": 0.48,
+    "reviewDistanceThreshold": 0.58,
+    "ambiguityMargin": 0.06,
+    "minCosineSimilarity": 0.86,
+    "minEnrollmentSamples": 5,
+    "maxEnrollmentSamples": 10,
+    "duplicateSampleMaxCosine": 0.996,
+    "recognitionCooldownSeconds": 60,
+    "minHoursBetweenCheckInAndOut": 0.02,
+    "requireLivenessBlinkOrMotion": true,
+    "challengeMode": "AUTO_ON_UNCERTAIN",
+    "livenessEarBlinkThreshold": 0.22,
+    "minSharpnessScore": 12,
+    "minBrightness": 40,
+    "maxBrightness": 235,
+    "biometricRetentionDays": 365,
+    "requireBiometricConsent": true,
+    "allowAlternativeNonBiometric": true,
+    "allowAdminManualOutsideWindow": true,
+    "enforceStrictAttendanceWindows": false,
+    "enableOfflineQueue": true,
+    "privacyNoticeVersion": "2026-12-v2-face",
+    "updatedAtIso": "2026-12-26T15:30:13.544Z",
+    "updatedByEmail": "system"
+  },
+  "businessSettings": {
+    "businessName": "One More Scoop",
+    "outletName": "Renukoot Flagship (Hindalco Mall)",
+    "enforceSingleActivePc": true,
+    "superAdminAlertEmails": [
+      "alibrary.in@gmail.com",
+      "hashcracker444@gmail.com"
+    ]
+  },
+  "bonusPolicy": {
+    "id": "default_bonus",
+    "name": "Standard Parlour Attendance Bonus",
+    "perfectAttendanceBonus": 1500,
+    "maxLateDaysForBonus": 2,
+    "overtimeHourlyRateMultiplier": 1.25,
+    "latePenaltyPerIncident": 0,
+    "absentDeductionPerDayFactor": 1,
+    "halfDayDeductionFactor": 0.5,
+    "updatedAtIso": "2026-12-26T15:30:13.544Z"
+  },
+  "salaryAdjustments": [],
+  "payrollRecords": [],
+  "adminSecurity": {
+    "configured": true,
+    "adminFaceEnrolled": false,
+    "adminFaceSampleCount": 0,
+    "requireBothPasswordAndFace": true,
+    "failedAttemptsCount": 0,
+    "passwordSalt": "8297382183df50269936e46e88ec656f",
+    "passwordHash": "c90cb524b16b30f62fc161ef1b2a8fc5ae44d23c8e3ca780ae1abefafdc8d7bde4944326e90a1c7f978c39f5a9db3577befcb96d6617f8112f22d577c709eb42",
+    "passwordUpdatedAtIso": "2026-12-26T16:28:09.311Z",
+    "authorizedAdminFaceEmployeeIds": [
+      "emp_my4ms7sx_246845c7"
+    ]
+  },
+  "securityIncidents": [
+    {
+      "id": "sec_my4n1mad_73bd5525",
+      "incidentType": "DELEGATED_ADMIN_UPDATED",
+      "severity": "WARNING",
+      "attemptedAction": "Grant Delegated Admin Face",
+      "targetEntity": "OMS-EMP-001",
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "ipAddress": "103.40.196.26",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "faceDistance": null,
+      "faceConfidencePct": null,
+      "message": "Owner granted Admin Face panel unlock access to Deepak Keshari (OMS-EMP-001).",
+      "serverTimestampMs": 1798302780949,
+      "serverTimestampIso": "2026-12-26T16:33:00.949Z",
+      "serverTimestampIst": "26 Dec 2026, 10:03:00 pm IST",
+      "reviewed": false
+    },
+    {
+      "id": "sec_my4n0fkg_c4f9a2c3",
+      "incidentType": "ADMIN_UNLOCK_SUCCESS",
+      "severity": "INFO",
+      "attemptedAction": "Open Face Attendance Page",
+      "targetEntity": "face-attendance",
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "ipAddress": "103.40.196.26",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "faceDistance": null,
+      "faceConfidencePct": null,
+      "message": "Admin unlocked via Password (valid 15 min).",
+      "serverTimestampMs": 1798302725584,
+      "serverTimestampIso": "2026-12-26T16:32:05.584Z",
+      "serverTimestampIst": "26 Dec 2026, 10:02:05 pm IST",
+      "reviewed": true
+    },
+    {
+      "id": "sec_my4mvd9b_b18f592e",
+      "incidentType": "ADMIN_PASSWORD_CHANGED",
+      "severity": "INFO",
+      "attemptedAction": "Initial Admin Security Setup",
+      "actorUid": "aK9HYVJCLEfUlLitPM783iFBN9E2",
+      "actorEmail": "alibrary.in@gmail.com",
+      "actorRole": "Store Owner",
+      "ipAddress": "103.40.196.26",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "faceDistance": null,
+      "faceConfidencePct": null,
+      "message": "Admin Security Lock configured (Password).",
+      "serverTimestampMs": 1798302489311,
+      "serverTimestampIso": "2026-12-26T16:28:09.311Z",
+      "serverTimestampIst": "26 Dec 2026, 09:58:09 pm IST",
+      "reviewed": true
+    }
+  ]
+}
