@@ -5,8 +5,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { createAttendanceRouter } from './server/attendanceRouter';
-import { createAnalyticsSecurityController } from './server/analyticsSecurityRouter';
+import { createAttendanceRouter } from './server/attendanceRouter.js';
+import { createAnalyticsSecurityController } from './server/analyticsSecurityRouter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

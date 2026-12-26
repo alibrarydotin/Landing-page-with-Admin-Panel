@@ -3781,7 +3781,25 @@ function AttendanceDashboardInner() {
                       onChange={(e) => setNewStaff({ ...newStaff, scheduleId: e.target.value })}
                       className="w-full rounded-xl border border-[#3E2723]/20 bg-[#FBF6EE] px-3 py-2.5 text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-[#C98E40]"
                     >
-                      {(statusData?.schedules || []).map((s) => (
+                      {(statusData?.schedules && statusData.schedules.length > 0
+                        ? statusData.schedules
+                        : [
+                            {
+                              id: 'shift_morning',
+                              name: 'Morning Opening Shift',
+                              shiftStartIst: '09:00',
+                              shiftEndIst: '17:00',
+                              lateGraceMinutes: 10,
+                            },
+                            {
+                              id: 'shift_evening',
+                              name: 'Evening Parlour Shift',
+                              shiftStartIst: '14:00',
+                              shiftEndIst: '22:30',
+                              lateGraceMinutes: 10,
+                            },
+                          ]
+                      ).map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name} ({s.shiftStartIst}–{s.shiftEndIst} IST · Grace {s.lateGraceMinutes}m)
                         </option>
