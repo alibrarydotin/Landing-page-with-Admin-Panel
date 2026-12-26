@@ -240,73 +240,30 @@ export function sanitizeForFirestore<T>(value: T): T {
 }
 
 /**
- * Offloads any large data:image/* URLs into dedicated /mediaAssets/{assetId} documents
- * so workspaceModules documents never exceed Firestore's 1 MB limit and uploaded images
- * never get stripped or blanked out on re-login.
+ * Strict Zero-Base64-in-Firestore guard:
+ * Blocks writing any new `data:image/*` or `data:application/pdf` strings directly
+ * into Firestore (`workspaceModules` or `/mediaAssets`). All new images must use
+ * ImageKit URLs and videos/PDFs/cake-order images must use Cloudinary URLs.
  */
-export async function offloadMediaAssetsForCloud<T>(value: T, uid: string): Promise<T> {
+export async function offloadMediaAssetsForCloud<T>(value: T, _uid: string): Promise<T> {
   if (value === null || value === undefined) {
     return value;
   }
 
   if (typeof value === 'string') {
-    if (!value.startsWith('data:image/') || value.length <= INLINE_DATA_URL_THRESHOLD) {
-      return value;
-    }
-
-    const compactUrl = await compactOversizedImageDataUrl(value, MAX_MEDIA_ASSET_CHARS);
-    if (compactUrl.length > MAX_MEDIA_ASSET_CHARS) {
-      // Cannot fit in a single Firestore document; omit rather than crashing the whole module write
+    if (
+      value.startsWith('data:image/') ||
+      value.startsWith('data:application/pdf') ||
+      value.startsWith('data:video/')
+    ) {
+      // Never write Base64 blobs directly into Firestore (prevents 4 KiB read-unit spikes).
       return '' as unknown as T;
     }
-
-    const hash = await sha256Hex(compactUrl);
-    const assetId = `img_${hash.slice(0, 28)}`;
-    const mimeMatch = compactUrl.match(/^data:([^;]+);/);
-    const mimeType = (mimeMatch?.[1] || 'image/jpeg').slice(0, 60);
-
-    mediaDataCache.set(assetId, compactUrl);
-    writeLocalMediaCache(assetId, compactUrl);
-
-    if (!uploadedAssetIds.has(assetId) && !mediaQuotaExhausted) {
-      const assetRef = doc(db, 'mediaAssets', assetId);
-      let existsRemote = false;
-      try {
-        const existingSnap = await getDoc(assetRef);
-        existsRemote = existingSnap.exists();
-      } catch (err) {
-        if (isQuotaExceededError(err)) {
-          mediaQuotaExhausted = true;
-          throw err;
-        }
-        existsRemote = false;
-      }
-
-      if (!existsRemote) {
-        try {
-          await setDoc(assetRef, {
-            assetId,
-            dataUrl: compactUrl,
-            mimeType,
-            byteSize: compactUrl.length,
-            updatedBy: uid,
-            createdAt: serverTimestamp(),
-          });
-        } catch (err) {
-          if (isQuotaExceededError(err)) {
-            mediaQuotaExhausted = true;
-          }
-          throw err;
-        }
-      }
-      markAssetUploadedPersisted(assetId);
-    }
-
-    return `${MEDIA_REF_PREFIX}${assetId}` as unknown as T;
+    return value;
   }
 
   if (Array.isArray(value)) {
-    const mapped = await Promise.all(value.map((item) => offloadMediaAssetsForCloud(item, uid)));
+    const mapped = await Promise.all(value.map((item) => offloadMediaAssetsForCloud(item, _uid)));
     return mapped as unknown as T;
   }
 
@@ -314,7 +271,7 @@ export async function offloadMediaAssetsForCloud<T>(value: T, uid: string): Prom
     const entries = Object.entries(value as Record<string, unknown>);
     const out: Record<string, unknown> = {};
     for (const [k, v] of entries) {
-      out[k] = await offloadMediaAssetsForCloud(v, uid);
+      out[k] = await offloadMediaAssetsForCloud(v, _uid);
     }
     return out as T;
   }

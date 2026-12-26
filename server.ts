@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { createAttendanceRouter } from './server/attendanceRouter';
+import { createAnalyticsSecurityController } from './server/analyticsSecurityRouter';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -569,6 +570,11 @@ async function startServer() {
   app.set('trust proxy', 1);
   ensureInvoiceStoreDir();
 
+  // Initialize zero-Firestore-cost Security Attack Report, Hosting Monitor & Live Traffic Analytics
+  const analyticsSecurity = createAnalyticsSecurityController(async (req) => verifyStaffRequest(req));
+  app.use(analyticsSecurity.securityAndHostingMiddleware);
+  analyticsSecurity.attachRoutes(app);
+
   // Authoritative server clock for Open/Closed hours & scheduled closures (IST / Asia/Kolkata)
   app.get('/api/server-time', (_req: Request, res: Response) => {
     const nowMs = Date.now();
@@ -1003,15 +1009,16 @@ async function startServer() {
           typeof body?.preferredProvider === 'string'
             ? body.preferredProvider.trim().toLowerCase()
             : '';
-        const candidateOrder: Array<'imagekit' | 'cloudinary' | 'cloudflare-r2'> = [];
+        const candidateOrder: Array<'cloudinary' | 'imagekit' | 'cloudflare-r2'> = [];
         if (
-          requestedProvider === 'imagekit' ||
           requestedProvider === 'cloudinary' ||
+          requestedProvider === 'imagekit' ||
           requestedProvider === 'cloudflare-r2'
         ) {
           candidateOrder.push(requestedProvider);
         }
-        for (const p of ['imagekit', 'cloudinary', 'cloudflare-r2'] as const) {
+        // Policy: Customer Cake Order images -> Cloudinary FIRST
+        for (const p of ['cloudinary', 'imagekit', 'cloudflare-r2'] as const) {
           if (!candidateOrder.includes(p)) candidateOrder.push(p);
         }
 
@@ -2150,157 +2157,8 @@ async function startServer() {
     }
   });
 
-  // Zero-Firestore-Write In-Memory Firewall Attack Alert Ring Buffer
-  const MAX_FIREWALL_ALERTS = 50;
-  const ALLOWED_FIREWALL_EVENTS = new Set(['kill_switch', 'read_only', 'auto_cutoff', 'rate_limit']);
-  interface FirewallAlertEvent {
-    id: string;
-    eventType: 'kill_switch' | 'read_only' | 'auto_cutoff' | 'rate_limit';
-    path: string;
-    detail: string;
-    ip: string;
-    userAgent: string;
-    count: number;
-    timestampIso: string;
-    lastSeenMs: number;
-  }
-  const firewallAlerts: FirewallAlertEvent[] = [];
-  const alertReportRateMap = new Map<string, { count: number; windowStartMs: number }>();
-
-  const sanitizeAlertText = (raw: unknown, maxLen: number): string => {
-    if (typeof raw !== 'string') return '';
-    return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
-  };
-
-  const getClientIp = (req: Request): string => {
-    const xff = req.headers['x-forwarded-for'];
-    const raw = Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff.split(',')[0] : '';
-    const ip = (raw || req.socket.remoteAddress || 'unknown').trim();
-    return ip.replace(/[^\w.:-]/g, '').slice(0, 64) || 'unknown';
-  };
-
-  app.post('/api/firewall/report-event', express.json({ limit: '4kb' }), (req: Request, res: Response) => {
-    try {
-      const now = Date.now();
-      const ip = getClientIp(req);
-
-      // Bound memory for rate-limiter map
-      if (alertReportRateMap.size > 500) {
-        for (const [k, v] of alertReportRateMap) {
-          if (now - v.windowStartMs > 60_000) alertReportRateMap.delete(k);
-        }
-      }
-      const bucket = alertReportRateMap.get(ip);
-      if (!bucket || now - bucket.windowStartMs > 60_000) {
-        alertReportRateMap.set(ip, { count: 1, windowStartMs: now });
-      } else {
-        if (bucket.count >= 20) {
-          res.status(202).json({ ok: true, throttled: true });
-          return;
-        }
-        bucket.count += 1;
-      }
-
-      const eventType = String(req.body?.eventType || '');
-      if (!ALLOWED_FIREWALL_EVENTS.has(eventType)) {
-        res.status(400).json({ ok: false, error: 'Invalid firewall eventType.' });
-        return;
-      }
-
-      const safePath = sanitizeAlertText(req.body?.path, 120) || '/';
-      const safeDetail = sanitizeAlertText(req.body?.detail, 200) || eventType;
-      const safeUa = sanitizeAlertText(req.headers['user-agent'], 100);
-      const iso = new Date(now).toISOString();
-
-      // Coalesce identical IP + eventType + path within 60s to keep ring buffer meaningful
-      const existing = firewallAlerts.find(
-        (e) =>
-          e.ip === ip &&
-          e.eventType === eventType &&
-          e.path === safePath &&
-          now - e.lastSeenMs <= 60_000
-      );
-      if (existing) {
-        existing.count += 1;
-        existing.detail = safeDetail;
-        existing.timestampIso = iso;
-        existing.lastSeenMs = now;
-      } else {
-        firewallAlerts.unshift({
-          id: `fw_${now}_${Math.random().toString(36).slice(2, 7)}`,
-          eventType: eventType as FirewallAlertEvent['eventType'],
-          path: safePath,
-          detail: safeDetail,
-          ip,
-          userAgent: safeUa,
-          count: 1,
-          timestampIso: iso,
-          lastSeenMs: now,
-        });
-        if (firewallAlerts.length > MAX_FIREWALL_ALERTS) {
-          firewallAlerts.length = MAX_FIREWALL_ALERTS;
-        }
-      }
-
-      res.json({ ok: true });
-    } catch {
-      res.status(500).json({ ok: false, error: 'Failed to record firewall event.' });
-    }
-  });
-
-  app.get('/api/firewall/alerts', async (req: Request, res: Response) => {
-    try {
-      const authCheck = await verifyStaffRequest(req);
-      if (!authCheck.ok) {
-        res.status(authCheck.status).json({ ok: false, error: authCheck.error });
-        return;
-      }
-      if (!authCheck.isOwner) {
-        res.status(403).json({ ok: false, error: 'Store Owner access required.' });
-        return;
-      }
-      const byType = {
-        kill_switch: 0,
-        read_only: 0,
-        auto_cutoff: 0,
-        rate_limit: 0,
-      };
-      let totalBlocked = 0;
-      for (const item of firewallAlerts) {
-        totalBlocked += item.count;
-        byType[item.eventType] += item.count;
-      }
-      res.json({
-        ok: true,
-        alerts: firewallAlerts,
-        totalBlocked,
-        byType,
-        maxBuffer: MAX_FIREWALL_ALERTS,
-      });
-    } catch (err) {
-      console.error('Firewall alerts read error:', err);
-      res.status(500).json({ ok: false, error: 'Failed to load firewall alerts.' });
-    }
-  });
-
-  app.delete('/api/firewall/alerts', async (req: Request, res: Response) => {
-    try {
-      const authCheck = await verifyStaffRequest(req);
-      if (!authCheck.ok) {
-        res.status(authCheck.status).json({ ok: false, error: authCheck.error });
-        return;
-      }
-      if (!authCheck.isOwner) {
-        res.status(403).json({ ok: false, error: 'Store Owner access required.' });
-        return;
-      }
-      firewallAlerts.length = 0;
-      res.json({ ok: true });
-    } catch (err) {
-      console.error('Firewall alerts clear error:', err);
-      res.status(500).json({ ok: false, error: 'Failed to clear firewall alerts.' });
-    }
-  });
+  // Firewall attack report, active hosting monitor & traffic analytics routes
+  // are attached via analyticsSecurityRouter above (zero Firestore cost).
 
   // Automatic PC Webcam AI Face Recognition Attendance API
   app.use(

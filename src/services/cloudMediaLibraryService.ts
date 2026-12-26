@@ -19,6 +19,8 @@ import {
   logFirestoreError,
   OperationType,
 } from '../firebase';
+import { getCachedMasterCatalogue } from './masterCatalogueService';
+import { getCachedEquipmentAssets, getCachedVenues } from './vendorVenueService';
 import type {
   CatalogueItemDoc,
   CloudMediaFileKind,
@@ -599,25 +601,47 @@ export async function findMediaUrlUsagesFull(
     Date.now() - usageCollectionsCache.fetchedAtMs < USAGE_CACHE_TTL_MS;
 
   if (!isFresh) {
+    const cachedCat = getCachedMasterCatalogue();
+    const sharedVenues =
+      baseCtx.venues && baseCtx.venues.length > 0 ? baseCtx.venues : getCachedVenues();
+    const sharedEquip =
+      baseCtx.equipmentAssets && baseCtx.equipmentAssets.length > 0
+        ? baseCtx.equipmentAssets
+        : getCachedEquipmentAssets();
+    const sharedPages =
+      baseCtx.cataloguePages && baseCtx.cataloguePages.length > 0
+        ? baseCtx.cataloguePages
+        : cachedCat?.pages;
+    const sharedItems =
+      baseCtx.catalogueItems && baseCtx.catalogueItems.length > 0
+        ? baseCtx.catalogueItems
+        : cachedCat?.items;
+
+    const needVenues = Boolean(options?.forceRefresh) || !sharedVenues || sharedVenues.length === 0;
+    const needEquip = Boolean(options?.forceRefresh) || !sharedEquip || sharedEquip.length === 0;
+    const needPages = Boolean(options?.forceRefresh) || !sharedPages || sharedPages.length === 0;
+    const needItems = Boolean(options?.forceRefresh) || !sharedItems || sharedItems.length === 0;
+
     const [venuesSnap, eqSnap, pagesSnap, itemsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'venues'), limit(100))).catch(() => null),
-      getDocs(query(collection(db, 'equipmentAssets'), limit(100))).catch(() => null),
-      getDocs(query(collection(db, 'cataloguePages'), limit(50))).catch(() => null),
-      getDocs(query(collection(db, 'catalogueItems'), limit(200))).catch(() => null),
+      needVenues ? getDocs(query(collection(db, 'venues'), limit(100))).catch(() => null) : Promise.resolve(null),
+      needEquip ? getDocs(query(collection(db, 'equipmentAssets'), limit(100))).catch(() => null) : Promise.resolve(null),
+      needPages ? getDocs(query(collection(db, 'cataloguePages'), limit(50))).catch(() => null) : Promise.resolve(null),
+      needItems ? getDocs(query(collection(db, 'catalogueItems'), limit(150))).catch(() => null) : Promise.resolve(null),
     ]);
+
     usageCollectionsCache = {
       venues: venuesSnap
         ? venuesSnap.docs.map((d) => d.data() as VenueProfileDoc)
-        : baseCtx.venues ?? [],
+        : (sharedVenues ?? []),
       equipmentAssets: eqSnap
         ? eqSnap.docs.map((d) => d.data() as EquipmentAssetDoc)
-        : baseCtx.equipmentAssets ?? [],
+        : (sharedEquip ?? []),
       cataloguePages: pagesSnap
         ? pagesSnap.docs.map((d) => d.data() as MasterCataloguePageDoc)
-        : baseCtx.cataloguePages ?? [],
+        : (sharedPages ?? []),
       catalogueItems: itemsSnap
         ? itemsSnap.docs.map((d) => d.data() as CatalogueItemDoc)
-        : baseCtx.catalogueItems ?? [],
+        : (sharedItems ?? []),
       fetchedAtMs: Date.now(),
     };
   }

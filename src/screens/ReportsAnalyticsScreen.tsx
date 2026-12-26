@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { SeoKeyword, SocialChannel, SocialPost } from '../types/oms';
-import { processProductImageFile } from '../utils/imageUpload';
+import { uploadCatalogueMediaFile } from '../services/masterCatalogueService';
 import { downloadAnalyticsA4ReportPdf } from '../utils/pdfReportEngine';
 import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
+import { LiveTrafficDashboard } from '../components/analytics/LiveTrafficDashboard';
 import { extractDisplayDomain, normalizeSocialUrl } from '../utils/socialLinks';
 
-type AnalyticsTab = 'sales' | 'social' | 'seo';
+type AnalyticsTab = 'traffic' | 'sales' | 'social' | 'seo';
 
 function getSocialPlatformIcon(platform: string): string {
   const lower = platform.toLowerCase();
@@ -20,7 +21,7 @@ function getSocialPlatformIcon(platform: string): string {
 }
 
 export function ReportsAnalyticsScreen() {
-  const { userProfile } = useAuth();
+  const { userProfile, isStoreOwner } = useAuth();
   const {
     outlets,
     selectedOutletId,
@@ -32,8 +33,9 @@ export function ReportsAnalyticsScreen() {
     showToast,
   } = useOms();
 
-  const [tab, setTab] = useState<AnalyticsTab>('sales');
+  const [tab, setTab] = useState<AnalyticsTab>('traffic');
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [uploadingPostImage, setUploadingPostImage] = useState(false);
 
   // SEO form state
   const [siteTitle, setSiteTitle] = useState(seoSocial.siteTitle);
@@ -123,16 +125,90 @@ export function ReportsAnalyticsScreen() {
     (totalRevenue * settings.gstRatePercent) / (100 + settings.gstRatePercent)
   );
 
-  const peakHours = [
-    { label: '12 PM', orders: 14 },
-    { label: '2 PM', orders: 19 },
-    { label: '4 PM', orders: 24 },
-    { label: '6 PM', orders: 31 },
-    { label: '8 PM', orders: 46 },
-    { label: '10 PM', orders: 52 },
-    { label: '12 AM', orders: 28 },
-  ];
-  const maxHour = Math.max(...peakHours.map((h) => h.orders));
+  const scopedOrders = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          (selectedOutletId === 'all' || o.outletId === selectedOutletId) &&
+          o.status !== 'Cancelled'
+      ),
+    [orders, selectedOutletId]
+  );
+
+  const peakHours = useMemo(() => {
+    const slots = [
+      { label: '12 PM', start: 11, end: 12, orders: 0 },
+      { label: '2 PM', start: 13, end: 14, orders: 0 },
+      { label: '4 PM', start: 15, end: 16, orders: 0 },
+      { label: '6 PM', start: 17, end: 18, orders: 0 },
+      { label: '8 PM', start: 19, end: 20, orders: 0 },
+      { label: '10 PM', start: 21, end: 22, orders: 0 },
+      { label: '12 AM', start: 23, end: 10, orders: 0 },
+    ];
+    const hourFormatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      hour12: false,
+    });
+    for (const ord of scopedOrders) {
+      const ts = new Date(ord.createdAt);
+      if (Number.isNaN(ts.getTime())) continue;
+      const rawHour = Number(hourFormatter.format(ts));
+      const hour = Number.isFinite(rawHour) ? rawHour % 24 : 0;
+      const match =
+        hour >= 23 || hour <= 10
+          ? slots[6]
+          : slots.find((s) => hour >= s.start && hour <= s.end) ?? slots[6];
+      match.orders += 1;
+    }
+    return slots.map(({ label, orders: count }) => ({ label, orders: count }));
+  }, [scopedOrders]);
+  const totalPeakOrders = peakHours.reduce((sum, h) => sum + h.orders, 0);
+  const maxHour = Math.max(1, ...peakHours.map((h) => h.orders));
+
+  const topSoldItems = useMemo(() => {
+    const categoryById = new Map<string, string>();
+    const categoryByName = new Map<string, string>();
+    for (const mi of menuItems) {
+      categoryById.set(mi.id, mi.category);
+      categoryByName.set(mi.name.trim().toLowerCase(), mi.category);
+    }
+    const tally = new Map<
+      string,
+      { key: string; name: string; category: string; unitPrice: number; units: number; sales: number }
+    >();
+    for (const ord of scopedOrders) {
+      if (!Array.isArray(ord.items)) continue;
+      for (const it of ord.items) {
+        const cleanName = (it.name || 'Item').trim();
+        const key = it.menuItemId || cleanName.toLowerCase();
+        const qty = Math.max(0, Number(it.qty) || 0);
+        const price = Math.max(0, Number(it.unitPrice) || 0);
+        if (qty <= 0) continue;
+        const existing = tally.get(key);
+        if (existing) {
+          existing.units += qty;
+          existing.sales += qty * price;
+          if (price > 0) existing.unitPrice = price;
+        } else {
+          tally.set(key, {
+            key,
+            name: cleanName,
+            category:
+              categoryById.get(it.menuItemId) ||
+              categoryByName.get(cleanName.toLowerCase()) ||
+              'Menu Item',
+            unitPrice: price,
+            units: qty,
+            sales: qty * price,
+          });
+        }
+      }
+    }
+    return Array.from(tally.values())
+      .sort((a, b) => b.sales - a.sales || b.units - a.units)
+      .slice(0, 8);
+  }, [scopedOrders, menuItems]);
 
   const totalSocialFollowers = useMemo(
     () => seoSocial.socialChannels.reduce((s, c) => s + c.followers, 0),
@@ -373,12 +449,16 @@ export function ReportsAnalyticsScreen() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const res = await processProductImageFile(file);
-    if (!res.ok) {
-      showToast(res.error);
-      return;
+    setUploadingPostImage(true);
+    try {
+      const hostedUrl = await uploadCatalogueMediaFile(file, 'items');
+      setPostImage(hostedUrl);
+      showToast('Creative uploaded to ImageKit CDN');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to upload creative image');
+    } finally {
+      setUploadingPostImage(false);
     }
-    setPostImage(res.dataUrl);
   };
 
   const handleCreatePost = (e: React.FormEvent) => {
@@ -435,6 +515,7 @@ export function ReportsAnalyticsScreen() {
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-light-surface-container-low border border-light-outline-variant/50">
           {(
             [
+              { id: 'traffic', label: 'Live Traffic & Analytics', icon: 'monitoring' },
               { id: 'sales', label: 'Sales & GST Reports', icon: 'bar_chart' },
               { id: 'social', label: 'Social Media Hub', icon: 'share' },
               { id: 'seo', label: 'SEO & Search Ranking', icon: 'travel_explore' },
@@ -510,6 +591,11 @@ export function ReportsAnalyticsScreen() {
           )}
         </div>
       </div>
+
+      {/* TAB 0: LIVE WEBSITE TRAFFIC & ANALYTICS */}
+      {tab === 'traffic' && (
+        <LiveTrafficDashboard isOwner={isStoreOwner} onNotify={showToast} />
+      )}
 
       {/* TAB 1: SALES & GST REPORTS */}
       {tab === 'sales' && (
@@ -603,34 +689,43 @@ export function ReportsAnalyticsScreen() {
                     Peak Scoop Hours
                   </h3>
                   <p className="font-body text-body-sm text-light-on-surface-variant">
-                    Hourly order volume distribution (8 PM – 11 PM rush)
+                    Live IST hourly volume from {scopedOrders.length} active order{scopedOrders.length === 1 ? '' : 's'}
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-7 gap-3 items-end h-44 pt-4">
-                {peakHours.map((slot) => {
-                  const heightPct = Math.round((slot.orders / maxHour) * 100);
-                  return (
-                    <div key={slot.label} className="flex flex-col items-center gap-2 h-full justify-end">
-                      <span className="font-mono text-label-sm text-light-on-surface-variant tabular-nums">
-                        {slot.orders}
-                      </span>
-                      <div className="w-full max-w-[36px] bg-light-surface-container rounded-t-md flex items-end h-32">
-                        <div
-                          className={`w-full rounded-t-md ${
-                            slot.orders >= 45 ? 'bg-light-secondary' : 'bg-light-primary'
-                          }`}
-                          style={{ height: `${heightPct}%` }}
-                        />
+              {totalPeakOrders === 0 ? (
+                <div className="h-44 flex items-center justify-center text-center rounded-md border border-dashed border-light-outline-variant/60 bg-light-surface-container-low/40 px-4">
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    No timestamped orders found for the active outlet selection yet. Real hourly peaks will appear automatically as orders arrive.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-7 gap-3 items-end h-44 pt-4">
+                  {peakHours.map((slot) => {
+                    const heightPct = slot.orders > 0 ? Math.max(8, Math.round((slot.orders / maxHour) * 100)) : 2;
+                    const isPeak = slot.orders === maxHour && slot.orders > 0;
+                    return (
+                      <div key={slot.label} className="flex flex-col items-center gap-2 h-full justify-end">
+                        <span className="font-mono text-label-sm text-light-on-surface-variant tabular-nums">
+                          {slot.orders}
+                        </span>
+                        <div className="w-full max-w-[36px] bg-light-surface-container rounded-t-md flex items-end h-32">
+                          <div
+                            className={`w-full rounded-t-md ${
+                              isPeak ? 'bg-light-secondary' : 'bg-light-primary'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                        </div>
+                        <span className="font-label text-label-sm text-light-on-surface-variant">
+                          {slot.label}
+                        </span>
                       </div>
-                      <span className="font-label text-label-sm text-light-on-surface-variant">
-                        {slot.label}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </article>
           </section>
 
@@ -658,18 +753,26 @@ export function ReportsAnalyticsScreen() {
                     Unit Price
                   </th>
                   <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant">
-                    Est. Weekly Units
+                    Units Sold
                   </th>
                   <th className="px-gutter-lg py-gutter-md font-label text-label-md text-light-on-surface-variant text-right">
-                    Est. Weekly Sales
+                    Recorded Sales
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant/40">
-                {menuItems.slice(0, 6).map((item, idx) => {
-                  const estUnits = Math.max(40, 165 - idx * 21);
-                  return (
-                    <tr key={item.id} className="hover:bg-light-surface-bright">
+                {topSoldItems.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-gutter-lg py-8 text-center font-body text-body-sm text-light-on-surface-variant"
+                    >
+                      No line-item sales recorded yet for this outlet. Real top-selling items will appear automatically as orders are placed.
+                    </td>
+                  </tr>
+                ) : (
+                  topSoldItems.map((item) => (
+                    <tr key={item.key} className="hover:bg-light-surface-bright">
                       <td className="px-gutter-lg py-gutter-md font-title text-title-md text-light-on-surface">
                         {item.name}
                       </td>
@@ -677,17 +780,17 @@ export function ReportsAnalyticsScreen() {
                         {item.category}
                       </td>
                       <td className="px-gutter-lg py-gutter-md font-mono text-mono-md tabular-nums">
-                        ₹{item.price}
+                        ₹{item.unitPrice.toLocaleString('en-IN')}
                       </td>
                       <td className="px-gutter-lg py-gutter-md font-mono text-mono-md tabular-nums">
-                        {estUnits}
+                        {item.units.toLocaleString('en-IN')}
                       </td>
                       <td className="px-gutter-lg py-gutter-md font-mono text-title-md text-light-primary tabular-nums text-right">
-                        ₹{(estUnits * item.price).toLocaleString('en-IN')}
+                        ₹{item.sales.toLocaleString('en-IN')}
                       </td>
                     </tr>
-                  );
-                })}
+                  ))
+                )}
               </tbody>
             </table>
           </section>
@@ -1469,10 +1572,15 @@ export function ReportsAnalyticsScreen() {
                   />
                   <button
                     type="button"
+                    disabled={uploadingPostImage}
                     onClick={() => postFileRef.current?.click()}
-                    className="w-full py-gutter-sm px-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm cursor-pointer"
+                    className="w-full py-gutter-sm px-gutter-md rounded-md border border-light-outline-variant bg-light-surface-container-low font-label text-label-sm cursor-pointer disabled:opacity-60"
                   >
-                    {postImage ? 'Change Creative (PNG/JPG)' : 'Attach Creative (PNG/JPG)'}
+                    {uploadingPostImage
+                      ? 'Uploading to ImageKit...'
+                      : postImage
+                      ? 'Change Creative (PNG/JPG)'
+                      : 'Upload Creative (ImageKit)'}
                   </button>
                 </div>
               </div>

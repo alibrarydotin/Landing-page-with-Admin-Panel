@@ -9,6 +9,7 @@ import {
 import {
   deleteDoc,
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
   writeBatch,
@@ -28,7 +29,14 @@ import {
   VenueProfileDoc,
 } from '../types/oms';
 import { getProjectSubcollectionsSnapshot } from './eventManagementService';
-import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
+import {
+  subscribeSharedChannel,
+  updateSharedChannelValue,
+} from '../utils/firestoreSubscriptionHub';
+import {
+  broadcastCacheChange,
+  subscribeCacheChange,
+} from '../utils/cacheSync';
 
 const LS_VENDORS = 'oms_master_vendors_v1';
 const LS_VENUES = 'oms_master_venues_v1';
@@ -364,9 +372,11 @@ function persistEquipmentCache(rows: EquipmentAssetDoc[]): void {
   }
 }
 
-function notifyEquipmentListeners(rows: EquipmentAssetDoc[]): void {
+function notifyEquipmentListeners(rows: EquipmentAssetDoc[], broadcast = false): void {
   persistEquipmentCache(rows);
+  updateSharedChannelValue('equipmentAssets:all', rows);
   equipmentListeners.forEach((cb) => cb(rows));
+  if (broadcast) broadcastCacheChange('equipmentAssets');
 }
 
 function sortByNewest<T extends { updatedAtIso?: string; createdAtIso?: string }>(
@@ -489,66 +499,179 @@ function getUid(): string {
   return auth.currentUser?.uid || 'local_admin';
 }
 
+const LOW_CHURN_CACHE_TTL_MS = 10 * 60 * 1000;
+let lastVendorsFetchAtMs = 0;
+let lastVenuesFetchAtMs = 0;
+let lastEquipmentFetchAtMs = 0;
+let inMemoryVendorCache: VendorProfileDoc[] | null = null;
+let vendorVenueHooksBound = false;
+
+function notifyVendorListeners(rows: VendorProfileDoc[], broadcast = false): void {
+  const sorted = sortByNewest(rows);
+  inMemoryVendorCache = sorted;
+  writeCache(LS_VENDORS, sorted);
+  updateSharedChannelValue('vendors:all', sorted);
+  vendorListeners.forEach((cb) => cb(sorted));
+  if (broadcast) broadcastCacheChange('vendors');
+}
+
+function notifyVenueListeners(rows: VenueProfileDoc[], broadcast = false): void {
+  const sorted = sortByNewest(rows);
+  persistVenueCache(sorted);
+  updateSharedChannelValue('venues:all', sorted);
+  venueListeners.forEach((cb) => cb(sorted));
+  if (broadcast) broadcastCacheChange('venues');
+}
+
+function ensureVendorVenueHooks(): void {
+  if (vendorVenueHooksBound || typeof window === 'undefined') return;
+  vendorVenueHooksBound = true;
+  window.addEventListener('oms-before-signout', () => {
+    lastVendorsFetchAtMs = 0;
+    lastVenuesFetchAtMs = 0;
+    lastEquipmentFetchAtMs = 0;
+    inMemoryVendorCache = null;
+    inMemoryVenueCache = null;
+    inMemoryEquipmentCache = null;
+    inMemoryPendingEquipmentIds = null;
+    inMemoryDeletedEquipmentIds = null;
+    venueIdbHydrated = false;
+    equipmentIdbHydrated = false;
+    try {
+      window.localStorage.removeItem(LS_VENDORS);
+      window.localStorage.removeItem(LS_VENUES);
+      window.localStorage.removeItem(LS_EQUIPMENT);
+      window.localStorage.removeItem(LS_EQUIPMENT_PENDING);
+      window.localStorage.removeItem(LS_EQUIPMENT_DELETED);
+    } catch {
+      // ignore storage errors
+    }
+  });
+  subscribeCacheChange('vendors', () => {
+    if (!inMemoryVendorCache && lastVendorsFetchAtMs === 0) return;
+    lastVendorsFetchAtMs = 0;
+    void refreshVendors(true);
+  });
+  subscribeCacheChange('venues', () => {
+    if (!inMemoryVenueCache && lastVenuesFetchAtMs === 0) return;
+    lastVenuesFetchAtMs = 0;
+    void refreshVenues(true);
+  });
+  subscribeCacheChange('equipmentAssets', () => {
+    if (!inMemoryEquipmentCache && lastEquipmentFetchAtMs === 0) return;
+    lastEquipmentFetchAtMs = 0;
+    void refreshEquipmentAssets(true);
+  });
+}
+
+export function getCachedVendors(): VendorProfileDoc[] | null {
+  return inMemoryVendorCache;
+}
+export function getCachedVenues(): VenueProfileDoc[] | null {
+  return inMemoryVenueCache;
+}
+export function getCachedEquipmentAssets(): EquipmentAssetDoc[] | null {
+  return inMemoryEquipmentCache;
+}
+
+export async function refreshVendors(force = false): Promise<VendorProfileDoc[]> {
+  ensureVendorVenueHooks();
+  if (!force && inMemoryVendorCache && lastVendorsFetchAtMs > 0 && Date.now() - lastVendorsFetchAtMs < LOW_CHURN_CACHE_TTL_MS) {
+    return inMemoryVendorCache;
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'vendors'), limit(200)));
+    const rows = sortByNewest(snap.docs.map((d) => d.data() as VendorProfileDoc));
+    lastVendorsFetchAtMs = Date.now();
+    notifyVendorListeners(rows, false);
+    return rows;
+  } catch (err) {
+    logFirestoreError(err, OperationType.LIST, 'vendors');
+  }
+  return inMemoryVendorCache ?? sortByNewest(readOrSeed(LS_VENDORS, () => buildInitialMasterVendors(getUid(), new Date().toISOString())));
+}
+
+export async function refreshVenues(force = false): Promise<VenueProfileDoc[]> {
+  ensureVendorVenueHooks();
+  if (!force && inMemoryVenueCache && lastVenuesFetchAtMs > 0 && Date.now() - lastVenuesFetchAtMs < LOW_CHURN_CACHE_TTL_MS) {
+    return inMemoryVenueCache;
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'venues'), limit(150)));
+    const cloudRows = snap.docs.map((d) => d.data() as VenueProfileDoc);
+    const merged = cloudRows.length > 0
+      ? mergeVenueLists(cloudRows, getCurrentVenueList())
+      : [];
+    lastVenuesFetchAtMs = Date.now();
+    notifyVenueListeners(merged, false);
+    return merged;
+  } catch (err) {
+    logFirestoreError(err, OperationType.LIST, 'venues');
+  }
+  return getCurrentVenueList();
+}
+
+export async function refreshEquipmentAssets(force = false): Promise<EquipmentAssetDoc[]> {
+  ensureVendorVenueHooks();
+  if (!force && inMemoryEquipmentCache && lastEquipmentFetchAtMs > 0 && Date.now() - lastEquipmentFetchAtMs < LOW_CHURN_CACHE_TTL_MS) {
+    return inMemoryEquipmentCache;
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'equipmentAssets'), limit(200)));
+    const cachedNow = getCurrentEquipmentList();
+    const cloudRows = snap.docs.map((d) => d.data() as EquipmentAssetDoc);
+    const rows = cloudRows.length > 0
+      ? mergeCachedEquipmentMedia(cloudRows, cachedNow, true)
+      : cachedNow.filter((a) => getPendingEquipmentIds().has(a.id));
+    lastEquipmentFetchAtMs = Date.now();
+    notifyEquipmentListeners(rows, false);
+    return rows;
+  } catch (err) {
+    logFirestoreError(err, OperationType.LIST, 'equipmentAssets');
+  }
+  return getCurrentEquipmentList();
+}
+
 export function subscribeVendors(onData: (rows: VendorProfileDoc[]) => void): () => void {
-  vendorListeners.add(onData);
-  const initial = sortByNewest(
+  ensureVendorVenueHooks();
+  const initial = inMemoryVendorCache ?? sortByNewest(
     readOrSeed(LS_VENDORS, () =>
       buildInitialMasterVendors(getUid(), new Date().toISOString())
     )
   );
+  inMemoryVendorCache = initial;
 
   const unsubShared = subscribeSharedChannel<VendorProfileDoc[]>(
     'vendors:all',
-    (emit) =>
-      onSnapshot(
-        query(collection(db, 'vendors'), limit(200)),
-        (snap) => {
-          if (!snap.empty) {
-            const rows = sortByNewest(snap.docs.map((d) => d.data() as VendorProfileDoc));
-            writeCache(LS_VENDORS, rows);
-            emit(rows);
-          }
-        },
-        (err) => logFirestoreError(err, OperationType.LIST, 'vendors')
-      ),
+    () => {
+      void refreshVendors(false);
+      return () => {};
+    },
     onData,
-    { initialValue: initial }
+    { initialValue: initial, graceMs: 60_000 }
   );
 
   return () => {
-    vendorListeners.delete(onData);
     unsubShared();
   };
 }
 
 export function subscribeVenues(onData: (rows: VenueProfileDoc[]) => void): () => void {
-  venueListeners.add(onData);
+  ensureVendorVenueHooks();
   const initial = getCurrentVenueList();
   hydrateVenuesFromIdbOnce();
 
   const unsubShared = subscribeSharedChannel<VenueProfileDoc[]>(
     'venues:all',
-    (emit) =>
-      onSnapshot(
-        query(collection(db, 'venues'), limit(150)),
-        (snap) => {
-          if (!snap.empty) {
-            const merged = mergeVenueLists(
-              snap.docs.map((d) => d.data() as VenueProfileDoc),
-              getCurrentVenueList()
-            );
-            persistVenueCache(merged);
-            emit(merged);
-          }
-        },
-        (err) => logFirestoreError(err, OperationType.LIST, 'venues')
-      ),
+    () => {
+      void refreshVenues(false);
+      return () => {};
+    },
     onData,
-    { initialValue: initial }
+    { initialValue: initial, graceMs: 60_000 }
   );
 
   return () => {
-    venueListeners.delete(onData);
     unsubShared();
   };
 }
@@ -760,35 +883,21 @@ function buildEquipmentCloudPayload(
 export function subscribeEquipmentAssets(
   onData: (rows: EquipmentAssetDoc[]) => void
 ): () => void {
-  equipmentListeners.add(onData);
+  ensureVendorVenueHooks();
   const initial = getCurrentEquipmentList();
   hydrateEquipmentFromIdbOnce();
 
   const unsubShared = subscribeSharedChannel<EquipmentAssetDoc[]>(
     'equipmentAssets:all',
-    (emit) =>
-      onSnapshot(
-        query(collection(db, 'equipmentAssets'), limit(200)),
-        (snap) => {
-          if (!snap.empty) {
-            const cachedNow = getCurrentEquipmentList();
-            const rows = mergeCachedEquipmentMedia(
-              snap.docs.map((d) => d.data() as EquipmentAssetDoc),
-              cachedNow,
-              true
-            );
-            persistEquipmentCache(rows);
-            emit(rows);
-          }
-        },
-        (err) => logFirestoreError(err, OperationType.LIST, 'equipmentAssets')
-      ),
+    () => {
+      void refreshEquipmentAssets(false);
+      return () => {};
+    },
     onData,
-    { initialValue: initial }
+    { initialValue: initial, graceMs: 60_000 }
   );
 
   return () => {
-    equipmentListeners.delete(onData);
     unsubShared();
   };
 }
@@ -855,10 +964,9 @@ export async function saveVendorProfile(vendor: VendorProfileDoc): Promise<void>
     createdAtIso: vendor.createdAtIso || nowIso,
     updatedAtIso: nowIso,
   };
-  const current = readOrSeed<VendorProfileDoc>(LS_VENDORS, () => []);
+  const current = inMemoryVendorCache ?? readOrSeed<VendorProfileDoc>(LS_VENDORS, () => []);
   const next = sortByNewest([clean, ...current.filter((v) => v.id !== clean.id)]);
-  writeCache(LS_VENDORS, next);
-  vendorListeners.forEach((cb) => cb(next));
+  notifyVendorListeners(next, true);
 
   try {
     const refDoc = doc(db, 'vendors', clean.id);
@@ -1013,8 +1121,7 @@ export async function saveVenueProfile(venue: VenueProfileDoc): Promise<SaveVenu
   // Persist COMPLETE venue (including ALL halls & base64 photos) to memory + IndexedDB + compact LS fallback
   const current = getCurrentVenueList();
   const next = sortByNewest([clean, ...current.filter((v) => v.id !== clean.id)]);
-  persistVenueCache(next);
-  venueListeners.forEach((cb) => cb(next));
+  notifyVenueListeners(next, true);
 
   let savedToCloud = false;
   let strippedBase64ForCloud = false;
@@ -1119,7 +1226,7 @@ export async function saveEquipmentAsset(asset: EquipmentAssetDoc): Promise<Save
       ? current.map((a) => (a.id === clean.id ? clean : a))
       : [clean, ...current]
   );
-  notifyEquipmentListeners(next);
+  notifyEquipmentListeners(next, true);
 
   try {
     const refDoc = doc(db, 'equipmentAssets', clean.id);
@@ -1188,7 +1295,10 @@ export async function deleteEquipmentAsset(id: string): Promise<void> {
   if (pendingIds.delete(id)) persistPendingEquipmentIds();
 
   const current = getCurrentEquipmentList();
-  notifyEquipmentListeners(current.filter((a) => a.id !== id));
+  notifyEquipmentListeners(
+    current.filter((a) => a.id !== id),
+    true
+  );
   try {
     await deleteDoc(doc(db, 'equipmentAssets', id));
   } catch (err) {
@@ -1197,11 +1307,9 @@ export async function deleteEquipmentAsset(id: string): Promise<void> {
 }
 
 export async function deleteVendorProfile(id: string): Promise<void> {
-  const current = readOrSeed<VendorProfileDoc>(LS_VENDORS, () => []);
-  writeCache(
-    LS_VENDORS,
-    current.filter((v) => v.id !== id)
-  );
+  const current = inMemoryVendorCache ?? readOrSeed<VendorProfileDoc>(LS_VENDORS, () => []);
+  const next = current.filter((v) => v.id !== id);
+  notifyVendorListeners(next, true);
   try {
     await deleteDoc(doc(db, 'vendors', id));
   } catch (err) {

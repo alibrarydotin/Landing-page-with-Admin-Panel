@@ -162,3 +162,19 @@ export function getSharedChannelStats(): SharedChannelStats {
     channels: details,
   };
 }
+
+export function getSharedChannelValue<T>(key: string): T | undefined {
+  const entry = channels.get(key) as ChannelEntry<T> | undefined;
+  return entry?.hasValue ? entry.lastValue : undefined;
+}
+
+export function updateSharedChannelValue<T>(key: string, value: T): void {
+  const entry = channels.get(key) as ChannelEntry<T> | undefined;
+  if (!entry) return;
+  entry.hasValue = true;
+  entry.lastValue = value;
+  entry.subscribers.forEach((cb) => {
+    cb(value);
+  });
+}
+

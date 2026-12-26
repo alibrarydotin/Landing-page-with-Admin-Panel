@@ -29,6 +29,8 @@ import { CatalogueItemDetailModal } from '../components/storefront/CatalogueItem
 import { EventEnquiryBasketDrawer } from '../components/storefront/EventEnquiryBasketDrawer';
 import { RetiredPageSunsetView } from '../components/storefront/RetiredPageSunsetView';
 import {
+  loadAllCatalogueItems,
+  loadMoreCatalogueItems,
   MasterCatalogueSnapshot,
   subscribeMasterCatalogue,
   toCustomBuiltPageAdapter,
@@ -292,6 +294,8 @@ export function StorefrontPreviewScreen({
     categoryName: string;
     subcategoryName: string;
   } | null>(null);
+
+  const [loadingMoreCatalogue, setLoadingMoreCatalogue] = useState(false);
 
   useEffect(() => {
     const unsub = subscribeMasterCatalogue({ publishedOnly: true }, setMasterCatalogue);
@@ -1605,6 +1609,41 @@ export function StorefrontPreviewScreen({
           />
         )}
 
+        {activeRoute === 'catalogue-hub' && masterCatalogue.hasMoreItems && (
+          <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pb-8 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={loadingMoreCatalogue}
+              onClick={async () => {
+                setLoadingMoreCatalogue(true);
+                try {
+                  await loadMoreCatalogueItems({ publishedOnly: true });
+                } finally {
+                  setLoadingMoreCatalogue(false);
+                }
+              }}
+              className="px-5 py-2.5 rounded-full bg-[#411902] text-white text-xs font-bold hover:bg-[#5B2606] cursor-pointer disabled:opacity-50"
+            >
+              {loadingMoreCatalogue ? 'Loading more...' : 'Load More Offerings'}
+            </button>
+            <button
+              type="button"
+              disabled={loadingMoreCatalogue}
+              onClick={async () => {
+                setLoadingMoreCatalogue(true);
+                try {
+                  await loadAllCatalogueItems({ publishedOnly: true });
+                } finally {
+                  setLoadingMoreCatalogue(false);
+                }
+              }}
+              className="px-5 py-2.5 rounded-full border border-[#411902]/30 bg-white text-[#411902] text-xs font-bold hover:bg-[#FFF8F0] cursor-pointer disabled:opacity-50"
+            >
+              Show All Published
+            </button>
+          </div>
+        )}
+
         {activeRoute === 'custom-page' && activeRetiredNotice && !activeMasterPage ? (
           <RetiredPageSunsetView
             notice={activeRetiredNotice}
@@ -1646,6 +1685,40 @@ export function StorefrontPreviewScreen({
               }
               onAddToEnquiryBasket={handleAddToEventBasket}
             />
+            {masterCatalogue.hasMoreItems && (
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  disabled={loadingMoreCatalogue}
+                  onClick={async () => {
+                    setLoadingMoreCatalogue(true);
+                    try {
+                      await loadMoreCatalogueItems({ publishedOnly: true });
+                    } finally {
+                      setLoadingMoreCatalogue(false);
+                    }
+                  }}
+                  className="px-5 py-2.5 rounded-full bg-[#411902] text-white text-xs font-bold hover:bg-[#5B2606] cursor-pointer disabled:opacity-50"
+                >
+                  {loadingMoreCatalogue ? 'Loading more...' : 'Load More Items'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loadingMoreCatalogue}
+                  onClick={async () => {
+                    setLoadingMoreCatalogue(true);
+                    try {
+                      await loadAllCatalogueItems({ publishedOnly: true });
+                    } finally {
+                      setLoadingMoreCatalogue(false);
+                    }
+                  }}
+                  className="px-5 py-2.5 rounded-full border border-[#411902]/30 bg-white text-[#411902] text-xs font-bold hover:bg-[#FFF8F0] cursor-pointer disabled:opacity-50"
+                >
+                  Show All Items
+                </button>
+              </div>
+            )}
           </section>
         ) : null}
       </main>

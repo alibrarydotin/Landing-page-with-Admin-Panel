@@ -56,9 +56,14 @@ import {
 } from '../firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  clearLocalManualLimits,
   DEFAULT_FIREWALL_CONFIG,
+  saveLocalManualLimits,
+  useFirewallConfig,
   type FirewallConfig,
 } from '../components/firewall/PublicFirewallBanner';
+import { updateSharedChannelValue } from '../utils/firestoreSubscriptionHub';
+import { HostingAndMediaAuditPanel } from '../components/firewall/HostingAndMediaAuditPanel';
 import {
   buildOtpAuthUri,
   decryptTotpSecret,
@@ -80,16 +85,22 @@ import {
   DEFAULT_RATE_LIMIT_MAX_PER_MIN,
   DEFAULT_SHIELD_QUERY_LIMIT,
   DEFAULT_USD_TO_INR,
+  FIREBASE_BILLING_MODEL_META,
   FIREBASE_FREE_LIMITS,
   FIREBASE_OVERAGE_USD_PER_100K,
   flushQuotaDeltas,
   getDailyStatsDocId,
+  getPacificResetInfo,
   getTodayDateKey,
+  getTodayEnterpriseBreakdown,
+  subscribeLocalQuotaBreakdown,
   subscribePendingQuotaCount,
   syncObservedDailyReads,
   syncRuntimeFirewallState,
+  type DailyEnterpriseBreakdown,
   type DailyQuotaStats,
   type FirewallEventCode,
+  type PacificResetInfo,
 } from '../utils/firebaseQuotaTracker';
 import {
   buildHardenedFirestoreRulesBundle,
@@ -155,6 +166,37 @@ interface FirewallAlertItem {
   count: number;
   timestampIso: string;
 }
+
+interface AttackReportSummary {
+  bufferTotal: number;
+  byType: Record<FirewallEventCode, number>;
+  uniqueAttackingIps: number;
+  topIps: Array<{ ip: string; hits: number; lastEvent: FirewallEventCode; lastSeenIso: string }>;
+  topPaths: Array<{ path: string; hits: number; lastEvent: FirewallEventCode }>;
+  hourlyAttackIst: number[];
+  hourlyDateKeyIst: string;
+  maxBuffer: number;
+  serverBootIso: string;
+}
+
+const EMPTY_ATTACK_REPORT: AttackReportSummary = {
+  bufferTotal: 0,
+  byType: {
+    kill_switch: 0,
+    read_only: 0,
+    auto_cutoff: 0,
+    rate_limit: 0,
+    suspicious_probe: 0,
+    auth_denied: 0,
+  },
+  uniqueAttackingIps: 0,
+  topIps: [],
+  topPaths: [],
+  hourlyAttackIst: Array.from({ length: 24 }, () => 0),
+  hourlyDateKeyIst: '',
+  maxBuffer: 200,
+  serverBootIso: '',
+};
 
 const VAULT_CATEGORIES: VaultCategory[] = [
   'AI & LLM Keys',
@@ -344,17 +386,31 @@ export function ApiLicenseVaultScreen() {
   const [maintenanceMsgDraft, setMaintenanceMsgDraft] = useState(
     DEFAULT_FIREWALL_CONFIG.maintenanceMessage || ''
   );
+  const [limitsDraftDirty, setLimitsDraftDirty] = useState(false);
+  const limitsDraftDirtyRef = useRef(false);
+  limitsDraftDirtyRef.current = limitsDraftDirty;
+  const [firewallSaveStatus, setFirewallSaveStatus] = useState<{
+    kind: 'ok' | 'error';
+    message: string;
+  } | null>(null);
 
-  // Zero-Firestore-write server ring-buffer security alerts
+  // Zero-Firestore-write server ring-buffer security alerts & Attack Report
   const [securityAlerts, setSecurityAlerts] = useState<FirewallAlertItem[]>([]);
   const [alertsTotalBlocked, setAlertsTotalBlocked] = useState(0);
+  const [attackReport, setAttackReport] = useState<AttackReportSummary>(EMPTY_ATTACK_REPORT);
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertsClearing, setAlertsClearing] = useState(false);
   const [alertsError, setAlertsError] = useState<string | null>(null);
 
   // -------------------------------------------------------------------------
-  // Module 3: Daily Quota & India GST Billing State
+  // Module 3: Daily Quota & India GST Billing State (Pacific Time aligned)
   // -------------------------------------------------------------------------
+  const [ptReset, setPtReset] = useState<PacificResetInfo>(() => getPacificResetInfo());
+  const [ptDateKey, setPtDateKey] = useState<string>(() => getTodayDateKey());
+  const [localBreakdown, setLocalBreakdown] = useState<DailyEnterpriseBreakdown>(() =>
+    getTodayEnterpriseBreakdown()
+  );
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const [dailyStats, setDailyStats] = useState<DailyQuotaStats>({
     dateKey: getTodayDateKey(),
     reads: 0,
@@ -369,8 +425,31 @@ export function ApiLicenseVaultScreen() {
   const [pendingOpsCount, setPendingOpsCount] = useState(0);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
 
+  // Deduplicated shared firewall config listener (replaces duplicate raw onSnapshot)
+  const { config: sharedFirewallConfig, loaded: sharedFirewallLoaded } = useFirewallConfig();
+
   useEffect(() => {
     return subscribePendingQuotaCount(setPendingOpsCount);
+  }, []);
+
+  useEffect(() => {
+    return subscribeLocalQuotaBreakdown(setLocalBreakdown);
+  }, []);
+
+  // Local 1s countdown & automatic midnight Pacific Time rollover detection (0 Firestore reads)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const info = getPacificResetInfo();
+      setPtReset(info);
+      setPtDateKey((prev) => {
+        if (prev !== info.pacificDateKey) {
+          setLocalBreakdown(getTodayEnterpriseBreakdown(info.pacificDateKey));
+          return info.pacificDateKey;
+        }
+        return prev;
+      });
+    }, 1_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   // -------------------------------------------------------------------------
@@ -530,82 +609,41 @@ export function ApiLicenseVaultScreen() {
     setRulesActionBusy(null);
   }, [loadTotpAuthStatus, setupSecret]);
 
-  // 2. Real-time Firewall Config listener (only after 2FA unlock!)
+  // 2. Sync Firewall Config from shared channel (never clobber active unsaved edits or reset on FX updates!)
   useEffect(() => {
-    if (!authReady || !firebaseUid || !isStoreOwner || !isUnlocked) return;
+    if (!sharedFirewallLoaded) return;
+    setFirewall(sharedFirewallConfig);
+    if (!limitsDraftDirtyRef.current) {
+      setAutoCutoffDraft(String(sharedFirewallConfig.autoCutoffReadsPerDay));
+      setRateLimitDraft(
+        String(sharedFirewallConfig.rateLimitMaxPerMinute ?? DEFAULT_RATE_LIMIT_MAX_PER_MIN)
+      );
+      setShieldLimitDraft(
+        String(sharedFirewallConfig.shieldQueryLimit ?? DEFAULT_SHIELD_QUERY_LIMIT)
+      );
+      setAlertReadsDraft(
+        String(sharedFirewallConfig.alertReadsThreshold ?? DEFAULT_ALERT_READS_THRESHOLD)
+      );
+      setAlertBlockedDraft(
+        String(sharedFirewallConfig.alertBlockedThreshold ?? DEFAULT_ALERT_BLOCKED_THRESHOLD)
+      );
+      setMaintenanceMsgDraft(sharedFirewallConfig.maintenanceMessage || '');
+    }
+    syncRuntimeFirewallState(sharedFirewallConfig);
+  }, [sharedFirewallConfig, sharedFirewallLoaded]);
 
-    const unsub = onSnapshot(
-      doc(db, 'system_security', 'firewall_config'),
-      (snap) => {
-        setQuotaExceeded(false);
-        if (!snap.exists()) {
-          setFirewall(DEFAULT_FIREWALL_CONFIG);
-          syncRuntimeFirewallState(DEFAULT_FIREWALL_CONFIG);
-          return;
-        }
-        const d = snap.data() as Record<string, unknown>;
-        const next: FirewallConfig = {
-          killSwitchEnabled: Boolean(d.killSwitchEnabled),
-          rateLimitShieldEnabled: Boolean(d.rateLimitShieldEnabled),
-          readOnlySafeModeEnabled: Boolean(d.readOnlySafeModeEnabled),
-          usdToInrRate:
-            typeof d.usdToInrRate === 'number' && Number.isFinite(d.usdToInrRate)
-              ? d.usdToInrRate
-              : DEFAULT_USD_TO_INR,
-          autoCutoffReadsPerDay:
-            typeof d.autoCutoffReadsPerDay === 'number' && Number.isFinite(d.autoCutoffReadsPerDay)
-              ? d.autoCutoffReadsPerDay
-              : DEFAULT_AUTO_CUTOFF_READS,
-          rateLimitMaxPerMinute:
-            typeof d.rateLimitMaxPerMinute === 'number' && Number.isFinite(d.rateLimitMaxPerMinute)
-              ? Math.min(200, Math.max(5, Math.floor(d.rateLimitMaxPerMinute)))
-              : DEFAULT_RATE_LIMIT_MAX_PER_MIN,
-          shieldQueryLimit:
-            typeof d.shieldQueryLimit === 'number' && Number.isFinite(d.shieldQueryLimit)
-              ? Math.min(200, Math.max(5, Math.floor(d.shieldQueryLimit)))
-              : DEFAULT_SHIELD_QUERY_LIMIT,
-          alertReadsThreshold:
-            typeof d.alertReadsThreshold === 'number' && Number.isFinite(d.alertReadsThreshold)
-              ? Math.min(200_000, Math.max(1_000, Math.floor(d.alertReadsThreshold)))
-              : DEFAULT_ALERT_READS_THRESHOLD,
-          alertBlockedThreshold:
-            typeof d.alertBlockedThreshold === 'number' && Number.isFinite(d.alertBlockedThreshold)
-              ? Math.min(500, Math.max(1, Math.floor(d.alertBlockedThreshold)))
-              : DEFAULT_ALERT_BLOCKED_THRESHOLD,
-          maintenanceMessage:
-            typeof d.maintenanceMessage === 'string' && d.maintenanceMessage.trim()
-              ? d.maintenanceMessage.trim()
-              : DEFAULT_FIREWALL_CONFIG.maintenanceMessage,
-        };
-        setFirewall(next);
-        if (!useManualFxRate && liveFxRate === null) {
-          setUsdRateDraft(String(next.usdToInrRate));
-        }
-        setAutoCutoffDraft(String(next.autoCutoffReadsPerDay));
-        setRateLimitDraft(String(next.rateLimitMaxPerMinute ?? DEFAULT_RATE_LIMIT_MAX_PER_MIN));
-        setShieldLimitDraft(String(next.shieldQueryLimit ?? DEFAULT_SHIELD_QUERY_LIMIT));
-        setAlertReadsDraft(String(next.alertReadsThreshold ?? DEFAULT_ALERT_READS_THRESHOLD));
-        setAlertBlockedDraft(String(next.alertBlockedThreshold ?? DEFAULT_ALERT_BLOCKED_THRESHOLD));
-        setMaintenanceMsgDraft(next.maintenanceMessage || '');
-        syncRuntimeFirewallState(next);
-      },
-      (err) => {
-        if (isQuotaExceededError(err)) {
-          setQuotaExceeded(true);
-        } else {
-          console.warn('Firewall config listener waiting for rules:', err);
-        }
-      }
-    );
+  useEffect(() => {
+    if (!sharedFirewallLoaded) return;
+    if (!useManualFxRate && liveFxRate === null && !limitsDraftDirtyRef.current) {
+      setUsdRateDraft(String(sharedFirewallConfig.usdToInrRate));
+    }
+  }, [sharedFirewallConfig.usdToInrRate, sharedFirewallLoaded, useManualFxRate, liveFxRate]);
 
-    return unsub;
-  }, [authReady, firebaseUid, isStoreOwner, isUnlocked]);
-
-  // 3. Real-time Daily Quota Stats listener (single doc, only after 2FA unlock!)
+  // 3. Real-time Daily Quota Stats listener (single doc, Pacific Time key, auto-rollover!)
   useEffect(() => {
     if (!authReady || !firebaseUid || !isStoreOwner || !isUnlocked) return;
     setStatsLoading(true);
-    const dateKey = getTodayDateKey();
+    const dateKey = ptDateKey;
     const docId = getDailyStatsDocId(dateKey);
 
     const unsub = onSnapshot(
@@ -650,7 +688,7 @@ export function ApiLicenseVaultScreen() {
     );
 
     return unsub;
-  }, [authReady, firebaseUid, isStoreOwner, isUnlocked]);
+  }, [authReady, firebaseUid, isStoreOwner, isUnlocked, ptDateKey]);
 
   // 4. Real-time Vault Entries listener (only after 2FA unlock!)
   useEffect(() => {
@@ -771,6 +809,15 @@ export function ApiLicenseVaultScreen() {
         error?: string;
         alerts?: FirewallAlertItem[];
         totalBlocked?: number;
+        bufferTotal?: number;
+        byType?: Partial<Record<FirewallEventCode, number>>;
+        uniqueAttackingIps?: number;
+        topIps?: AttackReportSummary['topIps'];
+        topPaths?: AttackReportSummary['topPaths'];
+        hourlyAttackIst?: number[];
+        hourlyDateKeyIst?: string;
+        maxBuffer?: number;
+        serverBootIso?: string;
       };
       if (!res.ok || !data.ok) {
         setAlertsError(data.error || 'Could not load live security alerts.');
@@ -778,6 +825,27 @@ export function ApiLicenseVaultScreen() {
       }
       setSecurityAlerts(Array.isArray(data.alerts) ? data.alerts : []);
       setAlertsTotalBlocked(Number(data.totalBlocked) || 0);
+      setAttackReport({
+        bufferTotal: Number(data.bufferTotal) || 0,
+        byType: {
+          kill_switch: Number(data.byType?.kill_switch) || 0,
+          read_only: Number(data.byType?.read_only) || 0,
+          auto_cutoff: Number(data.byType?.auto_cutoff) || 0,
+          rate_limit: Number(data.byType?.rate_limit) || 0,
+          suspicious_probe: Number(data.byType?.suspicious_probe) || 0,
+          auth_denied: Number(data.byType?.auth_denied) || 0,
+        },
+        uniqueAttackingIps: Number(data.uniqueAttackingIps) || 0,
+        topIps: Array.isArray(data.topIps) ? data.topIps : [],
+        topPaths: Array.isArray(data.topPaths) ? data.topPaths : [],
+        hourlyAttackIst:
+          Array.isArray(data.hourlyAttackIst) && data.hourlyAttackIst.length === 24
+            ? data.hourlyAttackIst.map((n) => Number(n) || 0)
+            : Array.from({ length: 24 }, () => 0),
+        hourlyDateKeyIst: data.hourlyDateKeyIst || '',
+        maxBuffer: Number(data.maxBuffer) || 200,
+        serverBootIso: data.serverBootIso || '',
+      });
     } catch (err) {
       setAlertsError(err instanceof Error ? err.message : 'Network error loading alerts.');
     } finally {
@@ -797,13 +865,39 @@ export function ApiLicenseVaultScreen() {
       if (!res.ok) throw new Error('Could not clear alerts.');
       setSecurityAlerts([]);
       setAlertsTotalBlocked(0);
-      showToastRef.current('Cleared live security alert feed');
+      setAttackReport(EMPTY_ATTACK_REPORT);
+      showToastRef.current('Cleared live attack report & security alert feed');
     } catch (err) {
       showToastRef.current(err instanceof Error ? err.message : 'Failed to clear alerts.');
     } finally {
       setAlertsClearing(false);
     }
   }, [firebaseUser]);
+
+  const handleExportAttackReportCsv = useCallback(() => {
+    const csvCell = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const rows = [
+      ['Timestamp (ISO)', 'Event Type', 'IP Address', 'Target Path', 'Detail', 'Hits', 'User Agent'],
+      ...securityAlerts.map((item) => [
+        item.timestampIso,
+        item.eventType,
+        item.ip,
+        item.path,
+        item.detail,
+        item.count,
+        item.userAgent || '',
+      ]),
+    ];
+    const csv = rows.map((r) => r.map(csvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `oms-attack-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToastRef.current('Exported Attack Report CSV');
+  }, [securityAlerts]);
 
   useEffect(() => {
     if (!isUnlocked || !isStoreOwner || !firebaseUid) return;
@@ -1090,32 +1184,82 @@ export function ApiLicenseVaultScreen() {
         merged.maintenanceMessage || DEFAULT_FIREWALL_CONFIG.maintenanceMessage || ''
       ).slice(0, 300),
     };
+    setFirewallSaveStatus(null);
+    const corePayload = {
+      killSwitchEnabled: Boolean(normalized.killSwitchEnabled),
+      rateLimitShieldEnabled: Boolean(normalized.rateLimitShieldEnabled),
+      readOnlySafeModeEnabled: Boolean(normalized.readOnlySafeModeEnabled),
+      usdToInrRate: safeRate,
+      autoCutoffReadsPerDay: safeCutoff,
+      maintenanceMessage: normalized.maintenanceMessage,
+      updatedBy: firebaseUid,
+      updatedAt: serverTimestamp(),
+    };
+    const applyNormalizedState = () => {
+      setFirewall(normalized);
+      setAutoCutoffDraft(String(safeCutoff));
+      setRateLimitDraft(String(safeRateLimit));
+      setShieldLimitDraft(String(safeShieldLimit));
+      setAlertReadsDraft(String(safeAlertReads));
+      setAlertBlockedDraft(String(safeAlertBlocked));
+      setMaintenanceMsgDraft(normalized.maintenanceMessage || '');
+      setLimitsDraftDirty(false);
+      syncRuntimeFirewallState(normalized);
+      updateSharedChannelValue('system_security:firewall_config', normalized);
+    };
+
     try {
       await setDoc(doc(db, 'system_security', 'firewall_config'), {
-        killSwitchEnabled: Boolean(normalized.killSwitchEnabled),
-        rateLimitShieldEnabled: Boolean(normalized.rateLimitShieldEnabled),
-        readOnlySafeModeEnabled: Boolean(normalized.readOnlySafeModeEnabled),
-        usdToInrRate: safeRate,
-        autoCutoffReadsPerDay: safeCutoff,
+        ...corePayload,
         rateLimitMaxPerMinute: safeRateLimit,
         shieldQueryLimit: safeShieldLimit,
         alertReadsThreshold: safeAlertReads,
         alertBlockedThreshold: safeAlertBlocked,
-        maintenanceMessage: normalized.maintenanceMessage,
-        updatedBy: firebaseUid,
-        updatedAt: serverTimestamp(),
       });
-      setFirewall(normalized);
-      syncRuntimeFirewallState(normalized);
+      clearLocalManualLimits();
+      applyNormalizedState();
+      setFirewallSaveStatus({
+        kind: 'ok',
+        message: `${toastMsg} — synced live to Firestore (Daily Read Alert: ${safeAlertReads.toLocaleString('en-IN')}).`,
+      });
       showToastRef.current(toastMsg);
     } catch (err) {
       if (isQuotaExceededError(err)) {
         setQuotaExceeded(true);
-        showToastRef.current(
-          'Firestore daily free quota is exhausted (resets 1:30 PM IST / midnight PT). Change could not be saved right now.'
-        );
+        const msg =
+          'Firestore daily free quota is exhausted (resets 1:30 PM IST / midnight PT). Change could not be saved right now.';
+        setFirewallSaveStatus({ kind: 'error', message: msg });
+        showToastRef.current(msg);
       } else {
-        handleFirestoreError(err, OperationType.WRITE, 'system_security/firewall_config');
+        const rawErr = err instanceof Error ? err.message : 'Write failed.';
+        const isPermDenied = /permission-denied|insufficient permissions/i.test(rawErr);
+        if (isPermDenied) {
+          // Live deployed firestore.rules is older and rejects the 4 new manual limit fields.
+          // Persist the 8 legacy fields to Firestore AND keep the 4 manual limits locally so
+          // the page never resets back to 10,000 while awaiting a rules republish.
+          saveLocalManualLimits({
+            rateLimitMaxPerMinute: safeRateLimit,
+            shieldQueryLimit: safeShieldLimit,
+            alertReadsThreshold: safeAlertReads,
+            alertBlockedThreshold: safeAlertBlocked,
+          });
+          try {
+            await setDoc(doc(db, 'system_security', 'firewall_config'), corePayload);
+            applyNormalizedState();
+            const msg = `Core firewall saved to Firestore & Daily Read Alert (${safeAlertReads.toLocaleString('en-IN')}) saved locally. Click "Copy Rules" and Publish the latest firestore.rules in Firebase Console to sync all 4 manual limits across devices.`;
+            setFirewallSaveStatus({ kind: 'ok', message: msg });
+            showToastRef.current('Saved! Publish latest firestore.rules to sync manual limits across all devices.');
+          } catch (fallbackErr) {
+            const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : 'Permission denied.';
+            const msg = `Firestore rules rejected save (${fbMsg}). Click "Copy Rules" and Publish latest firestore.rules in Firebase Console.`;
+            setFirewallSaveStatus({ kind: 'error', message: msg });
+            showToastRef.current(msg);
+          }
+        } else {
+          const msg = `Could not save firewall settings: ${rawErr}`;
+          setFirewallSaveStatus({ kind: 'error', message: msg });
+          showToastRef.current(msg);
+        }
       }
     } finally {
       setSavingFirewall(false);
@@ -1331,8 +1475,12 @@ export function ApiLicenseVaultScreen() {
     ? Number(usdRateDraft) || liveFxRate || firewall.usdToInrRate
     : liveFxRate ?? firewall.usdToInrRate;
   const billing = useMemo(
-    () => calculateIndiaBillingEstimate(dailyStats, effectiveUsdToInr),
-    [dailyStats, effectiveUsdToInr]
+    () =>
+      calculateIndiaBillingEstimate(
+        { ...dailyStats, realtimeUpdateUnits: localBreakdown.realtimeUpdateUnits },
+        effectiveUsdToInr
+      ),
+    [dailyStats, localBreakdown.realtimeUpdateUnits, effectiveUsdToInr]
   );
 
   // Theme helper classes
@@ -1639,10 +1787,28 @@ export function ApiLicenseVaultScreen() {
     ? { label: 'ACTIVE · BOT SHIELD ON', tone: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40', dot: 'bg-emerald-400' }
     : { label: 'ACTIVE', tone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', dot: 'bg-emerald-400' };
 
-  const readPct = Math.min(100, (dailyStats.reads / FIREBASE_FREE_LIMITS.readsPerDay) * 100);
-  const writePct = Math.min(100, (dailyStats.writes / FIREBASE_FREE_LIMITS.writesPerDay) * 100);
-  const deletePct = Math.min(100, (dailyStats.deletes / FIREBASE_FREE_LIMITS.deletesPerDay) * 100);
-  const storagePct = Math.min(100, (dailyStats.storageMb / (FIREBASE_FREE_LIMITS.storageGb * 1024)) * 100);
+  const isLegacyIstTransitionDay = ptDateKey === '2026_12_26';
+  const effectiveReadUnits = dailyStats.reads > 0 ? dailyStats.reads : localBreakdown.readUnits;
+  const effectiveWriteUnits = dailyStats.writes > 0 ? dailyStats.writes : localBreakdown.writeUnits;
+  const effectiveDeleteUnits = dailyStats.deletes > 0 ? dailyStats.deletes : localBreakdown.deleteUnits;
+  const effectiveRealtimeUnits = localBreakdown.realtimeUpdateUnits;
+  const readPct = Math.min(100, (effectiveReadUnits / FIREBASE_FREE_LIMITS.readUnitsPerDay) * 100);
+  const writePct = Math.min(100, (effectiveWriteUnits / FIREBASE_FREE_LIMITS.writeUnitsPerDay) * 100);
+  const deletePct = Math.min(100, (effectiveDeleteUnits / FIREBASE_FREE_LIMITS.writeUnitsPerDay) * 100);
+  const realtimePct = Math.min(
+    100,
+    (effectiveRealtimeUnits / FIREBASE_FREE_LIMITS.realtimeUpdateUnitsPerDay) * 100
+  );
+  const resetHours = Math.floor(ptReset.msUntilReset / 3_600_000);
+  const resetMins = Math.floor((ptReset.msUntilReset % 3_600_000) / 60_000);
+  const resetSecs = Math.floor((ptReset.msUntilReset % 60_000) / 1_000);
+  const resetCountdownText = `${String(resetHours).padStart(2, '0')}h ${String(resetMins).padStart(2, '0')}m ${String(resetSecs).padStart(2, '0')}s`;
+  const collectionRows = Object.entries(localBreakdown.byCollection).sort(
+    (a, b) =>
+      b[1].readUnits + b[1].realtimeUpdateUnits + b[1].writeUnits -
+      (a[1].readUnits + a[1].realtimeUpdateUnits + a[1].writeUnits)
+  );
+  const operationRows = Object.entries(localBreakdown.byOperation).sort((a, b) => b[1] - a[1]);
   const envConfiguredCount = envItems.filter((i) => i.configured).length;
 
   return (
@@ -1663,7 +1829,7 @@ export function ApiLicenseVaultScreen() {
                   Google Firestore server ne <strong>abhi</strong> <code className="font-mono">HTTP 429 RESOURCE_EXHAUSTED</code> return kiya hai — is project ke <strong>50,000 free read units/day</strong> sachmuch khatam ho chuke hain. Aapka saved data bilkul safe hai. Purana counter sirf <strong>1 read/doc</strong> ginta tha (isliye kam dikhta tha); ab app <strong>4 KiB Enterprise Read Units</strong> count karega.
                 </p>
                 <p className="mt-1 text-amber-200/80">
-                  Reset: <strong>midnight Pacific Time (1:30 PM IST)</strong> • Details:{' '}
+                  Reset: <strong>midnight Pacific Time ({ptReset.istResetTimeLabel})</strong> • Details:{' '}
                   <a
                     href="https://firebase.google.com/pricing#cloud-firestore"
                     target="_blank"
@@ -1937,10 +2103,11 @@ export function ApiLicenseVaultScreen() {
               </div>
               <div>
                 <h2 className={`text-base font-bold ${t.heading}`}>
-                  Firebase Usage &amp; Billing Health (India)
+                  Firebase Enterprise Usage Estimator (Client-Side · {ptReset.pacificOffsetLabel})
                 </h2>
                 <p className={`text-xs ${t.muted}`}>
-                  Live 4 KiB read-unit estimate • <code className="font-mono">system_stats/{getDailyStatsDocId(dailyStats.dateKey)}</code> (IST tracker; Google quota resets midnight PT / 1:30 PM IST)
+                  Estimated only (NOT Google&apos;s bill) • <code className="font-mono">system_stats/{getDailyStatsDocId(ptDateKey)}</code> • Resets in{' '}
+                  <strong className="font-mono text-sky-400">{resetCountdownText}</strong> ({ptReset.istResetTimeLabel} / 12:00 AM {ptReset.pacificOffsetLabel})
                 </p>
               </div>
             </div>
@@ -1974,70 +2141,71 @@ export function ApiLicenseVaultScreen() {
           </div>
 
           <div className="p-5 grid grid-cols-1 xl:grid-cols-12 gap-5">
-            {/* Left: Quota Progress Bars */}
+            {/* Left: Separate Enterprise Estimated Counters */}
             <div className="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[
                 {
-                  title: 'Firestore Reads',
+                  title: 'Est. Read Units (4 KiB)',
+                  subtitle: isLegacyIstTransitionDay
+                    ? `Cloud aggregate (incl. pre-fix IST) • Browser: ${localBreakdown.readUnits.toLocaleString('en-IN')}`
+                    : `Cloud aggregate • This browser: ${localBreakdown.readUnits.toLocaleString('en-IN')}`,
                   icon: Database,
-                  used: dailyStats.reads,
-                  limit: FIREBASE_FREE_LIMITS.readsPerDay,
+                  used: effectiveReadUnits,
+                  limit: FIREBASE_FREE_LIMITS.readUnitsPerDay,
                   pct: readPct,
-                  rate: `$${FIREBASE_OVERAGE_USD_PER_100K.reads} / 100k`,
-                  unit: '',
+                  rate: `Ref: $${FIREBASE_OVERAGE_USD_PER_100K.reads}/100k*`,
                 },
                 {
-                  title: 'Firestore Writes',
+                  title: 'Est. Real-time Update Units (This Browser)',
+                  subtitle: 'Subsequent onSnapshot pushes (separate pool, browser-local)',
+                  icon: Activity,
+                  used: effectiveRealtimeUnits,
+                  limit: FIREBASE_FREE_LIMITS.realtimeUpdateUnitsPerDay,
+                  pct: realtimePct,
+                  rate: `Ref: $${FIREBASE_OVERAGE_USD_PER_100K.realtimeUpdates}/100k*`,
+                },
+                {
+                  title: 'Est. Write Units (1 KiB)',
+                  subtitle: `Cloud aggregate • This browser: ${localBreakdown.writeUnits.toLocaleString('en-IN')}`,
                   icon: Zap,
-                  used: dailyStats.writes,
-                  limit: FIREBASE_FREE_LIMITS.writesPerDay,
+                  used: effectiveWriteUnits,
+                  limit: FIREBASE_FREE_LIMITS.writeUnitsPerDay,
                   pct: writePct,
-                  rate: `$${FIREBASE_OVERAGE_USD_PER_100K.writes} / 100k`,
-                  unit: '',
+                  rate: `Ref: $${FIREBASE_OVERAGE_USD_PER_100K.writes}/100k*`,
                 },
                 {
-                  title: 'Firestore Deletes',
+                  title: 'Est. Delete Ops',
+                  subtitle: `Uses Write Units pool • This browser: ${localBreakdown.deleteUnits.toLocaleString('en-IN')}`,
                   icon: Trash2,
-                  used: dailyStats.deletes,
-                  limit: FIREBASE_FREE_LIMITS.deletesPerDay,
+                  used: effectiveDeleteUnits,
+                  limit: FIREBASE_FREE_LIMITS.writeUnitsPerDay,
                   pct: deletePct,
-                  rate: `$${FIREBASE_OVERAGE_USD_PER_100K.deletes} / 100k`,
-                  unit: '',
-                },
-                {
-                  title: 'Cloud Storage',
-                  icon: HardDrive,
-                  used: dailyStats.storageMb,
-                  limit: FIREBASE_FREE_LIMITS.storageGb * 1024,
-                  pct: storagePct,
-                  rate: `${FIREBASE_FREE_LIMITS.storageGb} GB Free`,
-                  unit: ' MB',
+                  rate: 'Shares Write Units',
                 },
               ].map((m) => {
                 const Icon = m.icon;
                 const barColor =
                   m.pct >= 90 ? 'bg-rose-500' : m.pct >= 70 ? 'bg-amber-400' : 'bg-emerald-400';
                 return (
-                  <div key={m.title} className={`${t.subCard} p-4 flex flex-col gap-2.5`}>
-                    <div className="flex items-center justify-between">
+                  <div key={m.title} className={`${t.subCard} p-4 flex flex-col gap-2`}>
+                    <div className="flex items-center justify-between gap-2">
                       <span className={`text-xs font-semibold flex items-center gap-1.5 ${t.heading}`}>
                         <Icon className="w-3.5 h-3.5 text-sky-400" />
                         {m.title}
                       </span>
-                      <span className={`text-[11px] font-mono ${t.muted}`}>{m.rate}</span>
+                      <span className={`text-[10px] font-mono ${t.muted}`}>{m.rate}</span>
                     </div>
+                    <p className={`text-[10px] ${t.muted} -mt-1`}>{m.subtitle}</p>
                     <div className="flex items-baseline justify-between gap-2">
                       {statsLoading ? (
                         <div className="h-6 w-20 rounded bg-slate-700/40 animate-pulse" />
                       ) : (
                         <span className={`text-xl font-bold tabular-nums ${t.heading}`}>
                           {m.used.toLocaleString('en-IN')}
-                          {m.unit}
                         </span>
                       )}
                       <span className={`text-[11px] font-mono ${t.muted}`}>
-                        / {m.limit.toLocaleString('en-IN')}
-                        {m.unit}
+                        / {m.limit.toLocaleString('en-IN')} ref*
                       </span>
                     </div>
                     <div className="w-full h-2 rounded-full bg-slate-700/40 overflow-hidden">
@@ -2047,8 +2215,8 @@ export function ApiLicenseVaultScreen() {
                       />
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className={t.muted}>{m.pct.toFixed(1)}% of free tier</span>
-                      {m.title === 'Firestore Reads' && (
+                      <span className={t.muted}>{m.pct.toFixed(1)}% of ref cap</span>
+                      {m.title.startsWith('Est. Read Units') && (
                         <span className="font-mono text-amber-400">
                           Cutoff: {firewall.autoCutoffReadsPerDay.toLocaleString('en-IN')}
                         </span>
@@ -2068,9 +2236,74 @@ export function ApiLicenseVaultScreen() {
                     Throttled by Bot Shield:{' '}
                     <strong className="text-amber-400">{dailyStats.rateLimitedRequests}</strong>
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowBreakdown((v) => !v)}
+                    className="text-sky-400 hover:text-sky-300 font-semibold underline cursor-pointer text-[11px]"
+                  >
+                    {showBreakdown ? 'Hide Collection Breakdown' : 'View Collection & Op Breakdown'}
+                  </button>
                 </div>
+
+                {showBreakdown && (
+                  <div className={`mt-2 pt-2 border-t ${t.divider} grid grid-cols-1 md:grid-cols-2 gap-3`}>
+                    <div>
+                      <p className={`text-[11px] font-bold mb-1.5 ${t.heading}`}>
+                        By Collection (This Browser · {ptDateKey} PT)
+                      </p>
+                      {collectionRows.length === 0 ? (
+                        <p className={`text-[11px] ${t.muted}`}>No tracked client ops yet today.</p>
+                      ) : (
+                        <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                          {collectionRows.map(([col, bucket]) => (
+                            <div
+                              key={col}
+                              className="flex items-center justify-between gap-2 text-[11px] font-mono"
+                            >
+                              <span className="truncate">{col}</span>
+                              <span className="shrink-0 text-slate-400">
+                                R:{bucket.readUnits} RT:{bucket.realtimeUpdateUnits} W:{bucket.writeUnits} D:{bucket.deleteUnits}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <p className={`text-[11px] font-bold mb-1.5 ${t.heading}`}>
+                        By Operation (Estimated Units)
+                      </p>
+                      {operationRows.length === 0 ? (
+                        <p className={`text-[11px] ${t.muted}`}>No operations recorded yet today.</p>
+                      ) : (
+                        <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                          {operationRows.map(([op, count]) => (
+                            <div
+                              key={op}
+                              className="flex items-center justify-between gap-2 text-[11px] font-mono"
+                            >
+                              <span className="truncate">{op}</span>
+                              <span className="shrink-0 text-sky-400">{count}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <p className={`text-[11px] ${t.muted} leading-relaxed`}>
-                  Note: App counter tracks today&apos;s IST browser operations after tracking started. Firebase Console Overview shows Pacific Time (PT) day totals, plus <code className="font-mono">firestore.rules</code> lookups &amp; other devices/visitors.
+                  <strong>Estimated vs. Verified Billing:</strong> Client counters use UTF-8 byte estimates in Pacific Time (<code className="font-mono">America/Los_Angeles</code>) and preserve legacy IST records.{' '}
+                  <strong>Not measurable client-side:</strong> server-side <code className="font-mono">firestore.rules</code> <code className="font-mono">get()/exists()</code> reads, index entry bytes, unauthenticated visitor reads, server <code className="font-mono">/api/*</code> REST checks, and Console browsing. *Confirm actual <code className="font-mono">databaseEdition</code>, <code className="font-mono">freeTier</code> eligibility, and exact SKUs ({FIREBASE_BILLING_MODEL_META.editionAssumed}) in{' '}
+                  <a
+                    href={FIRESTORE_UPGRADE_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline text-sky-400 hover:text-sky-300"
+                  >
+                    Google Cloud Console
+                  </a>
+                  {' '}(metrics: <code className="font-mono">api/billable_read_units</code>, <code className="font-mono">api/billable_realtime_read_units</code>).
                 </p>
               </div>
             </div>
@@ -2117,6 +2350,8 @@ export function ApiLicenseVaultScreen() {
                       value={usdRateDraft}
                       onChange={(e) => {
                         setUseManualFxRate(true);
+                        setLimitsDraftDirty(true);
+                        setFirewallSaveStatus(null);
                         setUsdRateDraft(e.target.value);
                       }}
                       className={`w-full px-3 py-1.5 text-sm font-mono ${t.input}`}
@@ -2132,7 +2367,11 @@ export function ApiLicenseVaultScreen() {
                       min={1000}
                       max={500000}
                       value={autoCutoffDraft}
-                      onChange={(e) => setAutoCutoffDraft(e.target.value)}
+                      onChange={(e) => {
+                        setLimitsDraftDirty(true);
+                        setFirewallSaveStatus(null);
+                        setAutoCutoffDraft(e.target.value);
+                      }}
                       className={`w-full px-3 py-1.5 text-sm font-mono ${t.input}`}
                     />
                   </div>
@@ -2146,7 +2385,11 @@ export function ApiLicenseVaultScreen() {
                     type="text"
                     maxLength={280}
                     value={maintenanceMsgDraft}
-                    onChange={(e) => setMaintenanceMsgDraft(e.target.value)}
+                    onChange={(e) => {
+                      setLimitsDraftDirty(true);
+                      setFirewallSaveStatus(null);
+                      setMaintenanceMsgDraft(e.target.value);
+                    }}
                     className={`w-full px-3 py-1.5 text-xs ${t.input}`}
                   />
                 </div>
@@ -2166,7 +2409,11 @@ export function ApiLicenseVaultScreen() {
                         min={5}
                         max={200}
                         value={rateLimitDraft}
-                        onChange={(e) => setRateLimitDraft(e.target.value)}
+                        onChange={(e) => {
+                          setLimitsDraftDirty(true);
+                          setFirewallSaveStatus(null);
+                          setRateLimitDraft(e.target.value);
+                        }}
                         className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
                       />
                     </div>
@@ -2179,7 +2426,11 @@ export function ApiLicenseVaultScreen() {
                         min={5}
                         max={200}
                         value={shieldLimitDraft}
-                        onChange={(e) => setShieldLimitDraft(e.target.value)}
+                        onChange={(e) => {
+                          setLimitsDraftDirty(true);
+                          setFirewallSaveStatus(null);
+                          setShieldLimitDraft(e.target.value);
+                        }}
                         className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
                       />
                     </div>
@@ -2193,7 +2444,11 @@ export function ApiLicenseVaultScreen() {
                         min={1000}
                         max={200000}
                         value={alertReadsDraft}
-                        onChange={(e) => setAlertReadsDraft(e.target.value)}
+                        onChange={(e) => {
+                          setLimitsDraftDirty(true);
+                          setFirewallSaveStatus(null);
+                          setAlertReadsDraft(e.target.value);
+                        }}
                         className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
                       />
                     </div>
@@ -2206,7 +2461,11 @@ export function ApiLicenseVaultScreen() {
                         min={1}
                         max={500}
                         value={alertBlockedDraft}
-                        onChange={(e) => setAlertBlockedDraft(e.target.value)}
+                        onChange={(e) => {
+                          setLimitsDraftDirty(true);
+                          setFirewallSaveStatus(null);
+                          setAlertBlockedDraft(e.target.value);
+                        }}
                         className={`w-full px-3 py-1.5 text-xs font-mono ${t.input}`}
                       />
                     </div>
@@ -2241,6 +2500,18 @@ export function ApiLicenseVaultScreen() {
                 </div>
               </div>
 
+              {firewallSaveStatus && (
+                <div
+                  className={`p-2.5 rounded-lg text-[11px] border leading-snug ${
+                    firewallSaveStatus.kind === 'ok'
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      : 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                  }`}
+                >
+                  {firewallSaveStatus.message}
+                </div>
+              )}
+
               <button
                 type="submit"
                 disabled={savingFirewall}
@@ -2253,7 +2524,7 @@ export function ApiLicenseVaultScreen() {
         </section>
 
         {/* ================================================================= */}
-        {/* MODULE 3B: ATTACK DETECTION & LIVE SECURITY ALERTS (ZERO-WRITE)   */}
+        {/* MODULE 3B: ATTACK REPORT & LIVE SECURITY ALERTS (ZERO-WRITE)      */}
         {/* ================================================================= */}
         {(() => {
           const readAlertLimit = firewall.alertReadsThreshold ?? DEFAULT_ALERT_READS_THRESHOLD;
@@ -2263,6 +2534,11 @@ export function ApiLicenseVaultScreen() {
           const isBlockedSpike =
             totalTodayBlocked >= blockedAlertLimit || alertsTotalBlocked >= blockedAlertLimit;
           const hasAnyAlert = isReadSpike || isBlockedSpike || securityAlerts.length > 0;
+          const maxHourlyAttack = Math.max(1, ...attackReport.hourlyAttackIst);
+          const rateAndCutoffCount =
+            attackReport.byType.rate_limit + attackReport.byType.auto_cutoff;
+          const probeAndAuthCount =
+            attackReport.byType.suspicious_probe + attackReport.byType.auth_denied;
 
           const eventBadge = (evt: FirewallEventCode) => {
             switch (evt) {
@@ -2274,6 +2550,10 @@ export function ApiLicenseVaultScreen() {
                 return { label: 'Auto-Cutoff', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
               case 'rate_limit':
                 return { label: 'Rate-Limit', cls: 'bg-sky-500/20 text-sky-400 border-sky-500/40' };
+              case 'suspicious_probe':
+                return { label: 'Scanner Probe', cls: 'bg-orange-500/20 text-orange-400 border-orange-500/40' };
+              case 'auth_denied':
+                return { label: 'Auth Denied', cls: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40' };
             }
           };
 
@@ -2297,7 +2577,7 @@ export function ApiLicenseVaultScreen() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className={`text-base font-bold ${t.heading}`}>
-                        Attack Detection &amp; Live Security Alerts
+                        Attack Report &amp; Live Security Alerts
                       </h2>
                       <span
                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
@@ -2310,9 +2590,12 @@ export function ApiLicenseVaultScreen() {
                       </span>
                     </div>
                     <p className={`text-xs ${t.muted}`}>
-                      ₹0 Firestore write cost • In-memory server buffer (last 50 events) • Alert at{' '}
+                      ₹0 Firestore write cost • In-memory server buffer (last {attackReport.maxBuffer} events) • Alert at{' '}
                       <strong>{readAlertLimit.toLocaleString('en-IN')}</strong> reads/day or{' '}
                       <strong>{blockedAlertLimit}</strong> blocked attempts
+                      {attackReport.serverBootIso
+                        ? ` • Since ${new Date(attackReport.serverBootIso).toLocaleTimeString('en-IN')} IST`
+                        : ''}
                     </p>
                   </div>
                 </div>
@@ -2329,12 +2612,21 @@ export function ApiLicenseVaultScreen() {
                   </button>
                   <button
                     type="button"
+                    disabled={securityAlerts.length === 0}
+                    onClick={handleExportAttackReportCsv}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${t.ghostBtn}`}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
                     disabled={alertsLoading}
                     onClick={() => void fetchSecurityAlerts()}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${t.ghostBtn}`}
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${alertsLoading ? 'animate-spin' : ''}`} />
-                    Refresh Alerts
+                    Refresh
                   </button>
                   {securityAlerts.length > 0 && (
                     <button
@@ -2350,7 +2642,7 @@ export function ApiLicenseVaultScreen() {
                 </div>
               </div>
 
-              <div className="p-5 flex flex-col gap-3">
+              <div className="p-5 flex flex-col gap-4">
                 {(isReadSpike || isBlockedSpike) && (
                   <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -2372,9 +2664,132 @@ export function ApiLicenseVaultScreen() {
                   </div>
                 )}
 
+                {/* Attack Report KPI Strip */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className={`${t.subCard} p-3.5`}>
+                    <div className={`text-[11px] font-medium ${t.muted}`}>Total Blocked Hits</div>
+                    <div className={`text-xl font-extrabold tabular-nums mt-0.5 ${alertsTotalBlocked > 0 ? 'text-rose-400' : t.heading}`}>
+                      {alertsTotalBlocked.toLocaleString('en-IN')}
+                    </div>
+                    <div className={`text-[11px] ${t.muted}`}>
+                      {attackReport.bufferTotal.toLocaleString('en-IN')} in live buffer
+                    </div>
+                  </div>
+                  <div className={`${t.subCard} p-3.5`}>
+                    <div className={`text-[11px] font-medium ${t.muted}`}>Rate-Limit / Auto-Cutoff</div>
+                    <div className={`text-xl font-extrabold tabular-nums mt-0.5 ${rateAndCutoffCount > 0 ? 'text-sky-400' : t.heading}`}>
+                      {rateAndCutoffCount.toLocaleString('en-IN')}
+                    </div>
+                    <div className={`text-[11px] ${t.muted}`}>
+                      Bot &amp; burst throttles
+                    </div>
+                  </div>
+                  <div className={`${t.subCard} p-3.5`}>
+                    <div className={`text-[11px] font-medium ${t.muted}`}>Probes / Auth Denied</div>
+                    <div className={`text-xl font-extrabold tabular-nums mt-0.5 ${probeAndAuthCount > 0 ? 'text-orange-400' : t.heading}`}>
+                      {probeAndAuthCount.toLocaleString('en-IN')}
+                    </div>
+                    <div className={`text-[11px] ${t.muted}`}>
+                      {attackReport.byType.suspicious_probe} probes • {attackReport.byType.auth_denied} 401/403
+                    </div>
+                  </div>
+                  <div className={`${t.subCard} p-3.5`}>
+                    <div className={`text-[11px] font-medium ${t.muted}`}>Unique Attacking IPs</div>
+                    <div className={`text-xl font-extrabold tabular-nums mt-0.5 ${attackReport.uniqueAttackingIps > 0 ? 'text-amber-400' : t.heading}`}>
+                      {attackReport.uniqueAttackingIps.toLocaleString('en-IN')}
+                    </div>
+                    <div className={`text-[11px] ${t.muted}`}>
+                      Distinct client sources
+                    </div>
+                  </div>
+                </div>
+
+                {/* 24-Hour IST Attack Histogram + Top IPs / Paths */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                  <div className={`lg:col-span-6 ${t.subCard} p-4 flex flex-col gap-3`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className={`text-xs font-bold uppercase tracking-wider ${t.heading}`}>
+                          24-Hour Attack Activity (IST)
+                        </h3>
+                        <p className={`text-[11px] ${t.muted}`}>
+                          Blocked probes, throttles &amp; denied API calls {attackReport.hourlyDateKeyIst ? `(${attackReport.hourlyDateKeyIst})` : ''}
+                        </p>
+                      </div>
+                      <span className={`text-[11px] font-mono ${t.muted}`}>
+                        Peak: {Math.max(...attackReport.hourlyAttackIst)}/hr
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-24 gap-1 items-end h-20 pt-2">
+                      {attackReport.hourlyAttackIst.map((val, hr) => {
+                        const pct = val > 0 ? Math.max(12, Math.round((val / maxHourlyAttack) * 100)) : 4;
+                        return (
+                          <div
+                            key={hr}
+                            className="flex flex-col items-center justify-end h-full group"
+                            title={`${String(hr).padStart(2, '0')}:00 IST — ${val} blocked event${val === 1 ? '' : 's'}`}
+                          >
+                            <div
+                              className={`w-full rounded-t-sm transition-all ${
+                                val > 0 ? 'bg-rose-500/80 group-hover:bg-rose-400' : 'bg-slate-600/30'
+                              }`}
+                              style={{ height: `${pct}%` }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className={`flex justify-between text-[10px] font-mono ${t.muted}`}>
+                      <span>00:00</span>
+                      <span>06:00</span>
+                      <span>12:00</span>
+                      <span>18:00</span>
+                      <span>23:00</span>
+                    </div>
+                  </div>
+
+                  <div className={`lg:col-span-3 ${t.subCard} p-4 flex flex-col gap-2`}>
+                    <h3 className={`text-xs font-bold uppercase tracking-wider ${t.heading}`}>
+                      Top Attacking IPs
+                    </h3>
+                    {attackReport.topIps.length === 0 ? (
+                      <p className={`text-xs ${t.muted} py-3`}>No attacking IPs recorded yet.</p>
+                    ) : (
+                      <div className="flex flex-col gap-1.5 max-h-28 overflow-y-auto">
+                        {attackReport.topIps.slice(0, 6).map((row) => (
+                          <div key={row.ip} className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-mono text-emerald-400 truncate">{row.ip}</span>
+                            <span className="font-mono font-bold text-rose-400 shrink-0">×{row.hits}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className={`lg:col-span-3 ${t.subCard} p-4 flex flex-col gap-2`}>
+                    <h3 className={`text-xs font-bold uppercase tracking-wider ${t.heading}`}>
+                      Top Targeted Paths
+                    </h3>
+                    {attackReport.topPaths.length === 0 ? (
+                      <p className={`text-xs ${t.muted} py-3`}>No targeted paths recorded yet.</p>
+                    ) : (
+                      <div className="flex flex-col gap-1.5 max-h-28 overflow-y-auto">
+                        {attackReport.topPaths.slice(0, 6).map((row) => (
+                          <div key={row.path} className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className={`font-mono truncate ${t.heading}`} title={row.path}>
+                              {row.path}
+                            </span>
+                            <span className="font-mono font-bold text-amber-400 shrink-0">×{row.hits}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {securityAlerts.length === 0 ? (
                   <div className={`${t.subCard} p-6 text-center text-xs ${t.muted}`}>
-                    No blocked requests, rate-limit throttles, or kill-switch hits recorded in the live buffer yet.
+                    No blocked requests, scanner probes, auth denials, rate-limit throttles, or kill-switch hits recorded in the live buffer yet.
                     <div className="mt-1.5 text-[11px]">
                       Tip: Republish updated <code className="font-mono">firestore.rules</code> in Firebase Console (via <strong>Copy Rules</strong>) to also enforce Kill-Switch &amp; Read-Only directly on public orders, catering inquiries, and enquiries.
                     </div>
@@ -2397,7 +2812,7 @@ export function ApiLicenseVaultScreen() {
                           return (
                             <tr key={item.id} className={t.rowHover}>
                               <td className="py-2.5 px-3">
-                                <span className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-bold ${badge.cls}`}>
+                                <span className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${badge.cls}`}>
                                   {badge.label}
                                 </span>
                               </td>
@@ -2427,6 +2842,15 @@ export function ApiLicenseVaultScreen() {
             </section>
           );
         })()}
+
+        {/* ================================================================= */}
+        {/* MODULE 3C: ACTIVE HOSTINGS & ZERO-BASE64 MEDIA AUDIT              */}
+        {/* ================================================================= */}
+        <HostingAndMediaAuditPanel
+          t={t}
+          isOwner={isStoreOwner}
+          onNotify={(msg) => showToastRef.current(msg)}
+        />
 
         {/* ================================================================= */}
         {/* MODULE 4: PRE-POPULATED SECURE API KEYS & LICENSE VAULT           */}

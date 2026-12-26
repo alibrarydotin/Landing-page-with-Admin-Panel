@@ -41,9 +41,66 @@ export const DEFAULT_FIREWALL_CONFIG: FirewallConfig = {
     'We are performing a quick scheduled security upgrade. Please check back shortly.',
 };
 
+export const MANUAL_LIMITS_FALLBACK_KEY = 'oms_firewall_manual_limits_v1';
+
+export interface ManualFirewallLimits {
+  rateLimitMaxPerMinute?: number;
+  shieldQueryLimit?: number;
+  alertReadsThreshold?: number;
+  alertBlockedThreshold?: number;
+}
+
+export function readLocalManualLimits(): ManualFirewallLimits {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(MANUAL_LIMITS_FALLBACK_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      rateLimitMaxPerMinute:
+        parsed.rateLimitMaxPerMinute !== undefined
+          ? clampInt(parsed.rateLimitMaxPerMinute, 5, 200, DEFAULT_RATE_LIMIT_MAX_PER_MIN)
+          : undefined,
+      shieldQueryLimit:
+        parsed.shieldQueryLimit !== undefined
+          ? clampInt(parsed.shieldQueryLimit, 5, 200, DEFAULT_SHIELD_QUERY_LIMIT)
+          : undefined,
+      alertReadsThreshold:
+        parsed.alertReadsThreshold !== undefined
+          ? clampInt(parsed.alertReadsThreshold, 1_000, 200_000, DEFAULT_ALERT_READS_THRESHOLD)
+          : undefined,
+      alertBlockedThreshold:
+        parsed.alertBlockedThreshold !== undefined
+          ? clampInt(parsed.alertBlockedThreshold, 1, 500, DEFAULT_ALERT_BLOCKED_THRESHOLD)
+          : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalManualLimits(limits: ManualFirewallLimits): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MANUAL_LIMITS_FALLBACK_KEY, JSON.stringify(limits));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearLocalManualLimits(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(MANUAL_LIMITS_FALLBACK_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 function clampInt(raw: unknown, min: number, max: number, fallback: number): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
-  return Math.min(max, Math.max(min, Math.floor(raw)));
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(num)));
 }
 
 export function useFirewallConfig(): { config: FirewallConfig; loaded: boolean } {
@@ -51,6 +108,7 @@ export function useFirewallConfig(): { config: FirewallConfig; loaded: boolean }
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    let hasLoadedFromServer = false;
     const unsub = subscribeSharedChannel<FirewallConfig>(
       'system_security:firewall_config',
       (emit) =>
@@ -63,13 +121,26 @@ export function useFirewallConfig(): { config: FirewallConfig; loaded: boolean }
               return;
             }
             const d = snap.data() as Record<string, unknown>;
+            const localFallback = readLocalManualLimits();
+            const hasCloudRateLimit = d.rateLimitMaxPerMinute !== undefined;
+            const hasCloudShieldLimit = d.shieldQueryLimit !== undefined;
+            const hasCloudAlertReads = d.alertReadsThreshold !== undefined;
+            const hasCloudAlertBlocked = d.alertBlockedThreshold !== undefined;
+            if (
+              hasCloudRateLimit &&
+              hasCloudShieldLimit &&
+              hasCloudAlertReads &&
+              hasCloudAlertBlocked
+            ) {
+              clearLocalManualLimits();
+            }
             const next: FirewallConfig = {
               killSwitchEnabled: Boolean(d.killSwitchEnabled),
               rateLimitShieldEnabled: Boolean(d.rateLimitShieldEnabled),
               readOnlySafeModeEnabled: Boolean(d.readOnlySafeModeEnabled),
               usdToInrRate:
-                typeof d.usdToInrRate === 'number' && Number.isFinite(d.usdToInrRate)
-                  ? d.usdToInrRate
+                Number.isFinite(Number(d.usdToInrRate)) && Number(d.usdToInrRate) >= 50 && Number(d.usdToInrRate) <= 200
+                  ? Number(d.usdToInrRate)
                   : DEFAULT_USD_TO_INR,
               autoCutoffReadsPerDay: clampInt(
                 d.autoCutoffReadsPerDay,
@@ -77,42 +148,33 @@ export function useFirewallConfig(): { config: FirewallConfig; loaded: boolean }
                 500_000,
                 DEFAULT_AUTO_CUTOFF_READS
               ),
-              rateLimitMaxPerMinute: clampInt(
-                d.rateLimitMaxPerMinute,
-                5,
-                200,
-                DEFAULT_RATE_LIMIT_MAX_PER_MIN
-              ),
-              shieldQueryLimit: clampInt(
-                d.shieldQueryLimit,
-                5,
-                200,
-                DEFAULT_SHIELD_QUERY_LIMIT
-              ),
-              alertReadsThreshold: clampInt(
-                d.alertReadsThreshold,
-                1_000,
-                200_000,
-                DEFAULT_ALERT_READS_THRESHOLD
-              ),
-              alertBlockedThreshold: clampInt(
-                d.alertBlockedThreshold,
-                1,
-                500,
-                DEFAULT_ALERT_BLOCKED_THRESHOLD
-              ),
+              rateLimitMaxPerMinute: hasCloudRateLimit
+                ? clampInt(d.rateLimitMaxPerMinute, 5, 200, DEFAULT_RATE_LIMIT_MAX_PER_MIN)
+                : localFallback.rateLimitMaxPerMinute ?? DEFAULT_RATE_LIMIT_MAX_PER_MIN,
+              shieldQueryLimit: hasCloudShieldLimit
+                ? clampInt(d.shieldQueryLimit, 5, 200, DEFAULT_SHIELD_QUERY_LIMIT)
+                : localFallback.shieldQueryLimit ?? DEFAULT_SHIELD_QUERY_LIMIT,
+              alertReadsThreshold: hasCloudAlertReads
+                ? clampInt(d.alertReadsThreshold, 1_000, 200_000, DEFAULT_ALERT_READS_THRESHOLD)
+                : localFallback.alertReadsThreshold ?? DEFAULT_ALERT_READS_THRESHOLD,
+              alertBlockedThreshold: hasCloudAlertBlocked
+                ? clampInt(d.alertBlockedThreshold, 1, 500, DEFAULT_ALERT_BLOCKED_THRESHOLD)
+                : localFallback.alertBlockedThreshold ?? DEFAULT_ALERT_BLOCKED_THRESHOLD,
               maintenanceMessage:
                 typeof d.maintenanceMessage === 'string' && d.maintenanceMessage.trim()
                   ? d.maintenanceMessage.trim()
                   : DEFAULT_FIREWALL_CONFIG.maintenanceMessage,
             };
+            hasLoadedFromServer = true;
             syncRuntimeFirewallState(next);
             emit(next);
           },
           () => {
-            // If rules aren't deployed yet or network is offline, stay safely open with defaults
-            syncRuntimeFirewallState(DEFAULT_FIREWALL_CONFIG);
-            emit(DEFAULT_FIREWALL_CONFIG);
+            // Only fall back to defaults if we haven't successfully loaded a real config yet
+            if (!hasLoadedFromServer) {
+              syncRuntimeFirewallState(DEFAULT_FIREWALL_CONFIG);
+              emit(DEFAULT_FIREWALL_CONFIG);
+            }
           }
         ),
       (val) => {

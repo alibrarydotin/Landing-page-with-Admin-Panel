@@ -1,20 +1,23 @@
 import {
   collection,
   doc,
+  documentId,
   limit,
+  orderBy,
   query,
   serverTimestamp,
+  startAfter,
   where,
+  type DocumentData,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import {
   deleteDoc,
   getDoc,
   getDocs,
-  onSnapshot,
   setDoc,
   writeBatch,
 } from '../utils/trackedFirestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { buildInitialSeedEntities } from '../data/masterCatalogueSeed';
 import {
   auth,
@@ -23,9 +26,15 @@ import {
   isQuotaExceededError,
   logFirestoreError,
   OperationType,
-  storage,
 } from '../firebase';
-import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
+import {
+  subscribeSharedChannel,
+  updateSharedChannelValue,
+} from '../utils/firestoreSubscriptionHub';
+import {
+  broadcastCacheChange,
+  subscribeCacheChange,
+} from '../utils/cacheSync';
 import {
   CatalogueCategoryDoc,
   CatalogueItemDoc,
@@ -41,6 +50,12 @@ import {
 } from '../types/oms';
 
 const LS_KEY = 'oms_master_catalogue_cache_v1';
+const CATALOGUE_SHARED_CHANNEL = 'masterCatalogue:shared';
+const CATALOGUE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 min TTL
+const CATALOGUE_PAGES_LIMIT = 60;
+const CATALOGUE_CATS_LIMIT = 150;
+const CATALOGUE_SUBS_LIMIT = 250;
+const CATALOGUE_ITEMS_PAGE_SIZE = 150;
 
 export interface MasterCatalogueSnapshot {
   pages: MasterCataloguePageDoc[];
@@ -49,9 +64,104 @@ export interface MasterCatalogueSnapshot {
   items: CatalogueItemDoc[];
   source: 'firestore' | 'local';
   permissionFallback?: boolean;
+  hasMoreItems?: boolean;
 }
 
-const listeners = new Set<(snap: MasterCatalogueSnapshot) => void>();
+let lastCatalogueFetchAtMs = 0;
+let lastCatalogueScope: 'none' | 'published' | 'all' = 'none';
+let inFlightCatalogueFetch: Promise<MasterCatalogueSnapshot> | null = null;
+let inFlightCatalogueScope: 'published' | 'all' | null = null;
+let catalogueFetchGeneration = 0;
+let lastCatalogueItemDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+let hasMoreCatalogueItemsFlag = false;
+let usedFallbackItemsOrdering = false;
+let cachedCatalogueMemory: MasterCatalogueSnapshot | null = null;
+let catalogueSignOutHookBound = false;
+let catalogueCrossTabBound = false;
+
+function resetCatalogueMemoryAndCache(clearLocalDrafts = false): void {
+  catalogueFetchGeneration += 1;
+  lastCatalogueFetchAtMs = 0;
+  lastCatalogueScope = 'none';
+  inFlightCatalogueFetch = null;
+  inFlightCatalogueScope = null;
+  lastCatalogueItemDoc = null;
+  hasMoreCatalogueItemsFlag = false;
+  usedFallbackItemsOrdering = false;
+  cachedCatalogueMemory = null;
+  if (clearLocalDrafts && typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(LS_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+function ensureCatalogueSignOutHook(): void {
+  if (typeof window === 'undefined') return;
+  if (!catalogueSignOutHookBound) {
+    catalogueSignOutHookBound = true;
+    window.addEventListener('oms-before-signout', () => {
+      resetCatalogueMemoryAndCache(true);
+    });
+  }
+  if (!catalogueCrossTabBound) {
+    catalogueCrossTabBound = true;
+    subscribeCacheChange('masterCatalogue', () => {
+      if (lastCatalogueScope === 'none' && !cachedCatalogueMemory) return;
+      const prevScope = lastCatalogueScope === 'all' ? false : true;
+      lastCatalogueFetchAtMs = 0;
+      lastCatalogueItemDoc = null;
+      usedFallbackItemsOrdering = false;
+      void refreshMasterCatalogue({ publishedOnly: prevScope, force: true });
+    });
+  }
+}
+
+function compareBySortOrderThenId<T extends { id: string; sortOrder?: number }>(a: T, b: T): number {
+  const diff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+  if (diff !== 0) return diff;
+  return a.id.localeCompare(b.id);
+}
+
+function isMissingIndexError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return code === 'failed-precondition' || msg.toLowerCase().includes('requires an index');
+}
+
+function getWorkingSnapshot(): MasterCatalogueSnapshot {
+  return cachedCatalogueMemory ?? readLocalCache();
+}
+
+function filterPublishedSnapshot(snap: MasterCatalogueSnapshot): MasterCatalogueSnapshot {
+  return {
+    ...snap,
+    pages: snap.pages.filter((p) => p.status === 'published'),
+    categories: snap.categories.filter((c) => c.active !== false),
+    subcategories: snap.subcategories.filter((s) => s.active !== false),
+    items: snap.items.filter((it) => it.status === 'published'),
+  };
+}
+
+export function getCachedMasterCatalogue(): MasterCatalogueSnapshot | null {
+  return cachedCatalogueMemory;
+}
+
+export function getCatalogueCacheMeta(): {
+  fetchedAtMs: number;
+  scope: 'none' | 'published' | 'all';
+  hasMoreItems: boolean;
+  itemsLoaded: number;
+} {
+  return {
+    fetchedAtMs: lastCatalogueFetchAtMs,
+    scope: lastCatalogueScope,
+    hasMoreItems: hasMoreCatalogueItemsFlag,
+    itemsLoaded: cachedCatalogueMemory?.items.length ?? 0,
+  };
+}
 
 function normalizeKey(value?: string): string {
   return String(value || '')
@@ -244,9 +354,13 @@ function writeLocalCache(snap: MasterCatalogueSnapshot): void {
   }
 }
 
-function emitLocal(snap: MasterCatalogueSnapshot): void {
+function emitLocal(snap: MasterCatalogueSnapshot, broadcast = false): void {
+  cachedCatalogueMemory = snap;
   writeLocalCache(snap);
-  listeners.forEach((cb) => cb(snap));
+  updateSharedChannelValue(CATALOGUE_SHARED_CHANNEL, snap);
+  if (broadcast) {
+    broadcastCacheChange('masterCatalogue');
+  }
 }
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
@@ -314,182 +428,328 @@ export async function uploadCatalogueMediaFile(
   file: File,
   folder: 'pages' | 'items' | 'venues' | 'vendors' | 'equipment' = 'items'
 ): Promise<string> {
-  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-  const safeName = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const path = `one-more-scoop/catalogue/${folder}/${safeName}`;
+  const { uploadFileToCloudProvider, validateMediaFileClient } = await import(
+    '../utils/cloudMediaRouter'
+  );
+  const check = validateMediaFileClient(file);
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
+  const category =
+    folder === 'pages'
+      ? 'hero-banners'
+      : folder === 'items'
+      ? 'products'
+      : 'venues-equipment';
+  // Policy: Video/PDF -> Cloudinary, all catalogue/venue/vendor/equipment images -> ImageKit.
+  // NO Base64 fallback to Firestore.
+  const targetProvider =
+    check.fileKind === 'video' || check.fileKind === 'document'
+      ? 'cloudinary'
+      : 'imagekit';
+  const uploaded = await uploadFileToCloudProvider(file, {
+    provider: targetProvider,
+    category,
+  });
+  return uploaded.publicUrl;
+}
+
+function buildCatalogueItemsQuery(
+  fetchAll: boolean,
+  cursor: QueryDocumentSnapshot<DocumentData> | null,
+  useFallbackOrder: boolean
+) {
+  const col = collection(db, 'catalogueItems');
+  const constraints: Parameters<typeof query>[1][] = [];
+  if (!fetchAll) {
+    constraints.push(where('status', '==', 'published'));
+  }
+  if (!useFallbackOrder) {
+    constraints.push(orderBy('sortOrder', 'asc'));
+  }
+  constraints.push(orderBy(documentId(), 'asc'));
+  if (cursor) {
+    constraints.push(startAfter(cursor));
+  }
+  constraints.push(limit(CATALOGUE_ITEMS_PAGE_SIZE));
+  return query(col, ...constraints);
+}
+
+/**
+ * Loads Master Catalogue once via bounded `getDocs` queries with 10-min TTL caching,
+ * deterministic `orderBy('sortOrder'), orderBy(documentId())` pagination (150/page),
+ * and safe scope-upgrade handling so Admin requests never receive published-only data.
+ */
+export async function refreshMasterCatalogue(options?: {
+  publishedOnly?: boolean;
+  force?: boolean;
+}): Promise<MasterCatalogueSnapshot> {
+  ensureCatalogueSignOutHook();
+  const requestAll = options?.publishedOnly === false;
+  const scopeNeeded: 'all' | 'published' = requestAll ? 'all' : 'published';
+  const cacheCoversScope =
+    lastCatalogueScope === 'all' ||
+    (lastCatalogueScope === 'published' && scopeNeeded === 'published');
+  const cacheFresh =
+    !options?.force &&
+    cachedCatalogueMemory !== null &&
+    cacheCoversScope &&
+    Date.now() - lastCatalogueFetchAtMs < CATALOGUE_CACHE_TTL_MS;
+
+  if (cacheFresh && cachedCatalogueMemory) {
+    return scopeNeeded === 'published'
+      ? filterPublishedSnapshot(cachedCatalogueMemory)
+      : cachedCatalogueMemory;
+  }
+
+  // Reuse in-flight request ONLY when its scope strictly covers what the caller needs.
+  // Never return a `published`-only in-flight result to an Admin (`all`) caller.
+  if (
+    inFlightCatalogueFetch &&
+    !options?.force &&
+    (inFlightCatalogueScope === 'all' ||
+      (inFlightCatalogueScope === 'published' && scopeNeeded === 'published'))
+  ) {
+    const res = await inFlightCatalogueFetch;
+    return scopeNeeded === 'published' ? filterPublishedSnapshot(res) : res;
+  }
+
+  const fetchAll = scopeNeeded === 'all';
+  const myGeneration = ++catalogueFetchGeneration;
+  inFlightCatalogueScope = scopeNeeded;
+
+  const run = async (): Promise<MasterCatalogueSnapshot> => {
+    const baseState: MasterCatalogueSnapshot = cachedCatalogueMemory
+      ? { ...cachedCatalogueMemory }
+      : { ...readLocalCache() };
+
+    try {
+      const pagesQuery = fetchAll
+        ? query(collection(db, 'cataloguePages'), limit(CATALOGUE_PAGES_LIMIT))
+        : query(
+            collection(db, 'cataloguePages'),
+            where('status', '==', 'published'),
+            limit(CATALOGUE_PAGES_LIMIT)
+          );
+
+      const catsQuery = fetchAll
+        ? query(collection(db, 'catalogueCategories'), limit(CATALOGUE_CATS_LIMIT))
+        : query(
+            collection(db, 'catalogueCategories'),
+            where('active', '==', true),
+            limit(CATALOGUE_CATS_LIMIT)
+          );
+
+      const subsQuery = fetchAll
+        ? query(collection(db, 'catalogueSubcategories'), limit(CATALOGUE_SUBS_LIMIT))
+        : query(
+            collection(db, 'catalogueSubcategories'),
+            where('active', '==', true),
+            limit(CATALOGUE_SUBS_LIMIT)
+          );
+
+      const fetchItemsPage = async () => {
+        try {
+          const snap = await getDocs(buildCatalogueItemsQuery(fetchAll, null, false));
+          usedFallbackItemsOrdering = false;
+          return snap;
+        } catch (err) {
+          if (isMissingIndexError(err)) {
+            usedFallbackItemsOrdering = true;
+            return await getDocs(buildCatalogueItemsQuery(fetchAll, null, true));
+          }
+          throw err;
+        }
+      };
+
+      const [pagesSnap, catsSnap, subsSnap, itemsSnap] = await Promise.all([
+        getDocs(pagesQuery),
+        getDocs(catsQuery),
+        getDocs(subsQuery),
+        fetchItemsPage(),
+      ]);
+
+      // Ignore stale responses if a higher-scope (`all`) fetch or sign-out superseded us.
+      if (myGeneration !== catalogueFetchGeneration) {
+        return cachedCatalogueMemory ?? baseState;
+      }
+
+      const pagesFromCloud = pagesSnap.docs
+        .map((d) => d.data() as MasterCataloguePageDoc)
+        .sort(compareBySortOrderThenId);
+      const catsFromCloud = catsSnap.docs
+        .map((d) => d.data() as CatalogueCategoryDoc)
+        .sort(compareBySortOrderThenId);
+      const subsFromCloud = subsSnap.docs
+        .map((d) => d.data() as CatalogueSubcategoryDoc)
+        .sort(compareBySortOrderThenId);
+      const itemsFromCloud = itemsSnap.docs
+        .map((d) => d.data() as CatalogueItemDoc)
+        .sort(compareBySortOrderThenId);
+
+      // Cloud response succeeded authoritatively: empty collections MUST clear stale local/seed docs
+      // instead of resurrecting deleted records.
+      const nextCursor =
+        itemsSnap.docs.length > 0 ? itemsSnap.docs[itemsSnap.docs.length - 1] : null;
+      const hasMore = itemsSnap.docs.length === CATALOGUE_ITEMS_PAGE_SIZE;
+
+      const nextState: MasterCatalogueSnapshot = {
+        pages: pagesFromCloud,
+        categories: catsFromCloud,
+        subcategories: subsFromCloud,
+        items: itemsFromCloud,
+        source: 'firestore',
+        permissionFallback: false,
+        hasMoreItems: hasMore,
+      };
+
+      lastCatalogueItemDoc = nextCursor;
+      hasMoreCatalogueItemsFlag = hasMore;
+      cachedCatalogueMemory = nextState;
+      lastCatalogueFetchAtMs = Date.now();
+      lastCatalogueScope = fetchAll ? 'all' : 'published';
+      writeLocalCache(nextState);
+      updateSharedChannelValue(CATALOGUE_SHARED_CHANNEL, nextState);
+      return nextState;
+    } catch (error) {
+      logFirestoreError(error, OperationType.LIST, 'cataloguePages');
+      if (isPermissionOrSetupError(error) || isQuotaExceededError(error)) {
+        const fallbackState: MasterCatalogueSnapshot = {
+          ...baseState,
+          permissionFallback: true,
+          source: 'local',
+        };
+        if (myGeneration === catalogueFetchGeneration) {
+          cachedCatalogueMemory = fallbackState;
+          updateSharedChannelValue(CATALOGUE_SHARED_CHANNEL, fallbackState);
+        }
+        return fallbackState;
+      }
+      return baseState;
+    } finally {
+      if (myGeneration === catalogueFetchGeneration) {
+        inFlightCatalogueFetch = null;
+        inFlightCatalogueScope = null;
+      }
+    }
+  };
+
+  const promise = run();
+  inFlightCatalogueFetch = promise;
+  const result = await promise;
+  return scopeNeeded === 'published' ? filterPublishedSnapshot(result) : result;
+}
+
+/** On-demand cursor pagination for loading additional catalogueItems pages (items #151+). */
+export async function loadMoreCatalogueItems(options?: {
+  publishedOnly?: boolean;
+}): Promise<{ added: number; hasMore: boolean }> {
+  if (!lastCatalogueItemDoc || !hasMoreCatalogueItemsFlag) {
+    return { added: 0, hasMore: false };
+  }
+  const fetchAll = options?.publishedOnly === false || lastCatalogueScope === 'all';
   try {
-    const storageRef = ref(storage, path);
-    await uploadBytes(storageRef, file, {
-      contentType: file.type || 'image/jpeg',
-    });
-    return await getDownloadURL(storageRef);
-  } catch (err) {
-    // Fallback to compressed canvas data URL if Firebase Storage bucket CORS/rules block upload
-    logFirestoreError(err, OperationType.WRITE, path);
-    return await compressImageFileToDataUrl(file, 900, 0.78);
+    let snap;
+    try {
+      snap = await getDocs(
+        buildCatalogueItemsQuery(fetchAll, lastCatalogueItemDoc, usedFallbackItemsOrdering)
+      );
+    } catch (err) {
+      if (!usedFallbackItemsOrdering && isMissingIndexError(err)) {
+        usedFallbackItemsOrdering = true;
+        snap = await getDocs(buildCatalogueItemsQuery(fetchAll, lastCatalogueItemDoc, true));
+      } else {
+        throw err;
+      }
+    }
+
+    if (snap.empty) {
+      hasMoreCatalogueItemsFlag = false;
+      const currentEmpty = getWorkingSnapshot();
+      emitLocal({ ...currentEmpty, hasMoreItems: false }, false);
+      return { added: 0, hasMore: false };
+    }
+
+    const newItems = snap.docs.map((d) => d.data() as CatalogueItemDoc);
+    lastCatalogueItemDoc = snap.docs[snap.docs.length - 1];
+    hasMoreCatalogueItemsFlag = snap.docs.length === CATALOGUE_ITEMS_PAGE_SIZE;
+
+    const current = getWorkingSnapshot();
+    const byId = new Map<string, CatalogueItemDoc>();
+    current.items.forEach((it) => byId.set(it.id, it));
+    newItems.forEach((it) => byId.set(it.id, it));
+    const mergedItems = Array.from(byId.values()).sort(compareBySortOrderThenId);
+
+    const addedCount = mergedItems.length - current.items.length;
+    const nextState: MasterCatalogueSnapshot = {
+      ...current,
+      items: mergedItems,
+      hasMoreItems: hasMoreCatalogueItemsFlag,
+    };
+    emitLocal(nextState, false);
+    return { added: Math.max(0, addedCount), hasMore: hasMoreCatalogueItemsFlag };
+  } catch (error) {
+    logFirestoreError(error, OperationType.LIST, 'catalogueItems');
+    return { added: 0, hasMore: hasMoreCatalogueItemsFlag };
   }
 }
 
-async function compressImageFileToDataUrl(
-  file: File,
-  maxWidth: number,
-  quality: number
-): Promise<string> {
-  return await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result || ''));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.onerror = () => reject(new Error('Failed to process image file'));
-      img.src = String(reader.result || '');
-    };
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.readAsDataURL(file);
-  });
+/** Loads all remaining catalogue item pages sequentially (up to maxPages safety cap). */
+export async function loadAllCatalogueItems(options?: {
+  publishedOnly?: boolean;
+  maxPages?: number;
+}): Promise<{ totalAdded: number; hasMore: boolean }> {
+  const maxPages = Math.min(25, Math.max(1, options?.maxPages ?? 15));
+  let totalAdded = 0;
+  let hasMore = hasMoreCatalogueItemsFlag;
+  for (let i = 0; i < maxPages && hasMore; i += 1) {
+    const res = await loadMoreCatalogueItems({ publishedOnly: options?.publishedOnly });
+    totalAdded += res.added;
+    hasMore = res.hasMore;
+    if (res.added === 0 && !res.hasMore) break;
+  }
+  return { totalAdded, hasMore };
 }
 
+/**
+ * Unified single-channel subscription wrapper for Master Catalogue.
+ * Reuses a single shared cache across Admin (`all`) and Storefront (`published`)
+ * screens instead of opening duplicate real-time listeners.
+ */
 export function subscribeMasterCatalogue(
   options: { publishedOnly?: boolean },
   onData: (snap: MasterCatalogueSnapshot) => void
 ): () => void {
+  ensureCatalogueSignOutHook();
   const publishedOnly = Boolean(options.publishedOnly);
-  const channelKey = publishedOnly ? 'masterCatalogue:published' : 'masterCatalogue:all';
-  const initialLocal = readLocalCache();
-  listeners.add(onData);
+  const initialLocal = getWorkingSnapshot();
+
+  const adapter = (snap: MasterCatalogueSnapshot) => {
+    onData(publishedOnly ? filterPublishedSnapshot(snap) : snap);
+  };
 
   const unsubShared = subscribeSharedChannel<MasterCatalogueSnapshot>(
-    channelKey,
-    (emit) => {
-      const pagesQuery = publishedOnly
-        ? query(collection(db, 'cataloguePages'), where('status', '==', 'published'), limit(120))
-        : query(collection(db, 'cataloguePages'), limit(120));
-
-      const catsQuery = publishedOnly
-        ? query(collection(db, 'catalogueCategories'), where('active', '==', true), limit(400))
-        : query(collection(db, 'catalogueCategories'), limit(400));
-
-      const subsQuery = publishedOnly
-        ? query(collection(db, 'catalogueSubcategories'), where('active', '==', true), limit(800))
-        : query(collection(db, 'catalogueSubcategories'), limit(800));
-
-      const itemsQuery = publishedOnly
-        ? query(collection(db, 'catalogueItems'), where('status', '==', 'published'), limit(1200))
-        : query(collection(db, 'catalogueItems'), limit(1200));
-
-      let state: MasterCatalogueSnapshot = { ...readLocalCache() };
-      let firestoreHasPages = false;
-
-      const pushIfFirestoreReady = () => {
-        if (firestoreHasPages) {
-          const healed = dedupeAndHealLocalSnapshot(state);
-          state = { ...healed, source: 'firestore' };
-          writeLocalCache(state);
-          emit(state);
-        }
-      };
-
-      const handleSnapshotErr = (path: string) => (error: unknown) => {
-        logFirestoreError(error, OperationType.LIST, path);
-        if (isPermissionOrSetupError(error) || isQuotaExceededError(error)) {
-          state = { ...state, permissionFallback: true, source: 'local' };
-          emit(state);
-        }
-      };
-
-      const unsubPages = onSnapshot(
-        pagesQuery,
-        (snap) => {
-          if (!snap.empty) {
-            firestoreHasPages = true;
-            state = {
-              ...state,
-              pages: snap.docs
-                .map((d) => d.data() as MasterCataloguePageDoc)
-                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-            };
-            pushIfFirestoreReady();
-          }
-        },
-        handleSnapshotErr('cataloguePages')
-      );
-
-      // Only replace categories/subcategories/items when Firestore returns non-empty docs,
-      // so partial/unseeded cloud collections never wipe populated starter hierarchies to 0.
-      const unsubCats = onSnapshot(
-        catsQuery,
-        (snap) => {
-          if (!snap.empty) {
-            state = {
-              ...state,
-              categories: snap.docs
-                .map((d) => d.data() as CatalogueCategoryDoc)
-                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-            };
-            pushIfFirestoreReady();
-          }
-        },
-        handleSnapshotErr('catalogueCategories')
-      );
-
-      const unsubSubs = onSnapshot(
-        subsQuery,
-        (snap) => {
-          if (!snap.empty) {
-            state = {
-              ...state,
-              subcategories: snap.docs
-                .map((d) => d.data() as CatalogueSubcategoryDoc)
-                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-            };
-            pushIfFirestoreReady();
-          }
-        },
-        handleSnapshotErr('catalogueSubcategories')
-      );
-
-      const unsubItems = onSnapshot(
-        itemsQuery,
-        (snap) => {
-          if (!snap.empty) {
-            state = {
-              ...state,
-              items: snap.docs
-                .map((d) => d.data() as CatalogueItemDoc)
-                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
-            };
-            pushIfFirestoreReady();
-          }
-        },
-        handleSnapshotErr('catalogueItems')
-      );
-
+    CATALOGUE_SHARED_CHANNEL,
+    () => {
+      void refreshMasterCatalogue({ publishedOnly });
       return () => {
-        unsubPages();
-        unsubCats();
-        unsubSubs();
-        unsubItems();
+        // Cache persists across navigation until TTL expires, cross-tab invalidation, or sign-out.
       };
     },
-    onData,
-    { initialValue: initialLocal }
+    adapter,
+    { initialValue: publishedOnly ? filterPublishedSnapshot(initialLocal) : initialLocal, graceMs: 60_000 }
   );
 
+  // If an admin mounts `publishedOnly: false` while only `published` scope was cached
+  // or while a `published`-only fetch is currently in flight, upgrade to `all`.
+  if (
+    !publishedOnly &&
+    (lastCatalogueScope === 'published' || inFlightCatalogueScope === 'published')
+  ) {
+    void refreshMasterCatalogue({ publishedOnly: false, force: false });
+  }
+
   return () => {
-    listeners.delete(onData);
     unsubShared();
   };
 }
@@ -509,22 +769,35 @@ export async function saveCataloguePage(page: MasterCataloguePageDoc): Promise<{
     updatedAtIso: nowIso,
   });
 
-  const local = readLocalCache();
-  const nextPages = local.pages.some((p) => p.id === cleanPage.id)
+  const local = getWorkingSnapshot();
+  const existingLocal = local.pages.find((p) => p.id === cleanPage.id);
+  const nextPages = existingLocal
     ? local.pages.map((p) => (p.id === cleanPage.id ? cleanPage : p))
     : [...local.pages, cleanPage];
-  emitLocal({ ...local, pages: nextPages });
+  emitLocal({ ...local, pages: nextPages.sort(compareBySortOrderThenId) }, true);
 
   try {
     const existingRef = doc(db, 'cataloguePages', cleanPage.id);
-    const prev = await getDoc(existingRef);
-    const payload = {
-      ...cleanPage,
-      createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-      createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(existingRef, payload);
+    if (existingLocal && existingLocal.createdByUid) {
+      await setDoc(
+        existingRef,
+        {
+          ...cleanPage,
+          createdByUid: existingLocal.createdByUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      const prev = await getDoc(existingRef);
+      const payload = {
+        ...cleanPage,
+        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
+        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(existingRef, payload);
+    }
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
@@ -545,21 +818,34 @@ export async function saveCatalogueCategory(
     updatedAtIso: nowIso,
   });
 
-  const local = readLocalCache();
-  const next = local.categories.some((c) => c.id === cleanCat.id)
+  const local = getWorkingSnapshot();
+  const existingLocal = local.categories.find((c) => c.id === cleanCat.id);
+  const next = existingLocal
     ? local.categories.map((c) => (c.id === cleanCat.id ? cleanCat : c))
     : [...local.categories, cleanCat];
-  emitLocal({ ...local, categories: next });
+  emitLocal({ ...local, categories: next.sort(compareBySortOrderThenId) }, true);
 
   try {
     const refDoc = doc(db, 'catalogueCategories', cleanCat.id);
-    const prev = await getDoc(refDoc);
-    await setDoc(refDoc, {
-      ...cleanCat,
-      createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-      createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    if (existingLocal && existingLocal.createdByUid) {
+      await setDoc(
+        refDoc,
+        {
+          ...cleanCat,
+          createdByUid: existingLocal.createdByUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      const prev = await getDoc(refDoc);
+      await setDoc(refDoc, {
+        ...cleanCat,
+        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
+        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `catalogueCategories/${cleanCat.id}`);
@@ -580,21 +866,34 @@ export async function saveCatalogueSubcategory(
     updatedAtIso: nowIso,
   });
 
-  const local = readLocalCache();
-  const next = local.subcategories.some((s) => s.id === cleanSub.id)
+  const local = getWorkingSnapshot();
+  const existingLocal = local.subcategories.find((s) => s.id === cleanSub.id);
+  const next = existingLocal
     ? local.subcategories.map((s) => (s.id === cleanSub.id ? cleanSub : s))
     : [...local.subcategories, cleanSub];
-  emitLocal({ ...local, subcategories: next });
+  emitLocal({ ...local, subcategories: next.sort(compareBySortOrderThenId) }, true);
 
   try {
     const refDoc = doc(db, 'catalogueSubcategories', cleanSub.id);
-    const prev = await getDoc(refDoc);
-    await setDoc(refDoc, {
-      ...cleanSub,
-      createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-      createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    if (existingLocal && existingLocal.createdByUid) {
+      await setDoc(
+        refDoc,
+        {
+          ...cleanSub,
+          createdByUid: existingLocal.createdByUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      const prev = await getDoc(refDoc);
+      await setDoc(refDoc, {
+        ...cleanSub,
+        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
+        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `catalogueSubcategories/${cleanSub.id}`);
@@ -618,21 +917,34 @@ export async function saveCatalogueItem(
     updatedAtIso: nowIso,
   });
 
-  const local = readLocalCache();
-  const next = local.items.some((it) => it.id === cleanItem.id)
+  const local = getWorkingSnapshot();
+  const existingLocal = local.items.find((it) => it.id === cleanItem.id);
+  const next = existingLocal
     ? local.items.map((it) => (it.id === cleanItem.id ? cleanItem : it))
     : [...local.items, cleanItem];
-  emitLocal({ ...local, items: next });
+  emitLocal({ ...local, items: next.sort(compareBySortOrderThenId) }, true);
 
   try {
     const refDoc = doc(db, 'catalogueItems', cleanItem.id);
-    const prev = await getDoc(refDoc);
-    await setDoc(refDoc, {
-      ...cleanItem,
-      createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-      createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    if (existingLocal && existingLocal.createdByUid) {
+      await setDoc(
+        refDoc,
+        {
+          ...cleanItem,
+          createdByUid: existingLocal.createdByUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } else {
+      const prev = await getDoc(refDoc);
+      await setDoc(refDoc, {
+        ...cleanItem,
+        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
+        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     if (privateMeta) {
       const metaDoc: CatalogueItemPrivateMetaDoc = stripUndefined({
@@ -670,14 +982,17 @@ export async function loadCatalogueItemPrivateMeta(
 }
 
 export async function deleteCataloguePage(pageId: string): Promise<void> {
-  const local = readLocalCache();
-  emitLocal({
-    ...local,
-    pages: local.pages.filter((p) => p.id !== pageId),
-    categories: local.categories.filter((c) => c.pageId !== pageId),
-    subcategories: local.subcategories.filter((s) => s.pageId !== pageId),
-    items: local.items.filter((i) => i.pageId !== pageId),
-  });
+  const local = getWorkingSnapshot();
+  emitLocal(
+    {
+      ...local,
+      pages: local.pages.filter((p) => p.id !== pageId),
+      categories: local.categories.filter((c) => c.pageId !== pageId),
+      subcategories: local.subcategories.filter((s) => s.pageId !== pageId),
+      items: local.items.filter((i) => i.pageId !== pageId),
+    },
+    true
+  );
   try {
     await deleteDoc(doc(db, 'cataloguePages', pageId));
   } catch (error) {
@@ -686,13 +1001,16 @@ export async function deleteCataloguePage(pageId: string): Promise<void> {
 }
 
 export async function deleteCatalogueCategory(categoryId: string): Promise<void> {
-  const local = readLocalCache();
-  emitLocal({
-    ...local,
-    categories: local.categories.filter((c) => c.id !== categoryId),
-    subcategories: local.subcategories.filter((s) => s.categoryId !== categoryId),
-    items: local.items.filter((i) => i.categoryId !== categoryId),
-  });
+  const local = getWorkingSnapshot();
+  emitLocal(
+    {
+      ...local,
+      categories: local.categories.filter((c) => c.id !== categoryId),
+      subcategories: local.subcategories.filter((s) => s.categoryId !== categoryId),
+      items: local.items.filter((i) => i.categoryId !== categoryId),
+    },
+    true
+  );
   try {
     await deleteDoc(doc(db, 'catalogueCategories', categoryId));
   } catch (error) {
@@ -701,12 +1019,15 @@ export async function deleteCatalogueCategory(categoryId: string): Promise<void>
 }
 
 export async function deleteCatalogueSubcategory(subcategoryId: string): Promise<void> {
-  const local = readLocalCache();
-  emitLocal({
-    ...local,
-    subcategories: local.subcategories.filter((s) => s.id !== subcategoryId),
-    items: local.items.filter((i) => i.subcategoryId !== subcategoryId),
-  });
+  const local = getWorkingSnapshot();
+  emitLocal(
+    {
+      ...local,
+      subcategories: local.subcategories.filter((s) => s.id !== subcategoryId),
+      items: local.items.filter((i) => i.subcategoryId !== subcategoryId),
+    },
+    true
+  );
   try {
     await deleteDoc(doc(db, 'catalogueSubcategories', subcategoryId));
   } catch (error) {
@@ -715,11 +1036,14 @@ export async function deleteCatalogueSubcategory(subcategoryId: string): Promise
 }
 
 export async function deleteCatalogueItem(itemId: string): Promise<void> {
-  const local = readLocalCache();
-  emitLocal({
-    ...local,
-    items: local.items.filter((i) => i.id !== itemId),
-  });
+  const local = getWorkingSnapshot();
+  emitLocal(
+    {
+      ...local,
+      items: local.items.filter((i) => i.id !== itemId),
+    },
+    true
+  );
   try {
     await deleteDoc(doc(db, 'catalogueItems', itemId));
   } catch (error) {

@@ -1,0 +1,20 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/analytics/collect",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/analytics/collect"
+    },
+    {
+      "source": "/api/hosting/heartbeat",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/hosting/heartbeat"
+    },
+    {
+      "source": "/api/firewall/report-event",
+      "destination": "https://ais-pre-mtcl6rl4csisfqes3agpi3-856761532823.asia-east1.run.app/api/firewall/report-event"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

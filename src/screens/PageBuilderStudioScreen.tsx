@@ -13,6 +13,7 @@ import {
   Monitor,
   Palette,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Sparkles,
@@ -40,6 +41,9 @@ import {
   duplicateCatalogueItem,
   formatCataloguePriceDisplay,
   formatMasterPricingUnit,
+  loadAllCatalogueItems,
+  loadMoreCatalogueItems,
+  refreshMasterCatalogue,
   restoreCatalogueCategoryBundle,
   restoreCataloguePageBundle,
   restoreCatalogueSubcategoryBundle,
@@ -144,6 +148,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const [categories, setCategories] = useState<CatalogueCategoryDoc[]>([]);
   const [subcategories, setSubcategories] = useState<CatalogueSubcategoryDoc[]>([]);
   const [items, setItems] = useState<CatalogueItemDoc[]>([]);
+  const [hasMoreItems, setHasMoreItems] = useState(false);
+  const [loadingMoreItems, setLoadingMoreItems] = useState(false);
+  const [refreshingCatalogue, setRefreshingCatalogue] = useState(false);
 
   const [selectedPageId, setSelectedPageId] = useState<string>('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | 'ALL'>('ALL');
@@ -183,6 +190,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
       setCategories(snap.categories);
       setSubcategories(snap.subcategories);
       setItems(snap.items);
+      setHasMoreItems(Boolean(snap.hasMoreItems));
       setSelectedPageId((prev) =>
         prev && snap.pages.some((p) => p.id === prev) ? prev : snap.pages[0]?.id || ''
       );
@@ -864,6 +872,25 @@ export const PageBuilderStudioScreen: React.FC = () => {
 
             <button
               type="button"
+              disabled={refreshingCatalogue}
+              onClick={async () => {
+                setRefreshingCatalogue(true);
+                try {
+                  await refreshMasterCatalogue({ publishedOnly: false, force: true });
+                  showToast('Catalogue refreshed from cloud.');
+                } finally {
+                  setRefreshingCatalogue(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-light-outline-variant bg-white text-xs font-semibold text-[#411902] hover:bg-[#FFF8F0] cursor-pointer disabled:opacity-50"
+              title="Refresh Master Catalogue from Firestore"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingCatalogue ? 'animate-spin' : ''}`} />
+              {refreshingCatalogue ? 'Refreshing...' : 'Refresh'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 syncSidebarBridge(pages);
                 openCustomPage(activePage.id);
@@ -1188,6 +1215,55 @@ export const PageBuilderStudioScreen: React.FC = () => {
                       </div>
                     );
                   })
+                )}
+                {hasMoreItems && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#D7A16B] bg-[#FFF8F0] px-4 py-3">
+                    <span className="text-xs text-[#411902]">
+                      Loaded <strong>{items.length}</strong> catalogue items so far — more items are available.
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={loadingMoreItems}
+                        onClick={async () => {
+                          setLoadingMoreItems(true);
+                          try {
+                            const res = await loadMoreCatalogueItems({ publishedOnly: false });
+                            showToast(
+                              res.added > 0
+                                ? `Loaded ${res.added} more catalogue items.`
+                                : 'All catalogue items loaded.'
+                            );
+                          } finally {
+                            setLoadingMoreItems(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#411902] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {loadingMoreItems ? 'Loading...' : 'Load Next 150'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loadingMoreItems}
+                        onClick={async () => {
+                          setLoadingMoreItems(true);
+                          try {
+                            const res = await loadAllCatalogueItems({ publishedOnly: false });
+                            showToast(
+                              res.totalAdded > 0
+                                ? `Loaded ${res.totalAdded} remaining catalogue items.`
+                                : 'All catalogue items loaded.'
+                            );
+                          } finally {
+                            setLoadingMoreItems(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#411902]/30 bg-white text-[#411902] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        Load All Remaining
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             </>

@@ -9,6 +9,7 @@ import {
   IndianRupee,
   Plus,
   Receipt,
+  RefreshCw,
   Send,
   Trash2,
 } from 'lucide-react';
@@ -16,17 +17,20 @@ import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import {
   getProjectSubcollectionsSnapshot,
+  refreshEventProjects,
   subscribeEventProjects,
 } from '../services/eventManagementService';
 import {
   computeProjectFinancialSummary,
   recalculateQuotationTotals,
+  refreshPaymentLedger,
+  refreshQuotations,
   savePaymentLedgerEntry,
   saveQuotation,
   subscribePaymentLedger,
   subscribeQuotations,
 } from '../services/quotationPaymentService';
-import { subscribeVendors } from '../services/vendorVenueService';
+import { refreshVendors, subscribeVendors } from '../services/vendorVenueService';
 import {
   EventProjectDoc,
   PaymentLedgerEntryDoc,
@@ -71,6 +75,7 @@ export const QuotationsPaymentsScreen: React.FC = () => {
     milestoneLabel: 'Booking Advance (Block Dates & Venue)',
     notes: '',
   });
+  const [refreshingCloud, setRefreshingCloud] = useState(false);
 
   useEffect(() => {
     const u1 = subscribeEventProjects({}, (rows) => {
@@ -301,6 +306,29 @@ export const QuotationsPaymentsScreen: React.FC = () => {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            disabled={refreshingCloud}
+            onClick={async () => {
+              setRefreshingCloud(true);
+              try {
+                await Promise.all([
+                  refreshEventProjects(true),
+                  refreshQuotations(true),
+                  refreshPaymentLedger(true),
+                  refreshVendors(true),
+                ]);
+                showToast('Quotations, payments, projects & vendors refreshed.');
+              } finally {
+                setRefreshingCloud(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-[#411902] cursor-pointer disabled:opacity-50"
+            title="Refresh from Firestore"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingCloud ? 'animate-spin' : ''}`} />
+            {refreshingCloud ? 'Refreshing...' : 'Refresh'}
+          </button>
         </div>
       </div>
 

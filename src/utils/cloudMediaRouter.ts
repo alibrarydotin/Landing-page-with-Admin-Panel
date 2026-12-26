@@ -101,6 +101,51 @@ export function formatFileBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
+export const CAKE_ORDER_IMAGE_CATEGORIES = new Set([
+  'cake-orders',
+  'cake-order',
+  'customer-cake',
+  'customer-cake-order',
+  'cake-reference',
+]);
+
+export function isCakeOrderCategory(category?: string): boolean {
+  if (!category) return false;
+  const norm = category.trim().toLowerCase();
+  return CAKE_ORDER_IMAGE_CATEGORIES.has(norm) || norm.includes('cake-order');
+}
+
+/**
+ * Brand storage routing policy:
+ * - Cloudinary: Video files, PDF documents, and Customer Cake Order images
+ * - ImageKit: All other images (configurable/changeable later)
+ */
+export function resolveDefaultMediaProvider(
+  fileKind: CloudMediaFileKind,
+  category?: string
+): 'cloudinary' | 'imagekit' {
+  if (fileKind === 'video' || fileKind === 'document') {
+    return 'cloudinary';
+  }
+  if (fileKind === 'image' && isCakeOrderCategory(category)) {
+    return 'cloudinary';
+  }
+  return 'imagekit';
+}
+
+export function getMediaRoutingPolicyLabel(
+  fileKind?: CloudMediaFileKind | 'all',
+  category?: string
+): string {
+  if (fileKind === 'video') return 'Video → Cloudinary';
+  if (fileKind === 'document') return 'PDF → Cloudinary';
+  if (fileKind === 'image' && isCakeOrderCategory(category)) {
+    return 'Cake Order Image → Cloudinary';
+  }
+  if (fileKind === 'image') return 'Image → ImageKit';
+  return 'Images → ImageKit · Videos, PDFs & Cake Orders → Cloudinary';
+}
+
 export function inferMimeFromFile(file: File): string {
   if (file.type && file.type.trim()) {
     return file.type.trim().toLowerCase().split(';')[0];

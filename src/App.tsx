@@ -45,6 +45,7 @@ import {
 } from './components/firewall/PublicFirewallBanner';
 import { setQuotaCloudFlushEnabled, setRuntimeUserIsAdmin } from './utils/firebaseQuotaTracker';
 import { resolveCustomPages } from './utils/customPages';
+import { sendAnalyticsHeartbeat, trackPageView } from './utils/trafficTracker';
 
 function ActiveScreenRouter() {
   const { activeModule, setActiveModule, settings, selectedCustomPageId } = useOms();
@@ -158,6 +159,7 @@ function isAdminHash(hash: string): boolean {
 
 function UnifiedAppRouter() {
   const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
+  const { activeModule } = useOms();
   const { config: firewallConfig } = useFirewallConfig();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     isAdminHash(window.location.hash)
@@ -168,6 +170,29 @@ function UnifiedAppRouter() {
     setQuotaCloudFlushEnabled(adminActive);
     setRuntimeUserIsAdmin(adminActive);
   }, [authReady, firebaseUser?.uid, isAuthorizedAdmin]);
+
+  // Zero-Firestore-cost live traffic & hosting-origin telemetry
+  useEffect(() => {
+    const zone: 'storefront' | 'admin' = isAdminRoute ? 'admin' : 'storefront';
+    const currentPath = isAdminRoute
+      ? `/admin/${activeModule || 'overview'}`
+      : window.location.pathname || '/';
+    const pageTitle = isAdminRoute
+      ? `Admin · ${activeModule || 'overview'}`
+      : document.title || 'One More Scoop';
+
+    trackPageView({ path: currentPath, pageTitle, zone });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendAnalyticsHeartbeat(zone, currentPath);
+      }
+    }, 90_000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isAdminRoute, activeModule]);
 
   const openAdminRoute = () => {
     if (!isAdminHash(window.location.hash)) {

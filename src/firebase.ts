@@ -1,6 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../firebase-applet-config.json';
 
@@ -87,8 +94,30 @@ export function isPermissionOrSetupError(error: unknown): boolean {
 
 export const app = initializeApp(effectiveFirebaseConfig);
 
-// Always bind explicitly to the active Firestore database (named AI Studio DB or '(default)' for cloned Firebase projects)
-export const db = getFirestore(app, effectiveFirebaseConfig.firestoreDatabaseId);
+// Always bind explicitly to the active Firestore database (named AI Studio DB or '(default)' for cloned Firebase projects).
+// Use IndexedDB multi-tab persistent cache (supported on Firestore Enterprise Core operations & JS SDK v13.5+)
+// with safe fallback to memory cache in restricted/private browsers.
+function createFirestoreDb() {
+  const databaseId = effectiveFirebaseConfig.firestoreDatabaseId;
+  if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        databaseId
+      );
+    } catch (err) {
+      console.warn('Firestore persistent multi-tab cache unavailable, falling back to memory cache:', err);
+    }
+  }
+  return getFirestore(app, databaseId);
+}
+
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 export const storage = getStorage(
   app,
@@ -173,10 +202,17 @@ export function emailToInviteId(email: string): string {
     .slice(0, 120);
 }
 
-// Validate live connection to Firestore on boot
+// Validate live connection to Firestore on boot (recorded as 1 estimated Read Unit in local tracker)
 async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    const { trackEnterpriseOp } = await import('./utils/firebaseQuotaTracker');
+    trackEnterpriseOp({
+      kind: 'readUnits',
+      collection: 'test',
+      operation: 'bootCheck:getDocFromServer',
+      units: 1,
+    });
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');

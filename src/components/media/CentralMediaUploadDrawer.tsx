@@ -16,6 +16,7 @@ import {
   fetchImageKitRemoteFiles,
   formatFileBytes,
   getProviderDisplayName,
+  resolveDefaultMediaProvider,
   uploadFileToCloudProvider,
   validateMediaFileClient,
 } from '../../utils/cloudMediaRouter';
@@ -250,10 +251,18 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
     setUploadStage('Starting upload...');
     setUploadError(null);
 
+    // Enforce brand storage policy unless drawer explicitly locks a provider
+    const policyProvider = resolveDefaultMediaProvider(check.fileKind, targetCategory);
+    const effectiveProvider: CloudStorageProviderId = strictProvider
+      ? uploadProvider
+      : configuredSyncProviders.includes(policyProvider)
+      ? policyProvider
+      : uploadProvider;
+
     let cloudUrl = '';
     try {
       const result = await uploadFileToCloudProvider(file, {
-        provider: uploadProvider,
+        provider: effectiveProvider,
         category: targetCategory,
         onProgress: (pct, label) => {
           setUploadProgress(pct);

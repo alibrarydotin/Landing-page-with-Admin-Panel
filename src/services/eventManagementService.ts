@@ -9,6 +9,7 @@ import {
 import {
   deleteDoc,
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
 } from '../utils/trackedFirestore';
@@ -19,7 +20,14 @@ import {
   logFirestoreError,
   OperationType,
 } from '../firebase';
-import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
+import {
+  subscribeSharedChannel,
+  updateSharedChannelValue,
+} from '../utils/firestoreSubscriptionHub';
+import {
+  broadcastCacheChange,
+  subscribeCacheChange,
+} from '../utils/cacheSync';
 import {
   CustomerEnquiryDoc,
   CustomerEnquiryStatus,
@@ -33,6 +41,54 @@ import {
 const LS_ENQUIRIES_KEY = 'oms_customer_enquiries_v1';
 const LS_PROJECTS_KEY = 'oms_event_projects_v1';
 const LS_SUBS_PREFIX = 'oms_event_project_sub_';
+const PROJECTS_CACHE_TTL_MS = 10 * 60 * 1000;
+let lastProjectsFetchAtMs = 0;
+let eventHooksBound = false;
+
+function ensureEventHooks(): void {
+  if (eventHooksBound || typeof window === 'undefined') return;
+  eventHooksBound = true;
+  window.addEventListener('oms-before-signout', () => {
+    lastProjectsFetchAtMs = 0;
+    try {
+      window.localStorage.removeItem(LS_ENQUIRIES_KEY);
+      window.localStorage.removeItem(LS_PROJECTS_KEY);
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(LS_SUBS_PREFIX)) toRemove.push(k);
+      }
+      toRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch {
+      // ignore storage errors
+    }
+  });
+  subscribeCacheChange('eventProjects', () => {
+    if (lastProjectsFetchAtMs === 0) return;
+    lastProjectsFetchAtMs = 0;
+    void refreshEventProjects(true);
+  });
+}
+
+export async function refreshEventProjects(force = false): Promise<EventProjectDoc[]> {
+  ensureEventHooks();
+  if (!force && lastProjectsFetchAtMs > 0 && Date.now() - lastProjectsFetchAtMs < PROJECTS_CACHE_TTL_MS) {
+    return readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, []);
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'eventProjects'), limit(150)));
+    const docs = snap.docs
+      .map((d) => d.data() as EventProjectDoc)
+      .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
+    writeJson(LS_PROJECTS_KEY, docs);
+    lastProjectsFetchAtMs = Date.now();
+    updateSharedChannelValue('eventProjects:all', docs);
+    return docs;
+  } catch (err) {
+    logFirestoreError(err, OperationType.LIST, 'eventProjects');
+    return readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, []);
+  }
+}
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -65,6 +121,7 @@ export function subscribeEnquiries(
   options: { customerUidOnly?: string },
   onData: (rows: CustomerEnquiryDoc[]) => void
 ): () => void {
+  ensureEventHooks();
   const customerUid = options.customerUidOnly || '';
   const channelKey = customerUid ? `enquiries:uid:${customerUid}` : 'enquiries:all';
   const local = readJson<CustomerEnquiryDoc[]>(LS_ENQUIRIES_KEY, []);
@@ -192,6 +249,7 @@ export function subscribeEventProjects(
   options: { clientUidOnly?: string },
   onData: (rows: EventProjectDoc[]) => void
 ): () => void {
+  ensureEventHooks();
   const clientUid = options.clientUidOnly || '';
   const channelKey = clientUid ? `eventProjects:uid:${clientUid}` : 'eventProjects:all';
   const local = readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, []);
@@ -201,26 +259,22 @@ export function subscribeEventProjects(
   return subscribeSharedChannel<EventProjectDoc[]>(
     channelKey,
     (emit) => {
-      const q = clientUid
-        ? query(
-            collection(db, 'eventProjects'),
-            where('clientUid', '==', clientUid),
-            limit(100)
-          )
-        : query(collection(db, 'eventProjects'), limit(150));
-
+      if (!clientUid) {
+        void refreshEventProjects(false);
+        return () => {};
+      }
+      const q = query(
+        collection(db, 'eventProjects'),
+        where('clientUid', '==', clientUid),
+        limit(100)
+      );
       return onSnapshot(
         q,
         (snap) => {
           const docs = snap.docs
             .map((d) => d.data() as EventProjectDoc)
             .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || ''));
-          if (docs.length > 0 || !clientUid) {
-            if (!clientUid && docs.length > 0) {
-              writeJson(LS_PROJECTS_KEY, docs);
-            }
-            emit(docs.length > 0 ? docs : filterLocal(readJson<EventProjectDoc[]>(LS_PROJECTS_KEY, [])));
-          }
+          if (docs.length > 0 || !snap.metadata.fromCache) emit(docs);
         },
         (err) => {
           logFirestoreError(err, OperationType.LIST, 'eventProjects');
@@ -231,7 +285,7 @@ export function subscribeEventProjects(
       );
     },
     onData,
-    { initialValue: filterLocal(local) }
+    { initialValue: filterLocal(local), graceMs: 60_000 }
   );
 }
 
@@ -251,6 +305,8 @@ export async function saveEventProject(project: EventProjectDoc): Promise<{ sync
     ? local.map((p) => (p.id === clean.id ? clean : p))
     : [clean, ...local];
   writeJson(LS_PROJECTS_KEY, next);
+  updateSharedChannelValue('eventProjects:all', next);
+  broadcastCacheChange('eventProjects');
 
   try {
     const refDoc = doc(db, 'eventProjects', clean.id);

@@ -13,6 +13,7 @@ import {
   Package,
   Play,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Star,
@@ -26,10 +27,12 @@ import { useOms } from '../context/OmsContext';
 import { validateExternalMediaUrl } from '../utils/mediaUrlValidator';
 import {
   getProjectSubcollectionsSnapshot,
+  refreshEventProjects,
   subscribeEventProjects,
 } from '../services/eventManagementService';
 import {
   MasterCatalogueSnapshot,
+  refreshMasterCatalogue,
   subscribeMasterCatalogue,
   uploadCatalogueMediaFile,
 } from '../services/masterCatalogueService';
@@ -37,6 +40,9 @@ import {
   checkVendorAvailabilityOnDate,
   deleteEquipmentAsset,
   deleteVendorProfile,
+  refreshEquipmentAssets,
+  refreshVendors,
+  refreshVenues,
   saveEquipmentAsset,
   saveVendorProfile,
   saveVenueProfile,
@@ -106,6 +112,7 @@ export const VendorsVenuesScreen: React.FC = () => {
   const [conflictDate, setConflictDate] = useState<string>(() =>
     new Date().toISOString().slice(0, 10)
   );
+  const [refreshingCloud, setRefreshingCloud] = useState(false);
 
   useEffect(() => {
     const u1 = subscribeVendors(setVendors);
@@ -391,6 +398,30 @@ export const VendorsVenuesScreen: React.FC = () => {
               className="pl-8 pr-3 py-1.5 rounded-lg border border-stone-300 text-xs w-52"
             />
           </div>
+          <button
+            type="button"
+            disabled={refreshingCloud}
+            onClick={async () => {
+              setRefreshingCloud(true);
+              try {
+                await Promise.all([
+                  refreshVendors(true),
+                  refreshVenues(true),
+                  refreshEquipmentAssets(true),
+                  refreshEventProjects(true),
+                  refreshMasterCatalogue({ publishedOnly: false, force: true }),
+                ]);
+                showToast('Vendors, venues, assets & projects refreshed from cloud.');
+              } finally {
+                setRefreshingCloud(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-[#411902] cursor-pointer disabled:opacity-50"
+            title="Refresh from Firestore"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingCloud ? 'animate-spin' : ''}`} />
+            {refreshingCloud ? 'Refreshing...' : 'Refresh'}
+          </button>
           <button
             type="button"
             onClick={async () => {

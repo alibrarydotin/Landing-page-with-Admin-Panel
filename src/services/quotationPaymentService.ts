@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import {
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
 } from '../utils/trackedFirestore';
@@ -18,7 +19,14 @@ import {
   logFirestoreError,
   OperationType,
 } from '../firebase';
-import { subscribeSharedChannel } from '../utils/firestoreSubscriptionHub';
+import {
+  subscribeSharedChannel,
+  updateSharedChannelValue,
+} from '../utils/firestoreSubscriptionHub';
+import {
+  broadcastCacheChange,
+  subscribeCacheChange,
+} from '../utils/cacheSync';
 import {
   PaymentLedgerEntryDoc,
   QuotationDoc,
@@ -28,6 +36,75 @@ import {
 
 const LS_QUOTES_KEY = 'oms_quotations_v1';
 const LS_PAYMENTS_KEY = 'oms_payment_ledger_v1';
+const FINANCE_CACHE_TTL_MS = 10 * 60 * 1000;
+let lastQuotesFetchAtMs = 0;
+let lastPaymentsFetchAtMs = 0;
+let financeHooksBound = false;
+
+function ensureFinanceHooks(): void {
+  if (financeHooksBound || typeof window === 'undefined') return;
+  financeHooksBound = true;
+  window.addEventListener('oms-before-signout', () => {
+    lastQuotesFetchAtMs = 0;
+    lastPaymentsFetchAtMs = 0;
+    try {
+      window.localStorage.removeItem(LS_QUOTES_KEY);
+      window.localStorage.removeItem(LS_PAYMENTS_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  });
+  subscribeCacheChange('quotations', () => {
+    if (lastQuotesFetchAtMs === 0) return;
+    lastQuotesFetchAtMs = 0;
+    void refreshQuotations(true);
+  });
+  subscribeCacheChange('paymentLedger', () => {
+    if (lastPaymentsFetchAtMs === 0) return;
+    lastPaymentsFetchAtMs = 0;
+    void refreshPaymentLedger(true);
+  });
+}
+
+export async function refreshQuotations(force = false): Promise<QuotationDoc[]> {
+  ensureFinanceHooks();
+  if (!force && lastQuotesFetchAtMs > 0 && Date.now() - lastQuotesFetchAtMs < FINANCE_CACHE_TTL_MS) {
+    return readJson<QuotationDoc[]>(LS_QUOTES_KEY, []);
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'quotations'), limit(200)));
+    const docs = snap.docs
+      .map((d) => d.data() as QuotationDoc)
+      .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
+    writeJson(LS_QUOTES_KEY, docs);
+    lastQuotesFetchAtMs = Date.now();
+    updateSharedChannelValue('quotations:all', docs);
+    return docs;
+  } catch (err) {
+    logFirestoreError(err, OperationType.LIST, 'quotations');
+    return readJson<QuotationDoc[]>(LS_QUOTES_KEY, []);
+  }
+}
+
+export async function refreshPaymentLedger(force = false): Promise<PaymentLedgerEntryDoc[]> {
+  ensureFinanceHooks();
+  if (!force && lastPaymentsFetchAtMs > 0 && Date.now() - lastPaymentsFetchAtMs < FINANCE_CACHE_TTL_MS) {
+    return readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, []);
+  }
+  try {
+    const snap = await getDocs(query(collection(db, 'paymentLedger'), limit(300)));
+    const docs = snap.docs
+      .map((d) => d.data() as PaymentLedgerEntryDoc)
+      .sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || ''));
+    writeJson(LS_PAYMENTS_KEY, docs);
+    lastPaymentsFetchAtMs = Date.now();
+    updateSharedChannelValue('paymentLedger:all', docs);
+    return docs;
+  } catch (err) {
+    logFirestoreError(err, OperationType.LIST, 'paymentLedger');
+    return readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, []);
+  }
+}
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -186,6 +263,7 @@ export function subscribeQuotations(
   options: { clientUidOnly?: string },
   onData: (rows: QuotationDoc[]) => void
 ): () => void {
+  ensureFinanceHooks();
   const clientUid = options.clientUidOnly || '';
   const channelKey = clientUid ? `quotations:uid:${clientUid}` : 'quotations:all';
   const local = readJson<QuotationDoc[]>(LS_QUOTES_KEY, []);
@@ -195,23 +273,25 @@ export function subscribeQuotations(
   return subscribeSharedChannel<QuotationDoc[]>(
     channelKey,
     (emit) => {
-      const q = clientUid
-        ? query(
-            collection(db, 'quotations'),
-            where('clientUid', '==', clientUid),
-            limit(100)
-          )
-        : query(collection(db, 'quotations'), limit(200));
-
+      if (!clientUid) {
+        // Admin low-churn list: cached getDocs (10-min TTL) + manual refresh
+        void refreshQuotations(false);
+        return () => {};
+      }
+      // Keep live updates for individual customer portal views
+      const q = query(
+        collection(db, 'quotations'),
+        where('clientUid', '==', clientUid),
+        limit(100)
+      );
       return onSnapshot(
         q,
         (snap) => {
           const docs = snap.docs
             .map((d) => d.data() as QuotationDoc)
             .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
-          if (docs.length > 0 || !clientUid) {
-            if (!clientUid && docs.length > 0) writeJson(LS_QUOTES_KEY, docs);
-            emit(docs.length > 0 ? docs : filterLocal(readJson<QuotationDoc[]>(LS_QUOTES_KEY, [])));
+          if (docs.length > 0 || !snap.metadata.fromCache) {
+            emit(docs);
           }
         },
         (err) => {
@@ -223,7 +303,7 @@ export function subscribeQuotations(
       );
     },
     onData,
-    { initialValue: filterLocal(local) }
+    { initialValue: filterLocal(local), graceMs: 60_000 }
   );
 }
 
@@ -243,6 +323,8 @@ export async function saveQuotation(quote: QuotationDoc): Promise<{ syncedToClou
     ? local.map((q) => (q.id === clean.id ? clean : q))
     : [clean, ...local];
   writeJson(LS_QUOTES_KEY, next);
+  updateSharedChannelValue('quotations:all', next);
+  broadcastCacheChange('quotations');
 
   try {
     const refDoc = doc(db, 'quotations', clean.id);
@@ -284,6 +366,7 @@ export function subscribePaymentLedger(
   options: { clientUidOnly?: string },
   onData: (rows: PaymentLedgerEntryDoc[]) => void
 ): () => void {
+  ensureFinanceHooks();
   const clientUid = options.clientUidOnly || '';
   const channelKey = clientUid ? `paymentLedger:uid:${clientUid}` : 'paymentLedger:all';
   const local = readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, []);
@@ -295,26 +378,25 @@ export function subscribePaymentLedger(
   return subscribeSharedChannel<PaymentLedgerEntryDoc[]>(
     channelKey,
     (emit) => {
-      const q = clientUid
-        ? query(
-            collection(db, 'paymentLedger'),
-            where('clientUid', '==', clientUid),
-            where('direction', '==', 'client_receipt'),
-            limit(100)
-          )
-        : query(collection(db, 'paymentLedger'), limit(300));
-
+      if (!clientUid) {
+        // Admin low-churn list: cached getDocs (10-min TTL) + manual refresh
+        void refreshPaymentLedger(false);
+        return () => {};
+      }
+      const q = query(
+        collection(db, 'paymentLedger'),
+        where('clientUid', '==', clientUid),
+        where('direction', '==', 'client_receipt'),
+        limit(100)
+      );
       return onSnapshot(
         q,
         (snap) => {
           const docs = snap.docs
             .map((d) => d.data() as PaymentLedgerEntryDoc)
             .sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || ''));
-          if (docs.length > 0 || !clientUid) {
-            if (!clientUid && docs.length > 0) writeJson(LS_PAYMENTS_KEY, docs);
-            emit(
-              docs.length > 0 ? docs : filterLocal(readJson<PaymentLedgerEntryDoc[]>(LS_PAYMENTS_KEY, []))
-            );
+          if (docs.length > 0 || !snap.metadata.fromCache) {
+            emit(docs);
           }
         },
         (err) => {
@@ -326,7 +408,7 @@ export function subscribePaymentLedger(
       );
     },
     onData,
-    { initialValue: filterLocal(local) }
+    { initialValue: filterLocal(local), graceMs: 60_000 }
   );
 }
 
@@ -346,6 +428,8 @@ export async function savePaymentLedgerEntry(
     ? local.map((p) => (p.id === clean.id ? clean : p))
     : [clean, ...local];
   writeJson(LS_PAYMENTS_KEY, next);
+  updateSharedChannelValue('paymentLedger:all', next);
+  broadcastCacheChange('paymentLedger');
 
   try {
     const refDoc = doc(db, 'paymentLedger', clean.id);

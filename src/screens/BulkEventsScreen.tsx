@@ -18,6 +18,7 @@ import {
 import { IMG_EVENT_CART } from '../data/seedData';
 import {
   convertEnquiryToEventProject,
+  refreshEventProjects,
   saveCustomerEnquiry,
   saveEventProject,
   subscribeEnquiries,
@@ -235,6 +236,7 @@ export function BulkEventsScreen() {
     notes: '',
   });
   const [showNewProjectForm, setShowNewProjectForm] = useState(false);
+  const [refreshingProjects, setRefreshingProjects] = useState(false);
   const [newProjForm, setNewProjForm] = useState({
     title: '',
     eventType: 'Wedding',
@@ -1562,13 +1564,38 @@ export function BulkEventsScreen() {
                       Manage Haldi, Mehendi, Sangeet, Wedding &amp; Reception ceremonies, assign vendors with date conflict checks, checklists, and guests.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowNewProjectForm((p) => !p)}
-                    className="px-4 py-2 rounded-full bg-[#411902] text-white text-xs font-bold cursor-pointer"
-                  >
-                    + Create Event Project
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={refreshingProjects}
+                      onClick={async () => {
+                        setRefreshingProjects(true);
+                        try {
+                          await refreshEventProjects(true);
+                          showToast('Event projects refreshed from cloud.');
+                        } finally {
+                          setRefreshingProjects(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full border border-stone-300 bg-white hover:bg-stone-50 text-[#411902] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      title="Refresh Event Projects from Firestore"
+                    >
+                      <span
+                        className={`material-symbols-outlined text-[16px] ${refreshingProjects ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      >
+                        refresh
+                      </span>
+                      {refreshingProjects ? 'Refreshing...' : 'Refresh'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewProjectForm((p) => !p)}
+                      className="px-4 py-2 rounded-full bg-[#411902] text-white text-xs font-bold cursor-pointer"
+                    >
+                      + Create Event Project
+                    </button>
+                  </div>
                 </div>
 
                 {showNewProjectForm && (

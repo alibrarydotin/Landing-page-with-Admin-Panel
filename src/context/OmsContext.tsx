@@ -905,8 +905,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       updatedBy: firebaseUser.uid,
       updatedAt: serverTimestamp(),
     };
-    if (cred.pdfDataUrl && cred.pdfDataUrl.length <= 860000) {
-      payload.pdfDataUrl = cred.pdfDataUrl;
+    // Only store HTTPS/HTTP URLs (Cloudinary) in Firestore — never raw Base64 PDFs
+    if (
+      cred.pdfDataUrl &&
+      /^https?:\/\//i.test(cred.pdfDataUrl.trim()) &&
+      cred.pdfDataUrl.length <= 2048
+    ) {
+      payload.pdfDataUrl = cred.pdfDataUrl.trim();
     }
     if (cred.pdfFileName) payload.pdfFileName = cred.pdfFileName.slice(0, 180);
     if (typeof cred.pdfSizeKb === 'number') {

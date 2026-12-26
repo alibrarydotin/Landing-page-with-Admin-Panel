@@ -383,7 +383,7 @@ export function CakeDesignStudio({
           body: JSON.stringify({
             dataUrl: optimized.dataUrl,
             filename: file.name,
-            preferredProvider: defaultMediaProvider || undefined,
+            preferredProvider: 'cloudinary',
           }),
         });
         if (res.ok) {
