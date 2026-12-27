@@ -103,6 +103,7 @@ export async function saveBrochureRecord(
     id,
     title,
     subtitle: draft.subtitle.trim().slice(0, 280),
+    description: (draft.description || '').trim().slice(0, 1200),
     category: (draft.category.trim() || 'Corporate').slice(0, 60),
     published: Boolean(draft.published),
     featured: Boolean(draft.featured),

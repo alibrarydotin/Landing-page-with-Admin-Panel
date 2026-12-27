@@ -18,6 +18,7 @@ export interface BrochureRecord {
   id: string;
   title: string;
   subtitle?: string;
+  description?: string;
   category: string;
   published: boolean;
   featured: boolean;
@@ -50,6 +51,7 @@ export interface BrochureFormDraft {
   id?: string;
   title: string;
   subtitle: string;
+  description: string;
   category: string;
   published: boolean;
   featured: boolean;

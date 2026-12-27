@@ -52,6 +52,7 @@ interface IssuuFlipbookReaderProps {
   initialPage?: number;
   onClose: () => void;
   onContactUnlock?: (brochure: BrochureRecord, pageNumber: number) => void;
+  onPageChange?: (pageNumber: number, totalPages: number) => void;
   allowAdminBypass?: boolean;
   visitorLabel?: string;
 }
@@ -86,6 +87,10 @@ interface FlipState {
 
 const MIN_ZOOM = 0.65;
 const MAX_ZOOM = 3.0;
+const DOUBLE_TAP_ZOOM = 2.2;
+const DOUBLE_TAP_MAX_DELAY_MS = 300;
+const DOUBLE_TAP_MAX_DIST_PX = 34;
+const TAP_SLOP_PX = 16;
 const MAX_CANVAS_SIDE_PX = 6144;
 const FLIP_DURATION_MS = 500;
 const SNAP_BACK_DURATION_MS = 280;
@@ -860,6 +865,7 @@ export function IssuuFlipbookReader({
   initialPage = 1,
   onClose,
   onContactUnlock,
+  onPageChange,
   allowAdminBypass = false,
   visitorLabel,
 }: IssuuFlipbookReaderProps) {
@@ -958,6 +964,9 @@ export function IssuuFlipbookReader({
     direction: 'next' | 'prev' | null;
     progress: number;
     lastDx: number;
+    lastDy: number;
+    downTime: number;
+    pointerType: string;
   }>({
     startX: 0,
     startY: 0,
@@ -970,7 +979,35 @@ export function IssuuFlipbookReader({
     direction: null,
     progress: 0,
     lastDx: 0,
+    lastDy: 0,
+    downTime: 0,
+    pointerType: 'mouse',
   });
+
+  // Multi-touch Pinch-to-Zoom & Double-Tap state
+  const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    active: boolean;
+    initialDist: number;
+    initialZoom: number;
+    baseCx: number;
+    baseCy: number;
+    anchorLocalX: number;
+    anchorLocalY: number;
+  }>({
+    active: false,
+    initialDist: 1,
+    initialZoom: 1,
+    baseCx: 0,
+    baseCy: 0,
+    anchorLocalX: 0,
+    anchorLocalY: 0,
+  });
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const [isPinching, setIsPinching] = useState<boolean>(false);
+  const [doubleTapAnimating, setDoubleTapAnimating] = useState<boolean>(false);
+  const doubleTapTimerRef = useRef<number | null>(null);
+  const lastReportedPageRef = useRef<string>('');
 
   const accessType = getEffectiveAccessType(brochure);
   const effectiveAdminBypass = allowAdminBypass && adminFullView;
@@ -1240,6 +1277,24 @@ export function IssuuFlipbookReader({
     primaryPageRef.current = primaryPageNumber;
     detectedTotalPagesRef.current = detectedTotalPages;
   }, [primaryPageNumber, detectedTotalPages]);
+
+  // Report live page changes to parent library (e.g., Continue Reading history persistence)
+  useEffect(() => {
+    if (!onPageChange || loadingPdf || pdfError || !hasAppliedInitialPage) return;
+    const key = `${brochure.id}:${primaryPageNumber}:${detectedTotalPages}`;
+    if (lastReportedPageRef.current === key) return;
+    lastReportedPageRef.current = key;
+    onPageChange(primaryPageNumber, detectedTotalPages);
+  }, [onPageChange, loadingPdf, pdfError, hasAppliedInitialPage, brochure.id, primaryPageNumber, detectedTotalPages]);
+
+  // Cleanup double-tap animation timer on unmount
+  useEffect(() => {
+    return () => {
+      if (doubleTapTimerRef.current !== null) {
+        window.clearTimeout(doubleTapTimerRef.current);
+      }
+    };
+  }, []);
 
   // Auto-orientation & stage size tracking (portrait 1-page <-> landscape 2-page spread, preserving current page)
   useEffect(() => {
@@ -1573,7 +1628,38 @@ export function IssuuFlipbookReader({
     [accessibleMode, thumbnailGridOpen, clampPan]
   );
 
-  // Live refs for window-level pointermove/pointerup listeners so fast drags never read stale closures
+  const toggleDoubleTapZoom = useCallback(
+    (clientX: number, clientY: number) => {
+      if (doubleTapTimerRef.current !== null) {
+        window.clearTimeout(doubleTapTimerRef.current);
+      }
+      setDoubleTapAnimating(true);
+      doubleTapTimerRef.current = window.setTimeout(() => {
+        setDoubleTapAnimating(false);
+        doubleTapTimerRef.current = null;
+      }, 240);
+
+      if (zoom > 1.05) {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
+
+      const rect = spreadWrapperRef.current?.getBoundingClientRect();
+      const baseCx = rect ? rect.left + rect.width / 2 - pan.x : window.innerWidth / 2;
+      const baseCy = rect ? rect.top + rect.height / 2 - pan.y : window.innerHeight / 2;
+      const localX = (clientX - baseCx - pan.x) / Math.max(0.1, zoom);
+      const localY = (clientY - baseCy - pan.y) / Math.max(0.1, zoom);
+      const targetZoom = DOUBLE_TAP_ZOOM;
+      const nextPanX = clientX - baseCx - localX * targetZoom;
+      const nextPanY = clientY - baseCy - localY * targetZoom;
+      setZoom(targetZoom);
+      setPan(clampPan(nextPanX, nextPanY, targetZoom));
+    },
+    [zoom, pan.x, pan.y, clampPan]
+  );
+
+  // Live refs for window-level pointermove/pointerup listeners so fast drags & pinches never read stale closures
   const gestureContextRef = useRef({
     zoom,
     pan,
@@ -1588,6 +1674,7 @@ export function IssuuFlipbookReader({
     cancelFlipAnimation,
     runFlipAnimation,
     triggerAnimatedPageTurn,
+    toggleDoubleTapZoom,
   });
   useEffect(() => {
     gestureContextRef.current = {
@@ -1604,6 +1691,7 @@ export function IssuuFlipbookReader({
       cancelFlipAnimation,
       runFlipAnimation,
       triggerAnimatedPageTurn,
+      toggleDoubleTapZoom,
     };
   }, [
     zoom,
@@ -1619,11 +1707,84 @@ export function IssuuFlipbookReader({
     cancelFlipAnimation,
     runFlipAnimation,
     triggerAnimatedPageTurn,
+    toggleDoubleTapZoom,
   ]);
 
-  // Global window listeners for silky-smooth hand panning & 3D curl tracking even outside stage bounds
+  // Global window listeners for multi-touch pinch-to-zoom, double-tap zoom, smooth hand panning & 3D curl
   useEffect(() => {
+    const startPinchFromActiveTouches = () => {
+      const pts = Array.from(activeTouchesRef.current.values());
+      if (pts.length < 2) return;
+      const [p1, p2] = pts;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (dist < 8) return;
+
+      const ctx = gestureContextRef.current;
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const rect = spreadWrapperRef.current?.getBoundingClientRect();
+      const baseCx = rect ? rect.left + rect.width / 2 - ctx.pan.x : window.innerWidth / 2;
+      const baseCy = rect ? rect.top + rect.height / 2 - ctx.pan.y : window.innerHeight / 2;
+      const z0 = Math.max(0.1, ctx.zoom);
+
+      // Cancel any ongoing curl, pan, flip animation, or double-tap transition immediately
+      ctx.cancelFlipAnimation();
+      setFlipState(null);
+      if (doubleTapTimerRef.current !== null) {
+        window.clearTimeout(doubleTapTimerRef.current);
+        doubleTapTimerRef.current = null;
+      }
+      setDoubleTapAnimating(false);
+      lastTapRef.current = null;
+      pointerRef.current.active = false;
+      pointerRef.current.mode = 'idle';
+      pointerRef.current.direction = null;
+      pointerRef.current.progress = 0;
+      setIsPanning(false);
+
+      pinchRef.current = {
+        active: true,
+        initialDist: dist,
+        initialZoom: ctx.zoom,
+        baseCx,
+        baseCy,
+        anchorLocalX: (midX - baseCx - ctx.pan.x) / z0,
+        anchorLocalY: (midY - baseCy - ctx.pan.y) / z0,
+      };
+      setIsPinching(true);
+    };
+
     const onWindowPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
+        activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      // Priority 1: Active two-finger Pinch-to-Zoom around live finger midpoint
+      if (pinchRef.current.active && activeTouchesRef.current.size >= 2) {
+        e.preventDefault();
+        const pts = Array.from(activeTouchesRef.current.values());
+        const [p1, p2] = pts;
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (dist < 4) return;
+
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const pr = pinchRef.current;
+        const ctx = gestureContextRef.current;
+        const rawZoom = pr.initialZoom * (dist / Math.max(8, pr.initialDist));
+        const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(rawZoom.toFixed(3))));
+
+        setZoom(nextZoom);
+        if (nextZoom <= 1) {
+          setPan({ x: 0, y: 0 });
+        } else {
+          const nextPanX = midX - pr.baseCx - pr.anchorLocalX * nextZoom;
+          const nextPanY = midY - pr.baseCy - pr.anchorLocalY * nextZoom;
+          setPan(ctx.clampPan(nextPanX, nextPanY, nextZoom));
+        }
+        return;
+      }
+
       const st = pointerRef.current;
       if (!st.active || st.pointerId !== e.pointerId) return;
 
@@ -1631,6 +1792,7 @@ export function IssuuFlipbookReader({
       const dx = e.clientX - st.startX;
       const dy = e.clientY - st.startY;
       st.lastDx = dx;
+      st.lastDy = dy;
 
       if (st.mode === 'pan') {
         if (ctx.zoom <= 1) return;
@@ -1686,11 +1848,82 @@ export function IssuuFlipbookReader({
     };
 
     const onWindowPointerUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        activeTouchesRef.current.delete(e.pointerId);
+      }
+
+      // If lifting from a 2-finger pinch down to 1 finger, seamlessly hand off to single-finger pan when zoomed > 1
+      if (pinchRef.current.active) {
+        if (activeTouchesRef.current.size < 2) {
+          pinchRef.current.active = false;
+          setIsPinching(false);
+
+          const remaining = Array.from(activeTouchesRef.current.entries());
+          const ctx = gestureContextRef.current;
+          if (remaining.length === 1 && ctx.zoom > 1) {
+            const [remId, remPt] = remaining[0];
+            pointerRef.current = {
+              startX: remPt.x,
+              startY: remPt.y,
+              panX: ctx.pan.x,
+              panY: ctx.pan.y,
+              active: true,
+              pointerId: remId,
+              mode: 'pan',
+              startedOnRightHalf: true,
+              direction: null,
+              progress: 0,
+              lastDx: 0,
+              lastDy: 0,
+              downTime: performance.now(),
+              pointerType: 'touch',
+            };
+            setIsPanning(true);
+          } else {
+            pointerRef.current.active = false;
+            pointerRef.current.mode = 'idle';
+            setIsPanning(false);
+          }
+        }
+        return;
+      }
+
       const st = pointerRef.current;
       if (!st.active || st.pointerId !== e.pointerId) return;
       const ctx = gestureContextRef.current;
       st.active = false;
       setIsPanning(false);
+
+      const moveDist = Math.hypot(st.lastDx, st.lastDy);
+      const elapsed = performance.now() - st.downTime;
+
+      // Double-tap zoom detection on touch/pen quick taps (outside buttons/inputs)
+      if (
+        e.type === 'pointerup' &&
+        (st.pointerType === 'touch' || st.pointerType === 'pen') &&
+        moveDist < TAP_SLOP_PX &&
+        elapsed < 280
+      ) {
+        const now = performance.now();
+        const prevTap = lastTapRef.current;
+        if (
+          prevTap &&
+          now - prevTap.time <= DOUBLE_TAP_MAX_DELAY_MS &&
+          Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <= DOUBLE_TAP_MAX_DIST_PX
+        ) {
+          lastTapRef.current = null;
+          ctx.toggleDoubleTapZoom(e.clientX, e.clientY);
+          st.mode = 'idle';
+          st.direction = null;
+          st.progress = 0;
+          st.lastDx = 0;
+          st.lastDy = 0;
+          return;
+        }
+        lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+      } else if (moveDist >= TAP_SLOP_PX) {
+        lastTapRef.current = null;
+      }
 
       if (st.mode === 'curl' && st.direction && st.progress > 0) {
         const toIdx = st.direction === 'next' ? ctx.safeSpreadIndex + 1 : ctx.safeSpreadIndex - 1;
@@ -1713,7 +1946,11 @@ export function IssuuFlipbookReader({
       st.direction = null;
       st.progress = 0;
       st.lastDx = 0;
+      st.lastDy = 0;
     };
+
+    // Expose helper via ref so handleStagePointerDown can initiate pinch when 2nd touch lands
+    startPinchHelperRef.current = startPinchFromActiveTouches;
 
     window.addEventListener('pointermove', onWindowPointerMove, { passive: false });
     window.addEventListener('pointerup', onWindowPointerUp);
@@ -1722,10 +1959,22 @@ export function IssuuFlipbookReader({
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', onWindowPointerUp);
       window.removeEventListener('pointercancel', onWindowPointerUp);
+      startPinchHelperRef.current = null;
     };
   }, []);
 
+  const startPinchHelperRef = useRef<(() => void) | null>(null);
+
+  // Desktop double-click zoom toggle (1x <-> 2.2x)
+  const handleStageDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (accessibleMode || thumbnailGridOpen || loadingPdf || pdfError) return;
+    if ((e.target as HTMLElement)?.closest('button, a, input, label, form, select, textarea')) return;
+    e.preventDefault();
+    toggleDoubleTapZoom(e.clientX, e.clientY);
+  };
+
   // Pointer Down on stage/spread:
+  // - Two-finger touch: locks immediately to smooth midpoint Pinch-to-Zoom
   // - When zoomed in (zoom > 1.0): lock strictly to smooth 2D hand-panning (drag-to-flip completely paused)
   // - When at normal size (zoom <= 1.0): track directional mouse/touch curl from left or right page surface
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1735,6 +1984,21 @@ export function IssuuFlipbookReader({
 
     // Prevent native ghost-dragging or text selection from hijacking pointermove
     e.preventDefault();
+
+    // Cancel double-tap transition if user immediately starts a new interaction
+    if (doubleTapTimerRef.current !== null) {
+      window.clearTimeout(doubleTapTimerRef.current);
+      doubleTapTimerRef.current = null;
+      setDoubleTapAnimating(false);
+    }
+
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchesRef.current.size >= 2) {
+        startPinchHelperRef.current?.();
+        return;
+      }
+    }
 
     if (zoom > 1) {
       pointerRef.current = {
@@ -1749,6 +2013,9 @@ export function IssuuFlipbookReader({
         direction: null,
         progress: 0,
         lastDx: 0,
+        lastDy: 0,
+        downTime: performance.now(),
+        pointerType: e.pointerType,
       };
       setIsPanning(true);
       return;
@@ -1771,6 +2038,9 @@ export function IssuuFlipbookReader({
       direction: null,
       progress: 0,
       lastDx: 0,
+      lastDy: 0,
+      downTime: performance.now(),
+      pointerType: e.pointerType,
     };
   };
 
@@ -2444,6 +2714,7 @@ export function IssuuFlipbookReader({
         ref={stageRef}
         onWheel={handleStageWheel}
         onPointerDown={handleStagePointerDown}
+        onDoubleClick={handleStageDoubleClick}
         onDragStart={(e) => e.preventDefault()}
         style={{
           perspective: '2000px',
@@ -2710,8 +2981,12 @@ export function IssuuFlipbookReader({
               transformStyle: 'preserve-3d',
               touchAction: 'none',
               willChange: 'transform',
+              transition:
+                doubleTapAnimating && !isPinching && !isPanning
+                  ? `transform 220ms ${BOOK_EASING_CSS}, opacity 200ms ease`
+                  : 'opacity 200ms ease',
             }}
-            className={`relative mx-auto my-auto flex items-stretch justify-center transition-opacity duration-200 select-none ${
+            className={`relative mx-auto my-auto flex items-stretch justify-center select-none ${
               privacyVeilActive && isPaidProtected ? 'blur-2xl opacity-25' : ''
             }`}
           >

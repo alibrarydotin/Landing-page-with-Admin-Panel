@@ -90,6 +90,7 @@ function createEmptyDraft(): BrochureFormDraft {
   return {
     title: '',
     subtitle: '',
+    description: '',
     category: 'Corporate',
     published: true,
     featured: false,
@@ -120,6 +121,7 @@ function recordToDraft(record: BrochureRecord): BrochureFormDraft {
     id: record.id,
     title: record.title,
     subtitle: record.subtitle || '',
+    description: record.description || '',
     category: record.category || 'Corporate',
     published: Boolean(record.published),
     featured: Boolean(record.featured),
@@ -1445,6 +1447,31 @@ export function BrochuresAdminScreen() {
                       onChange={(e) => setDraft((prev) => ({ ...prev, subtitle: e.target.value }))}
                       placeholder="Curated dessert tables, wedding banquets, and seasonal menus"
                       className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="brochure-description"
+                        className="text-xs font-medium text-[#1c1917]"
+                      >
+                        Short Description (optional)
+                      </label>
+                      <span className="font-mono text-[10px] text-[#78716c] tabular-nums">
+                        {(draft.description || '').length}/1200
+                      </span>
+                    </div>
+                    <textarea
+                      id="brochure-description"
+                      rows={3}
+                      maxLength={1200}
+                      value={draft.description}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, description: e.target.value }))
+                      }
+                      placeholder="Share what readers will discover inside this book or brochure (shown in the Book Quick-View modal)..."
+                      className="w-full px-3 py-2.5 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] leading-relaxed focus:outline-none focus:border-[#1c1917] resize-y"
                     />
                   </div>
 
