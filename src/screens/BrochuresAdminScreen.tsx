@@ -60,6 +60,8 @@ import {
 } from '../utils/pdfLinearizer';
 
 const QPDF_LINEARIZE_CMD = 'qpdf --linearize input.pdf output.pdf';
+const CLOUDINARY_FREE_MAX_BYTES = 10 * 1024 * 1024;
+const ERROR_AUTO_DISMISS_MS = 8000;
 const BROCHURES_RULE_SNIPPET = `match /brochures/{brochureId} {
   allow read: if true;
   allow write: if request.auth != null;
@@ -246,6 +248,7 @@ export function BrochuresAdminScreen() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setFormError(null);
     try {
       const [rows, statusResp] = await Promise.all([
         listAllBrochuresAdmin(),
@@ -270,6 +273,19 @@ export function BrochuresAdminScreen() {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Auto-dismiss error banners after 8 seconds so the admin never has to reload the browser
+  useEffect(() => {
+    if (!formError) return;
+    const timer = window.setTimeout(() => setFormError(null), ERROR_AUTO_DISMISS_MS);
+    return () => window.clearTimeout(timer);
+  }, [formError]);
+
+  useEffect(() => {
+    if (!loadError) return;
+    const timer = window.setTimeout(() => setLoadError(null), ERROR_AUTO_DISMISS_MS);
+    return () => window.clearTimeout(timer);
+  }, [loadError]);
 
   const categories = useMemo(() => {
     const set = new Set<string>(['All', ...BROCHURE_CATEGORIES]);
@@ -322,6 +338,11 @@ export function BrochuresAdminScreen() {
     setLinearizationError(null);
   };
 
+  const closeModal = () => {
+    setModalOpen(false);
+    resetUploadState();
+  };
+
   const openCreateModal = () => {
     setEditingRecord(null);
     setDraft(createEmptyDraft());
@@ -370,6 +391,15 @@ export function BrochuresAdminScreen() {
     }
   ) => {
     setFormError(null);
+
+    // Upfront client-side Cloudinary 10 MB free-tier guard so page state never locks
+    if (meta.storageProvider === 'cloudinary' && file.size > CLOUDINARY_FREE_MAX_BYTES) {
+      setFormError(
+        "File exceeds Cloudinary's 10 MB free limit — please compress it or switch provider to Cloudflare R2 / Google Bucket."
+      );
+      return;
+    }
+
     setUploadingPdf(true);
     setUploadPercent(8);
     setUploadStage(`Uploading PDF to ${getBrochureProviderLabel(meta.storageProvider)}…`);
@@ -759,32 +789,46 @@ export function BrochuresAdminScreen() {
       </div>
 
       {loadError && (
-        <div className="p-4 border border-[#fecdd3] bg-[#fff1f2] text-[#881337] text-sm flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
+        <div
+          role="alert"
+          className="p-4 border border-[#fecdd3] bg-[#fff1f2] text-[#881337] text-sm flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-            <span>{loadError}</span>
+            <span className="break-words">{loadError}</span>
           </div>
-          {loadError.toLowerCase().includes('firestore.rules') && (
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={copyBrochureRule}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white border border-[#fda4af] text-[#881337] hover:bg-[#ffe4e6] cursor-pointer"
-              >
-                {copiedRule ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedRule ? 'Copied' : 'Copy Rule'}
-              </button>
-              <a
-                href={FIREBASE_RULES_CONSOLE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#881337] text-white hover:bg-[#9f1239]"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                Open Rules
-              </a>
-            </div>
-          )}
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-start">
+            {loadError.toLowerCase().includes('firestore.rules') && (
+              <>
+                <button
+                  type="button"
+                  onClick={copyBrochureRule}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white border border-[#fda4af] text-[#881337] hover:bg-[#ffe4e6] cursor-pointer"
+                >
+                  {copiedRule ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedRule ? 'Copied' : 'Copy Rule'}
+                </button>
+                <a
+                  href={FIREBASE_RULES_CONSOLE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#881337] text-white hover:bg-[#9f1239]"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open Rules
+                </a>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setLoadError(null)}
+              aria-label="Dismiss error banner"
+              title="Dismiss"
+              className="w-7 h-7 flex items-center justify-center rounded-sm text-[#881337]/75 hover:text-[#881337] hover:bg-[#ffe4e6] cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1035,7 +1079,7 @@ export function BrochuresAdminScreen() {
               </div>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 aria-label="Close modal"
                 className="w-8 h-8 flex items-center justify-center text-[#57534e] hover:text-[#1c1917] hover:bg-[#f2eee7] cursor-pointer"
               >
@@ -1045,32 +1089,46 @@ export function BrochuresAdminScreen() {
 
             <form onSubmit={handleSave} className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
               {formError && (
-                <div className="p-3.5 border border-[#fecdd3] bg-[#fff1f2] text-[#881337] text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-                  <div className="flex items-start gap-2">
+                <div
+                  role="alert"
+                  className="p-3.5 border border-[#fecdd3] bg-[#fff1f2] text-[#881337] text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{formError}</span>
+                    <span className="break-words">{formError}</span>
                   </div>
-                  {formError.toLowerCase().includes('firestore.rules') && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={copyBrochureRule}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-[#fda4af] text-[#881337] hover:bg-[#ffe4e6] cursor-pointer"
-                      >
-                        {copiedRule ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                        {copiedRule ? 'Copied' : 'Copy Rule'}
-                      </button>
-                      <a
-                        href={FIREBASE_RULES_CONSOLE_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#881337] text-white hover:bg-[#9f1239]"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        Open Rules
-                      </a>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
+                    {formError.toLowerCase().includes('firestore.rules') && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={copyBrochureRule}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-[#fda4af] text-[#881337] hover:bg-[#ffe4e6] cursor-pointer"
+                        >
+                          {copiedRule ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                          {copiedRule ? 'Copied' : 'Copy Rule'}
+                        </button>
+                        <a
+                          href={FIREBASE_RULES_CONSOLE_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#881337] text-white hover:bg-[#9f1239]"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Open Rules
+                        </a>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFormError(null)}
+                      aria-label="Dismiss error"
+                      title="Dismiss"
+                      className="w-6 h-6 flex items-center justify-center rounded-sm text-[#881337]/75 hover:text-[#881337] hover:bg-[#ffe4e6] cursor-pointer transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1090,12 +1148,13 @@ export function BrochuresAdminScreen() {
                     <select
                       id="brochure-storage-provider"
                       value={draft.storageProvider}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setFormError(null);
                         setDraft((prev) => ({
                           ...prev,
                           storageProvider: e.target.value as BrochureStorageProvider,
-                        }))
-                      }
+                        }));
+                      }}
                       className="h-8 px-2.5 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
                     >
                       {STORAGE_TARGETS.map((t) => (
@@ -1239,6 +1298,41 @@ export function BrochuresAdminScreen() {
                             <p className="font-mono text-[11px] text-[#57534e]">
                               {uploadStage || `Uploading… ${uploadPercent}%`}
                             </p>
+                          </div>
+                        )}
+
+                        {!uploadingPdf && !isOptimizing && pendingUploadFile && !draft.fileUrl && draft.storageProvider === 'cloudinary' && pendingUploadFile.size > CLOUDINARY_FREE_MAX_BYTES && (
+                          <div className="p-3 border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-col gap-2">
+                            <div className="flex items-start gap-2">
+                              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                              <span>
+                                File exceeds Cloudinary&apos;s 10 MB free limit ({formatFileBytes(pendingUploadFile.size)}) — please compress it or switch provider to Cloudflare R2 / Google Bucket.
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setFormError(null);
+                                  setDraft((prev) => ({ ...prev, storageProvider: 'r2' }));
+                                }}
+                                className="px-2.5 py-1 bg-white border border-amber-300 text-amber-950 text-[11px] font-medium hover:bg-amber-100 cursor-pointer"
+                              >
+                                Switch to Cloudflare R2
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setFormError(null);
+                                  setDraft((prev) => ({ ...prev, storageProvider: 'gcs' }));
+                                }}
+                                className="px-2.5 py-1 bg-white border border-amber-300 text-amber-950 text-[11px] font-medium hover:bg-amber-100 cursor-pointer"
+                              >
+                                Switch to Google Bucket
+                              </button>
+                            </div>
                           </div>
                         )}
 
@@ -1756,7 +1850,7 @@ export function BrochuresAdminScreen() {
               <div className="pt-4 border-t border-[#e5ded3] flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeModal}
                   className="px-4 py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f2eee7] cursor-pointer"
                 >
                   Cancel

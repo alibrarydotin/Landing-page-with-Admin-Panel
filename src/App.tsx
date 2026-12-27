@@ -218,15 +218,23 @@ function UnifiedAppRouter() {
   }, [isAdminRoute, activeModule]);
 
   const openAdminRoute = () => {
+    const nextHash = `#/admin?tab=${encodeURIComponent(activeModule || 'overview')}`;
     if (!isAdminHash(window.location.hash)) {
-      window.location.hash = '#/oms-console';
+      window.location.hash = nextHash;
+    } else if (!window.location.hash.includes('tab=')) {
+      window.history.replaceState(null, '', nextHash);
     }
     setIsAdminRoute(true);
+    setIsBrochuresRoute(false);
   };
 
   const openPublicWebsite = (sectionHash?: string) => {
-    const nextUrl = sectionHash ? `/#${sectionHash}` : '/';
-    if (window.location.pathname !== '/' || window.location.search || (sectionHash ? window.location.hash !== `#${sectionHash}` : Boolean(window.location.hash))) {
+    const nextUrl = sectionHash ? `/#${sectionHash}` : '/#/';
+    if (
+      window.location.pathname !== '/' ||
+      window.location.search ||
+      (sectionHash ? window.location.hash !== `#${sectionHash}` : window.location.hash !== '#/')
+    ) {
       window.history.pushState(null, '', nextUrl);
     }
     setIsAdminRoute(false);
@@ -235,8 +243,8 @@ function UnifiedAppRouter() {
   };
 
   const openBrochuresPage = () => {
-    if (window.location.pathname !== '/brochures' || window.location.hash) {
-      window.history.pushState(null, '', '/brochures');
+    if (window.location.hash.toLowerCase() !== '#/brochures') {
+      window.history.pushState(null, '', '/#/brochures');
     }
     setIsAdminRoute(false);
     setIsBrochuresRoute(true);

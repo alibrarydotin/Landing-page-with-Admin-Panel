@@ -230,21 +230,28 @@ function SlidingShelfRack({
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       {(label || headerSlot) && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
           {headerSlot ? (
             headerSlot
           ) : (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#44403c] shrink-0" aria-hidden="true" />
-              <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#44403c] truncate">
+            <div className="inline-flex items-center gap-2.5 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-3.5 rounded-[1px] bg-gradient-to-b from-[#c8a368] to-[#8c6738] shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] shrink-0"
+              />
+              <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-[#3a2a1d] truncate">
                 {label}
               </h2>
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline-block w-10 h-px bg-gradient-to-r from-[#b08d57]/75 to-transparent"
+              />
             </div>
           )}
           {countLabel && !headerSlot && (
-            <span className="font-mono text-[10px] tabular-nums text-[#78716c] shrink-0">
+            <span className="font-mono text-[10px] tabular-nums uppercase tracking-[0.12em] text-[#6e5a44] bg-[#f4eee4] border border-[#e0d4c0] px-2 py-0.5 rounded-[2px] shrink-0">
               {countLabel}
             </span>
           )}
@@ -258,7 +265,7 @@ function SlidingShelfRack({
             type="button"
             onClick={() => scrollByAmount(-1)}
             aria-label="Scroll shelf left"
-            className="hidden md:flex absolute left-1 top-[92px] z-20 w-9 h-9 rounded-full items-center justify-center bg-[#fbf9f5]/95 border border-[#d6cfc2] text-[#1c1917] shadow-md hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-all opacity-0 group-hover/rack:opacity-100 focus:opacity-100 cursor-pointer"
+            className="hidden md:flex absolute left-2 top-[96px] z-30 w-9 h-9 rounded-full items-center justify-center bg-[#fbf9f5]/95 border border-[#d6cfc2] text-[#1c1917] shadow-md hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-all opacity-0 group-hover/rack:opacity-100 focus:opacity-100 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -270,23 +277,26 @@ function SlidingShelfRack({
             type="button"
             onClick={() => scrollByAmount(1)}
             aria-label="Scroll shelf right"
-            className="hidden md:flex absolute right-1 top-[92px] z-20 w-9 h-9 rounded-full items-center justify-center bg-[#fbf9f5]/95 border border-[#d6cfc2] text-[#1c1917] shadow-md hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-all opacity-0 group-hover/rack:opacity-100 focus:opacity-100 cursor-pointer"
+            className="hidden md:flex absolute right-2 top-[96px] z-30 w-9 h-9 rounded-full items-center justify-center bg-[#fbf9f5]/95 border border-[#d6cfc2] text-[#1c1917] shadow-md hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-all opacity-0 group-hover/rack:opacity-100 focus:opacity-100 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         )}
 
-        {/* Continuous Architectural Bookshelf Ledge aligned strictly beneath the books' bottom baseline (bottom-[68px]) */}
+        {/* Luxurious 3D Perspective Wooden Bookshelf Ledge (angled top surface + thick front lip + under-shelf wall shadow) */}
         <div
           aria-hidden="true"
-          className="oms-shelf-ledge pointer-events-none absolute inset-x-0 bottom-[60px] h-[11px] sm:h-[12px] rounded-[2px] z-0"
-        />
+          className="oms-wooden-shelf-3d absolute inset-x-0 bottom-[74px] z-0"
+        >
+          <div className="oms-wooden-shelf-top" />
+          <div className="oms-wooden-shelf-lip" />
+        </div>
 
-        {/* Scrollable Track: Books rest directly on the shelf ledge; fixed 68px metadata rail sits underneath */}
+        {/* Scrollable Track: Books seated directly onto top wooden plane (-6px overlap); refined gallery label strip sits cleanly below the shelf under-shadow */}
         <div
           ref={scrollRef}
           onScroll={updateScrollState}
-          className="oms-shelf-scrollbar relative z-10 flex items-end gap-4 sm:gap-7 overflow-x-auto snap-x snap-mandatory scroll-smooth px-2 sm:px-4 pt-4"
+          className="oms-shelf-scrollbar relative z-10 flex items-end gap-4 sm:gap-7 overflow-x-auto snap-x snap-mandatory scroll-smooth px-3 sm:px-6 pt-5"
         >
           {children}
         </div>
@@ -494,11 +504,11 @@ export function BrochuresShowcaseScreen({
     setActiveReader({ brochure, initialPage });
     setReadingHistory(recordReadingProgress(brochure.id, initialPage, brochure.totalPages || 1));
     try {
-      const nextPath =
+      const nextUrl =
         initialPage > 1
           ? `/brochures/${encodeURIComponent(brochure.id)}/${initialPage}`
           : `/brochures/${encodeURIComponent(brochure.id)}`;
-      window.history.replaceState(null, '', nextPath);
+      window.history.replaceState(null, '', nextUrl);
     } catch {
       // ignore history errors inside restricted frames
     }
@@ -507,7 +517,7 @@ export function BrochuresShowcaseScreen({
   const closeBrochureReader = useCallback(() => {
     setActiveReader(null);
     try {
-      window.history.replaceState(null, '', '/brochures');
+      window.history.replaceState(null, '', '/#/brochures');
     } catch {
       // ignore
     }
@@ -726,8 +736,8 @@ export function BrochuresShowcaseScreen({
                     onClick={() => openBrochureReader(book, page)}
                     className="oms-book-trigger group relative flex flex-col items-center sm:items-start text-left cursor-pointer"
                   >
-                    {/* Bottom-aligned Book Slot resting directly on top of shelf ledge */}
-                    <div className="relative flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[70px]">
+                    {/* Bottom-aligned Book Slot seated -6px onto the angled oak wood surface */}
+                    <div className="relative flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[91px] sm:pb-[93px]">
                       <div className="relative">
                         <span
                           role="button"
@@ -750,8 +760,8 @@ export function BrochuresShowcaseScreen({
                       </div>
                     </div>
 
-                    {/* Fixed 60px Metadata Rail under the shelf ledge */}
-                    <div className="absolute inset-x-0 bottom-0 h-[60px] pt-2.5 flex flex-col justify-start space-y-1.5">
+                    {/* Refined gallery label strip cleanly below the shelf under-shadow */}
+                    <div className="absolute inset-x-0 bottom-0 h-[66px] pt-2.5 flex flex-col justify-start space-y-1.5">
                       <p className="font-display text-[13px] sm:text-sm font-medium text-[#1c1917] leading-tight line-clamp-1">
                         {book.title}
                       </p>
@@ -834,7 +844,7 @@ export function BrochuresShowcaseScreen({
                     key={idx}
                     className="flex-none w-[calc((100%-16px)/2)] sm:w-[144px] flex flex-col justify-end animate-pulse"
                   >
-                    <div className="flex items-end justify-center pb-[70px]">
+                    <div className="flex items-end justify-center pb-[91px] sm:pb-[93px]">
                       <div
                         className={`w-[116px] sm:w-[138px] rounded-[2px] bg-[#ebe6dd] ${
                           idx % 3 === 0
@@ -889,8 +899,8 @@ export function BrochuresShowcaseScreen({
                               aria-label={`View details for ${item.title}`}
                               className="oms-book-trigger group relative flex flex-col items-center text-left cursor-pointer w-full"
                             >
-                              {/* True Uncropped 3D Hardcover resting directly on shelf ledge */}
-                              <div className="flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[70px]">
+                              {/* True Uncropped 3D Hardcover seated -6px onto the angled oak wood surface */}
+                              <div className="flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[91px] sm:pb-[93px]">
                                 <HardcoverBook3D
                                   brochure={item}
                                   overlay={
@@ -906,8 +916,8 @@ export function BrochuresShowcaseScreen({
                                 />
                               </div>
 
-                              {/* Fixed 60px Metadata Rail under the shelf ledge */}
-                              <div className="absolute inset-x-0 bottom-0 h-[60px] pt-2.5 flex flex-col justify-start">
+                              {/* Refined gallery label strip cleanly below the shelf under-shadow */}
+                              <div className="absolute inset-x-0 bottom-0 h-[66px] pt-2.5 flex flex-col justify-start">
                                 <h3 className="font-display text-[13px] sm:text-sm leading-tight text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-1">
                                   {item.title}
                                 </h3>
@@ -1215,7 +1225,7 @@ export function BrochuresShowcaseScreen({
                                       onClick={() => openBookQuickView(book)}
                                       className="oms-book-trigger group relative flex flex-col items-center text-left cursor-pointer w-full"
                                     >
-                                      <div className="relative flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[70px]">
+                                      <div className="relative flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[91px] sm:pb-[93px]">
                                         <div className="relative">
                                           <span
                                             role="button"
@@ -1241,7 +1251,7 @@ export function BrochuresShowcaseScreen({
                                         </div>
                                       </div>
 
-                                      <div className="absolute inset-x-0 bottom-0 h-[60px] pt-2.5 flex flex-col justify-start">
+                                      <div className="absolute inset-x-0 bottom-0 h-[66px] pt-2.5 flex flex-col justify-start">
                                         <p className="font-display text-[13px] sm:text-sm leading-tight text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-1">
                                           {book.title}
                                         </p>

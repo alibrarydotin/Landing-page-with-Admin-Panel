@@ -806,7 +806,18 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   } = useAuth();
   const [data, setData] = useState<PersistedData>(loadInitialData);
   const [liveCloudOrders, setLiveCloudOrders] = useState<Order[]>([]);
-  const [activeModule, setActiveModuleState] = useState<ModuleId>('overview');
+  const [activeModule, setActiveModuleState] = useState<ModuleId>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    const hash = window.location.hash.trim();
+    const match = hash.match(/^#\/(?:admin|oms-console)(?:\?([^#]*))?/i);
+    if (match && match[1]) {
+      const tabParam = new URLSearchParams(match[1]).get('tab');
+      if (tabParam && ALL_MODULE_IDS.includes(tabParam as ModuleId)) {
+        return tabParam as ModuleId;
+      }
+    }
+    return 'overview';
+  });
   const [selectedCustomPageId, setSelectedCustomPageId] = useState<string | null>(null);
   const [bulkEventsTab, setBulkEventsTab] = useState<BulkEventsTab>('inquiries');
   const [storefrontSection, setStorefrontSection] = useState<StorefrontSection>('home');
@@ -2129,6 +2140,34 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     return configured && configured.length > 0 ? configured : ['overview'];
   }, [activeRole, data.rolePermissions]);
 
+  const syncAdminTabToHash = (mod: ModuleId) => {
+    if (typeof window === 'undefined') return;
+    const hash = window.location.hash.trim().toLowerCase();
+    if (!hash.startsWith('#/admin') && !hash.startsWith('#/oms-console')) return;
+    const nextHash = `#/admin?tab=${encodeURIComponent(mod)}`;
+    if (window.location.hash !== nextHash) {
+      try {
+        window.history.replaceState(null, '', nextHash);
+      } catch {
+        // ignore restricted history environments
+      }
+    }
+  };
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const hash = window.location.hash.trim();
+      const match = hash.match(/^#\/(?:admin|oms-console)(?:\?([^#]*))?/i);
+      if (!match || !match[1]) return;
+      const tabParam = new URLSearchParams(match[1]).get('tab');
+      if (tabParam && ALL_MODULE_IDS.includes(tabParam as ModuleId)) {
+        setActiveModuleState(tabParam as ModuleId);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const setActiveModule = (mod: ModuleId) => {
     if (!allowedModulesForActiveRole.includes(mod)) {
       showToast(`"${activeRole}" role does not have permission for this module`);
@@ -2139,6 +2178,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       setStorefrontNavNonce((n) => n + 1);
     }
     setActiveModuleState(mod);
+    syncAdminTabToHash(mod);
   };
 
   const openCustomPage = (pageId: string) => {
@@ -2148,6 +2188,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }
     setSelectedCustomPageId(pageId);
     setActiveModuleState('custom-page');
+    syncAdminTabToHash('custom-page');
   };
 
   const openStorefrontSection = (sec: StorefrontSection) => {
@@ -2158,6 +2199,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     setStorefrontSection(sec);
     setStorefrontNavNonce((n) => n + 1);
     setActiveModuleState('storefront-preview');
+    syncAdminTabToHash('storefront-preview');
   };
 
   const setActiveRole = (role: string, options?: { silent?: boolean }) => {
@@ -2165,7 +2207,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     const nextAllowed =
       role === 'Store Owner' ? ALL_MODULE_IDS : (data.rolePermissions[role] ?? ['overview']);
     if (!nextAllowed.includes(activeModule)) {
-      setActiveModuleState(nextAllowed[0] ?? 'overview');
+      const fallback = nextAllowed[0] ?? 'overview';
+      setActiveModuleState(fallback);
+      syncAdminTabToHash(fallback);
     }
     if (!options?.silent) {
       showToast(`Switched active view to ${role}`);
