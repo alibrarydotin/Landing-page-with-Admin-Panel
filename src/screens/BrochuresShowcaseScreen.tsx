@@ -5,6 +5,8 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Edit3,
   FolderPlus,
@@ -49,6 +51,16 @@ const DEFAULT_FILTER_CATEGORIES = [
 ];
 
 const SUGGESTED_STACK_NAMES = ['Favorite Recipes', 'Must Read', 'Seasonal Picks'];
+const MAX_BOOKS_PER_SHELF = 15;
+
+function chunkItems<T>(items: T[], size: number): T[][] {
+  if (items.length <= size) return items.length > 0 ? [items] : [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
 
 function parseBrochureDeepLink(): { id: string | null; page: number } {
   if (typeof window === 'undefined') return { id: null, page: 1 };
@@ -73,14 +85,18 @@ function parseBrochureDeepLink(): { id: string | null; page: number } {
   return { id: null, page: 1 };
 }
 
-function BookSpineCover({
+/**
+ * Realistic 3D Hardcover Book preserving the cover's true uncropped original aspect ratio
+ * (A4, A5, square, or wide horizontal brochures).
+ */
+function HardcoverBook3D({
   brochure,
-  className = '',
-  compact = false,
+  variant = 'shelf',
+  overlay,
 }: {
   brochure: BrochureRecord;
-  className?: string;
-  compact?: boolean;
+  variant?: 'shelf' | 'modal';
+  overlay?: React.ReactNode;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
   const showImage = Boolean(brochure.coverThumbnailUrl && !imgFailed);
@@ -89,61 +105,192 @@ function BookSpineCover({
     setImgFailed(false);
   }, [brochure.coverThumbnailUrl]);
 
+  const imgHeightClass =
+    variant === 'modal'
+      ? 'max-h-[260px] sm:max-h-[300px] max-w-full'
+      : 'max-h-[165px] sm:max-h-[215px] max-w-full';
+
+  const fallbackSizeClass =
+    variant === 'modal'
+      ? 'w-[175px] h-[240px] sm:w-[195px] sm:h-[265px] p-5'
+      : 'w-[116px] h-[158px] sm:w-[148px] sm:h-[202px] p-3.5';
+
   return (
-    <div
-      className={`relative aspect-[3/4] w-full overflow-hidden rounded-[2px] bg-[#2a2421] text-[#fbf9f5] shadow-[-3px_0_6px_rgba(28,25,23,0.12),6px_12px_22px_-8px_rgba(28,25,23,0.34)] transition-all duration-300 ease-out group-hover:-translate-y-1 group-hover:shadow-[-4px_0_8px_rgba(28,25,23,0.14),10px_18px_28px_-10px_rgba(28,25,23,0.42)] ${className}`}
-    >
-      {showImage ? (
-        <img
-          src={brochure.coverThumbnailUrl}
-          alt={brochure.title}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover"
-        />
-      ) : (
-        <div
-          className={`w-full h-full flex flex-col justify-between bg-gradient-to-br from-[#3a312b] via-[#27211d] to-[#171412] ${
-            compact ? 'p-3' : 'p-4'
-          }`}
-        >
-          <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#d6cfc2] truncate">
-            {brochure.category}
-          </span>
-          <div>
-            <h3
-              className={`font-display leading-snug text-[#fbf9f5] line-clamp-3 ${
-                compact ? 'text-sm' : 'text-base sm:text-lg'
-              }`}
+    <div className="oms-book-perspective relative inline-flex max-w-full items-end justify-center">
+      <div className="oms-book-3d max-w-full">
+        {/* Main Uncropped Cover Face */}
+        <div className="relative overflow-hidden rounded-l-[1px] bg-[#2a2421] text-[#fbf9f5]">
+          {showImage ? (
+            <img
+              src={brochure.coverThumbnailUrl}
+              alt={brochure.title}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              draggable={false}
+              onError={() => setImgFailed(true)}
+              className={`block h-auto w-auto object-contain select-none ${imgHeightClass}`}
+            />
+          ) : (
+            <div
+              className={`flex flex-col justify-between bg-gradient-to-br from-[#3a312b] via-[#27211d] to-[#171412] ${fallbackSizeClass}`}
             >
-              {brochure.title}
-            </h3>
-            <div className="w-7 h-px bg-[#d6cfc2]/45 mt-2.5" />
-          </div>
-          <span className="font-mono text-[9px] tabular-nums text-[#a8a29e]">
-            {brochure.totalPages} {brochure.totalPages === 1 ? 'Page' : 'Pages'}
-          </span>
+              <span className="font-mono text-[8px] sm:text-[9px] uppercase tracking-[0.16em] text-[#d6cfc2] truncate">
+                {brochure.category}
+              </span>
+              <div>
+                <h3
+                  className={`font-display leading-snug text-[#fbf9f5] line-clamp-3 ${
+                    variant === 'modal' ? 'text-xl' : 'text-sm sm:text-base'
+                  }`}
+                >
+                  {brochure.title}
+                </h3>
+                <div className="w-7 h-px bg-[#d6cfc2]/45 mt-2" />
+              </div>
+              <span className="font-mono text-[9px] tabular-nums text-[#a8a29e]">
+                {brochure.totalPages} {brochure.totalPages === 1 ? 'Page' : 'Pages'}
+              </span>
+            </div>
+          )}
+
+          {/* Realistic Left Book Spine Crease Gradient */}
+          <div
+            aria-hidden="true"
+            className="oms-book-spine-sheen absolute inset-y-0 left-0 w-[14px] pointer-events-none"
+          />
+
+          {/* Subtle Cover Edge Sheen */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 ring-1 ring-inset ring-black/10 pointer-events-none"
+          />
+
+          {overlay}
+        </div>
+
+        {/* Crisp 3D Stacked Paper Page Edges along Right Side */}
+        <div aria-hidden="true" className="oms-book-page-edges" />
+
+        {/* True 3D Depth Face revealed during interactive hover tilt */}
+        <div aria-hidden="true" className="oms-book-side-depth" />
+      </div>
+
+      {/* Grounded Ambient Contact Shadow resting on the shelf ledge */}
+      <div aria-hidden="true" className="oms-book-contact-shadow" />
+    </div>
+  );
+}
+
+/**
+ * Horizontal sliding bookshelf rack holding up to 15 bottom-aligned 3D books on an architectural shelf ledge.
+ * Mobile (<640px): shows 2 full books side-by-side with smooth swipe snapping.
+ * Desktop: natural variable-width placement + subtle left/right scroll chevrons.
+ */
+function SlidingShelfRack({
+  label,
+  countLabel,
+  headerSlot,
+  children,
+}: {
+  label?: string;
+  countLabel?: string;
+  headerSlot?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollState = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollState();
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const ro = new ResizeObserver(updateScrollState);
+    ro.observe(el);
+    window.addEventListener('resize', updateScrollState);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateScrollState);
+    };
+  }, [updateScrollState, children]);
+
+  const scrollByAmount = (direction: -1 | 1) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = Math.max(260, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({ left: direction * distance, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="space-y-2.5">
+      {(label || headerSlot) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {headerSlot ? (
+            headerSlot
+          ) : (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#44403c] shrink-0" aria-hidden="true" />
+              <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#44403c] truncate">
+                {label}
+              </h2>
+            </div>
+          )}
+          {countLabel && !headerSlot && (
+            <span className="font-mono text-[10px] tabular-nums text-[#78716c] shrink-0">
+              {countLabel}
+            </span>
+          )}
         </div>
       )}
 
-      {/* Realistic 3D book-spine hinge crease & glossy page edge highlight */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-y-0 left-0 w-[10px] bg-gradient-to-r from-black/38 via-white/20 to-transparent pointer-events-none"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-y-0 left-[10px] w-px bg-black/15 pointer-events-none"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-y-0 right-0 w-[2px] bg-gradient-to-l from-white/28 to-transparent pointer-events-none"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 ring-1 ring-inset ring-black/10 pointer-events-none"
-      />
+      <div className="relative group/rack">
+        {/* Desktop Left Scroll Chevron */}
+        {canScrollLeft && (
+          <button
+            type="button"
+            onClick={() => scrollByAmount(-1)}
+            aria-label="Scroll shelf left"
+            className="hidden md:flex absolute left-1 top-[92px] z-20 w-9 h-9 rounded-full items-center justify-center bg-[#fbf9f5]/95 border border-[#d6cfc2] text-[#1c1917] shadow-md hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-all opacity-0 group-hover/rack:opacity-100 focus:opacity-100 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Desktop Right Scroll Chevron */}
+        {canScrollRight && (
+          <button
+            type="button"
+            onClick={() => scrollByAmount(1)}
+            aria-label="Scroll shelf right"
+            className="hidden md:flex absolute right-1 top-[92px] z-20 w-9 h-9 rounded-full items-center justify-center bg-[#fbf9f5]/95 border border-[#d6cfc2] text-[#1c1917] shadow-md hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-all opacity-0 group-hover/rack:opacity-100 focus:opacity-100 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* Continuous Architectural Bookshelf Ledge aligned strictly beneath the books' bottom baseline (bottom-[68px]) */}
+        <div
+          aria-hidden="true"
+          className="oms-shelf-ledge pointer-events-none absolute inset-x-0 bottom-[60px] h-[11px] sm:h-[12px] rounded-[2px] z-0"
+        />
+
+        {/* Scrollable Track: Books rest directly on the shelf ledge; fixed 68px metadata rail sits underneath */}
+        <div
+          ref={scrollRef}
+          onScroll={updateScrollState}
+          className="oms-shelf-scrollbar relative z-10 flex items-end gap-4 sm:gap-7 overflow-x-auto snap-x snap-mandatory scroll-smooth px-2 sm:px-4 pt-4"
+        >
+          {children}
+        </div>
+      </div>
     </div>
   );
 }
@@ -272,7 +419,7 @@ export function BrochuresShowcaseScreen({
         return { book, page, total, pct };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
-      .slice(0, 10);
+      .slice(0, MAX_BOOKS_PER_SHELF);
   }, [readingHistory, brochureById]);
 
   const categories = useMemo(() => {
@@ -296,6 +443,38 @@ export function BrochuresShowcaseScreen({
       );
     });
   }, [brochures, activeCategory, searchQuery]);
+
+  // Organize library into 15-book horizontal sliding shelf racks (grouped by category in All view)
+  const libraryShelves = useMemo(() => {
+    const isFiltering = activeCategory !== 'All' || Boolean(searchQuery.trim());
+    if (isFiltering) {
+      const baseLabel = activeCategory !== 'All' ? activeCategory : 'Search Results';
+      return chunkItems(filtered, MAX_BOOKS_PER_SHELF).map((items, idx, arr) => ({
+        key: `filtered-${baseLabel}-${idx}`,
+        label: arr.length > 1 ? `${baseLabel} · Shelf ${idx + 1}` : baseLabel,
+        items,
+      }));
+    }
+
+    const grouped = new Map<string, BrochureRecord[]>();
+    filtered.forEach((b) => {
+      const cat = b.category?.trim() || 'Featured Editions';
+      if (!grouped.has(cat)) grouped.set(cat, []);
+      grouped.get(cat)!.push(b);
+    });
+
+    const rows: Array<{ key: string; label: string; items: BrochureRecord[] }> = [];
+    grouped.forEach((books, cat) => {
+      chunkItems(books, MAX_BOOKS_PER_SHELF).forEach((chunk, idx, arr) => {
+        rows.push({
+          key: `cat-${cat}-${idx}`,
+          label: arr.length > 1 ? `${cat} · Shelf ${idx + 1}` : cat,
+          items: chunk,
+        });
+      });
+    });
+    return rows;
+  }, [filtered, activeCategory, searchQuery]);
 
   const totalSavedBooksAcrossStacks = useMemo(() => {
     const ids = new Set<string>();
@@ -464,7 +643,7 @@ export function BrochuresShowcaseScreen({
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10">
         {/* Compact Editorial Library Heading & Primary View Switch */}
         <section className="flex flex-col md:flex-row md:items-end justify-between gap-5 pb-6 border-b border-[#e5ded3]">
           <div className="max-w-xl">
@@ -475,8 +654,8 @@ export function BrochuresShowcaseScreen({
               Brochures, Books &amp; Catalogs
             </h1>
             <p className="text-sm text-[#57534e] mt-1.5 leading-relaxed">
-              Browse curated editions, resume where you left off, and organize personal reading
-              stacks.
+              Every edition sits in its true original proportion. Browse by shelf, resume reading,
+              or curate your own stacks.
             </p>
           </div>
 
@@ -530,74 +709,72 @@ export function BrochuresShowcaseScreen({
           </div>
         </section>
 
-        {/* Continue Reading Horizontal Shelf (only when history matches published books) */}
+        {/* Continue Reading Horizontal 3D Bookshelf Rack */}
         {!loading && !error && continueReadingItems.length > 0 && activeTab === 'library' && (
-          <section aria-label="Continue Reading" className="space-y-3.5">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#1c1917]" aria-hidden="true" />
-                <h2 className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#44403c]">
-                  Continue Reading
-                </h2>
-              </div>
-              <span className="font-mono text-[10px] tabular-nums text-[#78716c]">
-                {continueReadingItems.length} recent
-              </span>
-            </div>
-
-            <div className="relative">
-              <div className="flex items-stretch gap-4 overflow-x-auto pb-4 pt-1 snap-x snap-mandatory [scrollbar-width:thin]">
-                {continueReadingItems.map(({ book, page, total, pct }) => (
-                  <div
-                    key={book.id}
-                    className="group relative flex-none w-[124px] sm:w-[136px] snap-start flex flex-col"
+          <section aria-label="Continue Reading">
+            <SlidingShelfRack
+              label="Continue Reading"
+              countLabel={`${continueReadingItems.length} recent`}
+            >
+              {continueReadingItems.map(({ book, page, total, pct }) => (
+                <article
+                  key={book.id}
+                  className="relative flex-none w-[calc((100%-16px)/2)] sm:w-auto sm:max-w-[260px] snap-start flex flex-col justify-end"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openBrochureReader(book, page)}
+                    className="oms-book-trigger group relative flex flex-col items-center sm:items-start text-left cursor-pointer"
                   >
-                    <button
-                      type="button"
-                      onClick={(e) => handleDismissHistory(e, book.id)}
-                      aria-label={`Remove ${book.title} from Continue Reading`}
-                      title="Remove from history"
-                      className="absolute -top-1.5 -right-1.5 z-10 w-5 h-5 rounded-full bg-[#1c1917] text-[#fbf9f5] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shadow-sm"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openBrochureReader(book, page)}
-                      className="text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1c1917]"
-                    >
-                      <BookSpineCover brochure={book} compact />
-                      <div className="mt-2.5 space-y-1.5">
-                        <p className="text-[12px] font-medium text-[#1c1917] leading-snug line-clamp-1">
-                          {book.title}
-                        </p>
-                        <div className="h-[3px] w-full bg-[#e5ded3] overflow-hidden rounded-full">
-                          <div
-                            className="h-full bg-[#1c1917] transition-all duration-300"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <p className="font-mono text-[10px] tabular-nums text-[#78716c]">
-                          Page {page} / {total}
-                        </p>
+                    {/* Bottom-aligned Book Slot resting directly on top of shelf ledge */}
+                    <div className="relative flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[70px]">
+                      <div className="relative">
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => handleDismissHistory(e, book.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setReadingHistory(removeReadingHistoryItem(book.id));
+                            }
+                          }}
+                          aria-label={`Remove ${book.title} from Continue Reading`}
+                          title="Remove from history"
+                          className="absolute -top-2 -right-2 z-20 w-5 h-5 rounded-full bg-[#1c1917] text-[#fbf9f5] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shadow-md"
+                        >
+                          <X className="w-3 h-3" />
+                        </span>
+                        <HardcoverBook3D brochure={book} />
                       </div>
-                    </button>
-                  </div>
-                ))}
-              </div>
-              {/* Subtle architectural shelf line */}
-              <div
-                aria-hidden="true"
-                className="h-px w-full bg-gradient-to-r from-[#d6cfc2] via-[#e5ded3] to-transparent"
-              />
-            </div>
+                    </div>
+
+                    {/* Fixed 60px Metadata Rail under the shelf ledge */}
+                    <div className="absolute inset-x-0 bottom-0 h-[60px] pt-2.5 flex flex-col justify-start space-y-1.5">
+                      <p className="font-display text-[13px] sm:text-sm font-medium text-[#1c1917] leading-tight line-clamp-1">
+                        {book.title}
+                      </p>
+                      <div className="h-[3px] w-full bg-[#e5ded3] overflow-hidden rounded-full">
+                        <div
+                          className="h-full bg-[#1c1917] transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <p className="font-mono text-[10px] tabular-nums text-[#78716c]">
+                        Page {page} / {total}
+                      </p>
+                    </div>
+                  </button>
+                </article>
+              ))}
+            </SlidingShelfRack>
           </section>
         )}
 
-        {/* TAB 1: All Books Compact Digital Library Grid */}
+        {/* TAB 1: All Books Bottom-Aligned 3D Bookshelf Racks */}
         {activeTab === 'library' && (
-          <div className="space-y-6">
+          <div className="space-y-8">
             {/* Search & Category Filter Row */}
             <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="relative w-full sm:w-72 shrink-0">
@@ -649,24 +826,35 @@ export function BrochuresShowcaseScreen({
               </div>
             </section>
 
-            {/* Bookshelf Grid States */}
+            {/* Bookshelf Rack States */}
             {loading ? (
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 md:gap-5 lg:grid-cols-5 lg:gap-6 pt-2">
-                {Array.from({ length: 10 }).map((_, idx) => (
-                  <div key={idx} className="space-y-2.5 animate-pulse">
-                    <div className="aspect-[3/4] w-full rounded-[2px] bg-[#ebe6dd]" />
-                    <div className="h-3.5 w-4/5 bg-[#ebe6dd]" />
-                    <div className="h-2.5 w-1/2 bg-[#ebe6dd]" />
+              <SlidingShelfRack label="Loading Bookshelf">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex-none w-[calc((100%-16px)/2)] sm:w-[144px] flex flex-col justify-end animate-pulse"
+                  >
+                    <div className="flex items-end justify-center pb-[70px]">
+                      <div
+                        className={`w-[116px] sm:w-[138px] rounded-[2px] bg-[#ebe6dd] ${
+                          idx % 3 === 0
+                            ? 'h-[160px] sm:h-[205px]'
+                            : idx % 3 === 1
+                              ? 'h-[135px] sm:h-[170px]'
+                              : 'h-[145px] sm:h-[188px]'
+                        }`}
+                      />
+                    </div>
                   </div>
                 ))}
-              </div>
+              </SlidingShelfRack>
             ) : error ? (
               <div className="py-16 text-center max-w-md mx-auto">
                 <BookOpen className="w-7 h-7 text-[#a8a29e] mx-auto mb-3" />
                 <h2 className="font-display text-2xl text-[#1c1917] mb-1.5">Library Unavailable</h2>
                 <p className="text-sm text-[#57534e]">{error}</p>
               </div>
-            ) : filtered.length === 0 ? (
+            ) : libraryShelves.length === 0 ? (
               <div className="py-16 text-center max-w-md mx-auto">
                 <BookOpen className="w-7 h-7 text-[#a8a29e] mx-auto mb-3" />
                 <h2 className="font-display text-2xl text-[#1c1917] mb-1.5">
@@ -679,94 +867,79 @@ export function BrochuresShowcaseScreen({
                 </p>
               </div>
             ) : (
-              <section aria-label="Digital Bookshelf">
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 md:gap-5 lg:grid-cols-5 lg:gap-6 pt-2">
-                  {filtered.map((item) => {
-                    const isPremium = getEffectiveAccessType(item) === 'PAID';
-                    const savedCount = getStackIdsForBook(userStacks, item.id).length;
-                    const progress = historyById.get(item.id);
-                    const progressPct = progress
-                      ? Math.max(
-                          4,
-                          Math.min(
-                            100,
-                            Math.round(
-                              (progress.lastPage / Math.max(1, progress.totalPages)) * 100
-                            )
-                          )
-                        )
-                      : 0;
+              <div className="space-y-10">
+                {libraryShelves.map((shelf) => (
+                  <section key={shelf.key} aria-label={shelf.label}>
+                    <SlidingShelfRack
+                      label={shelf.label}
+                      countLabel={`${shelf.items.length} ${shelf.items.length === 1 ? 'book' : 'books'}`}
+                    >
+                      {shelf.items.map((item) => {
+                        const isPremium = getEffectiveAccessType(item) === 'PAID';
+                        const savedCount = getStackIdsForBook(userStacks, item.id).length;
 
-                    return (
-                      <article key={item.id} className="group flex flex-col">
-                        <button
-                          type="button"
-                          onClick={() => openBookQuickView(item)}
-                          className="relative text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1c1917] rounded-[2px]"
-                          aria-label={`View details for ${item.title}`}
-                        >
-                          <BookSpineCover brochure={item} />
-
-                          {/* Subtle saved-in-stack indicator pill on cover */}
-                          {savedCount > 0 && (
-                            <span
-                              title={`Saved in ${savedCount} stack${savedCount === 1 ? '' : 's'}`}
-                              className="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#1c1917]/82 backdrop-blur-xs text-[#fbf9f5] flex items-center justify-center shadow-sm"
-                            >
-                              <Bookmark className="w-3 h-3 fill-current" />
-                            </span>
-                          )}
-
-                          {/* Bottom shelf hairline progress if started */}
-                          {progress && progress.lastPage > 1 && (
-                            <div
-                              aria-hidden="true"
-                              className="absolute inset-x-0 bottom-0 h-[3px] bg-black/25"
-                            >
-                              <div
-                                className="h-full bg-[#fbf9f5]"
-                                style={{ width: `${progressPct}%` }}
-                              />
-                            </div>
-                          )}
-                        </button>
-
-                        {/* Compact Book Metadata Under Cover */}
-                        <div className="pt-2.5 space-y-1 flex-1 flex flex-col">
-                          <button
-                            type="button"
-                            onClick={() => openBookQuickView(item)}
-                            className="text-left font-display text-[15px] sm:text-base leading-snug text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-2 cursor-pointer"
+                        return (
+                          <article
+                            key={item.id}
+                            className="flex-none w-[calc((100%-16px)/2)] sm:w-auto sm:max-w-[260px] snap-start flex flex-col justify-end"
                           >
-                            {item.title}
-                          </button>
-
-                          <div className="mt-auto pt-0.5 flex items-center justify-between gap-2 text-[10px] text-[#78716c]">
-                            <span className="font-mono tabular-nums truncate">
-                              {item.totalPages} {item.totalPages === 1 ? 'pg' : 'pgs'}
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-0.5 font-mono uppercase tracking-[0.12em] font-medium px-1.5 py-0.5 rounded-[2px] shrink-0 ${
-                                isPremium
-                                  ? 'bg-amber-100/90 text-amber-900 border border-amber-300/70'
-                                  : 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                              }`}
+                            <button
+                              type="button"
+                              onClick={() => openBookQuickView(item)}
+                              aria-label={`View details for ${item.title}`}
+                              className="oms-book-trigger group relative flex flex-col items-center text-left cursor-pointer w-full"
                             >
-                              {isPremium && <Lock className="w-2.5 h-2.5" />}
-                              {isPremium ? 'PREMIUM' : 'FREE'}
-                            </span>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
+                              {/* True Uncropped 3D Hardcover resting directly on shelf ledge */}
+                              <div className="flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[70px]">
+                                <HardcoverBook3D
+                                  brochure={item}
+                                  overlay={
+                                    savedCount > 0 ? (
+                                      <span
+                                        title={`Saved in ${savedCount} stack${savedCount === 1 ? '' : 's'}`}
+                                        className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#1c1917]/84 text-[#fbf9f5] flex items-center justify-center shadow-sm"
+                                      >
+                                        <Bookmark className="w-2.5 h-2.5 fill-current" />
+                                      </span>
+                                    ) : undefined
+                                  }
+                                />
+                              </div>
+
+                              {/* Fixed 60px Metadata Rail under the shelf ledge */}
+                              <div className="absolute inset-x-0 bottom-0 h-[60px] pt-2.5 flex flex-col justify-start">
+                                <h3 className="font-display text-[13px] sm:text-sm leading-tight text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-1">
+                                  {item.title}
+                                </h3>
+                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[#78716c]">
+                                  <span className="font-mono tabular-nums truncate">
+                                    {item.totalPages} {item.totalPages === 1 ? 'pg' : 'pgs'}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 font-mono uppercase tracking-[0.1em] font-medium px-1.5 py-0.5 rounded-[2px] shrink-0 ${
+                                      isPremium
+                                        ? 'bg-amber-100/90 text-amber-900 border border-amber-300/70'
+                                        : 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                                    }`}
+                                  >
+                                    {isPremium && <Lock className="w-2.5 h-2.5" />}
+                                    {isPremium ? 'PREMIUM' : 'FREE'}
+                                  </span>
+                                </div>
+                              </div>
+                            </button>
+                          </article>
+                        );
+                      })}
+                    </SlidingShelfRack>
+                  </section>
+                ))}
+              </div>
             )}
           </div>
         )}
 
-        {/* TAB 2: My Stacks (Architectural Editable Bookshelf Tracks) */}
+        {/* TAB 2: My Stacks (Architectural Bottom-Aligned 3D Bookshelf Racks) */}
         {activeTab === 'stacks' && (
           <section aria-label="My Reading Stacks" className="space-y-8">
             {/* Create New Stack Bar */}
@@ -774,7 +947,7 @@ export function BrochuresShowcaseScreen({
               <div>
                 <h2 className="font-display text-2xl text-[#1c1917]">Curate Your Reading Stacks</h2>
                 <p className="text-xs sm:text-sm text-[#57534e] mt-0.5">
-                  Organize your favorite books and catalogs into custom shelves saved on this device
+                  Organize favorite books and catalogs onto personal sliding shelves saved locally
                   {totalSavedBooksAcrossStacks > 0
                     ? ` · ${totalSavedBooksAcrossStacks} saved`
                     : ''}
@@ -833,131 +1006,132 @@ export function BrochuresShowcaseScreen({
                 </div>
               </div>
             ) : (
-              <div className="space-y-8">
+              <div className="space-y-10">
                 {userStacks.map((stack) => {
                   const stackBooks = stack.brochureIds
                     .map((id) => brochureById.get(id))
                     .filter((b): b is BrochureRecord => Boolean(b));
+                  const stackChunks = chunkItems(stackBooks, MAX_BOOKS_PER_SHELF);
                   const isEditing = editingStackId === stack.id;
                   const isConfirmingDelete = confirmDeleteStackId === stack.id;
                   const isPickingBooks = addBookPickerStackId === stack.id;
 
-                  return (
-                    <article
-                      key={stack.id}
-                      className="border-b border-[#d6cfc2] pb-6 space-y-4"
-                    >
-                      {/* Architectural Shelf Header */}
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          {isEditing ? (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                commitRenameStack(stack.id);
-                              }}
-                              className="flex items-center gap-2 w-full max-w-sm"
-                            >
-                              <input
-                                type="text"
-                                autoFocus
-                                maxLength={48}
-                                value={editingStackName}
-                                onChange={(e) => setEditingStackName(e.target.value)}
-                                aria-label="Edit stack name"
-                                className="flex-1 h-8 px-2.5 bg-white border border-[#1c1917] text-sm font-medium text-[#1c1917] focus:outline-none"
-                              />
-                              <button
-                                type="submit"
-                                className="h-8 px-2.5 bg-[#1c1917] text-[#fbf9f5] text-[11px] font-medium cursor-pointer"
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingStackId(null)}
-                                className="h-8 px-2 border border-[#d6cfc2] bg-white text-[#57534e] text-[11px] cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </form>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => startRenameStack(stack)}
-                                title="Click to rename stack"
-                                className="font-display text-2xl text-[#1c1917] hover:underline underline-offset-4 truncate cursor-pointer text-left"
-                              >
-                                {stack.name}
-                              </button>
-                              <span className="font-mono text-[10px] tabular-nums uppercase tracking-[0.14em] text-[#78716c] shrink-0">
-                                {stackBooks.length} {stackBooks.length === 1 ? 'book' : 'books'}
-                              </span>
-                            </>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAddBookPickerStackId(isPickingBooks ? null : stack.id)
-                            }
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 border text-[11px] font-medium transition-colors cursor-pointer ${
-                              isPickingBooks
-                                ? 'bg-[#1c1917] text-[#fbf9f5] border-[#1c1917]'
-                                : 'bg-white text-[#1c1917] border-[#d6cfc2] hover:border-[#1c1917]'
-                            }`}
+                  const stackHeader = (
+                    <div className="w-full flex flex-wrap items-center justify-between gap-3 pb-1">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {isEditing ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              commitRenameStack(stack.id);
+                            }}
+                            className="flex items-center gap-2 w-full max-w-sm"
                           >
-                            <Plus className="w-3 h-3" />
-                            Add Books
-                          </button>
-
-                          {!isEditing && (
+                            <input
+                              type="text"
+                              autoFocus
+                              maxLength={48}
+                              value={editingStackName}
+                              onChange={(e) => setEditingStackName(e.target.value)}
+                              aria-label="Edit stack name"
+                              className="flex-1 h-8 px-2.5 bg-white border border-[#1c1917] text-sm font-medium text-[#1c1917] focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              className="h-8 px-2.5 bg-[#1c1917] text-[#fbf9f5] text-[11px] font-medium cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingStackId(null)}
+                              className="h-8 px-2 border border-[#d6cfc2] bg-white text-[#57534e] text-[11px] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </form>
+                        ) : (
+                          <>
                             <button
                               type="button"
                               onClick={() => startRenameStack(stack)}
-                              aria-label={`Rename ${stack.name}`}
-                              title="Rename stack"
-                              className="p-1.5 border border-[#e5ded3] bg-white text-[#57534e] hover:text-[#1c1917] hover:border-[#1c1917] transition-colors cursor-pointer"
+                              title="Click to rename stack"
+                              className="font-display text-2xl text-[#1c1917] hover:underline underline-offset-4 truncate cursor-pointer text-left"
                             >
-                              <Edit3 className="w-3.5 h-3.5" />
+                              {stack.name}
                             </button>
-                          )}
-
-                          {isConfirmingDelete ? (
-                            <div className="inline-flex items-center gap-1 pl-1">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteStack(stack.id)}
-                                className="px-2.5 py-1.5 bg-[#9f1239] text-white text-[11px] font-medium cursor-pointer"
-                              >
-                                Delete
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteStackId(null)}
-                                className="px-2 py-1.5 border border-[#d6cfc2] bg-white text-[#57534e] text-[11px] cursor-pointer"
-                              >
-                                Keep
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteStackId(stack.id)}
-                              aria-label={`Delete ${stack.name}`}
-                              title="Delete stack"
-                              className="p-1.5 border border-[#e5ded3] bg-white text-[#78716c] hover:text-[#9f1239] hover:border-[#fecdd3] transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
+                            <span className="font-mono text-[10px] tabular-nums uppercase tracking-[0.14em] text-[#78716c] shrink-0">
+                              {stackBooks.length} {stackBooks.length === 1 ? 'book' : 'books'}
+                            </span>
+                          </>
+                        )}
                       </div>
 
-                      {/* Inline Book Picker for adding/removing titles in this stack */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAddBookPickerStackId(isPickingBooks ? null : stack.id)
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 border text-[11px] font-medium transition-colors cursor-pointer ${
+                            isPickingBooks
+                              ? 'bg-[#1c1917] text-[#fbf9f5] border-[#1c1917]'
+                              : 'bg-white text-[#1c1917] border-[#d6cfc2] hover:border-[#1c1917]'
+                          }`}
+                        >
+                          <Plus className="w-3 h-3" />
+                          Add Books
+                        </button>
+
+                        {!isEditing && (
+                          <button
+                            type="button"
+                            onClick={() => startRenameStack(stack)}
+                            aria-label={`Rename ${stack.name}`}
+                            title="Rename stack"
+                            className="p-1.5 border border-[#e5ded3] bg-white text-[#57534e] hover:text-[#1c1917] hover:border-[#1c1917] transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        {isConfirmingDelete ? (
+                          <div className="inline-flex items-center gap-1 pl-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStack(stack.id)}
+                              className="px-2.5 py-1.5 bg-[#9f1239] text-white text-[11px] font-medium cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteStackId(null)}
+                              className="px-2 py-1.5 border border-[#d6cfc2] bg-white text-[#57534e] text-[11px] cursor-pointer"
+                            >
+                              Keep
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteStackId(stack.id)}
+                            aria-label={`Delete ${stack.name}`}
+                            title="Delete stack"
+                            className="p-1.5 border border-[#e5ded3] bg-white text-[#78716c] hover:text-[#9f1239] hover:border-[#fecdd3] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+
+                  return (
+                    <article key={stack.id} className="space-y-4">
+                      {stackHeader}
+
+                      {/* Inline Book Picker */}
                       {isPickingBooks && (
                         <div className="p-3.5 bg-white border border-[#e5ded3] space-y-2.5">
                           <div className="flex items-center justify-between">
@@ -1007,7 +1181,6 @@ export function BrochuresShowcaseScreen({
                         </div>
                       )}
 
-                      {/* Architectural Bookshelf Track */}
                       {stackBooks.length === 0 ? (
                         <div className="py-7 px-4 bg-[#f5f1ea]/65 border border-dashed border-[#d6cfc2] flex flex-col sm:flex-row items-center justify-between gap-3">
                           <p className="text-xs text-[#57534e]">
@@ -1024,49 +1197,76 @@ export function BrochuresShowcaseScreen({
                           </button>
                         </div>
                       ) : (
-                        <div className="relative">
-                          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 md:gap-5 lg:grid-cols-5 lg:gap-6">
-                            {stackBooks.map((book) => {
-                              const isPremium = getEffectiveAccessType(book) === 'PAID';
-                              return (
-                                <div key={book.id} className="group relative flex flex-col">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleBookInStack(stack.id, book.id)}
-                                    aria-label={`Remove ${book.title} from ${stack.name}`}
-                                    title="Remove from stack"
-                                    className="absolute -top-1.5 -right-1.5 z-10 w-6 h-6 rounded-full bg-[#1c1917] text-[#fbf9f5] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shadow-sm"
+                        <div className="space-y-6">
+                          {stackChunks.map((chunk, chunkIdx) => (
+                            <SlidingShelfRack
+                              key={`${stack.id}-row-${chunkIdx}`}
+                              label={stackChunks.length > 1 ? `Shelf ${chunkIdx + 1}` : undefined}
+                            >
+                              {chunk.map((book) => {
+                                const isPremium = getEffectiveAccessType(book) === 'PAID';
+                                return (
+                                  <article
+                                    key={book.id}
+                                    className="flex-none w-[calc((100%-16px)/2)] sm:w-auto sm:max-w-[260px] snap-start flex flex-col justify-end"
                                   >
-                                    <X className="w-3 h-3" />
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => openBookQuickView(book)}
-                                    className="text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1c1917]"
-                                  >
-                                    <BookSpineCover brochure={book} />
-                                  </button>
-
-                                  <div className="pt-2 flex items-start justify-between gap-2">
                                     <button
                                       type="button"
                                       onClick={() => openBookQuickView(book)}
-                                      className="text-left font-display text-sm leading-snug text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-2 cursor-pointer"
+                                      className="oms-book-trigger group relative flex flex-col items-center text-left cursor-pointer w-full"
                                     >
-                                      {book.title}
+                                      <div className="relative flex items-end justify-center w-full min-h-[168px] sm:min-h-[218px] pb-[70px]">
+                                        <div className="relative">
+                                          <span
+                                            role="button"
+                                            tabIndex={0}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleToggleBookInStack(stack.id, book.id);
+                                            }}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter' || e.key === ' ') {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                handleToggleBookInStack(stack.id, book.id);
+                                              }
+                                            }}
+                                            aria-label={`Remove ${book.title} from ${stack.name}`}
+                                            title="Remove from stack"
+                                            className="absolute -top-2 -right-2 z-20 w-5 h-5 rounded-full bg-[#1c1917] text-[#fbf9f5] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shadow-md"
+                                          >
+                                            <X className="w-3 h-3" />
+                                          </span>
+                                          <HardcoverBook3D brochure={book} />
+                                        </div>
+                                      </div>
+
+                                      <div className="absolute inset-x-0 bottom-0 h-[60px] pt-2.5 flex flex-col justify-start">
+                                        <p className="font-display text-[13px] sm:text-sm leading-tight text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-1">
+                                          {book.title}
+                                        </p>
+                                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[#78716c]">
+                                          <span className="font-mono tabular-nums truncate">
+                                            {book.totalPages} {book.totalPages === 1 ? 'pg' : 'pgs'}
+                                          </span>
+                                          {isPremium ? (
+                                            <span className="inline-flex items-center gap-0.5 font-mono uppercase tracking-[0.1em] font-medium px-1.5 py-0.5 rounded-[2px] bg-amber-100/90 text-amber-900 border border-amber-300/70 shrink-0">
+                                              <Lock className="w-2.5 h-2.5" />
+                                              PREMIUM
+                                            </span>
+                                          ) : (
+                                            <span className="font-mono uppercase tracking-[0.1em] font-medium px-1.5 py-0.5 rounded-[2px] bg-emerald-50 text-emerald-900 border border-emerald-200/80 shrink-0">
+                                              FREE
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
                                     </button>
-                                    {isPremium && (
-                                      <Lock
-                                        aria-label="Premium edition"
-                                        className="w-3 h-3 text-amber-800 shrink-0 mt-1"
-                                      />
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
+                                  </article>
+                                );
+                              })}
+                            </SlidingShelfRack>
+                          ))}
                         </div>
                       )}
                     </article>
@@ -1111,10 +1311,10 @@ export function BrochuresShowcaseScreen({
               <X className="w-4 h-4" />
             </button>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[190px_1fr] gap-6 sm:gap-8 items-start">
-              {/* Crisp 3D Book Cover */}
-              <div className="w-[155px] sm:w-full mx-auto sm:mx-0">
-                <BookSpineCover brochure={quickViewBook} />
+            <div className="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-6 sm:gap-8 items-center sm:items-start">
+              {/* Uncropped 3D Hardcover Preview */}
+              <div className="oms-book-trigger flex items-center justify-center sm:max-w-[230px] mx-auto sm:mx-0 py-2">
+                <HardcoverBook3D brochure={quickViewBook} variant="modal" />
               </div>
 
               {/* Editorial Book Info & Controls */}

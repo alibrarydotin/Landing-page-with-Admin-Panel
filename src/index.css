@@ -290,6 +290,130 @@ textarea:focus-visible {
   box-shadow: none !important;
 }
 
+/* Realistic 3D Hardcover Book & Architectural Bookshelf Styles */
+.oms-book-perspective {
+  perspective: 1000px;
+}
+
+.oms-book-3d {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  transform-style: preserve-3d;
+  transform-origin: left center;
+  transform: rotateY(0deg) translateY(0px) scale(1);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), filter 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  border-radius: 1px 3px 3px 1px;
+  background-color: #241e1b;
+  box-shadow:
+    -2px 1px 4px rgba(28, 25, 23, 0.16),
+    3px 6px 14px -4px rgba(28, 25, 23, 0.32),
+    0 2px 3px rgba(28, 25, 23, 0.22);
+}
+
+.oms-book-trigger:hover .oms-book-3d,
+.oms-book-trigger:focus-visible .oms-book-3d {
+  transform: rotateY(-14deg) translateY(-6px) scale(1.03);
+  box-shadow:
+    -4px 4px 10px rgba(28, 25, 23, 0.2),
+    10px 14px 26px -8px rgba(28, 25, 23, 0.42),
+    0 4px 8px rgba(28, 25, 23, 0.22);
+}
+
+.oms-book-spine-sheen {
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.38) 0%,
+    rgba(255, 255, 255, 0.28) 4px,
+    rgba(0, 0, 0, 0.18) 8px,
+    transparent 14px
+  );
+}
+
+.oms-book-page-edges {
+  width: 5px;
+  flex-shrink: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    #fdfbf7 0px,
+    #fdfbf7 1px,
+    #ddd5c8 1px,
+    #ddd5c8 2px
+  );
+  border-top: 1px solid rgba(28, 25, 23, 0.14);
+  border-bottom: 1px solid rgba(28, 25, 23, 0.18);
+  border-right: 1px solid rgba(28, 25, 23, 0.2);
+  border-radius: 0 2px 2px 0;
+  box-shadow: inset 1px 0 2px rgba(28, 25, 23, 0.22);
+}
+
+.oms-book-side-depth {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  right: 0;
+  width: 10px;
+  transform-origin: right center;
+  transform: translateX(0px) rotateY(90deg);
+  background: repeating-linear-gradient(
+    90deg,
+    #f9f5ee 0px,
+    #f9f5ee 1.5px,
+    #d5ccbe 1.5px,
+    #d5ccbe 3px
+  );
+  pointer-events: none;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.14), inset 0 -2px 4px rgba(0, 0, 0, 0.14);
+}
+
+.oms-book-contact-shadow {
+  position: absolute;
+  left: 6%;
+  right: 4%;
+  bottom: -4px;
+  height: 7px;
+  border-radius: 9999px;
+  background: radial-gradient(ellipse at center, rgba(28, 25, 23, 0.42) 0%, rgba(28, 25, 23, 0.14) 55%, transparent 80%);
+  filter: blur(2px);
+  pointer-events: none;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.oms-book-trigger:hover .oms-book-contact-shadow,
+.oms-book-trigger:focus-visible .oms-book-contact-shadow {
+  transform: scaleX(0.9) translateY(3px);
+  opacity: 0.65;
+}
+
+.oms-shelf-ledge {
+  background: linear-gradient(
+    180deg,
+    #f4efe6 0%,
+    #e5ddd0 28%,
+    #cfc4b4 70%,
+    #b7aa98 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(45, 36, 28, 0.18),
+    0 5px 10px -4px rgba(28, 25, 23, 0.28),
+    0 12px 22px -12px rgba(28, 25, 23, 0.34);
+}
+
+.oms-shelf-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.oms-shelf-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.oms-book-trigger:focus-visible {
+  outline: none;
+}
+
 .oms-nav-link::after {
   content: '';
   position: absolute;

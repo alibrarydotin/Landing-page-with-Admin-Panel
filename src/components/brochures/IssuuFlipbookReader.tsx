@@ -904,6 +904,13 @@ export function IssuuFlipbookReader({
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState<boolean>(false);
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const zoomRef = useRef<number>(1);
+  const velocityRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
+  const panSamplesRef = useRef<Array<{ x: number; y: number; t: number }>>([]);
+  const inertiaRafRef = useRef<number | null>(null);
+  const dragMoveRafRef = useRef<number | null>(null);
+  const pendingPanDragRef = useRef<{ x: number; y: number } | null>(null);
   const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
 
   // Silent 3D page-fold / curl animation state
@@ -1097,19 +1104,53 @@ export function IssuuFlipbookReader({
     }
   }, []);
 
+  // Keep live GPU refs aligned with React zoom/pan state
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  const applyGpuTransform = useCallback((x: number, y: number, z: number) => {
+    panRef.current = { x, y };
+    const el = spreadWrapperRef.current;
+    if (el) {
+      el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${z})`;
+    }
+  }, []);
+
+  const stopInertia = useCallback(() => {
+    if (inertiaRafRef.current !== null) {
+      window.cancelAnimationFrame(inertiaRafRef.current);
+      inertiaRafRef.current = null;
+    }
+    if (dragMoveRafRef.current !== null) {
+      window.cancelAnimationFrame(dragMoveRafRef.current);
+      dragMoveRafRef.current = null;
+    }
+    pendingPanDragRef.current = null;
+    velocityRef.current = { vx: 0, vy: 0 };
+    panSamplesRef.current = [];
+  }, []);
+
   useEffect(() => {
     return () => {
       cancelFlipAnimation();
+      stopInertia();
       if (securityNoticeTimer.current) {
         window.clearTimeout(securityNoticeTimer.current);
       }
     };
-  }, [cancelFlipAnimation]);
+  }, [cancelFlipAnimation, stopInertia]);
 
   const resetZoomAndPan = useCallback(() => {
+    stopInertia();
+    zoomRef.current = 1;
+    applyGpuTransform(0, 0, 1);
     setZoom((z) => (z !== 1 ? 1 : z));
     setPan((p) => (p.x !== 0 || p.y !== 0 ? { x: 0, y: 0 } : p));
-  }, []);
+  }, [stopInertia, applyGpuTransform]);
 
   useEffect(() => {
     setPageJumpInput(String(primaryPageNumber));
@@ -1614,22 +1655,28 @@ export function IssuuFlipbookReader({
     (e: React.WheelEvent<HTMLDivElement>) => {
       if (accessibleMode || thumbnailGridOpen) return;
       e.preventDefault();
+      stopInertia();
       const step = e.deltaY < 0 ? 0.15 : -0.15;
       setZoom((prev) => {
         const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((prev + step).toFixed(2))));
+        zoomRef.current = next;
         if (next <= 1) {
+          applyGpuTransform(0, 0, next);
           setPan({ x: 0, y: 0 });
         } else {
-          setPan((p) => clampPan(p.x, p.y, next));
+          const clamped = clampPan(panRef.current.x, panRef.current.y, next);
+          applyGpuTransform(clamped.x, clamped.y, next);
+          setPan(clamped);
         }
         return next;
       });
     },
-    [accessibleMode, thumbnailGridOpen, clampPan]
+    [accessibleMode, thumbnailGridOpen, clampPan, stopInertia, applyGpuTransform]
   );
 
   const toggleDoubleTapZoom = useCallback(
     (clientX: number, clientY: number) => {
+      stopInertia();
       if (doubleTapTimerRef.current !== null) {
         window.clearTimeout(doubleTapTimerRef.current);
       }
@@ -1639,24 +1686,32 @@ export function IssuuFlipbookReader({
         doubleTapTimerRef.current = null;
       }, 240);
 
-      if (zoom > 1.05) {
+      const curZoom = zoomRef.current;
+      const curPan = panRef.current;
+
+      if (curZoom > 1.05) {
+        zoomRef.current = 1;
+        panRef.current = { x: 0, y: 0 };
         setZoom(1);
         setPan({ x: 0, y: 0 });
         return;
       }
 
       const rect = spreadWrapperRef.current?.getBoundingClientRect();
-      const baseCx = rect ? rect.left + rect.width / 2 - pan.x : window.innerWidth / 2;
-      const baseCy = rect ? rect.top + rect.height / 2 - pan.y : window.innerHeight / 2;
-      const localX = (clientX - baseCx - pan.x) / Math.max(0.1, zoom);
-      const localY = (clientY - baseCy - pan.y) / Math.max(0.1, zoom);
+      const baseCx = rect ? rect.left + rect.width / 2 - curPan.x : window.innerWidth / 2;
+      const baseCy = rect ? rect.top + rect.height / 2 - curPan.y : window.innerHeight / 2;
+      const localX = (clientX - baseCx - curPan.x) / Math.max(0.1, curZoom);
+      const localY = (clientY - baseCy - curPan.y) / Math.max(0.1, curZoom);
       const targetZoom = DOUBLE_TAP_ZOOM;
       const nextPanX = clientX - baseCx - localX * targetZoom;
       const nextPanY = clientY - baseCy - localY * targetZoom;
+      const clamped = clampPan(nextPanX, nextPanY, targetZoom);
+      zoomRef.current = targetZoom;
+      panRef.current = clamped;
       setZoom(targetZoom);
-      setPan(clampPan(nextPanX, nextPanY, targetZoom));
+      setPan(clamped);
     },
-    [zoom, pan.x, pan.y, clampPan]
+    [clampPan, stopInertia]
   );
 
   // Live refs for window-level pointermove/pointerup listeners so fast drags & pinches never read stale closures
@@ -1671,6 +1726,8 @@ export function IssuuFlipbookReader({
     isDualSpreadVisible,
     isEvenLastSpread,
     clampPan,
+    applyGpuTransform,
+    stopInertia,
     cancelFlipAnimation,
     runFlipAnimation,
     triggerAnimatedPageTurn,
@@ -1688,6 +1745,8 @@ export function IssuuFlipbookReader({
       isDualSpreadVisible,
       isEvenLastSpread,
       clampPan,
+      applyGpuTransform,
+      stopInertia,
       cancelFlipAnimation,
       runFlipAnimation,
       triggerAnimatedPageTurn,
@@ -1704,6 +1763,8 @@ export function IssuuFlipbookReader({
     isDualSpreadVisible,
     isEvenLastSpread,
     clampPan,
+    applyGpuTransform,
+    stopInertia,
     cancelFlipAnimation,
     runFlipAnimation,
     triggerAnimatedPageTurn,
@@ -1722,12 +1783,9 @@ export function IssuuFlipbookReader({
       const ctx = gestureContextRef.current;
       const midX = (p1.x + p2.x) / 2;
       const midY = (p1.y + p2.y) / 2;
-      const rect = spreadWrapperRef.current?.getBoundingClientRect();
-      const baseCx = rect ? rect.left + rect.width / 2 - ctx.pan.x : window.innerWidth / 2;
-      const baseCy = rect ? rect.top + rect.height / 2 - ctx.pan.y : window.innerHeight / 2;
-      const z0 = Math.max(0.1, ctx.zoom);
 
-      // Cancel any ongoing curl, pan, flip animation, or double-tap transition immediately
+      // Cancel any ongoing curl, pan, inertia glide, flip animation, or double-tap transition immediately
+      ctx.stopInertia();
       ctx.cancelFlipAnimation();
       setFlipState(null);
       if (doubleTapTimerRef.current !== null) {
@@ -1742,14 +1800,20 @@ export function IssuuFlipbookReader({
       pointerRef.current.progress = 0;
       setIsPanning(false);
 
+      const curPan = panRef.current;
+      const z0 = Math.max(0.1, zoomRef.current);
+      const rect = spreadWrapperRef.current?.getBoundingClientRect();
+      const baseCx = rect ? rect.left + rect.width / 2 - curPan.x : window.innerWidth / 2;
+      const baseCy = rect ? rect.top + rect.height / 2 - curPan.y : window.innerHeight / 2;
+
       pinchRef.current = {
         active: true,
         initialDist: dist,
-        initialZoom: ctx.zoom,
+        initialZoom: zoomRef.current,
         baseCx,
         baseCy,
-        anchorLocalX: (midX - baseCx - ctx.pan.x) / z0,
-        anchorLocalY: (midY - baseCy - ctx.pan.y) / z0,
+        anchorLocalX: (midX - baseCx - curPan.x) / z0,
+        anchorLocalY: (midY - baseCy - curPan.y) / z0,
       };
       setIsPinching(true);
     };
@@ -1774,13 +1838,16 @@ export function IssuuFlipbookReader({
         const rawZoom = pr.initialZoom * (dist / Math.max(8, pr.initialDist));
         const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(rawZoom.toFixed(3))));
 
+        zoomRef.current = nextZoom;
         setZoom(nextZoom);
         if (nextZoom <= 1) {
+          ctx.applyGpuTransform(0, 0, nextZoom);
           setPan({ x: 0, y: 0 });
         } else {
           const nextPanX = midX - pr.baseCx - pr.anchorLocalX * nextZoom;
           const nextPanY = midY - pr.baseCy - pr.anchorLocalY * nextZoom;
-          setPan(ctx.clampPan(nextPanX, nextPanY, nextZoom));
+          const clamped = ctx.clampPan(nextPanX, nextPanY, nextZoom);
+          ctx.applyGpuTransform(clamped.x, clamped.y, nextZoom);
         }
         return;
       }
@@ -1795,9 +1862,30 @@ export function IssuuFlipbookReader({
       st.lastDy = dy;
 
       if (st.mode === 'pan') {
-        if (ctx.zoom <= 1) return;
+        const activeZoom = zoomRef.current;
+        if (activeZoom <= 1) return;
         e.preventDefault();
-        setPan(ctx.clampPan(st.panX + dx, st.panY + dy, ctx.zoom));
+        const clamped = ctx.clampPan(st.panX + dx, st.panY + dy, activeZoom);
+        const now = performance.now();
+        panSamplesRef.current.push({ x: clamped.x, y: clamped.y, t: now });
+        // Keep a rolling 110ms window for crisp release velocity estimation
+        while (
+          panSamplesRef.current.length > 2 &&
+          now - panSamplesRef.current[0].t > 110
+        ) {
+          panSamplesRef.current.shift();
+        }
+        // Direct GPU translate3d update coalesced onto rAF (zero React re-renders while dragging!)
+        pendingPanDragRef.current = clamped;
+        if (dragMoveRafRef.current === null) {
+          dragMoveRafRef.current = window.requestAnimationFrame(() => {
+            dragMoveRafRef.current = null;
+            const target = pendingPanDragRef.current;
+            if (!target) return;
+            pendingPanDragRef.current = null;
+            ctx.applyGpuTransform(target.x, target.y, zoomRef.current);
+          });
+        }
         return;
       }
 
@@ -1860,13 +1948,15 @@ export function IssuuFlipbookReader({
 
           const remaining = Array.from(activeTouchesRef.current.entries());
           const ctx = gestureContextRef.current;
-          if (remaining.length === 1 && ctx.zoom > 1) {
+          setPan(panRef.current);
+          if (remaining.length === 1 && zoomRef.current > 1) {
             const [remId, remPt] = remaining[0];
+            panSamplesRef.current = [{ x: panRef.current.x, y: panRef.current.y, t: performance.now() }];
             pointerRef.current = {
               startX: remPt.x,
               startY: remPt.y,
-              panX: ctx.pan.x,
-              panY: ctx.pan.y,
+              panX: panRef.current.x,
+              panY: panRef.current.y,
               active: true,
               pointerId: remId,
               mode: 'pan',
@@ -1891,8 +1981,86 @@ export function IssuuFlipbookReader({
       const st = pointerRef.current;
       if (!st.active || st.pointerId !== e.pointerId) return;
       const ctx = gestureContextRef.current;
+      const completedMode = st.mode;
       st.active = false;
       setIsPanning(false);
+
+      // Flush any queued rAF GPU pan frame & launch exponential inertia decay coasting (0.92 per 60Hz frame)
+      if (completedMode === 'pan') {
+        if (dragMoveRafRef.current !== null) {
+          window.cancelAnimationFrame(dragMoveRafRef.current);
+          dragMoveRafRef.current = null;
+        }
+        if (pendingPanDragRef.current) {
+          ctx.applyGpuTransform(
+            pendingPanDragRef.current.x,
+            pendingPanDragRef.current.y,
+            zoomRef.current
+          );
+          pendingPanDragRef.current = null;
+        }
+
+        const samples = panSamplesRef.current;
+        const now = performance.now();
+        let vx = 0;
+        let vy = 0;
+
+        if (samples.length >= 2) {
+          const newest = samples[samples.length - 1];
+          // Only launch inertia if the finger/mouse was still moving right before release
+          if (now - newest.t < 85) {
+            const oldest = samples[0];
+            const dtMs = Math.max(8, newest.t - oldest.t);
+            const frameFactor = 16.667 / dtMs;
+            vx = (newest.x - oldest.x) * frameFactor;
+            vy = (newest.y - oldest.y) * frameFactor;
+            const speed = Math.hypot(vx, vy);
+            const maxLaunchSpeed = 62;
+            if (speed > maxLaunchSpeed) {
+              const scale = maxLaunchSpeed / speed;
+              vx *= scale;
+              vy *= scale;
+            }
+          }
+        }
+        panSamplesRef.current = [];
+
+        if (zoomRef.current > 1 && Math.hypot(vx, vy) > 0.35) {
+          velocityRef.current = { vx, vy };
+          let lastFrameTime = performance.now();
+          const glideStep = (frameNow: number) => {
+            const dtScale = Math.min(2.5, Math.max(0.5, (frameNow - lastFrameTime) / 16.667));
+            lastFrameTime = frameNow;
+            const decay = Math.pow(0.92, dtScale);
+            let nextVx = velocityRef.current.vx * decay;
+            let nextVy = velocityRef.current.vy * decay;
+
+            const activeCtx = gestureContextRef.current;
+            const activeZoom = zoomRef.current;
+            const rawX = panRef.current.x + nextVx * dtScale;
+            const rawY = panRef.current.y + nextVy * dtScale;
+            const clamped = activeCtx.clampPan(rawX, rawY, activeZoom);
+
+            if (Math.abs(clamped.x - rawX) > 0.5) nextVx = 0;
+            if (Math.abs(clamped.y - rawY) > 0.5) nextVy = 0;
+
+            velocityRef.current = { vx: nextVx, vy: nextVy };
+            activeCtx.applyGpuTransform(clamped.x, clamped.y, activeZoom);
+
+            if (Math.hypot(nextVx, nextVy) < 0.14) {
+              inertiaRafRef.current = null;
+              velocityRef.current = { vx: 0, vy: 0 };
+              setPan({ x: clamped.x, y: clamped.y });
+              return;
+            }
+            inertiaRafRef.current = window.requestAnimationFrame(glideStep);
+          };
+          inertiaRafRef.current = window.requestAnimationFrame(glideStep);
+        } else {
+          velocityRef.current = { vx: 0, vy: 0 };
+          setPan({ x: panRef.current.x, y: panRef.current.y });
+        }
+      }
 
       const moveDist = Math.hypot(st.lastDx, st.lastDy);
       const elapsed = performance.now() - st.downTime;
@@ -1992,6 +2160,9 @@ export function IssuuFlipbookReader({
       setDoubleTapAnimating(false);
     }
 
+    // Cancel any ongoing inertia glide immediately so user can catch the page mid-coast
+    stopInertia();
+
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (activeTouchesRef.current.size >= 2) {
@@ -2000,12 +2171,14 @@ export function IssuuFlipbookReader({
       }
     }
 
-    if (zoom > 1) {
+    if (zoomRef.current > 1) {
+      const livePan = panRef.current;
+      panSamplesRef.current = [{ x: livePan.x, y: livePan.y, t: performance.now() }];
       pointerRef.current = {
         startX: e.clientX,
         startY: e.clientY,
-        panX: pan.x,
-        panY: pan.y,
+        panX: livePan.x,
+        panY: livePan.y,
         active: true,
         pointerId: e.pointerId,
         mode: 'pan',
