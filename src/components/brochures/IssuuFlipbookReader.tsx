@@ -919,6 +919,15 @@ export function IssuuFlipbookReader({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [fsHeaderVisible, setFsHeaderVisible] = useState<boolean>(true);
   const fsHideTimerRef = useRef<number | null>(null);
+  const [autoHideBottomBar, setAutoHideBottomBar] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('reader_autohide_bottom_bar') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [bottomBarVisible, setBottomBarVisible] = useState<boolean>(true);
+  const bottomHideTimerRef = useRef<number | null>(null);
   const [arrowsVisible, setArrowsVisible] = useState<boolean>(true);
   const arrowsHideTimerRef = useRef<number | null>(null);
   const [debouncedStageSize, setDebouncedStageSize] = useState<{ w: number; h: number }>({
@@ -2402,6 +2411,72 @@ export function IssuuFlipbookReader({
     }
   }, [searchOpen, clearHeaderHideTimer, scheduleHeaderHide]);
 
+  // Persist optional Auto-hide Bottom Bar preference (default false = pinned)
+  const handleToggleAutoHideBottomBar = useCallback(() => {
+    setAutoHideBottomBar((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('reader_autohide_bottom_bar', String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const bottomBarLockedOpen = searchOpen || shareOpen || paletteOpen || isScrubbing || thumbnailGridOpen;
+  const bottomBarEffectiveVisible = !autoHideBottomBar || bottomBarLockedOpen || bottomBarVisible;
+
+  const clearBottomHideTimer = useCallback(() => {
+    if (bottomHideTimerRef.current !== null) {
+      window.clearTimeout(bottomHideTimerRef.current);
+      bottomHideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleBottomBarHide = useCallback(() => {
+    clearBottomHideTimer();
+    if (!autoHideBottomBar || bottomBarLockedOpen) return;
+    bottomHideTimerRef.current = window.setTimeout(() => {
+      setBottomBarVisible(false);
+    }, 1500);
+  }, [clearBottomHideTimer, autoHideBottomBar, bottomBarLockedOpen]);
+
+  const revealBottomBar = useCallback(() => {
+    clearBottomHideTimer();
+    setBottomBarVisible(true);
+  }, [clearBottomHideTimer]);
+
+  useEffect(() => {
+    if (!autoHideBottomBar) {
+      clearBottomHideTimer();
+      setBottomBarVisible(true);
+      return;
+    }
+    if (bottomBarLockedOpen) {
+      clearBottomHideTimer();
+      setBottomBarVisible(true);
+      return;
+    }
+    setBottomBarVisible(true);
+    scheduleBottomBarHide();
+
+    const onBottomEdgeMove = (e: MouseEvent) => {
+      const distFromBottom = window.innerHeight - e.clientY;
+      if (distFromBottom <= 36) {
+        revealBottomBar();
+      } else if (distFromBottom > 88 && bottomHideTimerRef.current === null && !bottomBarLockedOpen) {
+        scheduleBottomBarHide();
+      }
+    };
+
+    window.addEventListener('mousemove', onBottomEdgeMove, { passive: true });
+    return () => {
+      clearBottomHideTimer();
+      window.removeEventListener('mousemove', onBottomEdgeMove);
+    };
+  }, [autoHideBottomBar, bottomBarLockedOpen, clearBottomHideTimer, scheduleBottomBarHide, revealBottomBar]);
+
   const toggleFullscreen = async () => {
     try {
       if (!document.fullscreenElement && containerRef.current?.requestFullscreen) {
@@ -2674,6 +2749,50 @@ export function IssuuFlipbookReader({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* Sleek Auto-hide Bottom Bar toggle switch (persisted in localStorage) */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoHideBottomBar}
+            aria-label="Auto-hide Bottom Bar"
+            title={
+              autoHideBottomBar
+                ? 'Bottom Bar auto-hides after 1.5s (click to pin)'
+                : 'Auto-hide Bottom Bar after 1.5s of inactivity'
+            }
+            onClick={handleToggleAutoHideBottomBar}
+            className={`inline-flex items-center gap-2 px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer border transition-colors ${
+              isLightBackdrop
+                ? autoHideBottomBar
+                  ? 'border-[#1c1917]/30 bg-[#1c1917]/8 text-[#1c1917]'
+                  : 'border-black/15 bg-white/75 text-[#44403c] hover:bg-white'
+                : autoHideBottomBar
+                  ? 'border-white/30 bg-white/15 text-[#f5f2eb]'
+                  : 'border-white/15 bg-white/8 text-[#f5f2eb]/80 hover:bg-white/14'
+            }`}
+          >
+            <span className="hidden sm:inline">Auto-hide Bottom Bar</span>
+            <span className="sm:hidden">Auto-hide</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                autoHideBottomBar
+                  ? isLightBackdrop
+                    ? 'bg-[#1c1917]'
+                    : 'bg-amber-400'
+                  : isLightBackdrop
+                    ? 'bg-black/20'
+                    : 'bg-white/25'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  autoHideBottomBar ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+          </button>
+
           {canDownloadFree && (
             <a
               href={brochure.fileUrl}
@@ -2892,11 +3011,13 @@ export function IssuuFlipbookReader({
         style={{
           perspective: '2000px',
           touchAction: 'none',
-          transition: `padding-top 300ms ${BOOK_EASING_CSS}`,
+          transition: `padding-top 300ms ${BOOK_EASING_CSS}, padding-bottom 350ms ${BOOK_EASING_CSS}`,
         }}
-        className={`relative z-10 flex-1 min-h-0 overflow-visible flex items-center justify-center px-3 sm:px-8 pb-[68px] select-none ${
+        className={`relative z-10 flex-1 min-h-0 overflow-visible flex items-center justify-center px-3 sm:px-8 select-none ${
           !fsHeaderVisible ? 'pt-4' : 'pt-[68px]'
-        } ${zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'}`}
+        } ${!bottomBarEffectiveVisible ? 'pb-4' : 'pb-[68px]'} ${
+          zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
+        }`}
       >
         {/* Tab-switch / window-blur Anti-Screenshot Shield */}
         {privacyVeilActive && isPaidProtected && (
@@ -3466,8 +3587,28 @@ export function IssuuFlipbookReader({
         )}
       </div>
 
-      {/* Bottom Dark Control Bar (#24262e) — ALWAYS visible at bottom edge in both normal and fullscreen views */}
-      <footer className="fixed bottom-0 left-0 right-0 bg-[#24262e] text-[#f5f2eb] flex flex-col shrink-0 z-[140] shadow-[0_-6px_24px_rgba(0,0,0,0.4)]">
+      {/* Invisible bottom-edge hover/touch trigger zone (reveals auto-hidden Bottom Bar on hover or tap) */}
+      {autoHideBottomBar && !bottomBarEffectiveVisible && (
+        <div
+          aria-hidden="true"
+          onMouseEnter={revealBottomBar}
+          onTouchStart={revealBottomBar}
+          onPointerDown={revealBottomBar}
+          className="fixed bottom-0 left-0 right-0 h-[36px] z-[150] bg-transparent"
+        />
+      )}
+
+      {/* Bottom Dark Control Bar (#24262e) — pinned by default, or smoothly auto-hides when toggled ON */}
+      <footer
+        onMouseEnter={autoHideBottomBar ? revealBottomBar : undefined}
+        onMouseLeave={autoHideBottomBar ? scheduleBottomBarHide : undefined}
+        onTouchStart={autoHideBottomBar ? revealBottomBar : undefined}
+        style={{
+          transform: !bottomBarEffectiveVisible ? 'translateY(100%)' : 'translateY(0)',
+          transition: `transform 350ms ${BOOK_EASING_CSS}`,
+        }}
+        className="fixed bottom-0 left-0 right-0 bg-[#24262e] text-[#f5f2eb] flex flex-col shrink-0 z-[140] will-change-transform shadow-[0_-6px_24px_rgba(0,0,0,0.4)]"
+      >
         {/* Full-Width (100% edge-to-edge) Interactive Page Scrubber Progress Bar with Visible White Thumb Handle */}
         {(() => {
           const scrubPercent =
