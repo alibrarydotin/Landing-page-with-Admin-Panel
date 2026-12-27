@@ -23,6 +23,8 @@ import { FoodExhibitionAdminScreen } from './screens/FoodExhibitionAdminScreen';
 import { InventoryRecipesScreen } from './screens/InventoryRecipesScreen';
 import { MarketingScreen } from './screens/MarketingScreen';
 import { MediaLibraryScreen } from './screens/MediaLibraryScreen';
+import { BrochuresAdminScreen } from './screens/BrochuresAdminScreen';
+import { BrochuresShowcaseScreen } from './screens/BrochuresShowcaseScreen';
 import { OrdersKitchenScreen } from './screens/OrdersKitchenScreen';
 import { OverviewScreen } from './screens/OverviewScreen';
 import { CustomPageRenderer } from './components/CustomPageRenderer';
@@ -109,6 +111,8 @@ function ActiveScreenRouter() {
       return <QuotationsPaymentsScreen />;
     case 'media-library':
       return <MediaLibraryScreen />;
+    case 'brochures':
+      return <BrochuresAdminScreen />;
     case 'attendance':
       return <AttendanceScreen />;
     case 'settings':
@@ -157,12 +161,31 @@ function isAdminHash(hash: string): boolean {
   return normalized.startsWith('#/oms-console') || normalized.startsWith('#/admin');
 }
 
+function isBrochuresLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.trim().toLowerCase();
+  return (
+    path === '/brochures' ||
+    path.startsWith('/brochures/') ||
+    hash === '#/brochures' ||
+    hash === '#brochures' ||
+    hash.startsWith('#/brochures/') ||
+    hash.startsWith('#brochures/') ||
+    hash.startsWith('#/brochures?') ||
+    hash.startsWith('#brochures?')
+  );
+}
+
 function UnifiedAppRouter() {
   const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
   const { activeModule } = useOms();
   const { config: firewallConfig } = useFirewallConfig();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     isAdminHash(window.location.hash)
+  );
+  const [isBrochuresRoute, setIsBrochuresRoute] = useState<boolean>(() =>
+    isBrochuresLocation()
   );
 
   useEffect(() => {
@@ -201,21 +224,29 @@ function UnifiedAppRouter() {
     setIsAdminRoute(true);
   };
 
-  const openPublicWebsite = () => {
-    if (window.location.hash) {
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}`
-      );
+  const openPublicWebsite = (sectionHash?: string) => {
+    const nextUrl = sectionHash ? `/#${sectionHash}` : '/';
+    if (window.location.pathname !== '/' || window.location.search || (sectionHash ? window.location.hash !== `#${sectionHash}` : Boolean(window.location.hash))) {
+      window.history.pushState(null, '', nextUrl);
     }
     setIsAdminRoute(false);
+    setIsBrochuresRoute(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openBrochuresPage = () => {
+    if (window.location.pathname !== '/brochures' || window.location.hash) {
+      window.history.pushState(null, '', '/brochures');
+    }
+    setIsAdminRoute(false);
+    setIsBrochuresRoute(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
     const syncRoute = () => {
       setIsAdminRoute(isAdminHash(window.location.hash));
+      setIsBrochuresRoute(isBrochuresLocation());
     };
     const handleStealthKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -228,12 +259,30 @@ function UnifiedAppRouter() {
       }
     };
     window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
     window.addEventListener('keydown', handleStealthKey);
     return () => {
       window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
       window.removeEventListener('keydown', handleStealthKey);
     };
   }, []);
+
+  // Standalone Public Digital Brochures Library (/brochures)
+  if (!isAdminRoute && isBrochuresRoute) {
+    if (firewallConfig.killSwitchEnabled && !isAuthorizedAdmin) {
+      return <PublicMaintenanceScreen message={firewallConfig.maintenanceMessage} />;
+    }
+    return (
+      <>
+        {firewallConfig.readOnlySafeModeEnabled && <PublicReadOnlyBanner />}
+        <BrochuresShowcaseScreen
+          onBackToWebsite={() => openPublicWebsite()}
+          onNavigateSection={(route) => openPublicWebsite(route)}
+        />
+      </>
+    );
+  }
 
   // Default Route (/): Clean Public Customer Website with ZERO visible Admin UI
   if (!isAdminRoute) {
@@ -243,7 +292,11 @@ function UnifiedAppRouter() {
     return (
       <>
         {firewallConfig.readOnlySafeModeEnabled && <PublicReadOnlyBanner />}
-        <StorefrontPreviewScreen mode="public" onEnterAdmin={openAdminRoute} />
+        <StorefrontPreviewScreen
+          mode="public"
+          onEnterAdmin={openAdminRoute}
+          onOpenBrochures={openBrochuresPage}
+        />
       </>
     );
   }

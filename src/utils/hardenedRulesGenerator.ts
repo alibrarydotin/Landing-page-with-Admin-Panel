@@ -129,6 +129,12 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
       allow update, delete: if isAdmin() && isValidId(enquiryId);
     }
+
+    // 6. Company Brochures & Digital Library
+    match /brochures/{docId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
   }
 }
 `;

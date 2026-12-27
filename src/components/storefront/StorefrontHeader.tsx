@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarPlus, ChevronLeft, ChevronRight, Clock, LayoutGrid, Menu, ShoppingBag, User, X } from 'lucide-react';
+import { BookOpen, CalendarPlus, ChevronLeft, ChevronRight, Clock, LayoutGrid, Menu, ShoppingBag, User, X } from 'lucide-react';
 import { formatRemainingCountdown } from '../../services/recycleBinService';
 import {
   MasterCataloguePageDoc,
@@ -19,6 +19,7 @@ interface StorefrontHeaderProps {
   activeCustomPageSlug?: string | null;
   onNavigate: (route: StorefrontRoute) => void;
   onNavigateCustomPage?: (slug: string) => void;
+  onOpenBrochures?: () => void;
   cartCount: number;
   onOpenCart: () => void;
   eventBasketCount?: number;
@@ -56,6 +57,7 @@ export function StorefrontHeader({
   activeCustomPageSlug,
   onNavigate,
   onNavigateCustomPage,
+  onOpenBrochures,
   cartCount,
   onOpenCart,
   eventBasketCount = 0,
@@ -225,12 +227,10 @@ export function StorefrontHeader({
             aria-label="Primary storefront navigation"
             className="flex-1 min-w-0 flex items-center gap-3 xl:gap-4 overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-1.5 px-1"
           >
-            {NAV_LINKS.map((item) => {
-              const isCatalogue = item.route === 'catalogue-hub';
+            {NAV_LINKS.filter((item) => item.route !== 'catalogue-hub').map((item) => {
               const active =
                 activeRoute === item.route ||
-                (item.route === 'contact' && activeRoute === 'about') ||
-                (isCatalogue && activeRoute === 'custom-page');
+                (item.route === 'contact' && activeRoute === 'about');
               const svc = getServiceControlByRoute(services, item.route);
               return (
                 <button
@@ -239,37 +239,18 @@ export function StorefrontHeader({
                   data-active-nav={active ? 'true' : undefined}
                   onClick={() => handleNav(item.route)}
                   title={
-                    isCatalogue
-                      ? 'Browse all event, wedding, decor & catering collections'
-                      : svc?.status === 'inactive'
-                        ? `${svc.name} temporarily paused`
-                        : svc?.status === 'coming-soon'
-                          ? `${svc.name} coming soon`
-                          : undefined
+                    svc?.status === 'inactive'
+                      ? `${svc.name} temporarily paused`
+                      : svc?.status === 'coming-soon'
+                        ? `${svc.name} coming soon`
+                        : undefined
                   }
-                  className={
-                    isCatalogue
-                      ? `oms-nav-link relative ml-1 px-3 py-1.5 rounded-full text-[12.5px] xl:text-[13px] font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 border ${
-                          active
-                            ? 'bg-[#411902] text-[#FFF8F0] border-[#411902] shadow-xs'
-                            : 'bg-[#FFF8F0] text-[#411902] border-[#D7A16B]/80 hover:bg-[#411902] hover:text-[#FFF8F0] hover:border-[#411902]'
-                        }`
-                      : `oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
-                          active
-                            ? 'font-semibold'
-                            : 'text-[#52443D] hover:text-[#1D1B17]'
-                        }`
-                  }
-                  style={!isCatalogue && active ? { color: settings.theme.primaryColor } : undefined}
+                  className={`oms-nav-link relative py-1 text-[12.5px] xl:text-[13.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 ${
+                    active ? 'font-semibold' : 'text-[#52443D] hover:text-[#1D1B17]'
+                  }`}
+                  style={active ? { color: settings.theme.primaryColor } : undefined}
                 >
-                  {isCatalogue && <LayoutGrid className="w-3.5 h-3.5 shrink-0" />}
                   <span>{item.label}</span>
-                  {isCatalogue && activeNoticeCount > 0 && (
-                    <span
-                      title={`${activeNoticeCount} page removal notice active`}
-                      className="w-1.5 h-1.5 rounded-full bg-[#A5374F] shrink-0"
-                    />
-                  )}
                   {svc?.status === 'inactive' && (
                     <span
                       aria-label="Service paused"
@@ -282,7 +263,7 @@ export function StorefrontHeader({
                       className="w-1.5 h-1.5 rounded-full bg-[#D97706] shrink-0"
                     />
                   )}
-                  {!isCatalogue && active && (
+                  {active && (
                     <span
                       aria-hidden="true"
                       className="absolute left-0 right-0 -bottom-0.5 h-0.5 rounded-full"
@@ -304,6 +285,43 @@ export function StorefrontHeader({
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           )}
+
+          {/* Pinned Catalogue & Brochures links (always visible, never clipped by horizontal scroll) */}
+          <div className="flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-[#D7C2B9]/60 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleNav('catalogue-hub')}
+              title="Browse all event, wedding, decor & catering collections"
+              className={`oms-nav-link relative px-2.5 xl:px-3 py-1.5 rounded-full text-[12px] xl:text-[13px] font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 border ${
+                activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
+                  ? 'bg-[#411902] text-[#FFF8F0] border-[#411902] shadow-xs'
+                  : 'bg-[#FFF8F0] text-[#411902] border-[#D7A16B]/80 hover:bg-[#411902] hover:text-[#FFF8F0] hover:border-[#411902]'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span>Catalogue</span>
+              {activeNoticeCount > 0 && (
+                <span
+                  title={`${activeNoticeCount} page removal notice active`}
+                  className="w-1.5 h-1.5 rounded-full bg-[#A5374F] shrink-0"
+                />
+              )}
+            </button>
+            {onOpenBrochures && (
+              <a
+                href="/brochures"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenBrochures();
+                }}
+                title="Open Company Brochures & Digital Library"
+                className="oms-nav-link relative px-2.5 xl:px-3 py-1.5 rounded-full text-[12px] xl:text-[13px] font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 border border-[#D7C2B9] bg-white text-[#411902] hover:bg-[#411902] hover:text-[#FFF8F0] hover:border-[#411902]"
+              >
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>Brochures</span>
+              </a>
+            )}
+          </div>
         </div>
 
         {/* Right: Theme Settings + Account + Event Plan + Cart + Mobile Hamburger */}
@@ -504,9 +522,8 @@ export function StorefrontHeader({
                 </button>
               );
             })}
-
-            {/* Highlighted Catalogue CTA */}
-            <div className="pt-2">
+            {/* Highlighted Catalogue & Brochures Links */}
+            <div className="pt-2 space-y-2">
               <button
                 type="button"
                 onClick={() => handleNav('catalogue-hub')}
@@ -527,6 +544,23 @@ export function StorefrontHeader({
                   </span>
                 )}
               </button>
+
+              {onOpenBrochures && (
+                <a
+                  href="/brochures"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onOpenBrochures();
+                  }}
+                  className="w-full px-4 py-3 rounded-xl text-sm font-bold transition-all cursor-pointer flex items-center justify-between gap-2 border border-[#D7C2B9] bg-white text-[#411902] hover:bg-[#F9F3EB]"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <BookOpen className="w-4 h-4 shrink-0" />
+                    Brochures &amp; Catalogs
+                  </span>
+                </a>
+              )}
             </div>
           </nav>
 

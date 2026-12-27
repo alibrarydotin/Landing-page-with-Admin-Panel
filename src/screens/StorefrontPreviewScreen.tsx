@@ -151,11 +151,13 @@ function mapLegacySectionToRoute(section: StorefrontSection): StorefrontRoute {
 interface StorefrontPreviewScreenProps {
   mode?: 'public' | 'admin-preview';
   onEnterAdmin?: () => void;
+  onOpenBrochures?: () => void;
 }
 
 export function StorefrontPreviewScreen({
   mode = 'admin-preview',
   onEnterAdmin,
+  onOpenBrochures,
 }: StorefrontPreviewScreenProps = {}) {
   const isPublic = mode === 'public';
 
@@ -1241,6 +1243,7 @@ export function StorefrontPreviewScreen({
         activeCustomPageSlug={activeCustomPageSlug}
         onNavigate={navigateRoute}
         onNavigateCustomPage={navigateCustomPage}
+        onOpenBrochures={isPublic ? onOpenBrochures : undefined}
         cartCount={cartCount}
         onOpenCart={() => setCartOpen(true)}
         eventBasketCount={eventBasket.length}
@@ -1352,6 +1355,7 @@ export function StorefrontPreviewScreen({
               );
             }}
             onViewCredential={(cred) => setViewingCredential(cred)}
+            onOpenBrochures={isPublic ? onOpenBrochures : undefined}
           />
         )}
 

@@ -3,6 +3,7 @@ import { parseYouTubeVideo } from '../../utils/youtube';
 import {
   ArrowRight,
   Award,
+  BookOpen,
   Cake,
   Check,
   CheckCircle2,
@@ -91,6 +92,7 @@ interface HomeViewProps {
   onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
   onSelectVenueHall?: (venue: VenueProfileDoc, space?: VenueProfileDoc['spaces'][number]) => void;
   onViewCredential: (cred: TrustCredential) => void;
+  onOpenBrochures?: () => void;
 }
 
 export function HomeView({
@@ -123,6 +125,7 @@ export function HomeView({
   onOpenDecorGifts,
   onSelectVenueHall,
   onViewCredential,
+  onOpenBrochures,
 }: HomeViewProps) {
   const [activeEventIdx, setActiveEventIdx] = useState(0);
   const [activeTierIdx, setActiveTierIdx] = useState(0);
@@ -1454,6 +1457,40 @@ export function HomeView({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {onOpenBrochures && (
+            <div className="mt-8 rounded-3xl border border-[#D7C2B9]/80 bg-[#FFFDF9] p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="flex items-start gap-4 max-w-2xl">
+                <div className="w-11 h-11 rounded-2xl bg-[#FFF8F0] border border-[#D7C2B9] text-[#411902] flex items-center justify-center shrink-0">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#85746C] mb-1">
+                    Digital Library
+                  </p>
+                  <h3 className="font-display text-xl sm:text-2xl text-[#1D1B17] leading-snug">
+                    Company Brochures &amp; Catalogs
+                  </h3>
+                  <p className="text-sm text-[#52443D] leading-relaxed mt-1">
+                    Browse our latest seasonal menus, catering guides, and curated lookbooks in
+                    our full-screen magazine reader.
+                  </p>
+                </div>
+              </div>
+              <a
+                href="/brochures"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenBrochures();
+                }}
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[#411902] text-[#FFF8F0] hover:bg-[#5A2405] text-xs font-semibold tracking-wide transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Explore Our Brochures</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </a>
             </div>
           )}
         </div>

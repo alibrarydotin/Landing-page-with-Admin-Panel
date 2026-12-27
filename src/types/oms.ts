@@ -23,6 +23,7 @@ export type ModuleId =
   | 'vendors-venues'
   | 'quotations-payments'
   | 'media-library'
+  | 'brochures'
   | 'attendance'
   | 'storefront-preview';
 

@@ -97,6 +97,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   'vendors-venues': 'Vendors, Venues & Assets',
   'quotations-payments': 'Quotations & Payments',
   'media-library': 'Media Library & Upload',
+  brochures: 'Brochures & Digital Library',
   attendance: 'Face Attendance',
   settings: 'Settings & Roles',
   'storefront-preview': 'Live Storefront',

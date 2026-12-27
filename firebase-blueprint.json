@@ -920,6 +920,63 @@
         "generatedAtIso": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "monthKey", "employeeId", "status", "grossPay", "netPay", "generatedAtIso"]
+    },
+    "Brochure": {
+      "title": "Brochure",
+      "description": "Company brochure, catalog, or digital publication with multi-cloud PDF storage metadata and per-document dynamic page access controls.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 280 },
+        "category": { "type": "string", "maxLength": 60 },
+        "published": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "fileUrl": { "type": "string", "maxLength": 2048 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileSizeBytes": { "type": "number" },
+        "storageProvider": { "type": "string", "enum": ["cloudinary", "imagekit", "r2", "gcs"] },
+        "providerFileId": { "type": "string", "maxLength": 512 },
+        "resourceType": { "type": "string", "enum": ["image", "video", "raw"] },
+        "totalPages": { "type": "number" },
+        "isLinearized": { "type": "boolean" },
+        "coverThumbnailUrl": { "type": "string", "maxLength": 200000 },
+        "accessType": { "type": "string", "enum": ["FREE", "PAID"] },
+        "allowDownload": { "type": "boolean" },
+        "freePreviewRanges": { "type": "string", "maxLength": 200 },
+        "blurTeaserPages": { "type": "string", "maxLength": 200 },
+        "hardLockAfterPage": { "type": "number" },
+        "allowAccessibleView": { "type": "boolean" },
+        "watermarkEnabled": { "type": "boolean" },
+        "dynamicWatermark": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "published",
+        "featured",
+        "fileUrl",
+        "storageProvider",
+        "totalPages",
+        "freePreviewRanges",
+        "blurTeaserPages",
+        "hardLockAfterPage",
+        "allowAccessibleView",
+        "watermarkEnabled",
+        "createdByUid",
+        "updatedByUid",
+        "createdAtIso",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1118,6 +1175,10 @@
     "/system_stats/{statId}": {
       "schema": { "type": "object" },
       "description": "Daily atomic Firestore quota usage telemetry (daily_YYYY_MM_DD) for Spark/Blaze free-tier tracking and India 18% GST billing estimation."
+    },
+    "/brochures/{brochureId}": {
+      "schema": { "$ref": "#/entities/Brochure" },
+      "description": "Company brochures & digital library publications with multi-cloud PDF links, cover thumbnails, and dynamic preview/blur/lock controls."
     }
   }
 }

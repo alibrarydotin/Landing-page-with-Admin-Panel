@@ -2187,5 +2187,94 @@ service cloud.firestore {
         (isAdmin() || isStaff());
       allow delete: if false;
     }
+
+    // ---------------------------------------------------------
+    // Company Brochures & Digital Library
+    // ---------------------------------------------------------
+    function isValidBrochure(data, brochureId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'category',
+          'published',
+          'featured',
+          'fileUrl',
+          'storageProvider',
+          'totalPages',
+          'freePreviewRanges',
+          'blurTeaserPages',
+          'hardLockAfterPage',
+          'allowAccessibleView',
+          'watermarkEnabled',
+          'createdByUid',
+          'updatedByUid',
+          'createdAtIso',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'title',
+          'subtitle',
+          'category',
+          'published',
+          'featured',
+          'fileUrl',
+          'fileName',
+          'fileSizeBytes',
+          'storageProvider',
+          'providerFileId',
+          'resourceType',
+          'totalPages',
+          'isLinearized',
+          'coverThumbnailUrl',
+          'accessType',
+          'allowDownload',
+          'freePreviewRanges',
+          'blurTeaserPages',
+          'hardLockAfterPage',
+          'allowAccessibleView',
+          'watermarkEnabled',
+          'dynamicWatermark',
+          'createdByUid',
+          'updatedByUid',
+          'createdAtIso',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id == brochureId && isValidId(data.id) &&
+        isStr(data.title, 1, 160) &&
+        isOptStr(data, 'subtitle', 280) &&
+        isStr(data.category, 1, 60) &&
+        data.published is bool &&
+        data.featured is bool &&
+        isStr(data.fileUrl, 1, 2048) &&
+        (data.fileUrl.matches('^https://.*') || data.fileUrl.matches('^/api/.*')) &&
+        isOptStr(data, 'fileName', 200) &&
+        isOptNum(data, 'fileSizeBytes', 200000000) &&
+        data.storageProvider is string &&
+        data.storageProvider in ['cloudinary', 'imagekit', 'r2', 'gcs'] &&
+        isOptStr(data, 'providerFileId', 512) &&
+        (!('resourceType' in data) || (data.resourceType is string && data.resourceType in ['image', 'video', 'raw'])) &&
+        isNum(data.totalPages, 1, 2000) &&
+        (!('isLinearized' in data) || data.isLinearized is bool) &&
+        isOptStr(data, 'coverThumbnailUrl', 200000) &&
+        (!('accessType' in data) || (data.accessType is string && data.accessType in ['FREE', 'PAID'])) &&
+        (!('allowDownload' in data) || data.allowDownload is bool) &&
+        isStr(data.freePreviewRanges, 0, 200) &&
+        isStr(data.blurTeaserPages, 0, 200) &&
+        isNum(data.hardLockAfterPage, 0, 2000) &&
+        data.allowAccessibleView is bool &&
+        data.watermarkEnabled is bool &&
+        (!('dynamicWatermark' in data) || data.dynamicWatermark is bool) &&
+        hasAuditStamps(data);
+    }
+
+    match /brochures/{brochureId} {
+      allow read: if true;
+      allow write: if isSignedIn();
+    }
   }
 }

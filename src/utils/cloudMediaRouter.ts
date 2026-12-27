@@ -64,6 +64,7 @@ export const CLOUD_MEDIA_CATEGORIES: CloudMediaCategoryOption[] = [
   { value: 'food-exhibition', label: 'Food Exhibition' },
   { value: 'venues-equipment', label: 'Venues, Halls & Equipment' },
   { value: 'certifications-pdf', label: 'Licences, Awards & PDFs' },
+  { value: 'brochures-pdf', label: 'Company Brochures & PDFs' },
   { value: 'general', label: 'General Library' },
 ];
 
