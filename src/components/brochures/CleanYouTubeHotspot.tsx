@@ -200,6 +200,7 @@ const MIN_DIRECT_WIDTH_PX = 220;
 const MIN_DIRECT_HEIGHT_PX = 130;
 const SCALED_IFRAME_W = 240;
 const SCALED_IFRAME_H = 140;
+const CONTROLS_AUTO_HIDE_MS = 4500;
 
 function CleanYouTubeHotspotInner({
   hotspot,
@@ -208,6 +209,7 @@ function CleanYouTubeHotspotInner({
 }: CleanYouTubeHotspotProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const controlsHideTimerRef = useRef<number | null>(null);
 
   const mode = normalizeVideoHotspotMode(hotspot.mode);
   const parsed = parseYouTubeVideo(hotspot.youtubeUrl || hotspot.youtubeId);
@@ -217,6 +219,28 @@ function CleanYouTubeHotspotInner({
   const [isActive, setIsActive] = useState<boolean>(isAutoplay);
   const [isPlaying, setIsPlaying] = useState<boolean>(isAutoplay);
   const [isMuted, setIsMuted] = useState<boolean>(isAutoplay);
+  const [controlsVisible, setControlsVisible] = useState<boolean>(true);
+
+  const clearControlsHideTimer = useCallback(() => {
+    if (controlsHideTimerRef.current !== null) {
+      window.clearTimeout(controlsHideTimerRef.current);
+      controlsHideTimerRef.current = null;
+    }
+  }, []);
+
+  const revealControlsAndScheduleHide = useCallback(
+    (currentlyPlaying: boolean) => {
+      clearControlsHideTimer();
+      setControlsVisible(true);
+      if (currentlyPlaying) {
+        controlsHideTimerRef.current = window.setTimeout(() => {
+          setControlsVisible(false);
+          controlsHideTimerRef.current = null;
+        }, CONTROLS_AUTO_HIDE_MS);
+      }
+    },
+    [clearControlsHideTimer]
+  );
 
   // Sync mode changes if props update dynamically
   useEffect(() => {
@@ -225,6 +249,17 @@ function CleanYouTubeHotspotInner({
     setIsPlaying(nextAuto);
     setIsMuted(nextAuto);
   }, [mode, hotspot.id]);
+
+  // Auto-hide floating control pill after 4.5s of active playback; keep visible while paused/idle
+  useEffect(() => {
+    if (isActive && isPlaying) {
+      revealControlsAndScheduleHide(true);
+    } else {
+      clearControlsHideTimer();
+      setControlsVisible(true);
+    }
+    return () => clearControlsHideTimer();
+  }, [isActive, isPlaying, revealControlsAndScheduleHide, clearControlsHideTimer]);
 
   // Report live playback status to parent Reader for Cinema Clean Mode & GPU flattening
   useEffect(() => {
@@ -305,6 +340,16 @@ function CleanYouTubeHotspotInner({
     }
   };
 
+  // First tap while controls are auto-hidden reveals the pill cleanly without interrupting playback
+  const handleVideoSurfaceClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!controlsVisible) {
+      revealControlsAndScheduleHide(isPlaying);
+      return;
+    }
+    handleTogglePlay(e);
+  };
+
   const handleToggleMute = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isMuted) {
@@ -314,6 +359,7 @@ function CleanYouTubeHotspotInner({
       sendYouTubeCommand('mute');
       setIsMuted(true);
     }
+    revealControlsAndScheduleHide(isPlaying);
   };
 
   const handleCloseInline = (e: React.MouseEvent) => {
@@ -369,7 +415,17 @@ function CleanYouTubeHotspotInner({
     >
       {isActive ? (
         /* Active Clean Inline Video Player with GPU-isolated memoized iframe */
-        <div className="relative w-full h-full bg-black overflow-hidden">
+        <div
+          onMouseMove={() => {
+            if (isPlaying) revealControlsAndScheduleHide(true);
+          }}
+          onPointerMove={(e) => {
+            if (e.pointerType === 'mouse' && isPlaying) {
+              revealControlsAndScheduleHide(true);
+            }
+          }}
+          className="relative w-full h-full bg-black overflow-hidden"
+        >
           <IsolatedYouTubeIframe
             iframeRef={iframeRef}
             embedSrc={embedSrc}
@@ -380,11 +436,17 @@ function CleanYouTubeHotspotInner({
             onLoad={handleIframeLoad}
           />
 
-          {/* Transparent click-shield layer prevents YouTube native hover UI clutter & lets clicks toggle Play/Pause */}
+          {/* Transparent click-shield layer prevents YouTube native hover UI clutter; tap reveals pill when hidden */}
           <button
             type="button"
-            onClick={handleTogglePlay}
-            aria-label={isPlaying ? 'Pause video' : 'Play video'}
+            onClick={handleVideoSurfaceClick}
+            aria-label={
+              !controlsVisible
+                ? 'Show video controls'
+                : isPlaying
+                  ? 'Pause video'
+                  : 'Play video'
+            }
             className="absolute inset-0 w-full h-full bg-transparent cursor-pointer focus:outline-none z-10"
           >
             {!isPlaying && (
@@ -394,8 +456,20 @@ function CleanYouTubeHotspotInner({
             )}
           </button>
 
-          {/* Minimal unobtrusive floating corner pill (no backdrop-filter to preserve 60fps video decoding) */}
-          <div className="absolute bottom-1.5 right-1.5 z-20 flex items-center gap-1 rounded-full bg-black/78 border border-white/25 px-1.5 py-0.5 text-white">
+          {/* Minimal unobtrusive floating corner pill — smoothly auto-hides after 4.5s of playback */}
+          <div
+            style={{
+              opacity: controlsVisible ? 1 : 0,
+              transform: controlsVisible ? 'translateY(0)' : 'translateY(-8px)',
+              transition: 'all 350ms ease',
+              pointerEvents: controlsVisible ? 'auto' : 'none',
+            }}
+            onMouseEnter={clearControlsHideTimer}
+            onMouseLeave={() => {
+              if (isPlaying) revealControlsAndScheduleHide(true);
+            }}
+            className="absolute bottom-1.5 right-1.5 z-20 flex items-center gap-1 rounded-full bg-black/78 border border-white/25 px-1.5 py-0.5 text-white"
+          >
             <button
               type="button"
               onClick={handleTogglePlay}
@@ -438,7 +512,7 @@ function CleanYouTubeHotspotInner({
           </div>
         </div>
       ) : mode === 'subtle_blink_overlay' ? (
-        /* Mode 2: Keep underlying PDF illustration 100% visible with whisper-soft 4.5s shimmer/blink */
+        /* Mode 2: Keep PDF art crisp with 4.5s shimmer; touch devices always show clear Play icon at 0.88 opacity */
         <button
           type="button"
           onClick={handleStartPlayback}
@@ -447,10 +521,10 @@ function CleanYouTubeHotspotInner({
           className="oms-subtle-hotspot-blink w-full h-full cursor-pointer rounded-[2px] flex items-center justify-center group focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
         >
           <span
-            style={{ backgroundColor: `${accent}cc` }}
-            className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 inline-flex items-center justify-center w-8 h-8 rounded-full text-white shadow-lg border border-white/40 backdrop-blur-xs"
+            style={{ backgroundColor: `${accent}d9` }}
+            className="oms-blink-play-icon inline-flex items-center justify-center w-9 h-9 rounded-full text-white shadow-lg border border-white/45"
           >
-            <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+            <Play className="w-4 h-4 fill-white ml-0.5" />
           </span>
         </button>
       ) : (

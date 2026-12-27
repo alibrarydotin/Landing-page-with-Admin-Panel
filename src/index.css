@@ -657,6 +657,39 @@ textarea:focus-visible {
   box-shadow: 0 0 20px rgba(255, 255, 255, 0.25);
 }
 
+@keyframes touchPlayIconPulse {
+  0%, 70%, 100% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(1.08);
+    box-shadow: 0 0 18px 2px rgba(255, 255, 255, 0.42);
+  }
+  92% {
+    opacity: 0.92;
+    transform: scale(1.02);
+  }
+}
+
+.oms-blink-play-icon {
+  opacity: 0;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.group:hover .oms-blink-play-icon,
+.group:focus-visible .oms-blink-play-icon {
+  opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .oms-blink-play-icon {
+    opacity: 0.88;
+    animation: touchPlayIconPulse 4.5s ease-in-out infinite;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
