@@ -15,9 +15,14 @@ import { attendanceFetch } from '../utils/attendanceApi';
 import {
   cosineSimilarity,
   detectAndExtractFace,
+  FACE_MODEL_NAME,
   type FaceBox,
   loadFaceModels,
 } from '../utils/faceEngine';
+import {
+  saveFaceProfileToCloud,
+  saveStaffToCloud,
+} from '../utils/attendancePersistence';
 import type { AttendanceEmployee, EnrollmentPose } from '../types/attendance';
 
 interface CapturedSample {
@@ -55,6 +60,7 @@ interface FaceEnrollmentModalProps {
   ) => Promise<{ ok: boolean; error?: string; employee?: AttendanceEmployee }>;
   onClose: () => void;
   onEnrolled: (updated: AttendanceEmployee) => void;
+  onCloudWarning?: (message: string) => void;
 }
 
 export function FaceEnrollmentModal({
@@ -68,6 +74,7 @@ export function FaceEnrollmentModal({
   customSubmit,
   onClose,
   onEnrolled,
+  onCloudWarning,
 }: FaceEnrollmentModalProps) {
   const {
     captureThumbnail,
@@ -156,19 +163,81 @@ export function FaceEnrollmentModal({
       }>(`/staff/${encodeURIComponent(employee.id)}/enroll`, {
         method: 'POST',
         body: { samples: payload },
-      });
-      if (!res.ok || !res.data.ok || !res.data.employee) {
+      }).catch((err) => ({
+        ok: false,
+        status: 0,
+        data: {
+          ok: false,
+          employee: undefined as AttendanceEmployee | undefined,
+          error: err instanceof Error ? err.message : 'Network error contacting server.',
+        },
+      }));
+
+      // If the server rejected validation strictly (400/403), show the exact error
+      if (!res.ok && (res.status === 400 || res.status === 403 || res.status === 423)) {
         setPhase('error');
         setErrorText(res.data.error || 'Server rejected face enrollment. Please try again.');
         return;
       }
+
+      const nowIso = new Date().toISOString();
+      const updatedEmp: AttendanceEmployee = {
+        ...(res.ok && res.data.employee ? res.data.employee : employee),
+        faceEnrolled: true,
+        enrolledSampleCount: collected.length,
+        enrollmentModel: FACE_MODEL_NAME,
+        faceEnrolledAtIso: employee.faceEnrolledAtIso || nowIso,
+        faceProfileUpdatedAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
+
+      // Always persist face descriptor + staff metadata to named Firestore DB + localStorage fallback
+      const [{ result: faceSave }, staffSave] = await Promise.all([
+        saveFaceProfileToCloud({
+          staffId: updatedEmp.id,
+          employeeCode: updatedEmp.employeeCode,
+          modelName: FACE_MODEL_NAME,
+          samples: payload,
+          enrolledAtIso: updatedEmp.faceEnrolledAtIso,
+        }),
+        saveStaffToCloud(updatedEmp),
+      ]);
+
+      const warnings: string[] = [];
+      if (!faceSave.ok) {
+        warnings.push(
+          `Firestore write failed at ${faceSave.collectionPath} (${faceSave.errorCode || 'error'}: ${faceSave.errorMessage || 'rejected'}). Saved locally so face data is kept.`
+        );
+      }
+      if (!staffSave.ok) {
+        warnings.push(
+          `Firestore write failed at ${staffSave.collectionPath} (${staffSave.errorCode || 'error'}: ${staffSave.errorMessage || 'rejected'}). Saved locally so staff data is kept.`
+        );
+      }
+      if (!res.ok) {
+        warnings.push(
+          `Server sync deferred (HTTP ${res.status || 'offline'}: ${res.data.error || 'instance cold-start'}). Saved persistently for automatic restore.`
+        );
+      }
+
+      if (warnings.length > 0) {
+        const joined = warnings.join(' ');
+        onCloudWarning?.(joined);
+        setPhase('done');
+        setStatusMessage(
+          `Saved ${collected.length} face sample(s) for ${employee.name}. ${joined}`
+        );
+        onEnrolled(updatedEmp);
+        return;
+      }
+
       setPhase('done');
       setStatusMessage(
-        `Saved ${collected.length} encrypted facial embeddings for ${employee.name}. Raw photos were NOT stored.`
+        `Saved ${collected.length} facial embeddings for ${employee.name} to Firestore & local backup.`
       );
-      onEnrolled(res.data.employee);
+      onEnrolled(updatedEmp);
     },
-    [customSubmit, employee, onEnrolled]
+    [customSubmit, employee, onEnrolled, onCloudWarning]
   );
 
   const startAutoEnrollment = useCallback(async () => {

@@ -2329,6 +2329,135 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
     res.json({ ok: true, employees, profileSummaries });
   });
 
+  // Restore staff & face profiles persisted in Firestore/localStorage when a serverless instance cold-starts empty
+  router.post('/hydrate', async (req: Request, res: Response) => {
+    const actor = await requireAdmin(req, res);
+    if (!actor) return;
+
+    const incomingEmployees = Array.isArray(req.body?.employees) ? req.body.employees : [];
+    const incomingProfiles = Array.isArray(req.body?.faceProfiles) ? req.body.faceProfiles : [];
+    let restoredEmployees = 0;
+    let restoredProfiles = 0;
+
+    for (const raw of incomingEmployees.slice(0, 500)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const id = sanitizeStr((raw as Record<string, unknown>).id, 128);
+      const employeeCode = sanitizeStr((raw as Record<string, unknown>).employeeCode, 32).toUpperCase();
+      const name = sanitizeStr((raw as Record<string, unknown>).name, 120);
+      if (!id || !employeeCode || name.length < 2) continue;
+
+      const existing = store.employees[id];
+      const rawUpdated = sanitizeStr((raw as Record<string, unknown>).updatedAtIso, 64) || new Date().toISOString();
+      const existingTs = existing ? Date.parse(existing.updatedAtIso || existing.createdAtIso || '') || 0 : -1;
+      const incomingTs = Date.parse(rawUpdated) || 0;
+      if (existing && existingTs >= incomingTs) continue;
+
+      const r = raw as Record<string, unknown>;
+      store.employees[id] = {
+        id,
+        employeeCode,
+        linkedStaffId: r.linkedStaffId ? sanitizeStr(r.linkedStaffId, 128) : undefined,
+        name,
+        email: r.email ? sanitizeStr(r.email, 160) : undefined,
+        department: sanitizeStr(r.department, 80) || 'Parlour Operations',
+        designation: sanitizeStr(r.designation, 80) || 'Staff',
+        whatsappPhone: r.whatsappPhone ? sanitizeStr(r.whatsappPhone, 24) : undefined,
+        role: sanitizeStr(r.role, 60) || sanitizeStr(r.designation, 80) || 'Staff',
+        outletName: sanitizeStr(r.outletName, 120) || store.businessSettings.outletName,
+        scheduleId: sanitizeStr(r.scheduleId, 64) || store.schedules[0].id,
+        baseMonthlySalary: Math.max(0, Number(r.baseMonthlySalary || 0)),
+        active: r.active !== false,
+        faceEnrolled: Boolean(r.faceEnrolled),
+        enrolledSampleCount: Math.max(0, Math.min(10, Number(r.enrolledSampleCount || 0))),
+        enrollmentModel: r.enrollmentModel ? sanitizeStr(r.enrollmentModel, 120) : undefined,
+        faceEnrolledAtIso: r.faceEnrolledAtIso ? sanitizeStr(r.faceEnrolledAtIso, 64) : undefined,
+        faceProfileUpdatedAtIso: r.faceProfileUpdatedAtIso ? sanitizeStr(r.faceProfileUpdatedAtIso, 64) : undefined,
+        biometricConsentId: r.biometricConsentId ? sanitizeStr(r.biometricConsentId, 128) : undefined,
+        biometricConsentGranted: Boolean(r.biometricConsentGranted),
+        alternativeVerificationAllowed: Boolean(r.alternativeVerificationAllowed),
+        createdAtIso: sanitizeStr(r.createdAtIso, 64) || rawUpdated,
+        updatedAtIso: rawUpdated,
+      };
+      restoredEmployees++;
+    }
+
+    for (const rawProf of incomingProfiles.slice(0, 500)) {
+      if (!rawProf || typeof rawProf !== 'object') continue;
+      const p = rawProf as Record<string, unknown>;
+      const staffId = sanitizeStr(p.staffId, 128);
+      if (!staffId || !store.employees[staffId]) continue;
+      const existingProf = store.faceProfiles[staffId];
+      const rawUpdated = sanitizeStr(p.updatedAtIso, 64) || new Date().toISOString();
+      if (existingProf && (Date.parse(existingProf.updatedAtIso) || 0) >= (Date.parse(rawUpdated) || 0)) {
+        continue;
+      }
+
+      const samplesRaw = Array.isArray(p.samples) ? p.samples : [];
+      const validDescriptors: number[][] = [];
+      let brightnessSum = 0;
+      let sharpnessSum = 0;
+      for (const s of samplesRaw) {
+        if (!s || typeof s !== 'object') continue;
+        const sampleObj = s as Record<string, unknown>;
+        if (!isValidDescriptor(sampleObj.descriptor)) continue;
+        validDescriptors.push(sampleObj.descriptor.map((v) => Number(v.toFixed(6))));
+        brightnessSum += Number(sampleObj.brightness ?? 120);
+        sharpnessSum += Number(sampleObj.sharpness ?? 25);
+      }
+      if (validDescriptors.length < 1) continue;
+
+      let minPairDist = Infinity;
+      let maxPairDist = 0;
+      for (let i = 0; i < validDescriptors.length; i++) {
+        for (let j = i + 1; j < validDescriptors.length; j++) {
+          const d = euclideanDistance(validDescriptors[i], validDescriptors[j]);
+          if (d < minPairDist) minPairDist = d;
+          if (d > maxPairDist) maxPairDist = d;
+        }
+      }
+      const centroid = computeCentroid(validDescriptors);
+      const emp = store.employees[staffId];
+      const enrolledAtIso = sanitizeStr(p.enrolledAtIso, 64) || rawUpdated;
+
+      store.faceProfiles[staffId] = {
+        staffId,
+        employeeCode: sanitizeStr(p.employeeCode, 32).toUpperCase() || emp.employeeCode,
+        modelName: sanitizeStr(p.modelName, 120) || FACE_MODEL_NAME,
+        modelLicense: FACE_MODEL_LICENSE,
+        descriptorLength: DESCRIPTOR_LENGTH,
+        sampleCount: validDescriptors.length,
+        encryptedSamples: encryptJson(validDescriptors),
+        encryptedCentroid: encryptJson(centroid),
+        qualityStats: {
+          avgBrightness: Number((brightnessSum / validDescriptors.length).toFixed(1)),
+          avgSharpness: Number((sharpnessSum / validDescriptors.length).toFixed(1)),
+          minPairwiseDistance: Number((Number.isFinite(minPairDist) ? minPairDist : 0).toFixed(4)),
+          maxPairwiseDistance: Number(maxPairDist.toFixed(4)),
+        },
+        enrolledAtIso,
+        updatedAtIso: rawUpdated,
+        updatedByUid: actor.uid,
+      };
+      emp.faceEnrolled = true;
+      emp.enrolledSampleCount = validDescriptors.length;
+      emp.enrollmentModel = store.faceProfiles[staffId].modelName;
+      emp.faceEnrolledAtIso = emp.faceEnrolledAtIso || enrolledAtIso;
+      emp.faceProfileUpdatedAtIso = rawUpdated;
+      restoredProfiles++;
+    }
+
+    if (restoredEmployees > 0 || restoredProfiles > 0) {
+      saveStore();
+    }
+    res.json({
+      ok: true,
+      restoredEmployees,
+      restoredProfiles,
+      totalEmployees: Object.keys(store.employees).length,
+      totalProfiles: Object.keys(store.faceProfiles).length,
+    });
+  });
+
   function generateServerUniqueStaffCode(outletName: string): string {
     const cleanPrefix = outletName
       .replace(/[^a-zA-Z0-9]+/g, ' ')

@@ -49,6 +49,20 @@ import {
   getLocalDevicePairing,
   saveLocalDevicePairing,
 } from '../utils/attendanceApi';
+import {
+  deleteFaceProfileFromCloud,
+  FACE_PROFILES_COLLECTION,
+  loadAttendanceFromFirestore,
+  mergeEmployeesNonDestructive,
+  readLocalEmployees,
+  readLocalFaceProfiles,
+  saveStaffToCloud,
+  STAFF_COLLECTION,
+  subscribeStaffNonDestructive,
+  upsertLocalFaceProfile,
+  writeLocalEmployees,
+  writeLocalFaceProfiles,
+} from '../utils/attendancePersistence';
 import { downloadAttendanceCompletePdf } from '../utils/attendancePdf';
 import {
   detectAndExtractFace,
@@ -344,19 +358,95 @@ function AttendanceDashboardInner() {
     clearSensitiveData();
   }, [clearSensitiveData]);
 
+  const warnedCloudPathsRef = useRef<Set<string>>(new Set());
+
+  const reportCloudPathError = useCallback(
+    (path: string, code: string, message: string, fallbackNote = 'Using local backup so data is not lost.') => {
+      const key = `${path}:${code}`;
+      if (warnedCloudPathsRef.current.has(key)) return;
+      warnedCloudPathsRef.current.add(key);
+      notify('err', `Firestore error on ${path} (${code}): ${message} ${fallbackNote}`);
+    },
+    [notify]
+  );
+
   const loadAll = useCallback(async () => {
     try {
-      const [stRes, dashRes, staffRes, revRes, devRes] = await Promise.all([
+      const localEmployees = readLocalEmployees();
+      const localProfiles = readLocalFaceProfiles();
+
+      // Immediately show persisted local employees if UI list is empty (never flash blank on Vercel cold start)
+      if (localEmployees.length > 0) {
+        setEmployees((prev) =>
+          prev.length > 0
+            ? mergeEmployeesNonDestructive(prev, [], localEmployees, localProfiles)
+            : mergeEmployeesNonDestructive([], [], localEmployees, localProfiles)
+        );
+      }
+
+      const [stRes, dashRes, staffRes, revRes, devRes, cloudRes] = await Promise.all([
         attendanceFetch<AttendanceSystemStatus>('/status'),
         attendanceFetch<{ ok: boolean; stats: AttendanceDashboardStats }>('/dashboard'),
-        attendanceFetch<{ ok: boolean; employees: AttendanceEmployee[] }>('/staff'),
+        attendanceFetch<{ ok: boolean; employees: AttendanceEmployee[]; profileSummaries?: Array<{ staffId: string }> }>('/staff'),
         attendanceFetch<{ ok: boolean; items: AttendanceReviewItem[] }>('/review-queue'),
         attendanceFetch<{ ok: boolean; devices: AttendanceDevice[] }>('/devices'),
+        loadAttendanceFromFirestore(),
       ]);
+
       if ([stRes, dashRes, staffRes, revRes, devRes].some((r) => r.status === 423)) {
         handleServerLocked();
         return;
       }
+
+      if (cloudRes.staffError) {
+        reportCloudPathError(cloudRes.staffError.path, cloudRes.staffError.code, cloudRes.staffError.message);
+      }
+      if (cloudRes.faceError) {
+        reportCloudPathError(cloudRes.faceError.path, cloudRes.faceError.code, cloudRes.faceError.message);
+      }
+
+      const mergedProfiles = { ...localProfiles, ...cloudRes.faceProfiles };
+      if (Object.keys(mergedProfiles).length > 0) {
+        writeLocalFaceProfiles(mergedProfiles);
+      }
+
+      const serverEmployees = staffRes.ok && staffRes.data.ok && Array.isArray(staffRes.data.employees)
+        ? staffRes.data.employees
+        : [];
+      const mergedEmployees = mergeEmployeesNonDestructive(
+        serverEmployees,
+        cloudRes.employees,
+        localEmployees,
+        mergedProfiles
+      );
+
+      // Never wipe out locally known staff if both server & Firestore temporarily return empty
+      if (mergedEmployees.length > 0) {
+        setEmployees(mergedEmployees);
+        writeLocalEmployees(mergedEmployees);
+      }
+
+      // Auto-hydrate cold-started Vercel serverless memory so live webcam /recognize matches enrolled staff
+      const serverIds = new Set(serverEmployees.map((e) => e.id));
+      const serverProfileIds = new Set(
+        Array.isArray(staffRes.data?.profileSummaries)
+          ? staffRes.data.profileSummaries.map((p) => p.staffId)
+          : []
+      );
+      const missingStaff = mergedEmployees.some((e) => !serverIds.has(e.id));
+      const missingProfiles = Object.keys(mergedProfiles).some((id) => !serverProfileIds.has(id));
+      if (staffRes.ok && (missingStaff || missingProfiles) && mergedEmployees.length > 0) {
+        void attendanceFetch('/hydrate', {
+          method: 'POST',
+          body: {
+            employees: mergedEmployees,
+            faceProfiles: Object.values(mergedProfiles),
+          },
+        }).catch(() => {
+          // Non-fatal; client still keeps full Firestore & localStorage copy
+        });
+      }
+
       if (stRes.ok && stRes.data.ok) {
         setStatusData(stRes.data);
         setPolicyDraft((prev) => prev ?? stRes.data.policy);
@@ -365,15 +455,24 @@ function AttendanceDashboardInner() {
         }
       }
       if (dashRes.ok && dashRes.data.ok) setStats(dashRes.data.stats);
-      if (staffRes.ok && staffRes.data.ok) setEmployees(staffRes.data.employees);
       if (revRes.ok && revRes.data.ok) setReviewQueue(revRes.data.items);
       if (devRes.ok && devRes.data.ok) setPcDevices(devRes.data.devices);
     } catch {
-      notify('err', 'Could not reach attendance server. Working offline queue if enabled.');
+      // Preserve locally persisted employees even if network/server fails
+      const fallbackEmployees = mergeEmployeesNonDestructive(
+        [],
+        [],
+        readLocalEmployees(),
+        readLocalFaceProfiles()
+      );
+      if (fallbackEmployees.length > 0) {
+        setEmployees(fallbackEmployees);
+      }
+      notify('err', 'Could not reach attendance server. Preserved local staff & face backup.');
     } finally {
       setLoading(false);
     }
-  }, [notify, handleServerLocked]);
+  }, [notify, handleServerLocked, reportCloudPathError]);
 
   const loadReports = useCallback(async () => {
     const qs = new URLSearchParams();
@@ -515,6 +614,26 @@ function AttendanceDashboardInner() {
     }
     if (tab === 'audit') void loadAudit();
   }, [securityChecked, isPageLocked, tab, loadReports, loadPayroll, loadAudit]);
+
+  // Live non-destructive Firestore /staff sync (never lets an empty snapshot wipe enrolled staff)
+  useEffect(() => {
+    if (!securityChecked || isPageLocked) return;
+    const unsub = subscribeStaffNonDestructive(
+      (cloudRows) => {
+        if (!cloudRows.length) return;
+        const localProfiles = readLocalFaceProfiles();
+        setEmployees((prev) => {
+          const merged = mergeEmployeesNonDestructive(prev, cloudRows, readLocalEmployees(), localProfiles);
+          writeLocalEmployees(merged);
+          return merged;
+        });
+      },
+      (errInfo) => {
+        reportCloudPathError(errInfo.path, errInfo.code, errInfo.message);
+      }
+    );
+    return () => unsub();
+  }, [securityChecked, isPageLocked, reportCloudPathError]);
 
   // Load local @vladmandic/face-api weights only once unlocked
   useEffect(() => {
@@ -1021,6 +1140,7 @@ function AttendanceDashboardInner() {
       statusData?.businessSettings.outletName ||
       'Main Outlet';
     const finalCode = newStaff.employeeCode.trim() || generateUniqueStaffId(finalOutlet);
+    const nowIso = new Date().toISOString();
     const res = await attendanceFetch<{ ok: boolean; employee?: AttendanceEmployee; error?: string }>(
       '/staff',
       {
@@ -1033,37 +1153,104 @@ function AttendanceDashboardInner() {
           baseMonthlySalary: Number(newStaff.baseMonthlySalary || 0),
         },
       }
-    );
-    if (!res.ok || !res.data.ok) {
+    ).catch((err) => ({
+      ok: false,
+      status: 0,
+      data: {
+        ok: false,
+        employee: undefined as AttendanceEmployee | undefined,
+        error: err instanceof Error ? err.message : 'Network error.',
+      },
+    }));
+    if (!res.ok && (res.status === 400 || res.status === 409 || res.status === 403)) {
       notify('err', res.data.error || 'Failed to add staff member.');
       return;
     }
-    notify('ok', `Added ${res.data.employee?.name} (${res.data.employee?.employeeCode}) at ${finalOutlet}. Record consent to start face enrollment.`);
+
+    const createdEmp: AttendanceEmployee = res.ok && res.data.employee
+      ? res.data.employee
+      : {
+          id: `emp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          employeeCode: finalCode.toUpperCase(),
+          linkedStaffId: newStaff.linkedStaffId || undefined,
+          name: newStaff.name.trim(),
+          email: newStaff.email.trim() || undefined,
+          department: newStaff.department || 'Parlour Operations',
+          designation: newStaff.designation || 'Staff',
+          whatsappPhone: newStaff.whatsappPhone.trim() || undefined,
+          role: newStaff.designation || 'Staff',
+          outletName: finalOutlet,
+          scheduleId: newStaff.scheduleId || statusData?.schedules[0]?.id || 'shift_morning',
+          baseMonthlySalary: Number(newStaff.baseMonthlySalary || 0),
+          active: true,
+          faceEnrolled: false,
+          enrolledSampleCount: 0,
+          biometricConsentGranted: false,
+          alternativeVerificationAllowed: Boolean(newStaff.alternativeVerificationAllowed),
+          createdAtIso: nowIso,
+          updatedAtIso: nowIso,
+        };
+
+    // Immediately save to named Firestore DB (/staff) + localStorage fallback so staff never disappear
+    const cloudSave = await saveStaffToCloud(createdEmp);
+    setEmployees((prev) => {
+      const merged = mergeEmployeesNonDestructive(prev, [createdEmp], readLocalEmployees(), readLocalFaceProfiles());
+      writeLocalEmployees(merged);
+      return merged;
+    });
     setShowAddStaff(false);
+
+    if (!cloudSave.ok) {
+      notify(
+        'err',
+        `Firestore save failed on ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Kept ${createdEmp.name} safely in local storage.`
+      );
+    } else if (!res.ok) {
+      notify(
+        'warn',
+        `Saved ${createdEmp.name} (${createdEmp.employeeCode}) to Firestore /${STAFF_COLLECTION} & local backup (server sync pending: HTTP ${res.status || 'offline'}).`
+      );
+    } else {
+      notify(
+        'ok',
+        `Added ${createdEmp.name} (${createdEmp.employeeCode}) at ${finalOutlet} (saved to Firestore & local backup). Record consent to start face enrollment.`
+      );
+    }
     void loadAll();
   };
 
   const handleToggleActive = async (emp: AttendanceEmployee) => {
     runWithAdminLock(`${emp.active ? 'Disable' : 'Enable'} Staff (${emp.name})`, emp.employeeCode, () => {
       void (async () => {
+        const nextActive = !emp.active;
         const res = await attendanceFetch<{ ok: boolean; locked?: boolean; error?: string }>(
           `/staff/${emp.id}`,
           {
             method: 'PATCH',
-            body: { active: !emp.active },
+            body: { active: nextActive },
           }
-        );
+        ).catch(() => ({ ok: false, status: 0, data: { ok: false, locked: false, error: 'Network error.' } }));
         if (res.status === 423 || res.data.locked) {
           setSecurityModalAction(`${emp.active ? 'Disable' : 'Enable'} Staff (${emp.name})`);
           setSecurityModalTarget(emp.employeeCode);
           setSecurityModalOpen(true);
           return;
         }
-        if (!res.ok) {
-          notify('err', res.data.error || 'Could not update staff status.');
+        const updatedEmp: AttendanceEmployee = {
+          ...emp,
+          active: nextActive,
+          updatedAtIso: new Date().toISOString(),
+        };
+        const cloudSave = await saveStaffToCloud(updatedEmp);
+        setEmployees((prev) => prev.map((item) => (item.id === emp.id ? updatedEmp : item)));
+        if (!cloudSave.ok) {
+          notify(
+            'err',
+            `Firestore update failed on ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Saved locally.`
+          );
           return;
         }
-        notify('ok', `${emp.name} marked ${!emp.active ? 'Active' : 'Inactive'}.`);
+        notify('ok', `${emp.name} marked ${nextActive ? 'Active' : 'Inactive'}.`);
         void loadAll();
       })();
     });
@@ -1084,25 +1271,60 @@ function AttendanceDashboardInner() {
         ...consentForm,
         signedByName: consentForm.signedByName.trim() || target.name,
       },
-    });
-    if (!res.ok || !res.data.ok) {
-      notify('err', res.data.error || 'Failed to save consent record.');
-      return;
+    }).catch((err) => ({
+      ok: false,
+      status: 0,
+      data: {
+        ok: false,
+        employee: undefined as AttendanceEmployee | undefined,
+        biometricsDeleted: false,
+        error: err instanceof Error ? err.message : 'Network error.',
+      },
+    }));
+
+    const nowIso = new Date().toISOString();
+    const updatedEmp: AttendanceEmployee = {
+      ...(res.ok && res.data.employee ? res.data.employee : target),
+      biometricConsentGranted: consentForm.consentGranted,
+      alternativeVerificationAllowed: consentForm.alternativeProcedureRequested || !consentForm.consentGranted,
+      faceEnrolled: consentForm.consentGranted ? target.faceEnrolled : false,
+      enrolledSampleCount: consentForm.consentGranted ? target.enrolledSampleCount : 0,
+      updatedAtIso: nowIso,
+    };
+
+    const staffSave = await saveStaffToCloud(updatedEmp);
+    let faceDeleteErr = '';
+    if (!consentForm.consentGranted) {
+      const delRes = await deleteFaceProfileFromCloud(target.id);
+      if (!delRes.ok) {
+        faceDeleteErr = ` Also failed removing /${FACE_PROFILES_COLLECTION}/${target.id}: ${delRes.errorMessage || delRes.errorCode}.`;
+      }
     }
-    notify(
-      consentForm.consentGranted ? 'ok' : 'warn',
-      consentForm.consentGranted
-        ? shouldOpenEnroll
-          ? `Consent saved! Opening live face scanner for ${target.name}…`
-          : `Biometric consent recorded for ${target.name}.`
-        : `Consent withdrawn for ${target.name}.${res.data.biometricsDeleted ? ' Face templates deleted.' : ''}`
-    );
+
+    setEmployees((prev) => prev.map((e) => (e.id === target.id ? updatedEmp : e)));
     setConsentTarget(null);
     setAutoEnrollAfterConsent(false);
-    await loadAll();
-    if (shouldOpenEnroll) {
-      setEnrollTarget(res.data.employee || { ...target, biometricConsentGranted: true });
+
+    if (!staffSave.ok) {
+      notify(
+        'err',
+        `Firestore consent save failed on ${staffSave.collectionPath} (${staffSave.errorCode || 'error'}: ${staffSave.errorMessage || 'rejected'}).${faceDeleteErr} Saved locally.`
+      );
+    } else {
+      notify(
+        consentForm.consentGranted ? 'ok' : 'warn',
+        consentForm.consentGranted
+          ? shouldOpenEnroll
+            ? `Consent saved! Opening live face scanner for ${target.name}…`
+            : `Biometric consent recorded for ${target.name}.`
+          : `Consent withdrawn for ${target.name}.${res.data.biometricsDeleted ? ' Face templates deleted.' : ''}`
+      );
     }
+
+    if (shouldOpenEnroll) {
+      setEnrollTarget(updatedEmp);
+    }
+    void loadAll();
   };
 
   const handleConfirmDeleteBiometrics = async () => {
@@ -1111,7 +1333,7 @@ function AttendanceDashboardInner() {
     const res = await attendanceFetch<{ ok: boolean; locked?: boolean; error?: string }>(
       `/staff/${target.id}/biometrics`,
       { method: 'DELETE' }
-    );
+    ).catch(() => ({ ok: false, status: 0, data: { ok: false, locked: false, error: 'Network error.' } }));
     if (res.status === 423 || res.data.locked) {
       setDeleteBioTarget(null);
       setSecurityModalAction(`Delete Biometrics (${target.name})`);
@@ -1119,12 +1341,26 @@ function AttendanceDashboardInner() {
       setSecurityModalOpen(true);
       return;
     }
-    if (!res.ok || !res.data.ok) {
-      notify('err', res.data.error || 'Failed to delete biometric data.');
+    const updatedEmp: AttendanceEmployee = {
+      ...target,
+      faceEnrolled: false,
+      enrolledSampleCount: 0,
+      faceProfileUpdatedAtIso: new Date().toISOString(),
+      updatedAtIso: new Date().toISOString(),
+    };
+    const [delRes, staffSave] = await Promise.all([
+      deleteFaceProfileFromCloud(target.id),
+      saveStaffToCloud(updatedEmp),
+    ]);
+    setEmployees((prev) => prev.map((e) => (e.id === target.id ? updatedEmp : e)));
+    setDeleteBioTarget(null);
+    if (!delRes.ok || !staffSave.ok) {
+      const path = !delRes.ok ? delRes.collectionPath : staffSave.collectionPath;
+      const errMsg = !delRes.ok ? delRes.errorMessage : staffSave.errorMessage;
+      notify('err', `Firestore delete failed on ${path}: ${errMsg || 'rejected'}. Removed from local backup.`);
       return;
     }
     notify('warn', `Biometric face embeddings permanently deleted for ${target.name}.`);
-    setDeleteBioTarget(null);
     void loadAll();
   };
 
@@ -4006,7 +4242,13 @@ function AttendanceDashboardInner() {
           maxBrightness={statusData?.policy.maxBrightness}
           duplicateMaxCosine={statusData?.policy.duplicateSampleMaxCosine}
           onClose={() => setEnrollTarget(null)}
-          onEnrolled={() => {
+          onCloudWarning={(msg) => notify('err', msg)}
+          onEnrolled={(updated) => {
+            setEmployees((prev) => {
+              const merged = mergeEmployeesNonDestructive(prev, [updated], readLocalEmployees(), readLocalFaceProfiles());
+              writeLocalEmployees(merged);
+              return merged;
+            });
             void loadAll();
           }}
         />
@@ -4049,6 +4291,16 @@ function AttendanceDashboardInner() {
             });
             if (res.ok && res.data.status) {
               setAdminSecurity(res.data.status);
+              upsertLocalFaceProfile({
+                staffId: 'admin-face-owner',
+                employeeCode: 'ADMIN-LOCK',
+                modelName: FACE_MODEL_NAME,
+                sampleCount: samples.length,
+                samples,
+                centroid: [],
+                enrolledAtIso: new Date().toISOString(),
+                updatedAtIso: new Date().toISOString(),
+              });
               notify('ok', 'Admin Face enrolled! Password + Live Face double lock is now active.');
               return { ok: true };
             }
@@ -4071,8 +4323,14 @@ function AttendanceDashboardInner() {
           designationPresets={DESIGNATION_PRESETS}
           generateUniqueStaffId={generateUniqueStaffId}
           onClose={() => setEditTarget(null)}
+          onCloudWarning={(msg) => notify('err', msg)}
           onSaved={(updated) => {
             setEditTarget(null);
+            setEmployees((prev) => {
+              const merged = mergeEmployeesNonDestructive(prev, [updated], readLocalEmployees(), readLocalFaceProfiles());
+              writeLocalEmployees(merged);
+              return merged;
+            });
             notify('ok', `Updated details for ${updated.name} (${updated.employeeCode}).`);
             void loadAll();
           }}

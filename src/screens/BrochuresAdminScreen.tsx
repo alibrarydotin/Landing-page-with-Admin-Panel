@@ -10,6 +10,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   FileText,
   Image as ImageIcon,
   Lock,
@@ -930,17 +931,30 @@ export function BrochuresAdminScreen() {
                     <tr key={item.id} className="hover:bg-[#fcfbf8] transition-colors align-middle">
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3.5 min-w-[230px]">
-                          <BrochureCoverThumb
-                            title={item.title}
-                            category={item.category}
-                            coverUrl={item.coverThumbnailUrl}
-                            size="sm"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => setPreviewBrochure(item)}
+                            title={`Preview "${item.title}" in Flipbook Reader`}
+                            aria-label={`Preview ${item.title}`}
+                            className="shrink-0 cursor-pointer transition-transform duration-150 hover:scale-105 hover:ring-2 hover:ring-[#1c1917]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1c1917]/40"
+                          >
+                            <BrochureCoverThumb
+                              title={item.title}
+                              category={item.category}
+                              coverUrl={item.coverThumbnailUrl}
+                              size="sm"
+                            />
+                          </button>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-display text-base text-[#1c1917] truncate">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewBrochure(item)}
+                                title={`Preview "${item.title}" in Flipbook Reader`}
+                                className="font-display text-base text-[#1c1917] truncate hover:underline text-left cursor-pointer"
+                              >
                                 {item.title}
-                              </span>
+                              </button>
                               {item.featured && (
                                 <Star
                                   className="w-3.5 h-3.5 text-amber-600 fill-amber-500 shrink-0"
@@ -1026,11 +1040,29 @@ export function BrochuresAdminScreen() {
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => setPreviewBrochure(item)}
-                            title="Preview in Flipbook Reader"
-                            className="p-2 text-[#44403c] hover:text-[#1c1917] hover:bg-[#f2eee7] cursor-pointer transition-colors"
+                            disabled={rowBusy}
+                            onClick={() => handleQuickTogglePublished(item)}
+                            title={
+                              item.published
+                                ? 'Live — click to switch to Draft'
+                                : 'Draft (hidden) — click to publish Live'
+                            }
+                            aria-label={
+                              item.published
+                                ? `Switch ${item.title} to Draft`
+                                : `Publish ${item.title} Live`
+                            }
+                            className={`p-2 cursor-pointer transition-colors disabled:opacity-50 ${
+                              item.published
+                                ? 'text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50'
+                                : 'text-[#78716c] hover:text-[#1c1917] hover:bg-[#f2eee7]'
+                            }`}
                           >
-                            <Eye className="w-4 h-4" />
+                            {item.published ? (
+                              <Eye className="w-4 h-4" />
+                            ) : (
+                              <EyeOff className="w-4 h-4" />
+                            )}
                           </button>
                           <button
                             type="button"

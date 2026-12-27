@@ -2643,13 +2643,27 @@ export function IssuuFlipbookReader({
     if (!fromSpread || !toSpread) return null;
 
     const isForward = flipState.direction === 'next';
-    const frontPage = isForward ? fromSpread.right : fromSpread.left ?? fromSpread.right;
-    const backPage = isForward ? toSpread.left ?? toSpread.right : toSpread.right;
-    const angleDeg = isForward ? -flipState.progress * 180 : flipState.progress * 180;
+    const isSinglePortraitPrev = !isTwoPageLayout && !isForward;
+    const frontPage = isSinglePortraitPrev
+      ? toSpread.right
+      : isForward
+        ? fromSpread.right
+        : fromSpread.left ?? fromSpread.right;
+    const backPage = isSinglePortraitPrev
+      ? null
+      : isForward
+        ? toSpread.left ?? toSpread.right
+        : toSpread.right;
+    const angleDeg = isSinglePortraitPrev
+      ? -180 + flipState.progress * 180
+      : isForward
+        ? -flipState.progress * 180
+        : flipState.progress * 180;
     const shadowStrength = Math.sin(flipState.progress * Math.PI);
 
     return {
       isForward,
+      isSinglePortraitPrev,
       fromSpread,
       toSpread,
       frontPage,
@@ -2659,7 +2673,7 @@ export function IssuuFlipbookReader({
       progress: flipState.progress,
       fromIsSingle: fromSpread.left === null || fromSpread.right === null,
     };
-  }, [flipState, spreads]);
+  }, [flipState, spreads, isTwoPageLayout]);
 
   const getPageAccess = (pageNum: number | null): BrochurePageAccess => {
     if (pageNum === null) return 'free';
@@ -3475,7 +3489,19 @@ export function IssuuFlipbookReader({
                         </div>
                       )}
 
-                      {/* Turning 3D Leaf pivoting around the central spine */}
+                      {/* Subtle cast shadow on the locked outgoing base page during Single-Page Portrait backward sweep */}
+                      {activeFlipOverlay.isSinglePortraitPrev && (
+                        <div
+                          className="absolute inset-0 pointer-events-none"
+                          style={{
+                            background: `linear-gradient(to right, rgba(0,0,0,${(
+                              activeFlipOverlay.shadowStrength * 0.28
+                            ).toFixed(3)}), transparent 55%)`,
+                          }}
+                        />
+                      )}
+
+                      {/* Turning 3D Leaf pivoting around the central spine (or left edge on Single-Page Portrait backward sweep) */}
                       <div
                         className="absolute top-0 bottom-0"
                         style={{
@@ -3485,9 +3511,10 @@ export function IssuuFlipbookReader({
                               ? '50%'
                               : 0
                             : 0,
-                          transformOrigin: activeFlipOverlay.isForward
-                            ? 'left center'
-                            : 'right center',
+                          transformOrigin:
+                            activeFlipOverlay.isForward || activeFlipOverlay.isSinglePortraitPrev
+                              ? 'left center'
+                              : 'right center',
                           transform: `rotateY(${activeFlipOverlay.angleDeg.toFixed(2)}deg)`,
                           transformStyle: 'preserve-3d',
                           willChange: 'transform',
@@ -3512,13 +3539,17 @@ export function IssuuFlipbookReader({
                           <div
                             className="absolute inset-0 pointer-events-none"
                             style={{
-                              background: activeFlipOverlay.isForward
-                                ? `linear-gradient(to left, rgba(0,0,0,${(
-                                    activeFlipOverlay.shadowStrength * 0.36
-                                  ).toFixed(3)}), transparent 62%)`
-                                : `linear-gradient(to right, rgba(0,0,0,${(
-                                    activeFlipOverlay.shadowStrength * 0.36
-                                  ).toFixed(3)}), transparent 62%)`,
+                              background: activeFlipOverlay.isSinglePortraitPrev
+                                ? `linear-gradient(to right, rgba(0,0,0,${(
+                                    activeFlipOverlay.shadowStrength * 0.3
+                                  ).toFixed(3)}), transparent 58%)`
+                                : activeFlipOverlay.isForward
+                                  ? `linear-gradient(to left, rgba(0,0,0,${(
+                                      activeFlipOverlay.shadowStrength * 0.36
+                                    ).toFixed(3)}), transparent 62%)`
+                                  : `linear-gradient(to right, rgba(0,0,0,${(
+                                      activeFlipOverlay.shadowStrength * 0.36
+                                    ).toFixed(3)}), transparent 62%)`,
                             }}
                           />
                           {/* Dynamic glossy paper shine (specular light sweep) */}

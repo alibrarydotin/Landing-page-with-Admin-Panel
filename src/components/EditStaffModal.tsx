@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Loader2, RefreshCw, Save, X } from 'lucide-react';
 import { attendanceFetch } from '../utils/attendanceApi';
+import { saveStaffToCloud } from '../utils/attendancePersistence';
 import type { AttendanceEmployee, WorkSchedule } from '../types/attendance';
 
 interface EditStaffModalProps {
@@ -14,6 +15,7 @@ interface EditStaffModalProps {
   onClose: () => void;
   onSaved: (updated: AttendanceEmployee) => void;
   onRequireUnlock: () => void;
+  onCloudWarning?: (message: string) => void;
 }
 
 export function EditStaffModal({
@@ -27,6 +29,7 @@ export function EditStaffModal({
   onClose,
   onSaved,
   onRequireUnlock,
+  onCloudWarning,
 }: EditStaffModalProps) {
   const [form, setForm] = useState({
     name: employee.name,
@@ -69,6 +72,20 @@ export function EditStaffModal({
 
     setSaving(true);
     try {
+      const nextPayload = {
+        name: form.name.trim(),
+        employeeCode: form.employeeCode.trim().toUpperCase(),
+        outletName: form.outletName,
+        department: form.department.trim(),
+        designation: form.designation.trim(),
+        role: form.designation.trim(),
+        scheduleId: form.scheduleId,
+        whatsappPhone: form.whatsappPhone.trim(),
+        email: form.email.trim(),
+        baseMonthlySalary: Number(form.baseMonthlySalary || 0),
+        active: form.active,
+        alternativeVerificationAllowed: form.alternativeVerificationAllowed,
+      };
       const res = await attendanceFetch<{
         ok: boolean;
         locked?: boolean;
@@ -76,30 +93,41 @@ export function EditStaffModal({
         error?: string;
       }>(`/staff/${encodeURIComponent(employee.id)}`, {
         method: 'PATCH',
-        body: {
-          name: form.name.trim(),
-          employeeCode: form.employeeCode.trim().toUpperCase(),
-          outletName: form.outletName,
-          department: form.department.trim(),
-          designation: form.designation.trim(),
-          role: form.designation.trim(),
-          scheduleId: form.scheduleId,
-          whatsappPhone: form.whatsappPhone.trim(),
-          email: form.email.trim(),
-          baseMonthlySalary: Number(form.baseMonthlySalary || 0),
-          active: form.active,
-          alternativeVerificationAllowed: form.alternativeVerificationAllowed,
+        body: nextPayload,
+      }).catch((err) => ({
+        ok: false,
+        status: 0,
+        data: {
+          ok: false,
+          locked: false,
+          employee: undefined as AttendanceEmployee | undefined,
+          error: err instanceof Error ? err.message : 'Network error.',
         },
-      });
+      }));
       if (res.status === 423 || res.data.locked) {
         onRequireUnlock();
         return;
       }
-      if (!res.ok || !res.data.ok || !res.data.employee) {
+      if (!res.ok && (res.status === 400 || res.status === 409 || res.status === 403)) {
         setErrorMsg(res.data.error || 'Could not update staff details.');
         return;
       }
-      onSaved(res.data.employee);
+      const updatedEmp: AttendanceEmployee = {
+        ...(res.ok && res.data.employee ? res.data.employee : employee),
+        ...nextPayload,
+        updatedAtIso: new Date().toISOString(),
+      };
+      const cloudSave = await saveStaffToCloud(updatedEmp);
+      if (!cloudSave.ok) {
+        onCloudWarning?.(
+          `Firestore write failed at ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Changes saved locally so they are not lost.`
+        );
+      } else if (!res.ok) {
+        onCloudWarning?.(
+          `Server sync deferred (HTTP ${res.status || 'offline'}). Saved staff edits to Firestore ${cloudSave.collectionPath} & local backup.`
+        );
+      }
+      onSaved(updatedEmp);
     } finally {
       setSaving(false);
     }

@@ -4,6 +4,10 @@ import type { EnrollmentPose } from '../types/attendance';
 export const FACE_MODEL_NAME = '@vladmandic/face-api (ResNet-34 128-D + 68-Landmark)';
 export const FACE_MODEL_LICENSE = 'MIT License';
 export const FACE_MODEL_PATH = '/models/face-api';
+export const FACE_MODEL_CDN_FALLBACKS = [
+  'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model',
+  'https://unpkg.com/@vladmandic/face-api@1.7.15/model',
+];
 
 export interface FaceBox {
   x: number;
@@ -42,9 +46,26 @@ export interface ExtractedFaceFrame {
 
 let modelsLoaded = false;
 let modelsLoadPromise: Promise<void> | null = null;
+let activeModelSource = FACE_MODEL_PATH;
 
 export function areFaceModelsLoaded(): boolean {
   return modelsLoaded;
+}
+
+export function getActiveFaceModelSource(): string {
+  return activeModelSource;
+}
+
+async function loadAllNetsFromBase(baseUri: string, onProgress?: (label: string) => void): Promise<void> {
+  const sourceLabel = baseUri === FACE_MODEL_PATH ? 'local /models' : 'CDN fallback';
+  onProgress?.(`Loading face detector model (${sourceLabel})…`);
+  await faceapi.nets.tinyFaceDetector.loadFromUri(baseUri);
+  onProgress?.(`Loading precision enrollment detector (${sourceLabel})…`);
+  await faceapi.nets.ssdMobilenetv1.loadFromUri(baseUri);
+  onProgress?.(`Loading 68-point facial landmarks (${sourceLabel})…`);
+  await faceapi.nets.faceLandmark68Net.loadFromUri(baseUri);
+  onProgress?.(`Loading 128-D face recognition model (${sourceLabel})…`);
+  await faceapi.nets.faceRecognitionNet.loadFromUri(baseUri);
 }
 
 export async function loadFaceModels(onProgress?: (label: string) => void): Promise<void> {
@@ -52,25 +73,27 @@ export async function loadFaceModels(onProgress?: (label: string) => void): Prom
   if (modelsLoadPromise) return modelsLoadPromise;
 
   modelsLoadPromise = (async () => {
-    try {
-      onProgress?.('Loading face detector model…');
-      await faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_PATH);
-      onProgress?.('Loading precision enrollment detector…');
-      await faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_MODEL_PATH);
-      onProgress?.('Loading 68-point facial landmarks…');
-      await faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODEL_PATH);
-      onProgress?.('Loading 128-D face recognition model…');
-      await faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODEL_PATH);
-      modelsLoaded = true;
-      onProgress?.('AI Face Engine ready');
-    } catch (err) {
-      modelsLoadPromise = null;
-      throw new Error(
-        `Failed to load local face recognition models from ${FACE_MODEL_PATH}: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
+    const candidates = [FACE_MODEL_PATH, ...FACE_MODEL_CDN_FALLBACKS];
+    const errors: string[] = [];
+    for (const uri of candidates) {
+      try {
+        await loadAllNetsFromBase(uri, onProgress);
+        activeModelSource = uri;
+        modelsLoaded = true;
+        onProgress?.(
+          uri === FACE_MODEL_PATH
+            ? 'AI Face Engine ready'
+            : 'AI Face Engine ready (CDN fallback)'
+        );
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`${uri}: ${msg}`);
+        console.warn(`[FaceEngine] Failed to load models from ${uri}, trying next source…`, err);
+      }
     }
+    modelsLoadPromise = null;
+    throw new Error(`Failed to load face recognition models from all sources (${errors.join(' | ')})`);
   })();
 
   return modelsLoadPromise;

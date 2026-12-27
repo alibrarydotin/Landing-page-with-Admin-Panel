@@ -1906,7 +1906,7 @@ service cloud.firestore {
       );
     }
 
-    // Staff registry (department, designation, enrollment metadata — never raw embeddings)
+    // Staff registry (department, designation, role, outlet, consent & enrollment metadata)
     match /staff/{staffId} {
       allow get, list: if isVerifiedUser() && isAttendanceApprover();
       allow create, update: if isAdmin() &&
@@ -1916,19 +1916,60 @@ service cloud.firestore {
           'active', 'biometricConsentGranted', 'faceEnrolled',
           'enrolledSampleCount', 'createdAtIso', 'updatedAtIso'
         ]) &&
+        incoming().keys().hasOnly([
+          'id', 'employeeCode', 'linkedStaffId', 'name', 'email',
+          'department', 'designation', 'whatsappPhone', 'role',
+          'outletName', 'scheduleId', 'baseMonthlySalary', 'active',
+          'biometricConsentId', 'biometricConsentGranted',
+          'alternativeVerificationAllowed', 'faceEnrolled',
+          'enrolledSampleCount', 'enrollmentModel', 'faceEnrolledAtIso',
+          'faceProfileUpdatedAtIso', 'createdAtIso', 'updatedAtIso'
+        ]) &&
         incoming().id == staffId &&
         isStr(incoming().employeeCode, 2, 32) &&
         isStr(incoming().name, 2, 120) &&
+        isStr(incoming().department, 1, 80) &&
+        isStr(incoming().designation, 1, 80) &&
         (incoming().active is bool) &&
         (incoming().biometricConsentGranted is bool) &&
         (incoming().faceEnrolled is bool) &&
-        isNum(incoming().enrolledSampleCount, 0, 10);
-      allow delete: if false;
+        isNum(incoming().enrolledSampleCount, 0, 10) &&
+        isStr(incoming().createdAtIso, 8, 64) &&
+        isStr(incoming().updatedAtIso, 8, 64);
+      allow delete: if isAdmin() && isValidId(staffId);
     }
 
-    // Biometric facial embedding vectors — STRICTLY server/Admin-SDK ONLY (zero browser access)
+    // Enrolled facial embedding vectors (Admin-only client & server persistence for Vercel cold starts)
+    match /faceProfiles/{profileId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() &&
+        isValidId(profileId) &&
+        incoming().keys().hasAll([
+          'staffId', 'employeeCode', 'modelName', 'sampleCount',
+          'samples', 'centroid', 'enrolledAtIso', 'updatedAtIso'
+        ]) &&
+        incoming().keys().hasOnly([
+          'staffId', 'employeeCode', 'modelName', 'sampleCount',
+          'samples', 'centroid', 'enrolledAtIso', 'updatedAtIso'
+        ]) &&
+        incoming().staffId == profileId &&
+        isStr(incoming().employeeCode, 2, 32) &&
+        isStr(incoming().modelName, 2, 120) &&
+        isNum(incoming().sampleCount, 1, 10) &&
+        (incoming().samples is list) &&
+        incoming().samples.size() >= 1 &&
+        incoming().samples.size() <= 10 &&
+        (incoming().centroid is list) &&
+        incoming().centroid.size() <= 128 &&
+        isStr(incoming().enrolledAtIso, 8, 64) &&
+        isStr(incoming().updatedAtIso, 8, 64);
+      allow delete: if isAdmin() && isValidId(profileId);
+    }
+
+    // Legacy / server-encrypted biometric facial embedding vectors (Owner/Admin-only)
     match /staffFaceProfiles/{profileId} {
-      allow read, write: if false;
+      allow get, list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(profileId);
     }
 
     // Legacy collection kept strictly read-only for historical preservation
