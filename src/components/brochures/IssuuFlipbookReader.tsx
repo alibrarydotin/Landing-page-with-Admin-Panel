@@ -88,8 +88,11 @@ interface FlipState {
 const MIN_ZOOM = 0.65;
 const MAX_ZOOM = 3.0;
 const DOUBLE_TAP_ZOOM = 2.2;
+const TOUCH_DOUBLE_TAP_MID_ZOOM = 1.8;
+const TOUCH_DOUBLE_TAP_MAX_ZOOM = 2.8;
+const DOUBLE_TAP_ANIM_MS = 300;
 const DOUBLE_TAP_MAX_DELAY_MS = 300;
-const DOUBLE_TAP_MAX_DIST_PX = 34;
+const DOUBLE_TAP_MAX_DIST_PX = 24;
 const TAP_SLOP_PX = 16;
 const MAX_CANVAS_SIDE_PX = 6144;
 const FLIP_DURATION_MS = 500;
@@ -1723,6 +1726,59 @@ export function IssuuFlipbookReader({
     [clampPan, stopInertia]
   );
 
+  // Touch-only 3-step Adobe-style smart double-tap zoom: 1.0x -> 1.8x -> 2.8x -> 1.0x
+  // Centers the tapped text region cleanly in the reading viewport with strict edge clamping.
+  const cycleTouchDoubleTapZoom = useCallback(
+    (clientX: number, clientY: number) => {
+      stopInertia();
+      if (doubleTapTimerRef.current !== null) {
+        window.clearTimeout(doubleTapTimerRef.current);
+      }
+      setDoubleTapAnimating(true);
+      doubleTapTimerRef.current = window.setTimeout(() => {
+        setDoubleTapAnimating(false);
+        doubleTapTimerRef.current = null;
+      }, DOUBLE_TAP_ANIM_MS + 20);
+
+      const curZoom = zoomRef.current;
+      const curPan = panRef.current;
+
+      // Tap 3 (from >= 2.5x): reset cleanly back to 1.0x
+      if (curZoom >= 2.5) {
+        zoomRef.current = 1;
+        panRef.current = { x: 0, y: 0 };
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
+
+      // Tap 1 (~1.0x) -> 1.8x | Tap 2 (~1.8x) -> 2.8x
+      const targetZoom = curZoom < 1.35 ? TOUCH_DOUBLE_TAP_MID_ZOOM : TOUCH_DOUBLE_TAP_MAX_ZOOM;
+
+      const spreadRect = spreadWrapperRef.current?.getBoundingClientRect();
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      const viewportCx = stageRect ? stageRect.left + stageRect.width / 2 : window.innerWidth / 2;
+      const viewportCy = stageRect ? stageRect.top + stageRect.height / 2 : window.innerHeight / 2;
+      const baseCx = spreadRect ? spreadRect.left + spreadRect.width / 2 - curPan.x : viewportCx;
+      const baseCy = spreadRect ? spreadRect.top + spreadRect.height / 2 - curPan.y : viewportCy;
+
+      // Unscaled coordinate of the tapped text point relative to spread center
+      const localX = (clientX - baseCx - curPan.x) / Math.max(0.1, curZoom);
+      const localY = (clientY - baseCy - curPan.y) / Math.max(0.1, curZoom);
+
+      // Move that exact text point to the horizontal & vertical center of the reading viewport
+      const centeredPanX = viewportCx - baseCx - localX * targetZoom;
+      const centeredPanY = viewportCy - baseCy - localY * targetZoom;
+      const clamped = clampPan(centeredPanX, centeredPanY, targetZoom);
+
+      zoomRef.current = targetZoom;
+      panRef.current = clamped;
+      setZoom(targetZoom);
+      setPan(clamped);
+    },
+    [clampPan, stopInertia]
+  );
+
   // Live refs for window-level pointermove/pointerup listeners so fast drags & pinches never read stale closures
   const gestureContextRef = useRef({
     zoom,
@@ -1741,6 +1797,7 @@ export function IssuuFlipbookReader({
     runFlipAnimation,
     triggerAnimatedPageTurn,
     toggleDoubleTapZoom,
+    cycleTouchDoubleTapZoom,
   });
   useEffect(() => {
     gestureContextRef.current = {
@@ -1760,6 +1817,7 @@ export function IssuuFlipbookReader({
       runFlipAnimation,
       triggerAnimatedPageTurn,
       toggleDoubleTapZoom,
+      cycleTouchDoubleTapZoom,
     };
   }, [
     zoom,
@@ -1778,6 +1836,7 @@ export function IssuuFlipbookReader({
     runFlipAnimation,
     triggerAnimatedPageTurn,
     toggleDoubleTapZoom,
+    cycleTouchDoubleTapZoom,
   ]);
 
   // Global window listeners for multi-touch pinch-to-zoom, double-tap zoom, smooth hand panning & 3D curl
@@ -2074,10 +2133,11 @@ export function IssuuFlipbookReader({
       const moveDist = Math.hypot(st.lastDx, st.lastDy);
       const elapsed = performance.now() - st.downTime;
 
-      // Double-tap zoom detection on touch/pen quick taps (outside buttons/inputs)
+      // Double-tap 3-step zoom detection strictly for touch pointers (Mobile & Tablet only)
       if (
         e.type === 'pointerup' &&
-        (st.pointerType === 'touch' || st.pointerType === 'pen') &&
+        e.pointerType === 'touch' &&
+        st.pointerType === 'touch' &&
         moveDist < TAP_SLOP_PX &&
         elapsed < 280
       ) {
@@ -2089,7 +2149,7 @@ export function IssuuFlipbookReader({
           Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <= DOUBLE_TAP_MAX_DIST_PX
         ) {
           lastTapRef.current = null;
-          ctx.toggleDoubleTapZoom(e.clientX, e.clientY);
+          ctx.cycleTouchDoubleTapZoom(e.clientX, e.clientY);
           st.mode = 'idle';
           st.direction = null;
           st.progress = 0;
@@ -3291,7 +3351,7 @@ export function IssuuFlipbookReader({
               willChange: 'transform',
               transition:
                 doubleTapAnimating && !isPinching && !isPanning
-                  ? `transform 220ms ${BOOK_EASING_CSS}, opacity 200ms ease`
+                  ? `transform ${DOUBLE_TAP_ANIM_MS}ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease`
                   : 'opacity 200ms ease',
             }}
             className={`relative mx-auto my-auto flex items-stretch justify-center select-none ${
