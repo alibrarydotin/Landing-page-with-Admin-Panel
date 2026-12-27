@@ -580,6 +580,83 @@ textarea:focus-visible {
   will-change: transform;
 }
 
+@keyframes linkBlink {
+  0%, 100% {
+    background-color: rgba(255, 165, 0, 0.16);
+    border-color: rgba(255, 165, 0, 0.6);
+    box-shadow: 0 0 0 1px rgba(255, 165, 0, 0.25), 0 0 10px rgba(255, 165, 0, 0.24);
+  }
+  50% {
+    background-color: rgba(56, 189, 248, 0.2);
+    border-color: rgba(14, 165, 233, 0.72);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.3), 0 0 12px rgba(255, 165, 0, 0.36);
+  }
+}
+
+.oms-pdf-link-hotspot {
+  background-color: rgba(255, 165, 0, 0.035);
+  border: 1px solid rgba(255, 165, 0, 0.18);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.oms-pdf-link-hotspot:hover,
+.oms-pdf-link-hotspot:focus-visible {
+  animation: linkBlink 1.15s ease-in-out infinite;
+  outline: none;
+}
+
+@keyframes oms-video-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--oms-vh-accent, #d97706) 55%, transparent),
+      0 6px 18px -4px rgba(0, 0, 0, 0.35);
+    transform: translateZ(0) scale(1);
+  }
+  50% {
+    box-shadow:
+      0 0 0 7px color-mix(in srgb, var(--oms-vh-accent, #d97706) 0%, transparent),
+      0 10px 24px -4px rgba(0, 0, 0, 0.42);
+    transform: translateZ(0) scale(1.025);
+  }
+}
+
+.oms-video-hotspot-pulse {
+  animation: oms-video-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes subtleHotspotBlink {
+  0%, 72%, 100% {
+    background-color: rgba(255, 255, 255, 0);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0);
+  }
+  84% {
+    background-color: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.55);
+    box-shadow:
+      0 0 18px 1px rgba(255, 255, 255, 0.28),
+      inset 0 0 14px rgba(255, 255, 255, 0.18);
+  }
+  92% {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: 0 0 8px 0 rgba(255, 255, 255, 0.12);
+  }
+}
+
+.oms-subtle-hotspot-blink {
+  animation: subtleHotspotBlink 4.5s ease-in-out infinite;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.oms-subtle-hotspot-blink:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 0 20px rgba(255, 255, 255, 0.25);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

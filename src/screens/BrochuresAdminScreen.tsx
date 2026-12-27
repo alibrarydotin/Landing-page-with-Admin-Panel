@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeft,
   BookOpen,
   Check,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { IssuuFlipbookReader } from '../components/brochures/IssuuFlipbookReader';
+import { StudioVideoHotspotDesigner } from '../components/brochures/StudioVideoHotspotDesigner';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID } from '../firebase';
@@ -114,6 +116,7 @@ function createEmptyDraft(): BrochureFormDraft {
     allowAccessibleView: true,
     watermarkEnabled: false,
     dynamicWatermark: false,
+    videoHotspots: [],
   };
 }
 
@@ -145,6 +148,7 @@ function recordToDraft(record: BrochureRecord): BrochureFormDraft {
     allowAccessibleView: record.allowAccessibleView !== false,
     watermarkEnabled: wm,
     dynamicWatermark: wm,
+    videoHotspots: Array.isArray(record.videoHotspots) ? record.videoHotspots : [],
   };
 }
 
@@ -714,6 +718,863 @@ export function BrochuresAdminScreen() {
     !draft.fileUrl &&
     (linearizationState === 'unlinearized-large' || linearizationState === 'unlinearized-fallback');
 
+  if (modalOpen) {
+    return (
+      <div className="min-h-screen bg-[#fbf9f5] -m-4 sm:-m-6 lg:-m-8 p-4 sm:p-6 lg:p-8 flex flex-col">
+        <form onSubmit={handleSave} className="flex-1 flex flex-col max-w-[1600px] w-full mx-auto space-y-5">
+          {/* Full-Page Studio Top Action Bar */}
+          <header className="sticky top-0 z-30 bg-[#fbf9f5]/95 backdrop-blur-sm border border-[#e5ded3] shadow-[0_6px_20px_-14px_rgba(28,25,23,0.3)] px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f2eee7] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to Library
+              </button>
+              <div className="h-7 w-px bg-[#e5ded3] hidden sm:block shrink-0" />
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#78716c] truncate">
+                  Editorial Publishing &amp; Interactive Media Studio
+                </p>
+                <h1 className="font-display text-lg sm:text-xl text-[#1c1917] leading-tight truncate">
+                  {draft.title.trim() || (editingRecord ? 'Untitled Edition' : 'New Digital Publication')}
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0">
+              <span
+                className={`px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border ${
+                  draft.published
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-[#f4f1eb] border-[#d6cfc2] text-[#57534e]'
+                }`}
+              >
+                {draft.published ? 'Live' : 'Draft'}
+              </span>
+              <span
+                className={`px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border ${
+                  draft.accessType === 'PAID'
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-white border-[#d6cfc2] text-[#57534e]'
+                }`}
+              >
+                {draft.accessType}
+              </span>
+              <span className="hidden md:inline-flex px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border border-[#e5ded3] bg-white text-[#57534e] tabular-nums">
+                {draft.videoHotspots.length} {draft.videoHotspots.length === 1 ? 'Video' : 'Videos'}
+              </span>
+              <button
+                type="submit"
+                disabled={saving || uploadingPdf || inspectingPdf || isOptimizing}
+                className="px-4 sm:px-5 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                {saving
+                  ? 'Saving…'
+                  : editingRecord
+                    ? 'Save Changes'
+                    : draft.published
+                      ? 'Save & Publish'
+                      : 'Save Draft'}
+              </button>
+            </div>
+          </header>
+
+          {formError && (
+            <div
+              role="alert"
+              className="p-3.5 border border-[#fecdd3] bg-[#fff1f2] text-[#881337] text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="break-words">{formError}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
+                {formError.toLowerCase().includes('firestore.rules') && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={copyBrochureRule}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-[#fda4af] text-[#881337] hover:bg-[#ffe4e6] cursor-pointer"
+                    >
+                      {copiedRule ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedRule ? 'Copied' : 'Copy Rule'}
+                    </button>
+                    <a
+                      href={FIREBASE_RULES_CONSOLE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#881337] text-white hover:bg-[#9f1239]"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Open Rules
+                    </a>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFormError(null)}
+                  aria-label="Dismiss error"
+                  title="Dismiss"
+                  className="w-6 h-6 flex items-center justify-center rounded-sm text-[#881337]/75 hover:text-[#881337] hover:bg-[#ffe4e6] cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Two-Column Studio Workspace */}
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(400px,490px)_minmax(0,1fr)] gap-6 items-start">
+            {/* LEFT COLUMN: Settings, PDF Upload & DRM Controls */}
+            <div className="bg-white border border-[#d6cfc2] p-5 space-y-6">
+              {/* Section 1: Interactive Drag & Drop PDF Zone + Auto-Linearize + Cloud Router */}
+              <section className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#e5ded3] pb-2">
+                  <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c]">
+                    1 · Drop PDF, Auto-Linearize &amp; Cloud Router
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="brochure-storage-provider"
+                      className="text-[11px] text-[#78716c] whitespace-nowrap"
+                    >
+                      Target:
+                    </label>
+                    <select
+                      id="brochure-storage-provider"
+                      value={draft.storageProvider}
+                      onChange={(e) => {
+                        setFormError(null);
+                        setDraft((prev) => ({
+                          ...prev,
+                          storageProvider: e.target.value as BrochureStorageProvider,
+                        }));
+                      }}
+                      className="h-8 px-2.5 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                    >
+                      {STORAGE_TARGETS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <input
+                  ref={pdfInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={handleSelectPdfFile}
+                  className="hidden"
+                />
+                <input
+                  ref={coverInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleSelectCustomCover}
+                  className="hidden"
+                />
+
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    if (!uploadingPdf && !inspectingPdf && !isOptimizing) {
+                      pdfInputRef.current?.click();
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (
+                      (e.key === 'Enter' || e.key === ' ') &&
+                      !uploadingPdf &&
+                      !inspectingPdf &&
+                      !isOptimizing
+                    ) {
+                      e.preventDefault();
+                      pdfInputRef.current?.click();
+                    }
+                  }}
+                  onDragEnter={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setModalDragActive(true);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!modalDragActive) setModalDragActive(true);
+                  }}
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setModalDragActive(false);
+                  }}
+                  onDrop={handleModalDrop}
+                  className={`border-2 border-dashed p-4 transition-colors cursor-pointer ${
+                    modalDragActive
+                      ? 'border-[#1c1917] bg-[#f3ede2]'
+                      : hasPreviewInfo
+                        ? 'border-[#d6cfc2] bg-[#faf8f4] hover:border-[#1c1917]/50'
+                        : 'border-[#d6cfc2] bg-[#faf8f4] hover:border-[#1c1917]/60 hover:bg-[#f4efe6]'
+                  }`}
+                >
+                  {inspectingPdf ? (
+                    <div className="py-6 flex flex-col items-center justify-center gap-2.5 text-center">
+                      <div className="w-6 h-6 border-2 border-[#1c1917]/20 border-t-[#1c1917] rounded-full animate-spin" />
+                      <p className="text-xs font-medium text-[#1c1917]">
+                        Inspecting PDF metadata, page count, cover &amp; Fast Web View header…
+                      </p>
+                    </div>
+                  ) : hasPreviewInfo ? (
+                    <div className="flex flex-col sm:flex-row gap-3.5 items-start">
+                      <BrochureCoverThumb
+                        title={draft.title}
+                        category={draft.category}
+                        coverUrl={draft.coverThumbnailUrl}
+                        size="md"
+                      />
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <FileText className="w-4 h-4 text-[#1c1917] shrink-0" />
+                            <p className="text-sm font-medium text-[#1c1917] truncate">
+                              {draft.fileName || draft.title || 'Selected PDF'}
+                            </p>
+                          </div>
+                          <p className="font-mono text-[11px] text-[#57534e] mt-0.5 tabular-nums">
+                            {draft.totalPages} {draft.totalPages === 1 ? 'Page' : 'Pages'}
+                            {draft.fileSizeBytes > 0
+                              ? ` · ${formatFileBytes(draft.fileSizeBytes)}`
+                              : ''}
+                            {' · '}
+                            {getBrochureProviderLabel(draft.storageProvider)}
+                          </p>
+                        </div>
+
+                        {isOptimizing && (
+                          <div className="inline-flex items-center gap-2.5 px-3 py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium">
+                            <div className="w-3.5 h-3.5 border-2 border-[#1c1917]/20 border-t-[#1c1917] rounded-full animate-spin shrink-0" />
+                            <span>{optimizationStatus || 'Optimizing PDF for Fast Web View…'}</span>
+                          </div>
+                        )}
+
+                        {linearizationState === 'linearized' && (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span>Linearized (Fast Web View)</span>
+                          </div>
+                        )}
+
+                        {linearizationState === 'auto-linearized' && (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-medium">
+                            <Sparkles className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span>Auto-Linearized (Fast Web View Ready)</span>
+                          </div>
+                        )}
+
+                        {(linearizationState === 'unlinearized-large' ||
+                          linearizationState === 'unlinearized-fallback') && (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-amber-300 bg-amber-50 text-amber-950 text-xs font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                            <span>Not Linearized</span>
+                          </div>
+                        )}
+
+                        {uploadingPdf && (
+                          <div className="space-y-1 pt-0.5">
+                            <div className="h-1.5 w-full bg-[#e5ded3] overflow-hidden">
+                              <div
+                                className="h-full bg-[#1c1917] transition-all duration-200"
+                                style={{ width: `${Math.max(4, uploadPercent)}%` }}
+                              />
+                            </div>
+                            <p className="font-mono text-[11px] text-[#57534e]">
+                              {uploadStage || `Uploading… ${uploadPercent}%`}
+                            </p>
+                          </div>
+                        )}
+
+                        {!uploadingPdf &&
+                          !isOptimizing &&
+                          pendingUploadFile &&
+                          !draft.fileUrl &&
+                          draft.storageProvider === 'cloudinary' &&
+                          pendingUploadFile.size > CLOUDINARY_FREE_MAX_BYTES && (
+                            <div className="p-3 border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-col gap-2">
+                              <div className="flex items-start gap-2">
+                                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                                <span>
+                                  File exceeds Cloudinary&apos;s 10 MB free limit (
+                                  {formatFileBytes(pendingUploadFile.size)}) — please compress it or
+                                  switch provider to Cloudflare R2 / Google Bucket.
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setFormError(null);
+                                    setDraft((prev) => ({ ...prev, storageProvider: 'r2' }));
+                                  }}
+                                  className="px-2.5 py-1 bg-white border border-amber-300 text-amber-950 text-[11px] font-medium hover:bg-amber-100 cursor-pointer"
+                                >
+                                  Switch to Cloudflare R2
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setFormError(null);
+                                    setDraft((prev) => ({ ...prev, storageProvider: 'gcs' }));
+                                  }}
+                                  className="px-2.5 py-1 bg-white border border-amber-300 text-amber-950 text-[11px] font-medium hover:bg-amber-100 cursor-pointer"
+                                >
+                                  Switch to Google Bucket
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                        {!uploadingPdf && !isOptimizing && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {isReadyToUploadVerified && pendingUploadFile && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  uploadPdfToCloud(pendingUploadFile, {
+                                    totalPages: draft.totalPages,
+                                    coverThumbnailUrl: draft.coverThumbnailUrl,
+                                    isLinearized: true,
+                                    storageProvider: draft.storageProvider,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1c1917] text-[#fbf9f5] text-[11px] font-medium hover:bg-[#322d29] cursor-pointer whitespace-nowrap"
+                              >
+                                <CloudUpload className="w-3.5 h-3.5" />
+                                Upload to {getBrochureProviderLabel(draft.storageProvider)}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pdfInputRef.current?.click();
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[#d6cfc2] bg-white text-[#1c1917] text-[11px] font-medium hover:bg-[#f2eee7] cursor-pointer"
+                            >
+                              <UploadCloud className="w-3.5 h-3.5" />
+                              Replace PDF
+                            </button>
+                            <button
+                              type="button"
+                              disabled={analyzingCover}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                coverInputRef.current?.click();
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[#d6cfc2] bg-white text-[#1c1917] text-[11px] font-medium hover:bg-[#f2eee7] cursor-pointer disabled:opacity-50"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                              {analyzingCover ? 'Processing…' : 'Custom Cover'}
+                            </button>
+                            {draft.fileUrl && (
+                              <span className="font-mono text-[10px] text-emerald-800">
+                                Uploaded &amp; ready
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="py-7 text-center">
+                      <UploadCloud className="w-8 h-8 text-[#44403c] mx-auto mb-2.5" />
+                      <p className="font-display text-lg text-[#1c1917] mb-1">
+                        {modalDragActive
+                          ? 'Drop PDF to analyze & auto-linearize'
+                          : 'Drag & drop your PDF brochure here'}
+                      </p>
+                      <p className="text-xs text-[#57534e] mb-3">
+                        Auto-extracts Title, Total Pages, Cover &amp; runs Fast Web View
+                        auto-linearization (up to 150 MB)
+                      </p>
+                      <span className="inline-block px-3.5 py-1.5 border border-[#1c1917] text-[#1c1917] text-[11px] font-medium">
+                        Choose .pdf File
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {(linearizationState === 'unlinearized-large' ||
+                  linearizationState === 'unlinearized-fallback') && (
+                  <div className="p-3.5 border border-amber-300 bg-amber-50 text-amber-950 text-xs space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">
+                        {linearizationState === 'unlinearized-large' ? (
+                          <>
+                            <strong>File exceeds 150 MB</strong> — Run{' '}
+                            <span className="font-mono">qpdf</span> locally for best performance, or
+                            override below to upload as-is:
+                          </>
+                        ) : (
+                          <>
+                            <strong>Not Linearized</strong> — In-browser optimization could not
+                            complete{linearizationError ? ` (${linearizationError})` : ''}. Optimize
+                            locally with <span className="font-mono">qpdf</span> or upload as-is:
+                          </>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 px-2.5 py-2">
+                      <code className="font-mono text-[11px] text-[#1c1917] truncate">
+                        {QPDF_LINEARIZE_CMD}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={copyQpdfCommand}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {copiedCmd ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            Copy Command
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {needsOverrideToUpload && pendingUploadFile && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={allowUnlinearizedProceed}
+                            onChange={(e) => setAllowUnlinearizedProceed(e.target.checked)}
+                            className="w-3.5 h-3.5 accent-amber-700"
+                          />
+                          <span>Proceed uploading unlinearized PDF anyway</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!allowUnlinearizedProceed || uploadingPdf}
+                          onClick={() =>
+                            uploadPdfToCloud(pendingUploadFile, {
+                              totalPages: draft.totalPages,
+                              coverThumbnailUrl: draft.coverThumbnailUrl,
+                              isLinearized: false,
+                              storageProvider: draft.storageProvider,
+                            })
+                          }
+                          className="px-3.5 py-1.5 bg-amber-800 text-white text-[11px] font-medium hover:bg-amber-900 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                        >
+                          Upload to {getBrochureProviderLabel(draft.storageProvider)}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <p className="text-[11px] text-[#78716c]">
+                  {selectedProviderMeta
+                    ? selectedProviderMeta.configured
+                      ? `${selectedProviderMeta.name} connected with CORS & Byte-Range streaming support.`
+                      : `${selectedProviderMeta.name} is pre-wired. Configure its server environment keys when switching.`
+                    : STORAGE_TARGETS.find((t) => t.id === draft.storageProvider)?.hint}
+                </p>
+              </section>
+
+              {/* Section 2: Book Details */}
+              <section className="space-y-3.5">
+                <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c] border-b border-[#e5ded3] pb-2">
+                  2 · Book Details
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="brochure-title"
+                        className="text-xs font-medium text-[#1c1917]"
+                      >
+                        Title *
+                      </label>
+                      {titleSourceNote && (
+                        <span className="font-mono text-[10px] text-[#78716c]">
+                          {titleSourceNote === 'metadata'
+                            ? 'Auto-filled from PDF metadata'
+                            : 'Formatted from filename'}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      id="brochure-title"
+                      type="text"
+                      required
+                      value={draft.title}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
+                      placeholder="e.g., Signature Catering Lookbook 2027"
+                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="brochure-subtitle"
+                      className="block text-xs font-medium text-[#1c1917] mb-1"
+                    >
+                      Subtitle / Tagline
+                    </label>
+                    <input
+                      id="brochure-subtitle"
+                      type="text"
+                      value={draft.subtitle}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, subtitle: e.target.value }))}
+                      placeholder="Curated dessert tables, wedding banquets, and seasonal menus"
+                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="brochure-description"
+                        className="text-xs font-medium text-[#1c1917]"
+                      >
+                        Short Description (optional)
+                      </label>
+                      <span className="font-mono text-[10px] text-[#78716c] tabular-nums">
+                        {(draft.description || '').length}/1200
+                      </span>
+                    </div>
+                    <textarea
+                      id="brochure-description"
+                      rows={3}
+                      maxLength={1200}
+                      value={draft.description}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, description: e.target.value }))
+                      }
+                      placeholder="Share what readers will discover inside this book or brochure (shown in the Book Quick-View modal)..."
+                      className="w-full px-3 py-2.5 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] leading-relaxed focus:outline-none focus:border-[#1c1917] resize-y"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="brochure-category"
+                      className="block text-xs font-medium text-[#1c1917] mb-1"
+                    >
+                      Category
+                    </label>
+                    <select
+                      id="brochure-category"
+                      value={draft.category}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, category: e.target.value }))}
+                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                    >
+                      {BROCHURE_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="brochure-total-pages"
+                      className="block text-xs font-medium text-[#1c1917] mb-1"
+                    >
+                      Total Pages (auto-detected)
+                    </label>
+                    <input
+                      id="brochure-total-pages"
+                      type="number"
+                      min={1}
+                      max={2000}
+                      value={draft.totalPages}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          totalPages: Math.max(1, Number(e.target.value) || 1),
+                        }))
+                      }
+                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-sm tabular-nums text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-5 pt-1">
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.published}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, published: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#1c1917]"
+                    />
+                    <span className="text-xs font-medium text-[#1c1917]">
+                      Published (Live on /brochures)
+                    </span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.featured}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, featured: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#1c1917]"
+                    />
+                    <span className="text-xs font-medium text-[#1c1917]">Featured Edition</span>
+                  </label>
+                </div>
+              </section>
+
+              {/* Section 3: Free vs. Paid Access Tier & Granular Security */}
+              <section className="space-y-4">
+                <div className="flex items-center gap-2 border-b border-[#e5ded3] pb-2">
+                  <Lock className="w-3.5 h-3.5 text-[#57534e]" />
+                  <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c]">
+                    3 · Free vs. Paid &amp; Dynamic Page Security
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-2 border border-[#d6cfc2] bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setDraft((prev) => ({ ...prev, accessType: 'FREE' }))}
+                    className={`py-3 px-3.5 text-left cursor-pointer transition-colors border-r border-[#d6cfc2] ${
+                      draft.accessType === 'FREE'
+                        ? 'bg-[#1c1917] text-[#fbf9f5]'
+                        : 'text-[#57534e] hover:bg-[#f7f4ee]'
+                    }`}
+                  >
+                    <p className="font-mono text-[11px] uppercase tracking-[0.14em] font-medium">
+                      Free Edition
+                    </p>
+                    <p
+                      className={`text-[11px] mt-0.5 ${
+                        draft.accessType === 'FREE' ? 'text-[#fbf9f5]/75' : 'text-[#78716c]'
+                      }`}
+                    >
+                      All pages readable in crisp vector quality
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        accessType: 'PAID',
+                        allowDownload: false,
+                        dynamicWatermark: true,
+                        watermarkEnabled: true,
+                      }))
+                    }
+                    className={`py-3 px-3.5 text-left cursor-pointer transition-colors ${
+                      draft.accessType === 'PAID'
+                        ? 'bg-[#1c1917] text-[#fbf9f5]'
+                        : 'text-[#57534e] hover:bg-[#f7f4ee]'
+                    }`}
+                  >
+                    <p className="font-mono text-[11px] uppercase tracking-[0.14em] font-medium">
+                      Paid / Premium
+                    </p>
+                    <p
+                      className={`text-[11px] mt-0.5 ${
+                        draft.accessType === 'PAID' ? 'text-[#fbf9f5]/75' : 'text-[#78716c]'
+                      }`}
+                    >
+                      Anti-piracy shield, blurs &amp; watermark
+                    </p>
+                  </button>
+                </div>
+
+                {draft.accessType === 'FREE' ? (
+                  <label className="flex items-center justify-between gap-4 p-4 bg-[#faf8f4] border border-[#e5ded3] cursor-pointer select-none">
+                    <div>
+                      <p className="text-xs font-medium text-[#1c1917]">Allow PDF Download</p>
+                      <p className="text-[11px] text-[#78716c] mt-0.5">
+                        When off, visitors can read every page online without a download button.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.allowDownload}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, allowDownload: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-[#1c1917] shrink-0"
+                    />
+                  </label>
+                ) : (
+                  <div className="space-y-3.5">
+                    <div>
+                      <label
+                        htmlFor="brochure-free-ranges"
+                        className="block text-xs font-medium text-[#1c1917] mb-1"
+                      >
+                        Free Preview Ranges
+                      </label>
+                      <input
+                        id="brochure-free-ranges"
+                        type="text"
+                        value={draft.freePreviewRanges}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, freePreviewRanges: e.target.value }))
+                        }
+                        placeholder="e.g., 1-4, 15, 28-29"
+                        className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                      />
+                      <p className="text-[11px] text-[#78716c] mt-1">
+                        Sharp teaser pages:{' '}
+                        <span className="font-mono text-[#44403c]">
+                          {draft.freePreviewRanges.trim()
+                            ? parsedFreeSummary
+                            : 'Page 1 (cover) default'}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="brochure-blur-pages"
+                        className="block text-xs font-medium text-[#1c1917] mb-1"
+                      >
+                        Blur Teaser Pages
+                      </label>
+                      <input
+                        id="brochure-blur-pages"
+                        type="text"
+                        value={draft.blurTeaserPages}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, blurTeaserPages: e.target.value }))
+                        }
+                        placeholder="e.g., 5-7, 16-17"
+                        className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                      />
+                      <p className="text-[11px] text-[#78716c] mt-1">
+                        0.12× blurred canvas:{' '}
+                        <span className="font-mono text-[#44403c]">{parsedBlurSummary}</span>
+                      </p>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="brochure-hard-lock"
+                        className="block text-xs font-medium text-[#1c1917] mb-1"
+                      >
+                        Hard Lock After Page (0 = no hard lock)
+                      </label>
+                      <input
+                        id="brochure-hard-lock"
+                        type="number"
+                        min={0}
+                        max={2000}
+                        value={draft.hardLockAfterPage}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            hardLockAfterPage: Math.max(0, Number(e.target.value) || 0),
+                          }))
+                        }
+                        className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-xs tabular-nums text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                      />
+                      <p className="text-[11px] text-[#78716c] mt-1">
+                        Stops byte-range fetching beyond this page for unpaid users.
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5 pt-1">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none p-2.5 bg-[#faf8f4] border border-[#e5ded3]">
+                        <span className="text-xs font-medium text-[#1c1917]">
+                          Allow Accessible Text Reader (Free pages only)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={draft.allowAccessibleView}
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              allowAccessibleView: e.target.checked,
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#1c1917]"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none p-2.5 bg-[#faf8f4] border border-[#e5ded3]">
+                        <span className="text-xs font-medium text-[#1c1917]">
+                          Dynamic Watermark (Email / ID / Time)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={draft.dynamicWatermark}
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              dynamicWatermark: e.target.checked,
+                              watermarkEnabled: e.target.checked,
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#1c1917]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="p-3 bg-[#f7f4ee] border border-[#e5ded3] text-[11px] text-[#57534e]">
+                      Automatic Paid-mode hardening active: right-click, text selection,{' '}
+                      <span className="font-mono">Ctrl+S</span>,{' '}
+                      <span className="font-mono">Ctrl+P</span>,{' '}
+                      <span className="font-mono">PrintScreen</span>, and tab-switch/window-blur
+                      shield are enabled. Video hotspots are automatically hidden on blurred or
+                      hard-locked pages.
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* RIGHT COLUMN: Live Interactive Page Designer & Video Placer */}
+            <div className="xl:sticky xl:top-20 min-w-0">
+              <StudioVideoHotspotDesigner
+                pdfFile={pendingUploadFile}
+                pdfUrl={draft.fileUrl}
+                totalPages={draft.totalPages}
+                hotspots={draft.videoHotspots}
+                onChange={(nextHotspots) =>
+                  setDraft((prev) => ({ ...prev, videoHotspots: nextHotspots }))
+                }
+                onTotalPagesDetected={(pages) =>
+                  setDraft((prev) =>
+                    prev.totalPages !== pages && pages > 0 ? { ...prev, totalPages: pages } : prev
+                  )
+                }
+              />
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Clean Editorial Header */}
@@ -1090,815 +1951,6 @@ export function BrochuresAdminScreen() {
           </div>
         )}
       </div>
-
-      {/* Create / Edit Brochure Modal */}
-      {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={editingRecord ? 'Edit Brochure' : 'Upload New Brochure'}
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
-        >
-          <div className="w-full max-w-3xl max-h-[90vh] bg-[#fbf9f5] border border-[#d6cfc2] shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#e5ded3] flex items-center justify-between gap-4 bg-white shrink-0">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#78716c]">
-                  Brochure &amp; Book Access Manager
-                </p>
-                <h2 className="font-display text-xl text-[#1c1917]">
-                  {editingRecord ? 'Edit Brochure & Security Rules' : 'Upload New Brochure'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={closeModal}
-                aria-label="Close modal"
-                className="w-8 h-8 flex items-center justify-center text-[#57534e] hover:text-[#1c1917] hover:bg-[#f2eee7] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSave} className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-              {formError && (
-                <div
-                  role="alert"
-                  className="p-3.5 border border-[#fecdd3] bg-[#fff1f2] text-[#881337] text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-2.5"
-                >
-                  <div className="flex items-start gap-2 min-w-0">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span className="break-words">{formError}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
-                    {formError.toLowerCase().includes('firestore.rules') && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={copyBrochureRule}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-[#fda4af] text-[#881337] hover:bg-[#ffe4e6] cursor-pointer"
-                        >
-                          {copiedRule ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {copiedRule ? 'Copied' : 'Copy Rule'}
-                        </button>
-                        <a
-                          href={FIREBASE_RULES_CONSOLE_URL}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#881337] text-white hover:bg-[#9f1239]"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          Open Rules
-                        </a>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setFormError(null)}
-                      aria-label="Dismiss error"
-                      title="Dismiss"
-                      className="w-6 h-6 flex items-center justify-center rounded-sm text-[#881337]/75 hover:text-[#881337] hover:bg-[#ffe4e6] cursor-pointer transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Section 1: Interactive Drag & Drop PDF Zone + Auto-Linearize + Cloud Router */}
-              <section className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#e5ded3] pb-2">
-                  <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c]">
-                    1 · Drop PDF, Auto-Linearize &amp; Cloud Router
-                  </h3>
-                  <div className="flex items-center gap-2">
-                    <label
-                      htmlFor="brochure-storage-provider"
-                      className="text-[11px] text-[#78716c] whitespace-nowrap"
-                    >
-                      Target:
-                    </label>
-                    <select
-                      id="brochure-storage-provider"
-                      value={draft.storageProvider}
-                      onChange={(e) => {
-                        setFormError(null);
-                        setDraft((prev) => ({
-                          ...prev,
-                          storageProvider: e.target.value as BrochureStorageProvider,
-                        }));
-                      }}
-                      className="h-8 px-2.5 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                    >
-                      {STORAGE_TARGETS.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <input
-                  ref={pdfInputRef}
-                  type="file"
-                  accept=".pdf,application/pdf"
-                  onChange={handleSelectPdfFile}
-                  className="hidden"
-                />
-                <input
-                  ref={coverInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handleSelectCustomCover}
-                  className="hidden"
-                />
-
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (!uploadingPdf && !inspectingPdf && !isOptimizing) {
-                      pdfInputRef.current?.click();
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (
-                      (e.key === 'Enter' || e.key === ' ') &&
-                      !uploadingPdf &&
-                      !inspectingPdf &&
-                      !isOptimizing
-                    ) {
-                      e.preventDefault();
-                      pdfInputRef.current?.click();
-                    }
-                  }}
-                  onDragEnter={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setModalDragActive(true);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (!modalDragActive) setModalDragActive(true);
-                  }}
-                  onDragLeave={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setModalDragActive(false);
-                  }}
-                  onDrop={handleModalDrop}
-                  className={`border-2 border-dashed p-5 transition-colors cursor-pointer ${
-                    modalDragActive
-                      ? 'border-[#1c1917] bg-[#f3ede2]'
-                      : hasPreviewInfo
-                        ? 'border-[#d6cfc2] bg-white hover:border-[#1c1917]/50'
-                        : 'border-[#d6cfc2] bg-[#faf8f4] hover:border-[#1c1917]/60 hover:bg-[#f4efe6]'
-                  }`}
-                >
-                  {inspectingPdf ? (
-                    <div className="py-6 flex flex-col items-center justify-center gap-2.5 text-center">
-                      <div className="w-6 h-6 border-2 border-[#1c1917]/20 border-t-[#1c1917] rounded-full animate-spin" />
-                      <p className="text-xs font-medium text-[#1c1917]">
-                        Inspecting PDF metadata, page count, cover &amp; Fast Web View header…
-                      </p>
-                    </div>
-                  ) : hasPreviewInfo ? (
-                    <div className="flex flex-col sm:flex-row gap-4 items-start">
-                      <BrochureCoverThumb
-                        title={draft.title}
-                        category={draft.category}
-                        coverUrl={draft.coverThumbnailUrl}
-                        size="md"
-                      />
-                      <div className="flex-1 min-w-0 space-y-2.5">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <FileText className="w-4 h-4 text-[#1c1917] shrink-0" />
-                            <p className="text-sm font-medium text-[#1c1917] truncate">
-                              {draft.fileName || draft.title || 'Selected PDF'}
-                            </p>
-                          </div>
-                          <p className="font-mono text-[11px] text-[#57534e] mt-0.5 tabular-nums">
-                            {draft.totalPages} {draft.totalPages === 1 ? 'Page' : 'Pages'}
-                            {draft.fileSizeBytes > 0
-                              ? ` · ${formatFileBytes(draft.fileSizeBytes)}`
-                              : ''}
-                            {' · '}
-                            {getBrochureProviderLabel(draft.storageProvider)}
-                          </p>
-                        </div>
-
-                        {/* Live Status Badges Inside Dropzone */}
-                        {isOptimizing && (
-                          <div className="inline-flex items-center gap-2.5 px-3 py-2 border border-[#d6cfc2] bg-[#faf8f4] text-[#1c1917] text-xs font-medium">
-                            <div className="w-3.5 h-3.5 border-2 border-[#1c1917]/20 border-t-[#1c1917] rounded-full animate-spin shrink-0" />
-                            <span>{optimizationStatus || 'Optimizing PDF for Fast Web View…'}</span>
-                          </div>
-                        )}
-
-                        {linearizationState === 'linearized' && (
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-medium">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                            <span>✓ Linearized (Fast Web View)</span>
-                          </div>
-                        )}
-
-                        {linearizationState === 'auto-linearized' && (
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-medium">
-                            <Sparkles className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                            <span>✓ Auto-Linearized (Fast Web View Ready)</span>
-                          </div>
-                        )}
-
-                        {(linearizationState === 'unlinearized-large' ||
-                          linearizationState === 'unlinearized-fallback') && (
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-amber-300 bg-amber-50 text-amber-950 text-xs font-medium">
-                            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                            <span>⚠ Not Linearized</span>
-                          </div>
-                        )}
-
-                        {uploadingPdf && (
-                          <div className="space-y-1 pt-0.5">
-                            <div className="h-1.5 w-full bg-[#e5ded3] overflow-hidden">
-                              <div
-                                className="h-full bg-[#1c1917] transition-all duration-200"
-                                style={{ width: `${Math.max(4, uploadPercent)}%` }}
-                              />
-                            </div>
-                            <p className="font-mono text-[11px] text-[#57534e]">
-                              {uploadStage || `Uploading… ${uploadPercent}%`}
-                            </p>
-                          </div>
-                        )}
-
-                        {!uploadingPdf && !isOptimizing && pendingUploadFile && !draft.fileUrl && draft.storageProvider === 'cloudinary' && pendingUploadFile.size > CLOUDINARY_FREE_MAX_BYTES && (
-                          <div className="p-3 border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-col gap-2">
-                            <div className="flex items-start gap-2">
-                              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                              <span>
-                                File exceeds Cloudinary&apos;s 10 MB free limit ({formatFileBytes(pendingUploadFile.size)}) — please compress it or switch provider to Cloudflare R2 / Google Bucket.
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setFormError(null);
-                                  setDraft((prev) => ({ ...prev, storageProvider: 'r2' }));
-                                }}
-                                className="px-2.5 py-1 bg-white border border-amber-300 text-amber-950 text-[11px] font-medium hover:bg-amber-100 cursor-pointer"
-                              >
-                                Switch to Cloudflare R2
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setFormError(null);
-                                  setDraft((prev) => ({ ...prev, storageProvider: 'gcs' }));
-                                }}
-                                className="px-2.5 py-1 bg-white border border-amber-300 text-amber-950 text-[11px] font-medium hover:bg-amber-100 cursor-pointer"
-                              >
-                                Switch to Google Bucket
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {!uploadingPdf && !isOptimizing && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            {isReadyToUploadVerified && pendingUploadFile && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  uploadPdfToCloud(pendingUploadFile, {
-                                    totalPages: draft.totalPages,
-                                    coverThumbnailUrl: draft.coverThumbnailUrl,
-                                    isLinearized: true,
-                                    storageProvider: draft.storageProvider,
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#1c1917] text-[#fbf9f5] text-[11px] font-medium hover:bg-[#322d29] cursor-pointer whitespace-nowrap"
-                              >
-                                <CloudUpload className="w-3.5 h-3.5" />
-                                Upload to {getBrochureProviderLabel(draft.storageProvider)}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                pdfInputRef.current?.click();
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#d6cfc2] bg-[#fbf9f5] text-[#1c1917] text-[11px] font-medium hover:bg-[#f2eee7] cursor-pointer"
-                            >
-                              <UploadCloud className="w-3.5 h-3.5" />
-                              Replace PDF
-                            </button>
-                            <button
-                              type="button"
-                              disabled={analyzingCover}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                coverInputRef.current?.click();
-                              }}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#d6cfc2] bg-[#fbf9f5] text-[#1c1917] text-[11px] font-medium hover:bg-[#f2eee7] cursor-pointer disabled:opacity-50"
-                            >
-                              <ImageIcon className="w-3.5 h-3.5" />
-                              {analyzingCover ? 'Processing…' : 'Custom Cover'}
-                            </button>
-                            {draft.fileUrl && (
-                              <span className="font-mono text-[10px] text-emerald-800">
-                                Uploaded &amp; ready
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="py-7 text-center">
-                      <UploadCloud className="w-8 h-8 text-[#44403c] mx-auto mb-2.5" />
-                      <p className="font-display text-lg text-[#1c1917] mb-1">
-                        {modalDragActive
-                          ? 'Drop PDF to analyze & auto-linearize'
-                          : 'Drag & drop your PDF brochure here'}
-                      </p>
-                      <p className="text-xs text-[#57534e] mb-3">
-                        Auto-extracts Title, Total Pages, Cover &amp; runs Fast Web View
-                        auto-linearization (up to 150 MB)
-                      </p>
-                      <span className="inline-block px-3.5 py-1.5 border border-[#1c1917] text-[#1c1917] text-[11px] font-medium">
-                        Choose .pdf File
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Fallback helper (> 150 MB or WASM conversion failure) */}
-                {(linearizationState === 'unlinearized-large' ||
-                  linearizationState === 'unlinearized-fallback') && (
-                  <div className="p-3.5 border border-amber-300 bg-amber-50 text-amber-950 text-xs space-y-2.5">
-                    <div className="flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                      <p className="leading-relaxed">
-                        {linearizationState === 'unlinearized-large' ? (
-                          <>
-                            <strong>File exceeds 150 MB</strong> — Run{' '}
-                            <span className="font-mono">qpdf</span> locally for best performance, or
-                            override below to upload as-is:
-                          </>
-                        ) : (
-                          <>
-                            <strong>⚠ Not Linearized</strong> — In-browser optimization could not
-                            complete{linearizationError ? ` (${linearizationError})` : ''}. Optimize
-                            locally with <span className="font-mono">qpdf</span> or upload as-is:
-                          </>
-                        )}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 px-2.5 py-2">
-                      <code className="font-mono text-[11px] text-[#1c1917] truncate">
-                        {QPDF_LINEARIZE_CMD}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={copyQpdfCommand}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        {copiedCmd ? (
-                          <>
-                            <Check className="w-3 h-3" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            Copy Command
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    {needsOverrideToUpload && pendingUploadFile && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                        <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={allowUnlinearizedProceed}
-                            onChange={(e) => setAllowUnlinearizedProceed(e.target.checked)}
-                            className="w-3.5 h-3.5 accent-amber-700"
-                          />
-                          <span>Proceed uploading unlinearized PDF anyway</span>
-                        </label>
-                        <button
-                          type="button"
-                          disabled={!allowUnlinearizedProceed || uploadingPdf}
-                          onClick={() =>
-                            uploadPdfToCloud(pendingUploadFile, {
-                              totalPages: draft.totalPages,
-                              coverThumbnailUrl: draft.coverThumbnailUrl,
-                              isLinearized: false,
-                              storageProvider: draft.storageProvider,
-                            })
-                          }
-                          className="px-3.5 py-1.5 bg-amber-800 text-white text-[11px] font-medium hover:bg-amber-900 disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                        >
-                          Upload to {getBrochureProviderLabel(draft.storageProvider)}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <p className="text-[11px] text-[#78716c]">
-                  {selectedProviderMeta
-                    ? selectedProviderMeta.configured
-                      ? `${selectedProviderMeta.name} connected with CORS & Byte-Range streaming support.`
-                      : `${selectedProviderMeta.name} is pre-wired. Configure its server environment keys when switching.`
-                    : STORAGE_TARGETS.find((t) => t.id === draft.storageProvider)?.hint}
-                </p>
-              </section>
-
-              {/* Section 2: Basic Details */}
-              <section className="space-y-3.5">
-                <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c] border-b border-[#e5ded3] pb-2">
-                  2 · Basic Details
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="sm:col-span-2">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label
-                        htmlFor="brochure-title"
-                        className="text-xs font-medium text-[#1c1917]"
-                      >
-                        Title *
-                      </label>
-                      {titleSourceNote && (
-                        <span className="font-mono text-[10px] text-[#78716c]">
-                          {titleSourceNote === 'metadata'
-                            ? 'Auto-filled from PDF metadata'
-                            : 'Formatted from filename'}
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      id="brochure-title"
-                      type="text"
-                      required
-                      value={draft.title}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
-                      placeholder="e.g., Signature Catering Lookbook 2027"
-                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="brochure-subtitle"
-                      className="block text-xs font-medium text-[#1c1917] mb-1"
-                    >
-                      Subtitle / Tagline
-                    </label>
-                    <input
-                      id="brochure-subtitle"
-                      type="text"
-                      value={draft.subtitle}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, subtitle: e.target.value }))}
-                      placeholder="Curated dessert tables, wedding banquets, and seasonal menus"
-                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label
-                        htmlFor="brochure-description"
-                        className="text-xs font-medium text-[#1c1917]"
-                      >
-                        Short Description (optional)
-                      </label>
-                      <span className="font-mono text-[10px] text-[#78716c] tabular-nums">
-                        {(draft.description || '').length}/1200
-                      </span>
-                    </div>
-                    <textarea
-                      id="brochure-description"
-                      rows={3}
-                      maxLength={1200}
-                      value={draft.description}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, description: e.target.value }))
-                      }
-                      placeholder="Share what readers will discover inside this book or brochure (shown in the Book Quick-View modal)..."
-                      className="w-full px-3 py-2.5 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] leading-relaxed focus:outline-none focus:border-[#1c1917] resize-y"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="brochure-category"
-                      className="block text-xs font-medium text-[#1c1917] mb-1"
-                    >
-                      Category
-                    </label>
-                    <select
-                      id="brochure-category"
-                      value={draft.category}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, category: e.target.value }))}
-                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                    >
-                      {BROCHURE_CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="brochure-total-pages"
-                      className="block text-xs font-medium text-[#1c1917] mb-1"
-                    >
-                      Total Pages (auto-detected)
-                    </label>
-                    <input
-                      id="brochure-total-pages"
-                      type="number"
-                      min={1}
-                      max={2000}
-                      value={draft.totalPages}
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          totalPages: Math.max(1, Number(e.target.value) || 1),
-                        }))
-                      }
-                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-sm tabular-nums text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-6 pt-1">
-                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={draft.published}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, published: e.target.checked }))
-                      }
-                      className="w-4 h-4 accent-[#1c1917]"
-                    />
-                    <span className="text-xs font-medium text-[#1c1917]">
-                      Published (Live on /brochures)
-                    </span>
-                  </label>
-
-                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={draft.featured}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, featured: e.target.checked }))
-                      }
-                      className="w-4 h-4 accent-[#1c1917]"
-                    />
-                    <span className="text-xs font-medium text-[#1c1917]">Featured Edition</span>
-                  </label>
-                </div>
-              </section>
-
-              {/* Section 3: Free vs. Paid Access Tier & Granular Security */}
-              <section className="space-y-4">
-                <div className="flex items-center gap-2 border-b border-[#e5ded3] pb-2">
-                  <Lock className="w-3.5 h-3.5 text-[#57534e]" />
-                  <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c]">
-                    3 · Access Tier (Free vs. Paid) &amp; Anti-Piracy Security
-                  </h3>
-                </div>
-
-                <div className="grid grid-cols-2 border border-[#d6cfc2] bg-white">
-                  <button
-                    type="button"
-                    onClick={() => setDraft((prev) => ({ ...prev, accessType: 'FREE' }))}
-                    className={`py-3 px-4 text-left cursor-pointer transition-colors border-r border-[#d6cfc2] ${
-                      draft.accessType === 'FREE'
-                        ? 'bg-[#1c1917] text-[#fbf9f5]'
-                        : 'text-[#57534e] hover:bg-[#f7f4ee]'
-                    }`}
-                  >
-                    <p className="font-mono text-[11px] uppercase tracking-[0.14em] font-medium">
-                      Free Edition
-                    </p>
-                    <p
-                      className={`text-[11px] mt-0.5 ${
-                        draft.accessType === 'FREE' ? 'text-[#fbf9f5]/75' : 'text-[#78716c]'
-                      }`}
-                    >
-                      All pages readable in crisp vector quality
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        accessType: 'PAID',
-                        allowDownload: false,
-                        dynamicWatermark: true,
-                        watermarkEnabled: true,
-                      }))
-                    }
-                    className={`py-3 px-4 text-left cursor-pointer transition-colors ${
-                      draft.accessType === 'PAID'
-                        ? 'bg-[#1c1917] text-[#fbf9f5]'
-                        : 'text-[#57534e] hover:bg-[#f7f4ee]'
-                    }`}
-                  >
-                    <p className="font-mono text-[11px] uppercase tracking-[0.14em] font-medium">
-                      Paid / Premium Locked
-                    </p>
-                    <p
-                      className={`text-[11px] mt-0.5 ${
-                        draft.accessType === 'PAID' ? 'text-[#fbf9f5]/75' : 'text-[#78716c]'
-                      }`}
-                    >
-                      Anti-piracy shield, blur teasers, hard lock &amp; watermark
-                    </p>
-                  </button>
-                </div>
-
-                {draft.accessType === 'FREE' ? (
-                  <label className="flex items-center justify-between gap-4 p-4 bg-white border border-[#e5ded3] cursor-pointer select-none">
-                    <div>
-                      <p className="text-xs font-medium text-[#1c1917]">Allow PDF Download</p>
-                      <p className="text-[11px] text-[#78716c] mt-0.5">
-                        When off, visitors can read every page online without a download button.
-                      </p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={draft.allowDownload}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, allowDownload: e.target.checked }))
-                      }
-                      className="w-4 h-4 accent-[#1c1917] shrink-0"
-                    />
-                  </label>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label
-                        htmlFor="brochure-free-ranges"
-                        className="block text-xs font-medium text-[#1c1917] mb-1"
-                      >
-                        Free Preview Ranges
-                      </label>
-                      <input
-                        id="brochure-free-ranges"
-                        type="text"
-                        value={draft.freePreviewRanges}
-                        onChange={(e) =>
-                          setDraft((prev) => ({ ...prev, freePreviewRanges: e.target.value }))
-                        }
-                        placeholder="e.g., 1-4, 15, 28-29"
-                        className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                      />
-                      <p className="text-[11px] text-[#78716c] mt-1">
-                        Sharp teaser pages:{' '}
-                        <span className="font-mono text-[#44403c]">
-                          {draft.freePreviewRanges.trim()
-                            ? parsedFreeSummary
-                            : 'Page 1 (cover) default'}
-                        </span>
-                      </p>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="brochure-blur-pages"
-                        className="block text-xs font-medium text-[#1c1917] mb-1"
-                      >
-                        Blur Teaser Pages
-                      </label>
-                      <input
-                        id="brochure-blur-pages"
-                        type="text"
-                        value={draft.blurTeaserPages}
-                        onChange={(e) =>
-                          setDraft((prev) => ({ ...prev, blurTeaserPages: e.target.value }))
-                        }
-                        placeholder="e.g., 5-7, 16-17"
-                        className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                      />
-                      <p className="text-[11px] text-[#78716c] mt-1">
-                        0.12× blurred canvas:{' '}
-                        <span className="font-mono text-[#44403c]">{parsedBlurSummary}</span>
-                      </p>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="brochure-hard-lock"
-                        className="block text-xs font-medium text-[#1c1917] mb-1"
-                      >
-                        Hard Lock After Page (0 = no hard lock)
-                      </label>
-                      <input
-                        id="brochure-hard-lock"
-                        type="number"
-                        min={0}
-                        max={2000}
-                        value={draft.hardLockAfterPage}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            hardLockAfterPage: Math.max(0, Number(e.target.value) || 0),
-                          }))
-                        }
-                        className="w-full h-10 px-3 bg-white border border-[#d6cfc2] font-mono text-xs tabular-nums text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
-                      />
-                      <p className="text-[11px] text-[#78716c] mt-1">
-                        Stops byte-range fetching beyond this page for unpaid users.
-                      </p>
-                    </div>
-
-                    <div className="flex flex-col justify-center gap-3 pt-1">
-                      <label className="inline-flex items-center justify-between gap-3 cursor-pointer select-none p-2.5 bg-white border border-[#e5ded3]">
-                        <span className="text-xs font-medium text-[#1c1917]">
-                          Allow Accessible Text Reader (Free pages only)
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={draft.allowAccessibleView}
-                          onChange={(e) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              allowAccessibleView: e.target.checked,
-                            }))
-                          }
-                          className="w-4 h-4 accent-[#1c1917]"
-                        />
-                      </label>
-
-                      <label className="inline-flex items-center justify-between gap-3 cursor-pointer select-none p-2.5 bg-white border border-[#e5ded3]">
-                        <span className="text-xs font-medium text-[#1c1917]">
-                          Dynamic Watermark (Email / ID / Time)
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={draft.dynamicWatermark}
-                          onChange={(e) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              dynamicWatermark: e.target.checked,
-                              watermarkEnabled: e.target.checked,
-                            }))
-                          }
-                          className="w-4 h-4 accent-[#1c1917]"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="sm:col-span-2 p-3 bg-[#f7f4ee] border border-[#e5ded3] text-[11px] text-[#57534e]">
-                      Automatic Paid-mode hardening active: right-click, text selection,{' '}
-                      <span className="font-mono">Ctrl+S</span>,{' '}
-                      <span className="font-mono">Ctrl+P</span>,{' '}
-                      <span className="font-mono">PrintScreen</span>, and tab-switch/window-blur
-                      shield are enabled.
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              <div className="pt-4 border-t border-[#e5ded3] flex items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  className="px-4 py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f2eee7] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving || uploadingPdf || inspectingPdf || isOptimizing}
-                  className="px-5 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] disabled:opacity-50 cursor-pointer"
-                >
-                  {saving ? 'Saving…' : editingRecord ? 'Save Changes' : 'Save Brochure'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Delete Confirmation Modal (No window.confirm) */}
       {pendingDelete && (

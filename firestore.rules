@@ -2258,6 +2258,7 @@ service cloud.firestore {
           'id',
           'title',
           'subtitle',
+          'description',
           'category',
           'published',
           'featured',
@@ -2278,6 +2279,7 @@ service cloud.firestore {
           'allowAccessibleView',
           'watermarkEnabled',
           'dynamicWatermark',
+          'videoHotspots',
           'createdByUid',
           'updatedByUid',
           'createdAtIso',
@@ -2288,6 +2290,7 @@ service cloud.firestore {
         data.id is string && data.id == brochureId && isValidId(data.id) &&
         isStr(data.title, 1, 160) &&
         isOptStr(data, 'subtitle', 280) &&
+        isOptStr(data, 'description', 1200) &&
         isStr(data.category, 1, 60) &&
         data.published is bool &&
         data.featured is bool &&
@@ -2310,6 +2313,7 @@ service cloud.firestore {
         data.allowAccessibleView is bool &&
         data.watermarkEnabled is bool &&
         (!('dynamicWatermark' in data) || data.dynamicWatermark is bool) &&
+        (!('videoHotspots' in data) || (data.videoHotspots is list && data.videoHotspots.size() <= 100)) &&
         hasAuditStamps(data);
     }
 

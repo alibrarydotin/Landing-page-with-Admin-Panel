@@ -57,3 +57,38 @@ export function parseYouTubeVideo(rawUrl?: string | null): ParsedYouTubeVideo | 
     thumbnailUrl: `https://img.youtube.com/vi/${candidateId}/hqdefault.jpg`,
   };
 }
+
+export function buildCleanYouTubeEmbedUrl(
+  videoId: string,
+  options?: {
+    autoplay?: boolean;
+    mute?: boolean;
+    loop?: boolean;
+  }
+): string {
+  const safeId = (videoId || '').slice(0, 11);
+  const autoplay = options?.autoplay ? '1' : '0';
+  const mute = options?.mute ? '1' : '0';
+  const params = new URLSearchParams({
+    controls: '0',
+    modestbranding: '1',
+    rel: '0',
+    showinfo: '0',
+    iv_load_policy: '3',
+    playsinline: '1',
+    disablekb: '1',
+    fs: '0',
+    enablejsapi: '1',
+    autoplay,
+    mute,
+  });
+  if (options?.loop !== false && YOUTUBE_ID_REGEX.test(safeId)) {
+    params.set('loop', '1');
+    params.set('playlist', safeId);
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    params.set('origin', window.location.origin);
+  }
+  return `https://www.youtube-nocookie.com/embed/${safeId}?${params.toString()}`;
+}
+

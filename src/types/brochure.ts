@@ -3,6 +3,59 @@ import type { CloudStorageProviderId } from './oms';
 
 export type BrochureStorageProvider = 'cloudinary' | 'imagekit' | 'r2' | 'gcs';
 export type BrochureAccessType = 'FREE' | 'PAID';
+export type BrochureVideoHotspotMode =
+  | 'autoplay_on_open'
+  | 'subtle_blink_overlay'
+  | 'custom_button';
+
+export type BrochureVideoButtonShape =
+  | 'circle_solid'
+  | 'outline_ring'
+  | 'rounded_pill'
+  | 'rounded_square'
+  | 'glass_circle';
+
+export type BrochureVideoButtonSize = 'sm' | 'md' | 'lg';
+
+export function normalizeVideoHotspotMode(raw?: string | null): BrochureVideoHotspotMode {
+  if (raw === 'autoplay_on_open' || raw === 'inline_embed') return 'autoplay_on_open';
+  if (raw === 'subtle_blink_overlay') return 'subtle_blink_overlay';
+  return 'custom_button';
+}
+
+export function normalizeVideoButtonShape(raw?: string | null): BrochureVideoButtonShape {
+  switch (raw) {
+    case 'outline_ring':
+    case 'rounded_pill':
+    case 'rounded_square':
+    case 'glass_circle':
+    case 'circle_solid':
+      return raw;
+    default:
+      return 'circle_solid';
+  }
+}
+
+export function normalizeVideoButtonSize(raw?: string | null): BrochureVideoButtonSize {
+  if (raw === 'sm' || raw === 'lg' || raw === 'md') return raw;
+  return 'md';
+}
+
+export interface BrochureVideoHotspot {
+  id: string;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  youtubeUrl: string;
+  youtubeId: string;
+  label: string;
+  mode: BrochureVideoHotspotMode;
+  accentColor: string;
+  buttonShape?: BrochureVideoButtonShape;
+  buttonSize?: BrochureVideoButtonSize;
+}
 
 export const BROCHURE_CATEGORIES = [
   'Corporate',
@@ -39,6 +92,7 @@ export interface BrochureRecord {
   allowAccessibleView: boolean;
   watermarkEnabled: boolean;
   dynamicWatermark?: boolean;
+  videoHotspots?: BrochureVideoHotspot[];
   createdByUid: string;
   updatedByUid: string;
   createdAtIso: string;
@@ -72,6 +126,7 @@ export interface BrochureFormDraft {
   allowAccessibleView: boolean;
   watermarkEnabled: boolean;
   dynamicWatermark: boolean;
+  videoHotspots: BrochureVideoHotspot[];
 }
 
 export function getEffectiveAccessType(

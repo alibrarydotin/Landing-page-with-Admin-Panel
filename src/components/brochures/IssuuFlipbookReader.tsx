@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   type BrochureRecord,
+  type BrochureVideoHotspot,
   getBrochureProviderLabel,
   getEffectiveAccessType,
   isDynamicWatermarkActive,
@@ -46,6 +47,7 @@ import {
   saveReaderBackdropPrefs,
 } from '../../utils/brochureAccess';
 import { pdfjsLib } from '../../utils/pdfCanvasRenderer';
+import { CleanYouTubeHotspot } from './CleanYouTubeHotspot';
 
 interface IssuuFlipbookReaderProps {
   brochure: BrochureRecord;
@@ -331,6 +333,33 @@ async function renderPdfPageOffscreen(
   };
 }
 
+interface SearchHighlightRect {
+  key: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+}
+
+interface PdfLinkHotspot {
+  key: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  url?: string;
+  targetPage?: number;
+  tooltip: string;
+}
+
+interface CachedPageTextItem {
+  str: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+}
+
 interface BrochurePageCanvasProps {
   pdfDoc: PDFDocumentProxy | null;
   brochure: BrochureRecord;
@@ -343,6 +372,12 @@ interface BrochurePageCanvasProps {
   showWatermark: boolean;
   protectPage: boolean;
   pageCache: React.MutableRefObject<Map<number, CachedPageBitmap>>;
+  searchQuery?: string;
+  isActiveSearchPage?: boolean;
+  videoHotspots?: BrochureVideoHotspot[];
+  isFlipping?: boolean;
+  onVideoPlayingChange?: (hotspotId: string, isPlaying: boolean) => void;
+  onInternalLinkJump?: (targetPage: number) => void;
   onAspectDetected?: (ratio: number) => void;
   onContactUnlock?: () => void;
 }
@@ -359,12 +394,20 @@ function BrochurePageCanvas({
   showWatermark,
   protectPage,
   pageCache,
+  searchQuery = '',
+  isActiveSearchPage = false,
+  videoHotspots,
+  isFlipping = false,
+  onVideoPlayingChange,
+  onInternalLinkJump,
   onAspectDetected,
   onContactUnlock,
 }: BrochurePageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rendering, setRendering] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [textItems, setTextItems] = useState<CachedPageTextItem[]>([]);
+  const [linkHotspots, setLinkHotspots] = useState<PdfLinkHotspot[]>([]);
   const [aspectRatio, setAspectRatio] = useState<number>(() => {
     const cached = pageCache.current.get(pageNumber);
     return cached?.aspectRatio || 0.707;
@@ -557,6 +600,172 @@ function BrochurePageCanvas({
     onAspectDetected,
   ]);
 
+  // Extract PDF.js text geometry (for exact Search highlights) & Link annotations (clickable hotspots)
+  // Strictly disabled on blurred/hard-locked Paid pages.
+  useEffect(() => {
+    if (!pdfDoc || access !== 'free') {
+      setTextItems([]);
+      setLinkHotspots([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadOverlays = async () => {
+      try {
+        const page = await pdfDoc.getPage(pageNumber);
+        if (cancelled) return;
+        const baseViewport = page.getViewport({ scale: 1 });
+        const vpW = Math.max(1, baseViewport.width);
+        const vpH = Math.max(1, baseViewport.height);
+
+        const [tc, annots] = await Promise.all([
+          page.getTextContent().catch(() => null),
+          page.getAnnotations({ intent: 'display' }).catch(() => []),
+        ]);
+        if (cancelled) return;
+
+        if (tc && Array.isArray(tc.items)) {
+          const parsedText: CachedPageTextItem[] = [];
+          for (const rawItem of tc.items) {
+            if (!('str' in rawItem) || !rawItem.str) continue;
+            const tx = pdfjsLib.Util.transform(baseViewport.transform, rawItem.transform);
+            const fontHeight = Math.hypot(tx[2], tx[3]) || Math.abs(rawItem.height || 0) || 10;
+            const widthRaw = Math.max(0, Number(rawItem.width || 0));
+            if (widthRaw <= 0) continue;
+            const left = tx[4];
+            const top = tx[5] - fontHeight * 0.9;
+            const height = fontHeight * 1.14;
+            parsedText.push({
+              str: rawItem.str,
+              leftPct: (left / vpW) * 100,
+              topPct: (top / vpH) * 100,
+              widthPct: (widthRaw / vpW) * 100,
+              heightPct: (height / vpH) * 100,
+            });
+          }
+          setTextItems(parsedText);
+        } else {
+          setTextItems([]);
+        }
+
+        const resolvedLinks: PdfLinkHotspot[] = [];
+        for (let idx = 0; idx < annots.length; idx++) {
+          const annot = annots[idx] as {
+            subtype?: string;
+            rect?: number[];
+            url?: string;
+            unsafeUrl?: string;
+            dest?: string | unknown[] | null;
+          };
+          if (annot?.subtype !== 'Link' || !Array.isArray(annot.rect) || annot.rect.length !== 4) {
+            continue;
+          }
+
+          const [a, b, c, d, e, f] = baseViewport.transform;
+          const p1x = annot.rect[0] * a + annot.rect[1] * c + e;
+          const p1y = annot.rect[0] * b + annot.rect[1] * d + f;
+          const p2x = annot.rect[2] * a + annot.rect[3] * c + e;
+          const p2y = annot.rect[2] * b + annot.rect[3] * d + f;
+          const x1 = Math.min(p1x, p2x);
+          const x2 = Math.max(p1x, p2x);
+          const y1 = Math.min(p1y, p2y);
+          const y2 = Math.max(p1y, p2y);
+          const w = x2 - x1;
+          const h = y2 - y1;
+          if (w < 2 || h < 2) continue;
+
+          const baseBox = {
+            key: `link-${pageNumber}-${idx}`,
+            leftPct: Math.max(0, (x1 / vpW) * 100),
+            topPct: Math.max(0, (y1 / vpH) * 100),
+            widthPct: Math.min(100, (w / vpW) * 100),
+            heightPct: Math.min(100, (h / vpH) * 100),
+          };
+
+          const rawUrl = typeof annot.url === 'string' && annot.url ? annot.url : undefined;
+          if (rawUrl && isSafeExternalUrl(rawUrl)) {
+            resolvedLinks.push({
+              ...baseBox,
+              url: rawUrl,
+              tooltip: rawUrl,
+            });
+            continue;
+          }
+
+          if (annot.dest) {
+            try {
+              const destArray =
+                typeof annot.dest === 'string'
+                  ? await pdfDoc.getDestination(annot.dest)
+                  : annot.dest;
+              if (Array.isArray(destArray) && destArray[0]) {
+                const pageIdx = await pdfDoc.getPageIndex(
+                  destArray[0] as Parameters<PDFDocumentProxy['getPageIndex']>[0]
+                );
+                const targetPage = pageIdx + 1;
+                if (targetPage >= 1 && targetPage <= pdfDoc.numPages) {
+                  resolvedLinks.push({
+                    ...baseBox,
+                    targetPage,
+                    tooltip: `Go to Page ${targetPage}`,
+                  });
+                }
+              }
+            } catch {
+              // Skip unresolvable destination annotations safely
+            }
+          }
+        }
+        if (!cancelled) {
+          setLinkHotspots(resolvedLinks);
+        }
+      } catch {
+        if (!cancelled) {
+          setTextItems([]);
+          setLinkHotspots([]);
+        }
+      }
+    };
+
+    void loadOverlays();
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, pageNumber, access]);
+
+  // Compute exact Light-Orange highlight pills for matching words inside visible free page
+  const searchHighlightRects = useMemo<SearchHighlightRect[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || access !== 'free' || textItems.length === 0) return [];
+
+    const rects: SearchHighlightRect[] = [];
+    for (let i = 0; i < textItems.length; i++) {
+      const item = textItems[i];
+      const lower = item.str.toLowerCase();
+      let fromIdx = 0;
+      while (fromIdx < lower.length) {
+        const hitIdx = lower.indexOf(q, fromIdx);
+        if (hitIdx === -1) break;
+        const totalChars = Math.max(1, item.str.length);
+        const startRatio = hitIdx / totalChars;
+        const lenRatio = q.length / totalChars;
+        const padX = 0.14;
+        const leftPct = Math.max(0, item.leftPct + item.widthPct * startRatio - padX);
+        const widthPct = Math.min(100 - leftPct, Math.max(0.6, item.widthPct * lenRatio + padX * 2));
+        rects.push({
+          key: `hl-${pageNumber}-${i}-${hitIdx}`,
+          leftPct,
+          topPct: Math.max(0, item.topPct),
+          widthPct,
+          heightPct: Math.min(100, item.heightPct),
+        });
+        fromIdx = hitIdx + Math.max(1, q.length);
+      }
+    }
+    return rects;
+  }, [searchQuery, access, textItems, pageNumber]);
+
   return (
     <div
       className="relative bg-[#faf9f6] shrink-0 select-none transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -606,6 +815,104 @@ function BrochurePageCanvas({
               access === 'blur' ? 'blur-md scale-[1.06] opacity-90 pointer-events-none' : ''
             }`}
           />
+
+          {/* Non-blocking exact PDF.js Search Text Highlight Overlay (auto-scales with zoom/pan) */}
+          {access === 'free' && searchHighlightRects.length > 0 && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 pointer-events-none z-[5] overflow-hidden"
+            >
+              {searchHighlightRects.map((r) => (
+                <span
+                  key={r.key}
+                  className={`absolute rounded-[3px] transition-colors duration-150 ${
+                    isActiveSearchPage
+                      ? 'shadow-[0_0_8px_rgba(255,140,0,0.45)]'
+                      : ''
+                  }`}
+                  style={{
+                    left: `${r.leftPct.toFixed(3)}%`,
+                    top: `${r.topPct.toFixed(3)}%`,
+                    width: `${r.widthPct.toFixed(3)}%`,
+                    height: `${r.heightPct.toFixed(3)}%`,
+                    backgroundColor: isActiveSearchPage
+                      ? 'rgba(255, 120, 0, 0.52)'
+                      : 'rgba(255, 159, 28, 0.35)',
+                    border: isActiveSearchPage
+                      ? '1px solid rgba(255, 120, 0, 0.9)'
+                      : '1px solid rgba(255, 140, 0, 0.65)',
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Interactive PDF Hyperlink Hotspots (external URLs + internal 3D TOC page jumps) */}
+          {access === 'free' && linkHotspots.length > 0 && (
+            <div className="absolute inset-0 pointer-events-none z-[6] overflow-hidden">
+              {linkHotspots.map((link) => {
+                const style: React.CSSProperties = {
+                  left: `${link.leftPct.toFixed(3)}%`,
+                  top: `${link.topPct.toFixed(3)}%`,
+                  width: `${link.widthPct.toFixed(3)}%`,
+                  height: `${link.heightPct.toFixed(3)}%`,
+                };
+                if (link.url) {
+                  return (
+                    <a
+                      key={link.key}
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={link.tooltip}
+                      aria-label={`Open link: ${link.tooltip}`}
+                      style={style}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className="oms-pdf-link-hotspot absolute pointer-events-auto"
+                    />
+                  );
+                }
+                if (link.targetPage !== undefined) {
+                  const destPage = link.targetPage;
+                  return (
+                    <button
+                      key={link.key}
+                      type="button"
+                      title={link.tooltip}
+                      aria-label={link.tooltip}
+                      style={style}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInternalLinkJump?.(destPage);
+                      }}
+                      className="oms-pdf-link-hotspot absolute pointer-events-auto p-0 m-0"
+                    />
+                  );
+                }
+                return null;
+              })}
+            </div>
+          )}
+
+          {/* Interactive Clean YouTube Video Hotspots (1:1 aligned, CSS auto-scaled for small boxes, hidden on Paid restricted pages & unmounted mid-flip) */}
+          {access === 'free' &&
+            !isFlipping &&
+            Array.isArray(videoHotspots) &&
+            videoHotspots.length > 0 && (
+              <div className="absolute inset-0 pointer-events-none z-[7] overflow-hidden">
+                {videoHotspots
+                  .filter((h) => h.page === pageNumber)
+                  .map((hotspot) => (
+                    <CleanYouTubeHotspot
+                      key={`${hotspot.id}-${pageNumber}`}
+                      hotspot={hotspot}
+                      onPlayingStateChange={onVideoPlayingChange}
+                    />
+                  ))}
+              </div>
+            )}
 
           {rendering && (
             <div className="absolute inset-0 flex items-center justify-center bg-[#faf9f6]/55 pointer-events-none">
@@ -932,6 +1239,19 @@ export function IssuuFlipbookReader({
   const [bottomBarVisible, setBottomBarVisible] = useState<boolean>(true);
   const bottomHideTimerRef = useRef<number | null>(null);
   const [arrowsVisible, setArrowsVisible] = useState<boolean>(true);
+  const [playingVideoIds, setPlayingVideoIds] = useState<Set<string>>(() => new Set());
+  const isVideoPlaying = playingVideoIds.size > 0;
+  const handleVideoPlayingChange = useCallback((hotspotId: string, playing: boolean) => {
+    setPlayingVideoIds((prev) => {
+      const has = prev.has(hotspotId);
+      if (playing && has) return prev;
+      if (!playing && !has) return prev;
+      const next = new Set(prev);
+      if (playing) next.add(hotspotId);
+      else next.delete(hotspotId);
+      return next;
+    });
+  }, []);
   const arrowsHideTimerRef = useRef<number | null>(null);
   const [debouncedStageSize, setDebouncedStageSize] = useState<{ w: number; h: number }>({
     w: 960,
@@ -1588,6 +1908,33 @@ export function IssuuFlipbookReader({
       setSpreadIndex(nextIdx);
     },
     [detectedTotalPages, spreads, safeSpreadIndex, resetZoomAndPan]
+  );
+
+  // Smooth 3D page-turn jump used by internal PDF hyperlink destinations (e.g., Table of Contents / Index)
+  const flipToPage = useCallback(
+    (target: number) => {
+      const clamped = Math.max(1, Math.min(detectedTotalPages, Math.floor(target)));
+      const nextIdx = findSpreadIndexForPage(spreads, clamped);
+      if (nextIdx === safeSpreadIndex) return;
+      resetZoomAndPan();
+      if (accessibleMode || loadingPdf || pdfError) {
+        setFlipState(null);
+        setSpreadIndex(nextIdx);
+        return;
+      }
+      const direction: 'next' | 'prev' = nextIdx > safeSpreadIndex ? 'next' : 'prev';
+      runFlipAnimation(direction, safeSpreadIndex, nextIdx, 0, 1, FLIP_DURATION_MS);
+    },
+    [
+      detectedTotalPages,
+      spreads,
+      safeSpreadIndex,
+      resetZoomAndPan,
+      accessibleMode,
+      loadingPdf,
+      pdfError,
+      runFlipAnimation,
+    ]
   );
 
   const handleToggleViewMode = useCallback(() => {
@@ -2485,7 +2832,10 @@ export function IssuuFlipbookReader({
   }, []);
 
   const bottomBarLockedOpen = searchOpen || shareOpen || paletteOpen || isScrubbing || thumbnailGridOpen;
-  const bottomBarEffectiveVisible = !autoHideBottomBar || bottomBarLockedOpen || bottomBarVisible;
+  const headerEffectiveVisible = !isVideoPlaying && fsHeaderVisible;
+  const bottomBarEffectiveVisible =
+    !isVideoPlaying && (!autoHideBottomBar || bottomBarLockedOpen || bottomBarVisible);
+  const arrowsEffectiveVisible = !isVideoPlaying && arrowsVisible;
 
   const clearBottomHideTimer = useCallback(() => {
     if (bottomHideTimerRef.current !== null) {
@@ -2766,8 +3116,8 @@ export function IssuuFlipbookReader({
         }
       }}
     >
-      {/* Invisible top-edge hover trigger strip (reveals auto-hidden Top Reader Header on mouse hover) */}
-      {!fsHeaderVisible && (
+      {/* Invisible top-edge hover trigger strip (disabled in Cinema Clean Mode while video plays) */}
+      {!headerEffectiveVisible && !isVideoPlaying && (
         <div
           aria-hidden="true"
           onMouseEnter={revealHeader}
@@ -2775,18 +3125,23 @@ export function IssuuFlipbookReader({
         />
       )}
 
-      {/* Ultra-minimalist Top Reader Bar — auto-slides up after 1.5s on open & fullscreen; reveals on top-edge hover */}
+      {/* Ultra-minimalist Top Reader Bar — auto-slides up after 1.5s & hides completely during active video playback */}
       <header
-        onMouseEnter={revealHeader}
-        onMouseLeave={scheduleHeaderHide}
+        onMouseEnter={!isVideoPlaying ? revealHeader : undefined}
+        onMouseLeave={!isVideoPlaying ? scheduleHeaderHide : undefined}
         style={{
-          transform: !fsHeaderVisible ? 'translateY(-100%)' : 'translateY(0)',
+          transform: !headerEffectiveVisible ? 'translateY(-100%)' : 'translateY(0)',
           transition: 'transform 350ms ease, background-color 300ms ease, border-color 300ms ease',
+          pointerEvents: headerEffectiveVisible ? 'auto' : 'none',
         }}
         className={`fixed top-0 left-0 right-0 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 border-b shrink-0 z-[145] will-change-transform ${
           isLightBackdrop
-            ? 'border-black/10 text-[#1c1917] bg-white/55 backdrop-blur-md'
-            : 'border-white/10 text-[#f5f2eb] bg-[#24262e]/88 backdrop-blur-md'
+            ? isVideoPlaying
+              ? 'border-black/10 text-[#1c1917] bg-white/95'
+              : 'border-black/10 text-[#1c1917] bg-white/55 backdrop-blur-md'
+            : isVideoPlaying
+              ? 'border-white/10 text-[#f5f2eb] bg-[#24262e]'
+              : 'border-white/10 text-[#f5f2eb] bg-[#24262e]/88 backdrop-blur-md'
         }`}
       >
         <div className="min-w-0 flex items-center gap-3">
@@ -3015,16 +3370,21 @@ export function IssuuFlipbookReader({
             left: 0,
             width: '60px',
             height: '120px',
-            opacity: arrowsVisible ? 1 : 0,
-            transform: arrowsVisible
+            opacity: arrowsEffectiveVisible ? 1 : 0,
+            transform: arrowsEffectiveVisible
               ? 'translateY(-50%) translateX(0)'
               : 'translateY(-50%) translateX(-18px)',
             transition: 'opacity 400ms ease, transform 400ms ease',
+            pointerEvents: arrowsEffectiveVisible ? 'auto' : 'none',
             outline: 'none',
           }}
           className="flipbook-nav-arrow group fixed top-1/2 z-[125] flex items-center justify-center cursor-pointer bg-transparent border-0 outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 focus-visible:opacity-100"
         >
-          <span className="w-11 h-11 rounded-full flex items-center justify-center bg-[rgba(18,20,26,0.35)] group-hover:bg-[rgba(18,20,26,0.65)] group-focus-visible:bg-[rgba(18,20,26,0.65)] border border-white/18 backdrop-blur-[2px] transition-all duration-150 group-hover:scale-105">
+          <span
+            className={`w-11 h-11 rounded-full flex items-center justify-center bg-[rgba(18,20,26,0.35)] group-hover:bg-[rgba(18,20,26,0.65)] group-focus-visible:bg-[rgba(18,20,26,0.65)] border border-white/18 transition-all duration-150 group-hover:scale-105 ${
+              isVideoPlaying ? '' : 'backdrop-blur-[2px]'
+            }`}
+          >
             <ChevronLeft
               size={28}
               strokeWidth={2.5}
@@ -3052,16 +3412,21 @@ export function IssuuFlipbookReader({
             right: 0,
             width: '60px',
             height: '120px',
-            opacity: arrowsVisible ? 1 : 0,
-            transform: arrowsVisible
+            opacity: arrowsEffectiveVisible ? 1 : 0,
+            transform: arrowsEffectiveVisible
               ? 'translateY(-50%) translateX(0)'
               : 'translateY(-50%) translateX(18px)',
             transition: 'opacity 400ms ease, transform 400ms ease',
+            pointerEvents: arrowsEffectiveVisible ? 'auto' : 'none',
             outline: 'none',
           }}
           className="flipbook-nav-arrow group fixed top-1/2 z-[125] flex items-center justify-center cursor-pointer bg-transparent border-0 outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 focus-visible:opacity-100"
         >
-          <span className="w-11 h-11 rounded-full flex items-center justify-center bg-[rgba(18,20,26,0.35)] group-hover:bg-[rgba(18,20,26,0.65)] group-focus-visible:bg-[rgba(18,20,26,0.65)] border border-white/18 backdrop-blur-[2px] transition-all duration-150 group-hover:scale-105">
+          <span
+            className={`w-11 h-11 rounded-full flex items-center justify-center bg-[rgba(18,20,26,0.35)] group-hover:bg-[rgba(18,20,26,0.65)] group-focus-visible:bg-[rgba(18,20,26,0.65)] border border-white/18 transition-all duration-150 group-hover:scale-105 ${
+              isVideoPlaying ? '' : 'backdrop-blur-[2px]'
+            }`}
+          >
             <ChevronRight
               size={28}
               strokeWidth={2.5}
@@ -3083,13 +3448,13 @@ export function IssuuFlipbookReader({
         onDoubleClick={handleStageDoubleClick}
         onDragStart={(e) => e.preventDefault()}
         style={{
-          perspective: '2000px',
+          perspective: isVideoPlaying ? 'none' : '2000px',
           touchAction: 'none',
           transition: `padding-top 300ms ${BOOK_EASING_CSS}, padding-bottom 350ms ${BOOK_EASING_CSS}`,
         }}
         className={`relative z-10 flex-1 min-h-0 overflow-visible flex items-center justify-center px-3 sm:px-8 select-none ${
           !fsHeaderVisible ? 'pt-4' : 'pt-[68px]'
-        } ${!bottomBarEffectiveVisible ? 'pb-4' : 'pb-[68px]'} ${
+        } ${autoHideBottomBar && !bottomBarLockedOpen && !bottomBarVisible ? 'pb-4' : 'pb-[68px]'} ${
           zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
         }`}
       >
@@ -3346,7 +3711,7 @@ export function IssuuFlipbookReader({
             style={{
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
               transformOrigin: 'center center',
-              transformStyle: 'preserve-3d',
+              transformStyle: isVideoPlaying ? 'flat' : 'preserve-3d',
               touchAction: 'none',
               willChange: 'transform',
               transition:
@@ -3398,7 +3763,7 @@ export function IssuuFlipbookReader({
                       : `${Math.round(basePageWidth)}px`,
                     transform: `translateX(${bookGlideShiftX})`,
                     transition: `transform ${FLIP_DURATION_MS}ms ${BOOK_EASING_CSS}, width 300ms ${BOOK_EASING_CSS}`,
-                    transformStyle: 'preserve-3d',
+                    transformStyle: isVideoPlaying ? 'flat' : 'preserve-3d',
                   }}
                   className="relative flex items-stretch gap-0 shrink-0"
                 >
@@ -3407,7 +3772,9 @@ export function IssuuFlipbookReader({
                     <div
                       className={`shrink-0 ${
                         currentSpread.left !== null
-                          ? 'shadow-[0_24px_70px_-18px_rgba(0,0,0,0.65)]'
+                          ? isVideoPlaying
+                            ? 'ring-1 ring-black/15'
+                            : 'shadow-[0_24px_70px_-18px_rgba(0,0,0,0.65)]'
                           : 'pointer-events-none'
                       }`}
                       style={{
@@ -3435,6 +3802,12 @@ export function IssuuFlipbookReader({
                           showWatermark={showWatermark}
                           protectPage={isPaidProtected}
                           pageCache={pageCacheRef}
+                          searchQuery={searchQuery}
+                          isActiveSearchPage={searchMatches[searchMatchIdx] === currentSpread.left}
+                          videoHotspots={brochure.videoHotspots}
+                          isFlipping={isFlippingActive}
+                          onVideoPlayingChange={handleVideoPlayingChange}
+                          onInternalLinkJump={flipToPage}
                           onAspectDetected={handleAspectDetected}
                           onContactUnlock={
                             onContactUnlock
@@ -3450,7 +3823,9 @@ export function IssuuFlipbookReader({
                   <div
                     className={`shrink-0 ${
                       currentSpread.right !== null
-                        ? 'shadow-[0_24px_70px_-18px_rgba(0,0,0,0.65)]'
+                        ? isVideoPlaying
+                          ? 'ring-1 ring-black/15'
+                          : 'shadow-[0_24px_70px_-18px_rgba(0,0,0,0.65)]'
                         : 'pointer-events-none'
                     }`}
                     style={{
@@ -3478,6 +3853,12 @@ export function IssuuFlipbookReader({
                         showWatermark={showWatermark}
                         protectPage={isPaidProtected}
                         pageCache={pageCacheRef}
+                        searchQuery={searchQuery}
+                        isActiveSearchPage={searchMatches[searchMatchIdx] === currentSpread.right}
+                        videoHotspots={brochure.videoHotspots}
+                        isFlipping={isFlippingActive}
+                        onVideoPlayingChange={handleVideoPlayingChange}
+                        onInternalLinkJump={flipToPage}
                         onAspectDetected={handleAspectDetected}
                         onContactUnlock={
                           onContactUnlock
@@ -3678,8 +4059,8 @@ export function IssuuFlipbookReader({
         )}
       </div>
 
-      {/* Invisible bottom-edge hover/touch trigger zone (reveals auto-hidden Bottom Bar on hover or tap) */}
-      {autoHideBottomBar && !bottomBarEffectiveVisible && (
+      {/* Invisible bottom-edge hover/touch trigger zone (disabled in Cinema Clean Mode while video plays) */}
+      {autoHideBottomBar && !bottomBarEffectiveVisible && !isVideoPlaying && (
         <div
           aria-hidden="true"
           onMouseEnter={revealBottomBar}
@@ -3689,16 +4070,19 @@ export function IssuuFlipbookReader({
         />
       )}
 
-      {/* Bottom Dark Control Bar (#24262e) — pinned by default, or smoothly auto-hides when toggled ON */}
+      {/* Bottom Dark Control Bar (#24262e) — hides cleanly during active video playback */}
       <footer
-        onMouseEnter={autoHideBottomBar ? revealBottomBar : undefined}
-        onMouseLeave={autoHideBottomBar ? scheduleBottomBarHide : undefined}
-        onTouchStart={autoHideBottomBar ? revealBottomBar : undefined}
+        onMouseEnter={autoHideBottomBar && !isVideoPlaying ? revealBottomBar : undefined}
+        onMouseLeave={autoHideBottomBar && !isVideoPlaying ? scheduleBottomBarHide : undefined}
+        onTouchStart={autoHideBottomBar && !isVideoPlaying ? revealBottomBar : undefined}
         style={{
           transform: !bottomBarEffectiveVisible ? 'translateY(100%)' : 'translateY(0)',
           transition: `transform 350ms ${BOOK_EASING_CSS}`,
+          pointerEvents: bottomBarEffectiveVisible ? 'auto' : 'none',
         }}
-        className="fixed bottom-0 left-0 right-0 bg-[#24262e] text-[#f5f2eb] flex flex-col shrink-0 z-[140] will-change-transform shadow-[0_-6px_24px_rgba(0,0,0,0.4)]"
+        className={`fixed bottom-0 left-0 right-0 bg-[#24262e] text-[#f5f2eb] flex flex-col shrink-0 z-[140] will-change-transform ${
+          isVideoPlaying ? '' : 'shadow-[0_-6px_24px_rgba(0,0,0,0.4)]'
+        }`}
       >
         {/* Full-Width (100% edge-to-edge) Interactive Page Scrubber Progress Bar with Visible White Thumb Handle */}
         {(() => {

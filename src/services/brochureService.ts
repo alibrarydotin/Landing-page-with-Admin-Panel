@@ -11,9 +11,73 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import type { BrochureAccessType, BrochureFormDraft, BrochureRecord } from '../types/brochure';
+import {
+  type BrochureAccessType,
+  type BrochureFormDraft,
+  type BrochureRecord,
+  type BrochureVideoHotspot,
+  normalizeVideoButtonShape,
+  normalizeVideoButtonSize,
+  normalizeVideoHotspotMode,
+} from '../types/brochure';
+import { parseYouTubeVideo } from '../utils/youtube';
 
 const BROCHURES_COLLECTION = 'brochures';
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+const MIN_HOTSPOT_WIDTH_PCT = 10;
+const MIN_HOTSPOT_HEIGHT_PCT = 7;
+
+function clampPct(value: number, min: number, max: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return min;
+  return Math.round(Math.max(min, Math.min(max, n)) * 100) / 100;
+}
+
+function sanitizeVideoHotspots(
+  raw: BrochureVideoHotspot[] | undefined,
+  totalPages: number
+): BrochureVideoHotspot[] {
+  if (!Array.isArray(raw)) return [];
+  const safeList: BrochureVideoHotspot[] = [];
+  for (let i = 0; i < raw.length && safeList.length < 100; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const parsed = parseYouTubeVideo(item.youtubeUrl || item.youtubeId);
+    if (!parsed) continue;
+    const x = clampPct(item.x, 0, 100 - MIN_HOTSPOT_WIDTH_PCT);
+    const y = clampPct(item.y, 0, 100 - MIN_HOTSPOT_HEIGHT_PCT);
+    const width = clampPct(item.width, MIN_HOTSPOT_WIDTH_PCT, 100 - x);
+    const height = clampPct(item.height, MIN_HOTSPOT_HEIGHT_PCT, 100 - y);
+    const page = Math.max(1, Math.min(totalPages, Math.floor(Number(item.page) || 1)));
+    const mode = normalizeVideoHotspotMode(item.mode);
+    const label = (typeof item.label === 'string' ? item.label.trim() : 'Watch Video').slice(0, 60) || 'Watch Video';
+    const accentColor =
+      typeof item.accentColor === 'string' && HEX_COLOR_REGEX.test(item.accentColor.trim())
+        ? item.accentColor.trim()
+        : '#d97706';
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `vh-${Date.now().toString(36)}-${i}`;
+
+    safeList.push({
+      id,
+      page,
+      x,
+      y,
+      width,
+      height,
+      youtubeUrl: parsed.watchUrl,
+      youtubeId: parsed.videoId,
+      label,
+      mode,
+      accentColor,
+      buttonShape: normalizeVideoButtonShape(item.buttonShape),
+      buttonSize: normalizeVideoButtonSize(item.buttonSize),
+    });
+  }
+  return safeList;
+}
 
 function logBrochureFirestoreError(operation: string, path: string, err: unknown): never {
   const user = auth.currentUser;
@@ -124,6 +188,7 @@ export async function saveBrochureRecord(
     allowAccessibleView: Boolean(draft.allowAccessibleView),
     watermarkEnabled: dynamicWatermark,
     dynamicWatermark,
+    videoHotspots: sanitizeVideoHotspots(draft.videoHotspots, totalPages),
     createdByUid: existing?.createdByUid || user.uid,
     updatedByUid: user.uid,
     createdAtIso: existing?.createdAtIso || nowIso,
