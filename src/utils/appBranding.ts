@@ -4,6 +4,7 @@ export const DEFAULT_APP_ICON_URL = '/icons/icon-512.png';
 export const DEFAULT_APP_ICON_192 = '/icons/icon-192.png';
 export const DEFAULT_APP_ICON_MASKABLE_512 = '/icons/icon-maskable-512.png';
 export const DEFAULT_APPLE_TOUCH_ICON = '/icons/apple-touch-icon.png';
+export const DEFAULT_APP_ICON_BG_HEX = '#b50b12';
 
 export const DEFAULT_APP_BRANDING: AppBrandingConfig = {
   appName: 'One More Scoop',
@@ -154,6 +155,7 @@ export function syncDynamicPwaHeadAndManifest(branding: AppBrandingConfig): void
     icon512,
     iconMaskable,
     appleIcon,
+    updatedAtIso: branding.updatedAtIso || '',
   });
   if (signature === lastAppliedSignature) return;
   lastAppliedSignature = signature;
@@ -340,14 +342,102 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  return `#${clamp(r).toString(16).padStart(2, '0')}${clamp(g).toString(16).padStart(2, '0')}${clamp(b).toString(16).padStart(2, '0')}`;
+}
+
+function isDarkSlateOrBlack(r: number, g: number, b: number): boolean {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const sat = max === 0 ? 0 : (max - min) / max;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  // Never pick dark slate (#24262e) or near-black outer rim pixels as the icon backdrop
+  return (lum < 0.24 && sat < 0.35) || lum < 0.08;
+}
+
+/**
+ * Samples the outer edge/corner background color from an uploaded logo image.
+ * Skips transparent pixels and dark slate/black artifacts, defaulting to rich
+ * brand crimson `#b50b12` so generated icons always bleed cleanly edge-to-edge.
+ */
+function sampleLogoEdgeColor(img: HTMLImageElement): string {
+  try {
+    const sampleSize = 64;
+    const c = document.createElement('canvas');
+    c.width = sampleSize;
+    c.height = sampleSize;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return DEFAULT_APP_ICON_BG_HEX;
+
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    const side = Math.min(iw, ih);
+    const sx = Math.max(0, Math.round((iw - side) / 2));
+    const sy = Math.max(0, Math.round((ih - side) / 2));
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, sampleSize, sampleSize);
+
+    const { data } = ctx.getImageData(0, 0, sampleSize, sampleSize);
+
+    const collectEdgeColors = (
+      inset: number,
+      skipBottomRight: boolean
+    ): Array<[number, number, number]> => {
+      const list: Array<[number, number, number]> = [];
+      const minP = inset;
+      const maxP = sampleSize - 1 - inset;
+      for (let p = minP; p <= maxP; p += 1) {
+        const coords: Array<[number, number]> = [
+          [p, minP],
+          [p, maxP],
+          [minP, p],
+          [maxP, p],
+        ];
+        for (const [x, y] of coords) {
+          if (skipBottomRight && x > sampleSize * 0.8 && y > sampleSize * 0.8) continue;
+          const idx = (y * sampleSize + x) * 4;
+          if (data[idx + 3] < 220) continue;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+          if (isDarkSlateOrBlack(r, g, b)) continue;
+          list.push([r, g, b]);
+        }
+      }
+      return list;
+    };
+
+    let samples = [...collectEdgeColors(1, true), ...collectEdgeColors(2, true)];
+    if (samples.length < 16) {
+      samples = [
+        ...collectEdgeColors(4, true),
+        ...collectEdgeColors(6, true),
+        ...collectEdgeColors(8, true),
+      ];
+    }
+    if (samples.length < 8) {
+      return DEFAULT_APP_ICON_BG_HEX;
+    }
+
+    const rs = samples.map((s) => s[0]).sort((a, b) => a - b);
+    const gs = samples.map((s) => s[1]).sort((a, b) => a - b);
+    const bs = samples.map((s) => s[2]).sort((a, b) => a - b);
+    const mid = Math.floor(samples.length / 2);
+    return rgbToHex(rs[mid], gs[mid], bs[mid]);
+  } catch {
+    return DEFAULT_APP_ICON_BG_HEX;
+  }
+}
+
 /**
  * Browser HTML5 `<canvas>` helper that auto-generates all 4 spec-compliant PWA
- * PNG icon sizes (`192×192`, `512×512`, `maskable 512×512` inside 80% safe zone,
- * and opaque `180×180` Apple touch icon) from any uploaded File or HTTPS URL.
+ * PNG icon sizes (`192×192`, `512×512`, `maskable 512×512`, and opaque `180×180`
+ * Apple touch icon) edge-to-edge on the logo's sampled background color (default
+ * rich brand crimson `#b50b12` — never black or dark slate `#24262e`).
  */
 export async function generatePwaIconSizesFromSource(
   source: File | string,
-  backgroundHex = '#24262e',
+  backgroundHex?: string,
   maskableSource?: File | string
 ): Promise<GeneratedPwaIconAsset[]> {
   let revokeInput: string | null = null;
@@ -377,9 +467,19 @@ export async function generatePwaIconSizesFromSource(
     const img = await loadHtmlImage(imgUrl);
     const maskableImg = maskableImgUrl ? await loadHtmlImage(maskableImgUrl) : img;
 
-    const isPreformattedDefault =
-      typeof source === 'string' &&
-      /\/icons\/(icon-192|icon-512|apple-touch-icon)\.png(\?|$)/i.test(source);
+    const normalizedOverride = (backgroundHex || '').trim().toLowerCase();
+    const useExplicitOverride =
+      Boolean(normalizedOverride) &&
+      normalizedOverride !== '#24262e' &&
+      normalizedOverride !== '#000000' &&
+      normalizedOverride !== '#000';
+
+    const primaryBgHex = useExplicitOverride
+      ? backgroundHex!.trim()
+      : sampleLogoEdgeColor(img);
+    const maskableBgHex = useExplicitOverride
+      ? backgroundHex!.trim()
+      : sampleLogoEdgeColor(maskableImg);
 
     const specs: Array<{
       key: GeneratedPwaIconAsset['key'];
@@ -397,8 +497,8 @@ export async function generatePwaIconSizesFromSource(
         label: 'Android / Browser (192×192)',
         size: 192,
         purpose: 'any',
-        innerScale: isPreformattedDefault ? 1.0 : 0.96,
-        cornerRatio: isPreformattedDefault ? 0 : 0.18,
+        innerScale: 0.9,
+        cornerRatio: 0,
       },
       {
         key: 'icon512',
@@ -406,8 +506,8 @@ export async function generatePwaIconSizesFromSource(
         label: 'High-Res Splash (512×512)',
         size: 512,
         purpose: 'any',
-        innerScale: isPreformattedDefault ? 1.0 : 0.96,
-        cornerRatio: isPreformattedDefault ? 0 : 0.18,
+        innerScale: 0.9,
+        cornerRatio: 0,
       },
       {
         key: 'maskable512',
@@ -415,10 +515,10 @@ export async function generatePwaIconSizesFromSource(
         label: 'Maskable Safe-Zone (512×512)',
         size: 512,
         purpose: 'maskable',
-        // Custom Android Circle logo centered cleanly inside the 80% (410×410 px) adaptive safe zone
-        // on a full-bleed #24262e background; fallback square logo also stays inside the safe zone.
-        innerScale: hasCustomMaskableSource ? 0.8 : isPreformattedDefault ? 0.78 : 0.72,
-        cornerRatio: hasCustomMaskableSource ? 0.5 : isPreformattedDefault ? 0 : 0.18,
+        // Full-bleed matching edge color (default #b50b12) with logo centered at 88% scale
+        // so Android home-screen circular/squircle masks show zero dark outer border ring.
+        innerScale: 0.88,
+        cornerRatio: hasCustomMaskableSource ? 0.5 : 0,
         useMaskableImg: true,
       },
       {
@@ -427,8 +527,8 @@ export async function generatePwaIconSizesFromSource(
         label: 'Apple iOS Opaque (180×180)',
         size: 180,
         purpose: 'apple',
-        innerScale: isPreformattedDefault ? 1.0 : 0.96,
-        cornerRatio: isPreformattedDefault ? 0 : 0.18,
+        innerScale: 0.9,
+        cornerRatio: 0,
       },
     ];
 
@@ -436,6 +536,7 @@ export async function generatePwaIconSizesFromSource(
 
     for (const spec of specs) {
       const targetImg = spec.useMaskableImg ? maskableImg : img;
+      const canvasBg = spec.useMaskableImg ? maskableBgHex : primaryBgHex;
       const canvas = document.createElement('canvas');
       canvas.width = spec.size;
       canvas.height = spec.size;
@@ -445,8 +546,8 @@ export async function generatePwaIconSizesFromSource(
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
 
-      // Full-bleed solid #24262e background (guarantees opaque iOS icon & maskable bleed)
-      ctx.fillStyle = backgroundHex;
+      // Full-bleed edge-to-edge fill matching the logo's background (never black/dark slate)
+      ctx.fillStyle = canvasBg;
       ctx.fillRect(0, 0, spec.size, spec.size);
 
       const drawBox = Math.round(spec.size * spec.innerScale);
@@ -460,15 +561,17 @@ export async function generatePwaIconSizesFromSource(
       const sy = Math.max(0, Math.round((ih - side) / 2));
 
       ctx.save();
-      drawRoundedRectPath(
-        ctx,
-        offset,
-        offset,
-        drawBox,
-        drawBox,
-        Math.round(drawBox * spec.cornerRatio)
-      );
-      ctx.clip();
+      if (spec.cornerRatio > 0) {
+        drawRoundedRectPath(
+          ctx,
+          offset,
+          offset,
+          drawBox,
+          drawBox,
+          Math.round(drawBox * spec.cornerRatio)
+        );
+        ctx.clip();
+      }
       ctx.drawImage(targetImg, sx, sy, side, side, offset, offset, drawBox, drawBox);
       ctx.restore();
 

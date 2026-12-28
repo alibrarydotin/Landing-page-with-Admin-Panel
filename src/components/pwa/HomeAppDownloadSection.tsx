@@ -59,7 +59,7 @@ export const HomeAppDownloadSection: React.FC<HomeAppDownloadSectionProps> = ({ 
           <div className="flex flex-col sm:flex-row items-center sm:items-start md:items-center gap-5 sm:gap-6 text-center sm:text-left max-w-2xl">
             <div className="relative shrink-0">
               <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-[28px] p-[3px] bg-gradient-to-br from-[#F3D792] via-[#C89B41] to-[#6E4D14] shadow-[0_20px_38px_-12px_rgba(36,38,46,0.55)]">
-                <div className="relative w-full h-full rounded-[25px] overflow-hidden bg-[#24262e]">
+                <div className="relative w-full h-full rounded-[25px] overflow-hidden bg-[#b50b12]">
                   <img
                     src={
                       branding.iosSquircleIconUrl ||

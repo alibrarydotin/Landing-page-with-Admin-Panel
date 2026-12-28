@@ -169,7 +169,7 @@ export const AppBrandingConfigCard: React.FC = () => {
     try {
       const assets = await generatePwaIconSizesFromSource(
         primarySrc,
-        '#24262e',
+        undefined,
         circleSrc
       );
       replaceGeneratedAssets(assets, signature);
@@ -441,7 +441,7 @@ export const AppBrandingConfigCard: React.FC = () => {
       const circleSource =
         pendingFilesRef.current.circle || androidCircleUrl.trim() || undefined;
       // 1. Immediately generate all 4 spec-compliant sizes in the browser canvas (preserving custom Android Circle!)
-      const assets = await generatePwaIconSizesFromSource(file, '#24262e', circleSource);
+      const assets = await generatePwaIconSizesFromSource(file, undefined, circleSource);
       replaceGeneratedAssets(assets, '');
       setGenerating(false);
 
@@ -510,8 +510,8 @@ export const AppBrandingConfigCard: React.FC = () => {
     if (assets) {
       showToast(
         circleSource
-          ? 'All 4 PWA PNG sizes generated (Android Circle centered in 80% maskable safe zone)!'
-          : 'All 4 PWA PNG sizes generated from your current icon!'
+          ? 'All 4 PWA PNG sizes generated full-bleed with matching logo backdrop!'
+          : 'All 4 PWA PNG sizes generated full-bleed from your current icon!'
       );
     }
   };
@@ -949,7 +949,7 @@ export const AppBrandingConfigCard: React.FC = () => {
             {/* iOS / Squircle Preview + Library / Upload */}
             <div className="flex flex-col items-center gap-2 w-full">
               <div className="relative">
-                <div className="relative w-20 h-20 rounded-[22px] overflow-hidden shadow-[0_14px_26px_rgba(0,0,0,0.5)] ring-1 ring-white/15 bg-[#24262e]">
+                <div className="relative w-20 h-20 rounded-[22px] overflow-hidden shadow-[0_14px_26px_rgba(0,0,0,0.5)] ring-1 ring-white/15 bg-[#b50b12]">
                   <img
                     src={squirclePreviewIcon}
                     alt="iOS Squircle preview"
@@ -1031,15 +1031,11 @@ export const AppBrandingConfigCard: React.FC = () => {
             {/* Android / Circular Preview + Library / Upload */}
             <div className="flex flex-col items-center gap-2 w-full">
               <div className="relative">
-                <div className="relative w-20 h-20 rounded-full overflow-hidden shadow-[0_14px_26px_rgba(0,0,0,0.5)] ring-1 ring-white/15 bg-[#24262e] flex items-center justify-center">
+                <div className="relative w-20 h-20 rounded-full overflow-hidden shadow-[0_14px_26px_rgba(0,0,0,0.5)] ring-1 ring-white/15 bg-[#b50b12] flex items-center justify-center">
                   <img
                     src={circlePreviewIcon}
                     alt="Android Circle preview"
-                    className={`w-full h-full ${
-                      androidCircleUrl || /maskable/i.test(circlePreviewIcon)
-                        ? 'object-cover'
-                        : 'object-contain p-2'
-                    }`}
+                    className="w-full h-full object-cover"
                   />
                 </div>
                 {androidCircleUrl && (
@@ -1160,16 +1156,14 @@ export const AppBrandingConfigCard: React.FC = () => {
                   className="rounded-lg bg-white border border-[#E5D6C5] p-3 flex items-center gap-3"
                 >
                   <div
-                    className={`w-12 h-12 shrink-0 overflow-hidden bg-[#24262e] border border-[#D7C2B9] flex items-center justify-center ${
+                    className={`w-12 h-12 shrink-0 overflow-hidden bg-[#b50b12] border border-[#D7C2B9] flex items-center justify-center ${
                       asset.purpose === 'maskable' ? 'rounded-full' : 'rounded-[10px]'
                     }`}
                   >
                     <img
                       src={asset.previewUrl}
                       alt={asset.filename}
-                      className={`w-full h-full ${
-                        asset.purpose === 'maskable' ? 'object-cover' : 'object-contain'
-                      }`}
+                      className="w-full h-full object-cover"
                     />
                   </div>
                   <div className="min-w-0 flex-1">

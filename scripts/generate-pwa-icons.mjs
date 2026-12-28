@@ -15,8 +15,8 @@ const ROOT = process.cwd();
 const SOURCE_LOGO = path.join(ROOT, 'public/assets/aistudio/One_More_Scoop_Logo_App_6c5af35c.png');
 const OUT_DIR = path.join(ROOT, 'public/icons');
 
-// Brand canvas background matching manifest theme_color & background_color
-const BG_RGB = [0x24, 0x26, 0x2e]; // #24262e
+// Brand crimson fallback background matching the One More Scoop logo
+let BG_RGB = [0xb5, 0x0b, 0x12]; // #b50b12
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 // Precomputed CRC-32 table for valid PNG chunks
@@ -220,7 +220,7 @@ function roundedRectCoverage(px, py, x0, y0, size, radius) {
 function composeIcon(src, canvasSize, innerScale, { cornerRadiusRatio = 0 } = {}) {
   const out = new Uint8Array(canvasSize * canvasSize * 4);
 
-  // Fill solid rich #24262e background
+  // Fill solid full-bleed background sampled from the logo edge (never black/dark slate)
   for (let i = 0; i < canvasSize * canvasSize; i += 1) {
     const o = i * 4;
     out[o] = BG_RGB[0];
@@ -332,6 +332,41 @@ function generateFallbackEmblem(size) {
   return { width: size, height: size, pixels };
 }
 
+function sampleEdgeColor(src) {
+  const { width, height, pixels } = src;
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  const addPixel = (x, y) => {
+    if (x > width * 0.85 && y > height * 0.85) return;
+    const i = (y * width + x) * 4;
+    if (pixels[i + 3] < 220) return;
+    const r = pixels[i];
+    const g = pixels[i + 1];
+    const b = pixels[i + 2];
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    if (lum < 0.08) return;
+    rs.push(r);
+    gs.push(g);
+    bs.push(b);
+  };
+  const step = Math.max(1, Math.floor(width / 64));
+  for (let x = 2; x < width - 2; x += step) {
+    addPixel(x, 2);
+    addPixel(x, height - 3);
+  }
+  for (let y = 2; y < height - 2; y += step) {
+    addPixel(2, y);
+    addPixel(width - 3, y);
+  }
+  if (rs.length < 16) return [0xb5, 0x0b, 0x12];
+  rs.sort((a, b) => a - b);
+  gs.sort((a, b) => a - b);
+  bs.sort((a, b) => a - b);
+  const mid = Math.floor(rs.length / 2);
+  return [rs[mid], gs[mid], bs[mid]];
+}
+
 function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -339,7 +374,9 @@ function main() {
   if (fs.existsSync(SOURCE_LOGO)) {
     src = decodePng(SOURCE_LOGO);
     removeCornerWatermark(src);
-    console.log(`[icons] Decoded source logo (${src.width}x${src.height})`);
+    BG_RGB = sampleEdgeColor(src);
+    const hex = `#${BG_RGB.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    console.log(`[icons] Decoded source logo (${src.width}x${src.height}), edge bg=${hex}`);
   } else {
     console.warn(`[icons] Source logo not found at ${SOURCE_LOGO}; using fallback emblem.`);
     src = generateFallbackEmblem(512);
@@ -350,29 +387,29 @@ function main() {
       filename: 'icon-192.png',
       size: 192,
       innerScale: 0.9,
-      cornerRadiusRatio: 0.22,
+      cornerRadiusRatio: 0,
       opaqueRgb: false,
     },
     {
       filename: 'icon-512.png',
       size: 512,
       innerScale: 0.9,
-      cornerRadiusRatio: 0.22,
+      cornerRadiusRatio: 0,
       opaqueRgb: false,
     },
     {
       filename: 'icon-maskable-512.png',
       size: 512,
-      // Inner 80% safe zone = 409.6px; 0.76 scale (~389px) leaves generous breathing room
-      innerScale: 0.76,
-      cornerRadiusRatio: 0.22,
+      // Full-bleed sampled crimson edge-to-edge with logo centered at 88% scale (zero dark border ring)
+      innerScale: 0.88,
+      cornerRadiusRatio: 0,
       opaqueRgb: false,
     },
     {
       filename: 'apple-touch-icon.png',
       size: 180,
-      innerScale: 0.92,
-      cornerRadiusRatio: 0.22,
+      innerScale: 0.9,
+      cornerRadiusRatio: 0,
       opaqueRgb: true,
     },
   ];

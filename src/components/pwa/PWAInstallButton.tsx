@@ -75,7 +75,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               src={appIconUrl}
               alt=""
               aria-hidden="true"
-              className="w-5 h-5 rounded-md object-cover shrink-0 bg-[#24262e] ring-1 ring-[#C89B41]/50"
+              className="w-5 h-5 rounded-md object-cover shrink-0 bg-[#b50b12] ring-1 ring-[#C89B41]/50"
             />
             <Download className="w-3.5 h-3.5 shrink-0 text-[#FCE6B8] hidden md:inline" />
             <span className={compact ? 'hidden sm:inline' : ''}>Get App</span>

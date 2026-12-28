@@ -53,7 +53,7 @@ export const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({
 
           {/* Glossy Squircle App Icon Frame */}
           <div className="mx-auto w-20 h-20 rounded-[22px] p-[2px] bg-gradient-to-br from-[#F3D792] via-[#C89B41] to-[#6E4D14] shadow-[0_14px_30px_rgba(0,0,0,0.45)]">
-            <div className="relative w-full h-full rounded-[20px] overflow-hidden bg-[#24262e]">
+            <div className="relative w-full h-full rounded-[20px] overflow-hidden bg-[#b50b12]">
               <img
                 src={appIconUrl}
                 alt={appName}
