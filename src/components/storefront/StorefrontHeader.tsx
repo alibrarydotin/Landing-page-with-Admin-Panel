@@ -345,6 +345,8 @@ export function StorefrontHeader({
                 compact
                 alwaysShow={appBranding.showHomeDownloadBanner}
                 showInstalledBadge
+                guidedScrollMode
+                onGotItNavigateHome={() => handleNav('home')}
                 appIconUrl={
                   appBranding.iosSquircleIconUrl ||
                   appBranding.appleTouchIconUrl ||

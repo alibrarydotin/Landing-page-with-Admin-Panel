@@ -3,7 +3,7 @@
   "name": "One More Scoop",
   "short_name": "OMS App",
   "description": "Install our official app for instant catalog access, recipes & offline reading.",
-  "start_url": "/#/brochures",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Download, X } from 'lucide-react';
-import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { scrollAndHighlightAppDownloadCard, usePWAInstall } from '../../hooks/usePWAInstall';
 import { DEFAULT_APP_BRANDING, DEFAULT_APP_ICON_URL } from '../../utils/appBranding';
 import { IOSInstallGuideModal } from './IOSInstallGuideModal';
 
@@ -15,6 +15,10 @@ interface PWAInstallButtonProps {
   alwaysShow?: boolean;
   /** Show subtle installed badge in standalone mode instead of hiding completely */
   showInstalledBadge?: boolean;
+  /** Guided two-step header flow: open info modal first, then scroll & highlight Home download card on "Got It" */
+  guidedScrollMode?: boolean;
+  /** Optional navigation callback to switch to Home if currently on another storefront tab */
+  onGotItNavigateHome?: () => void;
   className?: string;
 }
 
@@ -24,9 +28,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   appName = DEFAULT_APP_BRANDING.appName,
   alwaysShow = false,
   showInstalledBadge = false,
+  guidedScrollMode = false,
+  onGotItNavigateHome,
   className = '',
 }) => {
-  const { isInstallable, isInstalled, isIOS, dismissed, install, dismiss } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, dismissed, triggerNativeInstall, dismiss } =
+    usePWAInstall();
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideMode, setGuideMode] = useState<'ios' | 'browser-menu'>('ios');
 
@@ -46,16 +53,26 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   if (!isInstallable && !isIOS && !alwaysShow) return null;
 
   const handleTrigger = async () => {
-    if (isInstallable) {
-      const accepted = await install();
-      if (!accepted) {
-        setGuideMode('browser-menu');
-        setGuideOpen(true);
-      }
+    if (guidedScrollMode) {
+      setGuideMode(isIOS ? 'ios' : 'browser-menu');
+      setGuideOpen(true);
+      return;
+    }
+    const outcome = await triggerNativeInstall();
+    if (outcome === 'accepted' || outcome === 'dismissed') {
       return;
     }
     setGuideMode(isIOS ? 'ios' : 'browser-menu');
     setGuideOpen(true);
+  };
+
+  const handleGotIt = () => {
+    setGuideOpen(false);
+    if (guidedScrollMode) {
+      window.setTimeout(() => {
+        scrollAndHighlightAppDownloadCard(onGotItNavigateHome);
+      }, 60);
+    }
   };
 
   return (
@@ -103,6 +120,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         appName={appName}
         appIconUrl={appIconUrl}
         onClose={() => setGuideOpen(false)}
+        onGotIt={guidedScrollMode ? handleGotIt : undefined}
       />
     </>
   );

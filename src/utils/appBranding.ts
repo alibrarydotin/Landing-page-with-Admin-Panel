@@ -225,7 +225,7 @@ export function syncDynamicPwaHeadAndManifest(branding: AppBrandingConfig): void
     name: branding.appName,
     short_name: buildShortName(branding.appName),
     description: branding.appTagline,
-    start_url: `${origin}/#/brochures`,
+    start_url: `${origin}/`,
     scope: `${origin}/`,
     display: 'standalone',
     orientation: 'any',

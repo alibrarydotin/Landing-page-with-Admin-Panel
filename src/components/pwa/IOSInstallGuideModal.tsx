@@ -8,6 +8,7 @@ interface IOSInstallGuideModalProps {
   appName: string;
   appIconUrl: string;
   onClose: () => void;
+  onGotIt?: () => void;
 }
 
 export const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({
@@ -16,6 +17,7 @@ export const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({
   appName,
   appIconUrl,
   onClose,
+  onGotIt,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -134,7 +136,7 @@ export const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => (onGotIt ? onGotIt() : onClose())}
             className="w-full py-2.5 rounded-full bg-[#411902] hover:bg-[#5A2405] text-[#FFF8F0] text-xs font-semibold tracking-wide transition-colors cursor-pointer"
           >
             Got It

@@ -1,6 +1,10 @@
-import React, { useState } from 'react';
-import { BookOpen, CheckCircle2, Download, Smartphone, Sparkles } from 'lucide-react';
-import { usePWAInstall } from '../../hooks/usePWAInstall';
+import React, { useEffect, useState } from 'react';
+import { BookOpen, CheckCircle2, Download, ExternalLink, Smartphone, Sparkles } from 'lucide-react';
+import {
+  APP_DOWNLOAD_CARD_ID,
+  APP_DOWNLOAD_HIGHLIGHT_EVENT,
+  usePWAInstall,
+} from '../../hooks/usePWAInstall';
 import type { StoreSettings } from '../../types/oms';
 import { resolveAppBranding } from '../../utils/appBranding';
 import { IOSInstallGuideModal } from './IOSInstallGuideModal';
@@ -11,9 +15,29 @@ interface HomeAppDownloadSectionProps {
 
 export const HomeAppDownloadSection: React.FC<HomeAppDownloadSectionProps> = ({ settings }) => {
   const branding = resolveAppBranding(settings);
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, triggerNativeInstall } = usePWAInstall();
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideMode, setGuideMode] = useState<'ios' | 'browser-menu'>('ios');
+  const [highlighted, setHighlighted] = useState(false);
+
+  useEffect(() => {
+    let resetTimer: number | null = null;
+    const handleHighlight = () => {
+      setHighlighted(false);
+      // Force reflow via next frame so repeated triggers replay the 1.5s pulse cleanly
+      window.requestAnimationFrame(() => {
+        setHighlighted(true);
+        if (resetTimer !== null) window.clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(() => setHighlighted(false), 1550);
+      });
+    };
+
+    window.addEventListener(APP_DOWNLOAD_HIGHLIGHT_EVENT, handleHighlight);
+    return () => {
+      window.removeEventListener(APP_DOWNLOAD_HIGHLIGHT_EVENT, handleHighlight);
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+    };
+  }, []);
 
   if (!branding.showHomeDownloadBanner) {
     return null;
@@ -21,14 +45,12 @@ export const HomeAppDownloadSection: React.FC<HomeAppDownloadSectionProps> = ({ 
 
   const handleDownloadClick = async () => {
     if (isInstalled) return;
-    if (isInstallable) {
-      const accepted = await install();
-      if (!accepted) {
-        setGuideMode('browser-menu');
-        setGuideOpen(true);
-      }
+    // Immediately invoke native 1-tap prompt if captured on window
+    const outcome = await triggerNativeInstall();
+    if (outcome === 'accepted' || outcome === 'dismissed') {
       return;
     }
+    // Only show manual guide if iOS Safari or native prompt unavailable/blocked
     setGuideMode(isIOS ? 'ios' : 'browser-menu');
     setGuideOpen(true);
   };
@@ -36,8 +58,13 @@ export const HomeAppDownloadSection: React.FC<HomeAppDownloadSectionProps> = ({ 
   return (
     <>
       <section
+        id={APP_DOWNLOAD_CARD_ID}
         aria-label={`Download ${branding.appName} App`}
-        className="relative overflow-hidden rounded-3xl border border-[#D7C2B9]/85 bg-gradient-to-br from-[#FFFDF9] via-[#FAF1E4] to-[#F3E4CE] p-6 sm:p-8 lg:p-10 shadow-[0_18px_48px_-24px_rgba(65,25,2,0.32)]"
+        className={`relative overflow-hidden rounded-3xl border bg-gradient-to-br from-[#FFFDF9] via-[#FAF1E4] to-[#F3E4CE] p-6 sm:p-8 lg:p-10 shadow-[0_18px_48px_-24px_rgba(65,25,2,0.32)] scroll-mt-24 transition-colors duration-300 ${
+          highlighted
+            ? 'border-[#C89B41] oms-download-card-pulse'
+            : 'border-[#D7C2B9]/85'
+        }`}
       >
         {/* Subtle Gold Hairline Top Edge */}
         <div
@@ -114,9 +141,18 @@ export const HomeAppDownloadSection: React.FC<HomeAppDownloadSectionProps> = ({ 
           {/* Right: Smart CTA or Installed Badge */}
           <div className="flex flex-col items-center md:items-end gap-2.5 shrink-0 w-full sm:w-auto">
             {isInstalled ? (
-              <div className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-[#1E6B43]/12 border border-[#1E6B43]/35 text-[#145332] text-sm font-semibold">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>App Installed</span>
+              <div className="flex flex-col sm:flex-row items-center gap-2.5">
+                <div className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-full bg-[#1E6B43]/12 border border-[#1E6B43]/35 text-[#145332] text-sm font-semibold whitespace-nowrap">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>App Installed</span>
+                </div>
+                <a
+                  href="/"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#2C1810] via-[#411902] to-[#2C1810] hover:from-[#411902] hover:via-[#5C2406] hover:to-[#411902] text-[#FCE6B8] border border-[#C89B41]/60 shadow-[0_10px_24px_-10px_rgba(65,25,2,0.5)] text-sm font-semibold tracking-wide transition-all whitespace-nowrap"
+                >
+                  <ExternalLink className="w-4 h-4 shrink-0" />
+                  <span>Open App</span>
+                </a>
               </div>
             ) : (
               <>

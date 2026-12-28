@@ -12,8 +12,13 @@ import { MenuThumbnail } from '../MenuThumbnail';
 interface InlineYouTubePromoStageProps {
   videoId: string;
   item: MenuItem;
+  controlsVisible: boolean;
+  onPlaybackChange: (playing: boolean) => void;
+  onRevealControls: () => void;
   onClose: () => void;
 }
+
+const CONTROL_TRANSITION = 'all 350ms cubic-bezier(0.22, 1, 0.36, 1)';
 
 /**
  * Memoized inline YouTube player mounted right inside the ProductCard image area.
@@ -23,11 +28,15 @@ interface InlineYouTubePromoStageProps {
  *   with zero zoom, zero cropping, and zero black letterbox bars.
  * - Monitors YouTube `infoDelivery` / `onStateChange` via postMessage and loops early
  *   at `duration - 0.4s` (or state 0) so the YouTube End-Screen never appears.
+ * - Auto-hides top/bottom custom controls after 3s of active playback and reveals on hover/tap.
  * - Renders the crisp product cover image on top whenever paused.
  */
 const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
   videoId,
   item,
+  controlsVisible,
+  onPlaybackChange,
+  onRevealControls,
   onClose,
 }: InlineYouTubePromoStageProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -42,7 +51,8 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
+    onPlaybackChange(isPlaying);
+  }, [isPlaying, onPlaybackChange]);
 
   const embedSrc = useMemo(
     () =>
@@ -176,6 +186,7 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
 
   const toggleMute = (e: React.MouseEvent) => {
     e.stopPropagation();
+    onRevealControls();
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
     sendCommand(nextMuted ? 'mute' : 'unMute');
@@ -184,8 +195,18 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
     }
   };
 
+  const handleStageClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!controlsVisible) {
+      onRevealControls();
+      return;
+    }
+    toggleMute(e);
+  };
+
   const togglePlayPause = (e: React.MouseEvent) => {
     e.stopPropagation();
+    onRevealControls();
     const nextPlaying = !isPlaying;
     setIsPlaying(nextPlaying);
     isPlayingRef.current = nextPlaying;
@@ -198,10 +219,12 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
     onClose();
   };
 
+  const showOverlay = controlsVisible || !isPlaying;
+
   return (
     <div
       className="absolute inset-0 z-10 overflow-hidden bg-black/0"
-      onClick={toggleMute}
+      onClick={handleStageClick}
     >
       {/* Natural 16:9 full-frame YouTube embed at scale(1.0): zero zoom, zero cropping, zero black bars */}
       <iframe
@@ -230,15 +253,24 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
       {/* Transparent click-capturing scrim + luxury vignette so YouTube hover nav never shows */}
       <div
         className="absolute inset-0 z-10 pointer-events-auto cursor-pointer"
-        title={isMuted ? 'Tap to unmute' : 'Tap to mute'}
+        title={showOverlay ? (isMuted ? 'Tap to unmute' : 'Tap to mute') : 'Tap to show controls'}
         style={{
           background:
             'linear-gradient(180deg, rgba(20,8,3,0.45) 0%, rgba(20,8,3,0) 28%, rgba(20,8,3,0) 66%, rgba(20,8,3,0.72) 100%)',
+          opacity: showOverlay ? 1 : 0,
+          transition: 'opacity 350ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       />
 
       {/* Top-Left Live Reel Badge (leaves Heart button clean in top-right) */}
-      <span className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1B0C05]/75 backdrop-blur-md border border-[#D9AE73]/40 text-[9.5px] font-semibold tracking-wider uppercase text-[#FCE6B8] pointer-events-none">
+      <span
+        className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1B0C05]/75 backdrop-blur-md border border-[#D9AE73]/40 text-[9.5px] font-semibold tracking-wider uppercase text-[#FCE6B8] pointer-events-none"
+        style={{
+          transform: showOverlay ? 'translateY(0)' : 'translateY(-120%)',
+          opacity: showOverlay ? 1 : 0,
+          transition: CONTROL_TRANSITION,
+        }}
+      >
         <span
           className={`w-1.5 h-1.5 rounded-full ${
             isPlaying ? 'bg-amber-400 animate-pulse' : 'bg-white/50'
@@ -248,7 +280,15 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
       </span>
 
       {/* Bottom Controls: Unmute + Play/Pause + Close */}
-      <div className="absolute bottom-2.5 inset-x-2.5 z-20 flex items-center justify-between gap-2">
+      <div
+        className="absolute bottom-2.5 inset-x-2.5 z-20 flex items-center justify-between gap-2"
+        style={{
+          transform: showOverlay ? 'translateY(0)' : 'translateY(120%)',
+          opacity: showOverlay ? 1 : 0,
+          transition: CONTROL_TRANSITION,
+          pointerEvents: showOverlay ? 'auto' : 'none',
+        }}
+      >
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -325,6 +365,55 @@ export function ProductCard({
 }: ProductCardProps) {
   const parsedYt = useMemo(() => parseYouTubeVideo(item.promoYoutubeUrl), [item.promoYoutubeUrl]);
   const showInlineVideo = Boolean(isPromoPlaying && parsedYt);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(true);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideControls = useCallback(() => {
+    clearHideTimer();
+    hideTimerRef.current = window.setTimeout(() => {
+      setControlsVisible(false);
+    }, 3000);
+  }, [clearHideTimer]);
+
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    if (showInlineVideo && isVideoPlaying) {
+      scheduleHideControls();
+    } else {
+      clearHideTimer();
+    }
+  }, [showInlineVideo, isVideoPlaying, scheduleHideControls, clearHideTimer]);
+
+  useEffect(() => {
+    if (!showInlineVideo) {
+      clearHideTimer();
+      setControlsVisible(true);
+      setIsVideoPlaying(true);
+      return;
+    }
+    setControlsVisible(true);
+    if (isVideoPlaying) {
+      scheduleHideControls();
+    } else {
+      clearHideTimer();
+    }
+    return clearHideTimer;
+  }, [showInlineVideo, isVideoPlaying, scheduleHideControls, clearHideTimer]);
+
+  const handlePlaybackChange = useCallback((playing: boolean) => {
+    setIsVideoPlaying(playing);
+  }, []);
+
+  const showTopBadges = !showInlineVideo || controlsVisible || !isVideoPlaying;
+
   const dietaryText = item.dietary.slice(0, 3).join(' · ');
   const cardCls = theme
     ? getCardEffectClasses(theme)
@@ -343,6 +432,9 @@ export function ProductCard({
           tabIndex={0}
           onClick={() => {
             if (!showInlineVideo) onCustomize(item);
+          }}
+          onPointerMove={(e) => {
+            if (showInlineVideo && e.pointerType === 'mouse') revealControls();
           }}
           onKeyDown={(e) => {
             if (!showInlineVideo && (e.key === 'Enter' || e.key === ' ')) {
@@ -365,19 +457,33 @@ export function ProductCard({
             <InlineYouTubePromoStage
               videoId={parsedYt.videoId}
               item={item}
+              controlsVisible={controlsVisible}
+              onPlaybackChange={handlePlaybackChange}
+              onRevealControls={revealControls}
               onClose={onClosePromo}
             />
           )}
 
-          {/* Heart Favorite Button stays crisp above both photo & video */}
+          {/* Heart Favorite Button stays crisp above both photo & video, auto-hiding cleanly during active playback */}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
+              if (showInlineVideo) revealControls();
               onToggleFavorite(item.id);
             }}
             aria-label={isFavorite ? `Remove ${item.name} from favorites` : `Save ${item.name} to favorites`}
             className="absolute top-3 right-3 z-20 w-10 h-10 rounded-full bg-white/95 backdrop-blur-sm border border-[#D7C2B9]/50 shadow-sm flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+            style={
+              showInlineVideo
+                ? {
+                    transform: showTopBadges ? 'translateY(0)' : 'translateY(-120%)',
+                    opacity: showTopBadges ? 1 : 0,
+                    transition: CONTROL_TRANSITION,
+                    pointerEvents: showTopBadges ? 'auto' : 'none',
+                  }
+                : undefined
+            }
           >
             <Heart
               className={`w-4.5 h-4.5 transition-colors ${
