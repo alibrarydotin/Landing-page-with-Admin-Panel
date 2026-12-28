@@ -1107,7 +1107,7 @@ export function EpubBookReader({
       {/* Auto-Hiding Top Header */}
       <header
         style={{
-          height: 'calc(3.5rem + env(safe-area-inset-top, 0px))',
+          height: 'calc(3.5rem + env(safe-area-inset-top, 0px) + 12px)',
           backgroundColor: activeTheme.chromeBg,
           borderColor,
           color: textColor,

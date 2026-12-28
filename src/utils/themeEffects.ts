@@ -316,7 +316,7 @@ export function getHeaderStyles(theme: LandingThemeSettings): {
       wrapperClass:
         'sticky z-40 mx-auto w-[calc(100%-1.5rem)] max-w-7xl rounded-2xl border border-[#D7C2B9]/70 shadow-lg backdrop-blur-md',
       inlineStyle: {
-        top: 'calc(0.5rem + env(safe-area-inset-top, 0px))',
+        top: 'calc(0.5rem + env(safe-area-inset-top, 0px) + 12px)',
         backgroundColor: 'color-mix(in srgb, var(--oms-surface, #FFFFFF) 88%, transparent)',
       },
     };

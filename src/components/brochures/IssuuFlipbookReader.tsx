@@ -3326,7 +3326,7 @@ export function IssuuFlipbookReader({
         <div
           aria-hidden="true"
           onMouseEnter={revealHeader}
-          style={{ height: 'calc(36px + env(safe-area-inset-top, 0px))' }}
+          style={{ height: 'calc(36px + env(safe-area-inset-top, 0px) + 12px)' }}
           className="fixed top-0 left-0 right-0 z-[150] bg-transparent"
         />
       )}
@@ -3336,7 +3336,7 @@ export function IssuuFlipbookReader({
         onMouseEnter={!isVideoPlaying ? revealHeader : undefined}
         onMouseLeave={!isVideoPlaying ? scheduleHeaderHide : undefined}
         style={{
-          height: 'calc(3.5rem + env(safe-area-inset-top, 0px))',
+          height: 'calc(3.5rem + env(safe-area-inset-top, 0px) + 12px)',
           transform: !headerEffectiveVisible ? 'translateY(-100%)' : 'translateY(0)',
           transition: 'transform 350ms ease, background-color 300ms ease, border-color 300ms ease',
           pointerEvents: headerEffectiveVisible ? 'auto' : 'none',
