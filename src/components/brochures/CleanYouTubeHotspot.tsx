@@ -192,6 +192,8 @@ interface CleanYouTubeHotspotProps {
   hotspot: BrochureVideoHotspot;
   /** Optional override to keep preview non-interactive inside Admin Studio if desired */
   disabled?: boolean;
+  /** Temporarily disables pointer events while multi-touch pinch-to-zoom is active */
+  disablePointerEvents?: boolean;
   /** Referentially stable callback notified when active playback begins/pauses/closes/unmounts */
   onPlayingStateChange?: (hotspotId: string, isPlaying: boolean) => void;
 }
@@ -205,6 +207,7 @@ const CONTROLS_AUTO_HIDE_MS = 4500;
 function CleanYouTubeHotspotInner({
   hotspot,
   disabled = false,
+  disablePointerEvents = false,
   onPlayingStateChange,
 }: CleanYouTubeHotspotProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -469,16 +472,19 @@ function CleanYouTubeHotspotInner({
     top: `${hotspot.y}%`,
     width: `${hotspot.width}%`,
     height: `${hotspot.height}%`,
+    pointerEvents: disablePointerEvents ? 'none' : 'auto',
+    touchAction: 'none',
   };
 
   return (
     <div
       ref={containerRef}
+      data-oms-interactive-overlay="video"
       style={boxStyle}
       onPointerDown={stopBubble}
       onDoubleClick={stopBubble}
       onClick={stopBubble}
-      className="absolute pointer-events-auto overflow-hidden"
+      className="absolute overflow-hidden"
     >
       {isActive ? (
         /* Active Clean Inline Video Player with GPU-isolated memoized iframe */
@@ -492,6 +498,7 @@ function CleanYouTubeHotspotInner({
               revealControlsAndScheduleHide(true);
             }
           }}
+          style={{ touchAction: 'none', pointerEvents: disablePointerEvents ? 'none' : 'auto' }}
           className="relative w-full h-full bg-black overflow-hidden"
         >
           <IsolatedYouTubeIframe
@@ -515,6 +522,7 @@ function CleanYouTubeHotspotInner({
                   ? 'Pause video'
                   : 'Play video'
             }
+            style={{ touchAction: 'none', pointerEvents: disablePointerEvents ? 'none' : 'auto' }}
             className="absolute inset-0 w-full h-full bg-transparent cursor-pointer focus:outline-none z-10"
           >
             {!isPlaying && (
@@ -646,6 +654,7 @@ export const CleanYouTubeHotspot = React.memo(
   CleanYouTubeHotspotInner,
   (prev, next) =>
     prev.disabled === next.disabled &&
+    prev.disablePointerEvents === next.disablePointerEvents &&
     prev.onPlayingStateChange === next.onPlayingStateChange &&
     prev.hotspot.id === next.hotspot.id &&
     prev.hotspot.page === next.hotspot.page &&

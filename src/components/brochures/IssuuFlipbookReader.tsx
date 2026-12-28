@@ -386,6 +386,7 @@ interface BrochurePageCanvasProps {
   isActiveSearchPage?: boolean;
   videoHotspots?: BrochureVideoHotspot[];
   isFlipping?: boolean;
+  disableInteractiveOverlays?: boolean;
   onVideoPlayingChange?: (hotspotId: string, isPlaying: boolean) => void;
   onInternalLinkJump?: (targetPage: number) => void;
   onAspectDetected?: (ratio: number) => void;
@@ -408,6 +409,7 @@ function BrochurePageCanvas({
   isActiveSearchPage = false,
   videoHotspots,
   isFlipping = false,
+  disableInteractiveOverlays = false,
   onVideoPlayingChange,
   onInternalLinkJump,
   onAspectDetected,
@@ -859,18 +861,24 @@ function BrochurePageCanvas({
 
           {/* Interactive PDF Hyperlink Hotspots (external URLs + internal 3D TOC page jumps) */}
           {access === 'free' && linkHotspots.length > 0 && (
-            <div className="absolute inset-0 pointer-events-none z-[6] overflow-hidden">
+            <div
+              style={{ touchAction: 'none' }}
+              className="absolute inset-0 pointer-events-none z-[6] overflow-hidden"
+            >
               {linkHotspots.map((link) => {
                 const style: React.CSSProperties = {
                   left: `${link.leftPct.toFixed(3)}%`,
                   top: `${link.topPct.toFixed(3)}%`,
                   width: `${link.widthPct.toFixed(3)}%`,
                   height: `${link.heightPct.toFixed(3)}%`,
+                  pointerEvents: disableInteractiveOverlays ? 'none' : 'auto',
+                  touchAction: 'none',
                 };
                 if (link.url) {
                   return (
                     <a
                       key={link.key}
+                      data-oms-interactive-overlay="link"
                       href={link.url}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -879,7 +887,7 @@ function BrochurePageCanvas({
                       style={style}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => e.stopPropagation()}
-                      className="oms-pdf-link-hotspot absolute pointer-events-auto"
+                      className="oms-pdf-link-hotspot absolute"
                     />
                   );
                 }
@@ -888,6 +896,7 @@ function BrochurePageCanvas({
                   return (
                     <button
                       key={link.key}
+                      data-oms-interactive-overlay="link"
                       type="button"
                       title={link.tooltip}
                       aria-label={link.tooltip}
@@ -897,7 +906,7 @@ function BrochurePageCanvas({
                         e.stopPropagation();
                         onInternalLinkJump?.(destPage);
                       }}
-                      className="oms-pdf-link-hotspot absolute pointer-events-auto p-0 m-0"
+                      className="oms-pdf-link-hotspot absolute p-0 m-0"
                     />
                   );
                 }
@@ -911,13 +920,17 @@ function BrochurePageCanvas({
             !isFlipping &&
             Array.isArray(videoHotspots) &&
             videoHotspots.length > 0 && (
-              <div className="absolute inset-0 pointer-events-none z-[7] overflow-hidden">
+              <div
+                style={{ touchAction: 'none' }}
+                className="absolute inset-0 pointer-events-none z-[7] overflow-hidden"
+              >
                 {videoHotspots
                   .filter((h) => h.page === pageNumber)
                   .map((hotspot) => (
                     <CleanYouTubeHotspot
                       key={`${hotspot.id}-${pageNumber}`}
                       hotspot={hotspot}
+                      disablePointerEvents={disableInteractiveOverlays}
                       onPlayingStateChange={onVideoPlayingChange}
                     />
                   ))}
@@ -1377,7 +1390,10 @@ export function IssuuFlipbookReader({
     anchorLocalY: 0,
   });
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastPinchEndTimeRef = useRef<number>(0);
+  const [activeTouchCount, setActiveTouchCount] = useState<number>(0);
   const [isPinching, setIsPinching] = useState<boolean>(false);
+  const pinchPassthrough = activeTouchCount >= 2 || isPinching;
   const [doubleTapAnimating, setDoubleTapAnimating] = useState<boolean>(false);
   const doubleTapTimerRef = useRef<number | null>(null);
   const lastReportedPageRef = useRef<string>('');
@@ -2283,6 +2299,9 @@ export function IssuuFlipbookReader({
         anchorLocalX: (midX - baseCx - curPan.x) / z0,
         anchorLocalY: (midY - baseCy - curPan.y) / z0,
       };
+      if (stageRef.current) {
+        stageRef.current.dataset.omsPinchActive = 'true';
+      }
       setIsPinching(true);
     };
 
@@ -2406,16 +2425,24 @@ export function IssuuFlipbookReader({
     const onWindowPointerUp = (e: PointerEvent) => {
       if (e.pointerType === 'touch') {
         activeTouchesRef.current.delete(e.pointerId);
+        const nextCount = activeTouchesRef.current.size;
+        setActiveTouchCount(nextCount);
+        if (nextCount < 2 && stageRef.current) {
+          delete stageRef.current.dataset.omsPinchActive;
+        }
       }
 
       // If lifting from a 2-finger pinch down to 1 finger, seamlessly hand off to single-finger pan when zoomed > 1
       if (pinchRef.current.active) {
         if (activeTouchesRef.current.size < 2) {
           pinchRef.current.active = false;
+          lastPinchEndTimeRef.current = performance.now();
+          if (stageRef.current) {
+            delete stageRef.current.dataset.omsPinchActive;
+          }
           setIsPinching(false);
 
           const remaining = Array.from(activeTouchesRef.current.entries());
-          const ctx = gestureContextRef.current;
           setPan(panRef.current);
           if (remaining.length === 1 && zoomRef.current > 1) {
             const [remId, remPt] = remaining[0];
@@ -2589,13 +2616,27 @@ export function IssuuFlipbookReader({
     // Expose helper via ref so handleStagePointerDown can initiate pinch when 2nd touch lands
     startPinchHelperRef.current = startPinchFromActiveTouches;
 
+    const onWindowBlur = () => {
+      activeTouchesRef.current.clear();
+      setActiveTouchCount(0);
+      if (pinchRef.current.active) {
+        pinchRef.current.active = false;
+        setIsPinching(false);
+      }
+      if (stageRef.current) {
+        delete stageRef.current.dataset.omsPinchActive;
+      }
+    };
+
     window.addEventListener('pointermove', onWindowPointerMove, { passive: false });
     window.addEventListener('pointerup', onWindowPointerUp);
     window.addEventListener('pointercancel', onWindowPointerUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', onWindowPointerUp);
       window.removeEventListener('pointercancel', onWindowPointerUp);
+      window.removeEventListener('blur', onWindowBlur);
       startPinchHelperRef.current = null;
     };
   }, []);
@@ -2608,6 +2649,38 @@ export function IssuuFlipbookReader({
     if ((e.target as HTMLElement)?.closest('button, a, input, label, form, select, textarea')) return;
     e.preventDefault();
     toggleDoubleTapZoom(e.clientX, e.clientY);
+  };
+
+  // Capture-phase touch tracker: runs BEFORE hyperlinks, video buttons, or active video wrappers can call stopPropagation()
+  // As soon as 2+ fingers land anywhere (even directly over a link or video), immediately disable overlay pointer-events & engage pinch-zoom.
+  const handleStagePointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'touch') return;
+    if (accessibleMode || thumbnailGridOpen || loadingPdf || pdfError || snipToolOpen || loupeActive) return;
+
+    activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const count = activeTouchesRef.current.size;
+    setActiveTouchCount(count);
+
+    if (count >= 2) {
+      if (stageRef.current) {
+        stageRef.current.dataset.omsPinchActive = 'true';
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      startPinchHelperRef.current?.();
+    }
+  };
+
+  // Prevent accidental link navigation or video play/pause click right after a 2-finger pinch releases
+  const handleStageClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (
+      pinchRef.current.active ||
+      activeTouchesRef.current.size >= 2 ||
+      performance.now() - lastPinchEndTimeRef.current < 260
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
   };
 
   // Pointer Down on stage/spread:
@@ -3576,6 +3649,8 @@ export function IssuuFlipbookReader({
       <div
         ref={stageRef}
         onWheel={handleStageWheel}
+        onPointerDownCapture={handleStagePointerDownCapture}
+        onClickCapture={handleStageClickCapture}
         onPointerDown={handleStagePointerDown}
         onDoubleClick={handleStageDoubleClick}
         onDragStart={(e) => e.preventDefault()}
@@ -3939,6 +4014,7 @@ export function IssuuFlipbookReader({
                           isActiveSearchPage={searchMatches[searchMatchIdx] === currentSpread.left}
                           videoHotspots={brochure.videoHotspots}
                           isFlipping={isFlippingActive}
+                          disableInteractiveOverlays={pinchPassthrough}
                           onVideoPlayingChange={handleVideoPlayingChange}
                           onInternalLinkJump={flipToPage}
                           onAspectDetected={handleAspectDetected}
@@ -3991,6 +4067,7 @@ export function IssuuFlipbookReader({
                         isActiveSearchPage={searchMatches[searchMatchIdx] === currentSpread.right}
                         videoHotspots={brochure.videoHotspots}
                         isFlipping={isFlippingActive}
+                        disableInteractiveOverlays={pinchPassthrough}
                         onVideoPlayingChange={handleVideoPlayingChange}
                         onInternalLinkJump={flipToPage}
                         onAspectDetected={handleAspectDetected}
