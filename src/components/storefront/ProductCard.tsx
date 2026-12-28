@@ -18,10 +18,9 @@ interface InlineYouTubePromoStageProps {
 /**
  * Memoized inline YouTube player mounted right inside the ProductCard image area.
  * Keyed strictly on videoId so favorites/cart/parent updates NEVER reload the iframe.
- * - Renders the iframe inside a true 16:9 cover wrapper (`aspect-video min-w-full min-h-full`)
- *   centered and scaled `scale(1.35)` inside `overflow-hidden` so 16:9 widescreen YouTube videos
- *   fill the entire card frame edge-to-edge with zero top/bottom black letterbox bars and all
- *   YouTube logos, title bars, and Watch Later icons cropped outside the frame.
+ * - Renders the YouTube iframe at true natural `w-full h-full` (`scale(1.0)`) inside the
+ *   card's `aspect-video` (16:9) media box so 100% of the original video frame displays clearly
+ *   with zero zoom, zero cropping, and zero black letterbox bars.
  * - Monitors YouTube `infoDelivery` / `onStateChange` via postMessage and loops early
  *   at `duration - 0.4s` (or state 0) so the YouTube End-Screen never appears.
  * - Renders the crisp product cover image on top whenever paused.
@@ -204,56 +203,19 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
       className="absolute inset-0 z-10 overflow-hidden bg-black/0"
       onClick={toggleMute}
     >
-      {/* True 16:9 object-cover equivalent wrapper for iframes: eliminates top/bottom black letterbox bars
-          and crops YouTube's top title header + bottom-right watermark outside the card frame */}
-      <div
-        className="overflow-hidden"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          pointerEvents: 'none',
-        }}
-      >
-        <div
-          className="aspect-video min-w-full min-h-full"
-          style={{
-            position: 'absolute',
-            top: '50%',
-            left: '50%',
-            height: '100%',
-            width: 'auto',
-            aspectRatio: '16 / 9',
-            minWidth: '100%',
-            minHeight: '100%',
-            maxWidth: 'none',
-            maxHeight: 'none',
-            transform: 'translate(-50%, -50%) scale(1.35)',
-            transformOrigin: 'center center',
-            pointerEvents: 'none',
-          }}
-        >
-          <iframe
-            ref={iframeRef}
-            src={embedSrc}
-            title={`${item.name} promo video`}
-            allow="autoplay; encrypted-media; picture-in-picture"
-            referrerPolicy="strict-origin-when-cross-origin"
-            loading="eager"
-            onLoad={() => setLoaded(true)}
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              pointerEvents: 'none',
-              border: 0,
-            }}
-            className={`transition-opacity duration-500 ${
-              loaded ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-        </div>
-      </div>
+      {/* Natural 16:9 full-frame YouTube embed at scale(1.0): zero zoom, zero cropping, zero black bars */}
+      <iframe
+        ref={iframeRef}
+        src={embedSrc}
+        title={`${item.name} promo video`}
+        allow="autoplay; encrypted-media; picture-in-picture"
+        referrerPolicy="strict-origin-when-cross-origin"
+        loading="eager"
+        onLoad={() => setLoaded(true)}
+        className={`absolute inset-0 w-full h-full border-0 pointer-events-none transition-opacity duration-500 ${
+          loaded ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
 
       {/* Crisp Product Cover Image overlays paused iframe so YouTube's paused UI never appears */}
       <div
@@ -388,7 +350,9 @@ export function ProductCard({
               onCustomize(item);
             }
           }}
-          className="relative aspect-[4/3] w-full overflow-hidden bg-[#F9F3EB] cursor-pointer"
+          className={`relative w-full overflow-hidden bg-[#F9F3EB] cursor-pointer transition-[aspect-ratio] duration-300 ease-out ${
+            showInlineVideo ? 'aspect-video' : 'aspect-[4/3]'
+          }`}
         >
           {/* Underlying dish photo stays rendered so video fades in with zero flash */}
           <MenuThumbnail
