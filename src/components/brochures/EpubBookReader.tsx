@@ -44,6 +44,7 @@ import { AudioBookMiniPlayer } from './AudioBookMiniPlayer';
 
 interface EpubBookReaderProps {
   brochure: BrochureRecord;
+  localFile?: File | null;
   initialPage?: number;
   allowAdminBypass?: boolean;
   visitorLabel?: string;
@@ -194,6 +195,7 @@ function buildEditorialThemeRules(
 
 export function EpubBookReader({
   brochure,
+  localFile = null,
   allowAdminBypass = false,
   onPageChange,
   onClose,
@@ -561,11 +563,19 @@ export function EpubBookReader({
 
     const loadBook = async () => {
       try {
-        const res = await fetch(brochure.fileUrl, { mode: 'cors' });
-        if (!res.ok) {
-          throw new Error(`Could not fetch eBook (HTTP ${res.status}).`);
+        let buffer: ArrayBuffer;
+        if (localFile) {
+          buffer = await localFile.arrayBuffer();
+        } else {
+          if (!brochure.fileUrl) {
+            throw new Error('No EPUB file source available to preview.');
+          }
+          const res = await fetch(brochure.fileUrl, { mode: 'cors' });
+          if (!res.ok) {
+            throw new Error(`Could not fetch eBook (HTTP ${res.status}).`);
+          }
+          buffer = await res.arrayBuffer();
         }
-        const buffer = await res.arrayBuffer();
         if (cancelled) return;
 
         const book = ePub(buffer);
@@ -798,6 +808,7 @@ export function EpubBookReader({
   }, [
     brochure.id,
     brochure.fileUrl,
+    localFile,
     applyRenditionStyles,
     reapplySavedHighlights,
     syncRenditionDimensions,

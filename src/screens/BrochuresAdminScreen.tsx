@@ -259,6 +259,7 @@ export function BrochuresAdminScreen() {
   const [analyzingCover, setAnalyzingCover] = useState(false);
 
   const [previewBrochure, setPreviewBrochure] = useState<BrochureRecord | null>(null);
+  const [previewInitialPage, setPreviewInitialPage] = useState<number>(1);
   const [pendingDelete, setPendingDelete] = useState<BrochureRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -768,6 +769,48 @@ export function BrochuresAdminScreen() {
     !draft.fileUrl &&
     (linearizationState === 'unlinearized-large' || linearizationState === 'unlinearized-fallback');
 
+  const openDraftReaderPreview = (pageNumber = 1) => {
+    setPreviewInitialPage(Math.max(1, pageNumber || 1));
+    setPreviewBrochure({
+      ...(draft as unknown as BrochureRecord),
+      id: editingRecord?.id || draft.id || (draft.fileFormat === 'epub' ? 'preview-epub' : 'preview-pdf'),
+      fileFormat: draft.fileFormat === 'epub' ? 'epub' : 'pdf',
+      createdByUid: firebaseUser?.uid || 'admin',
+      updatedByUid: firebaseUser?.uid || 'admin',
+      createdAtIso: new Date().toISOString(),
+      updatedAtIso: new Date().toISOString(),
+    });
+  };
+
+  // Shared Reader Preview Overlay (rendered in BOTH Studio and Library views so preview works before Save & Publish)
+  const readerPreviewModal = previewBrochure ? (
+    getBrochureFileFormat(previewBrochure) === 'epub' ? (
+      <EpubBookReader
+        brochure={previewBrochure}
+        localFile={modalOpen ? pendingUploadFile : null}
+        initialPage={previewInitialPage}
+        allowAdminBypass
+        visitorLabel={firebaseUser?.email || firebaseUser?.uid || undefined}
+        onClose={() => {
+          setPreviewBrochure(null);
+          setPreviewInitialPage(1);
+        }}
+      />
+    ) : (
+      <IssuuFlipbookReader
+        brochure={previewBrochure}
+        localFile={modalOpen ? pendingUploadFile : null}
+        initialPage={previewInitialPage}
+        allowAdminBypass
+        visitorLabel={firebaseUser?.email || firebaseUser?.uid || undefined}
+        onClose={() => {
+          setPreviewBrochure(null);
+          setPreviewInitialPage(1);
+        }}
+      />
+    )
+  ) : null;
+
   if (modalOpen) {
     return (
       <div className="min-h-screen bg-[#fbf9f5] -m-3 sm:-m-4 lg:-m-6 p-3 sm:p-4 lg:p-6 overflow-x-clip flex flex-col">
@@ -819,19 +862,32 @@ export function BrochuresAdminScreen() {
                   {draft.videoHotspots.length} {draft.videoHotspots.length === 1 ? 'Video' : 'Videos'}
                 </span>
               </div>
-              <button
-                type="submit"
-                disabled={saving || uploadingPdf || inspectingPdf || isOptimizing}
-                className="px-4 sm:px-5 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {saving
-                  ? 'Saving…'
-                  : editingRecord
-                    ? 'Save Changes'
-                    : draft.published
-                      ? 'Save & Publish'
-                      : 'Save Draft'}
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {(draft.fileUrl || pendingUploadFile) && (
+                  <button
+                    type="button"
+                    onClick={() => openDraftReaderPreview(1)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#1c1917] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f2eee7] cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">3D Flip Preview</span>
+                    <span className="sm:hidden">Preview</span>
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={saving || uploadingPdf || inspectingPdf || isOptimizing}
+                  className="px-4 sm:px-5 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {saving
+                    ? 'Saving…'
+                    : editingRecord
+                      ? 'Save Changes'
+                      : draft.published
+                        ? 'Save & Publish'
+                        : 'Save Draft'}
+                </button>
+              </div>
             </div>
           </header>
 
@@ -1677,20 +1733,11 @@ export function BrochuresAdminScreen() {
                     Chapters drawer, Yellow/Green/Pink highlighting, keyword search, and Studio
                     Hindi &amp; English Audio Book narration.
                   </p>
-                  {draft.fileUrl && (
+                  {(draft.fileUrl || pendingUploadFile) && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setPreviewBrochure({
-                          ...(draft as unknown as BrochureRecord),
-                          id: editingRecord?.id || draft.id || 'preview-epub',
-                          createdByUid: firebaseUser?.uid || 'admin',
-                          updatedByUid: firebaseUser?.uid || 'admin',
-                          createdAtIso: new Date().toISOString(),
-                          updatedAtIso: new Date().toISOString(),
-                        })
-                      }
-                      className="inline-flex items-center gap-2 px-4 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] cursor-pointer"
+                      onClick={() => openDraftReaderPreview(1)}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 w-full sm:w-auto bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] cursor-pointer"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
                       Preview in 3D EPUB Reader
@@ -1711,11 +1758,13 @@ export function BrochuresAdminScreen() {
                       prev.totalPages !== pages && pages > 0 ? { ...prev, totalPages: pages } : prev
                     )
                   }
+                  onOpenFlipPreview={(pageNum) => openDraftReaderPreview(pageNum)}
                 />
               )}
             </div>
           </div>
         </form>
+        {readerPreviewModal}
       </div>
     );
   }
@@ -2351,22 +2400,7 @@ export function BrochuresAdminScreen() {
       )}
 
       {/* Admin Reader Preview (routes EPUB -> 3D EPUB Reader, PDF -> Flipbook Reader) */}
-      {previewBrochure &&
-        (getBrochureFileFormat(previewBrochure) === 'epub' ? (
-          <EpubBookReader
-            brochure={previewBrochure}
-            allowAdminBypass
-            visitorLabel={firebaseUser?.email || firebaseUser?.uid || undefined}
-            onClose={() => setPreviewBrochure(null)}
-          />
-        ) : (
-          <IssuuFlipbookReader
-            brochure={previewBrochure}
-            allowAdminBypass
-            visitorLabel={firebaseUser?.email || firebaseUser?.uid || undefined}
-            onClose={() => setPreviewBrochure(null)}
-          />
-        ))}
+      {readerPreviewModal}
     </div>
   );
 }

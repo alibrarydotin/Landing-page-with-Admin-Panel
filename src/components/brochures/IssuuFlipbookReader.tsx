@@ -60,6 +60,7 @@ import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 
 interface IssuuFlipbookReaderProps {
   brochure: BrochureRecord;
+  localFile?: File | null;
   initialPage?: number;
   onClose: () => void;
   onContactUnlock?: (brochure: BrochureRecord, pageNumber: number) => void;
@@ -1181,6 +1182,7 @@ function ThumbnailTile({
 
 export function IssuuFlipbookReader({
   brochure,
+  localFile = null,
   initialPage = 1,
   onClose,
   onContactUnlock,
@@ -1523,19 +1525,12 @@ export function IssuuFlipbookReader({
   // Clear cache when PDF document or watermark identity changes
   useEffect(() => {
     pageCacheRef.current.clear();
-  }, [brochure.fileUrl, effectiveAdminBypass, wmKey]);
+  }, [brochure.fileUrl, localFile, effectiveAdminBypass, wmKey]);
 
-  // Load PDF document via HTTP Byte-Range streaming
+  // Load PDF document via localFile ArrayBuffer (instant Admin Studio preview) OR HTTP Byte-Range streaming
   useEffect(() => {
     let active = true;
-    const task = pdfjsLib.getDocument({
-      url: brochure.fileUrl,
-      withCredentials: false,
-      useSystemFonts: true,
-      disableAutoFetch: true,
-      disableStream: true,
-      rangeChunkSize: 65536,
-    });
+    let task: ReturnType<typeof pdfjsLib.getDocument> | null = null;
 
     setLoadingPdf(true);
     setPdfError(null);
@@ -1543,8 +1538,32 @@ export function IssuuFlipbookReader({
     setAccessibleDataMap({});
     textCacheRef.current = {};
 
-    task.promise
-      .then((doc) => {
+    const startLoad = async () => {
+      try {
+        if (localFile) {
+          const data = new Uint8Array(await localFile.arrayBuffer());
+          if (!active) return;
+          task = pdfjsLib.getDocument({
+            data,
+            useSystemFonts: true,
+          });
+        } else {
+          if (!brochure.fileUrl) {
+            setPdfError('No PDF file source available to preview.');
+            setLoadingPdf(false);
+            return;
+          }
+          task = pdfjsLib.getDocument({
+            url: brochure.fileUrl,
+            withCredentials: false,
+            useSystemFonts: true,
+            disableAutoFetch: true,
+            disableStream: true,
+            rangeChunkSize: 65536,
+          });
+        }
+
+        const doc = await task.promise;
         if (!active) {
           task.destroy().catch(() => {});
           return;
@@ -1552,8 +1571,7 @@ export function IssuuFlipbookReader({
         setPdfDoc(doc);
         setDetectedTotalPages(Math.max(1, doc.numPages || brochure.totalPages || 1));
         setLoadingPdf(false);
-      })
-      .catch((err: unknown) => {
+      } catch (err: unknown) {
         if (!active) return;
         const message = err instanceof Error ? err.message : String(err);
         console.error('Flipbook PDF load error:', message);
@@ -1561,13 +1579,16 @@ export function IssuuFlipbookReader({
           'Could not stream this PDF document. Verify the storage URL allows cross-origin (CORS) & HTTP Range requests, then retry.'
         );
         setLoadingPdf(false);
-      });
+      }
+    };
+
+    void startLoad();
 
     return () => {
       active = false;
-      task.destroy().catch(() => {});
+      if (task) task.destroy().catch(() => {});
     };
-  }, [brochure.fileUrl, brochure.totalPages, reloadNonce]);
+  }, [brochure.fileUrl, localFile, brochure.totalPages, reloadNonce]);
 
   // Background pre-rendering of previous spread (current-2, current-1) & next spread (current+2, current+3)
   useEffect(() => {

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -68,6 +69,7 @@ interface StudioVideoHotspotDesignerProps {
   hotspots: BrochureVideoHotspot[];
   onChange: (next: BrochureVideoHotspot[]) => void;
   onTotalPagesDetected?: (pages: number) => void;
+  onOpenFlipPreview?: (pageNumber: number) => void;
 }
 
 const ACCENT_SWATCHES = [
@@ -121,6 +123,7 @@ export function StudioVideoHotspotDesigner({
   hotspots,
   onChange,
   onTotalPagesDetected,
+  onOpenFlipPreview,
 }: StudioVideoHotspotDesignerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -529,6 +532,17 @@ export function StudioVideoHotspotDesigner({
         </div>
 
         <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap w-full sm:w-auto">
+          {onOpenFlipPreview && (pdfFile || pdfUrl?.trim()) && (
+            <button
+              type="button"
+              onClick={() => onOpenFlipPreview(currentPage)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1c1917] text-[#fbf9f5] text-[11px] font-medium hover:bg-[#322d29] transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>3D Flip Preview</span>
+            </button>
+          )}
+
           <span className="font-mono text-[10px] uppercase tracking-[0.12em] px-2 py-1 border border-[#d6cfc2] bg-white text-[#57534e] tabular-nums whitespace-nowrap">
             {hotspots.length} {hotspots.length === 1 ? 'Hotspot' : 'Hotspots'}
           </span>
