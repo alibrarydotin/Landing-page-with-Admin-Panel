@@ -3326,7 +3326,8 @@ export function IssuuFlipbookReader({
         <div
           aria-hidden="true"
           onMouseEnter={revealHeader}
-          className="fixed top-0 left-0 right-0 h-[36px] z-[150] bg-transparent"
+          style={{ height: 'calc(36px + env(safe-area-inset-top, 0px))' }}
+          className="fixed top-0 left-0 right-0 z-[150] bg-transparent"
         />
       )}
 
@@ -3335,11 +3336,12 @@ export function IssuuFlipbookReader({
         onMouseEnter={!isVideoPlaying ? revealHeader : undefined}
         onMouseLeave={!isVideoPlaying ? scheduleHeaderHide : undefined}
         style={{
+          height: 'calc(3.5rem + env(safe-area-inset-top, 0px))',
           transform: !headerEffectiveVisible ? 'translateY(-100%)' : 'translateY(0)',
           transition: 'transform 350ms ease, background-color 300ms ease, border-color 300ms ease',
           pointerEvents: headerEffectiveVisible ? 'auto' : 'none',
         }}
-        className={`fixed top-0 left-0 right-0 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 border-b shrink-0 z-[145] will-change-transform ${
+        className={`fixed top-0 left-0 right-0 oms-safe-top px-4 sm:px-6 flex items-center justify-between gap-3 border-b shrink-0 z-[145] will-change-transform ${
           isLightBackdrop
             ? isVideoPlaying
               ? 'border-black/10 text-[#1c1917] bg-white/95'
@@ -3492,7 +3494,7 @@ export function IssuuFlipbookReader({
               e.preventDefault();
               handleRunSearch(searchQuery);
             }}
-            className="absolute top-16 left-1/2 -translate-x-1/2 z-40 w-[min(92vw,420px)] flex items-center gap-2 px-3 py-2 bg-[#24262e]/96 border border-white/15 shadow-2xl text-[#f5f2eb] backdrop-blur-md"
+            className="absolute oms-safe-top-offset-4 left-1/2 -translate-x-1/2 z-40 w-[min(92vw,420px)] flex items-center gap-2 px-3 py-2 bg-[#24262e]/96 border border-white/15 shadow-2xl text-[#f5f2eb] backdrop-blur-md"
           >
             <Search className="w-4 h-4 text-[#f5f2eb]/60 shrink-0" />
             <input
@@ -3553,7 +3555,7 @@ export function IssuuFlipbookReader({
       {securityNotice && (
         <div
           role="status"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-[140] px-4 py-2 bg-[#14161c]/95 border border-amber-300/35 text-amber-100 text-xs flex items-center gap-2 shadow-xl"
+          className="fixed oms-safe-top-offset-4 left-1/2 -translate-x-1/2 z-[140] px-4 py-2 bg-[#14161c]/95 border border-amber-300/35 text-amber-100 text-xs flex items-center gap-2 shadow-xl"
         >
           <ShieldAlert className="w-4 h-4 text-amber-300 shrink-0" />
           <span>{securityNotice}</span>
@@ -4291,7 +4293,7 @@ export function IssuuFlipbookReader({
           transition: `transform 350ms ${BOOK_EASING_CSS}`,
           pointerEvents: bottomBarEffectiveVisible ? 'auto' : 'none',
         }}
-        className={`fixed bottom-0 left-0 right-0 bg-[#24262e] text-[#f5f2eb] flex flex-col shrink-0 z-[140] will-change-transform ${
+        className={`fixed bottom-0 left-0 right-0 oms-safe-bottom bg-[#24262e] text-[#f5f2eb] flex flex-col shrink-0 z-[140] will-change-transform ${
           isVideoPlaying ? '' : 'shadow-[0_-6px_24px_rgba(0,0,0,0.4)]'
         }`}
       >

@@ -452,7 +452,8 @@ export function StorefrontHeader({
         {/* Slide-Over Panel */}
         <div className="relative z-10 w-[min(88vw,340px)] h-full bg-[#FFFDF9] border-l border-[#D7C2B9] shadow-2xl flex flex-col">
           {/* Drawer Header */}
-          <div className="px-4 h-16 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between gap-3 shrink-0">
+          <div className="oms-safe-top border-b border-[#E7D8CD] bg-[#FFF8F0] shrink-0">
+            <div className="px-4 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <img
                 src={resolvedMobileSidebarLogo.src}
@@ -478,6 +479,7 @@ export function StorefrontHeader({
             >
               <X className="w-4 h-4" />
             </button>
+            </div>
           </div>
 
           {/* Quick Actions Summary inside Drawer */}
@@ -584,7 +586,10 @@ export function StorefrontHeader({
           </nav>
 
           {/* Drawer Footer Quick Links */}
-          <div className="px-4 py-3 border-t border-[#E7D8CD] bg-[#FFF8F0] flex flex-wrap gap-2 shrink-0">
+          <div
+            style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
+            className="px-4 py-3 border-t border-[#E7D8CD] bg-[#FFF8F0] flex flex-wrap gap-2 shrink-0"
+          >
             {isAdminPreview && onBackToThemeSettings && (
               <button
                 type="button"

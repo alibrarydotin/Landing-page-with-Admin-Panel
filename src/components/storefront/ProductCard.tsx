@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Check, Heart, Play, Volume2, VolumeX, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Heart, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { LandingThemeSettings, MenuItem } from '../../types/oms';
-import { parseYouTubeVideo } from '../../utils/youtube';
+import { buildCleanYouTubeEmbedUrl, parseYouTubeVideo } from '../../utils/youtube';
 import {
   getButtonInlineStyle,
   getCardEffectClasses,
@@ -11,54 +11,186 @@ import { MenuThumbnail } from '../MenuThumbnail';
 
 interface InlineYouTubePromoStageProps {
   videoId: string;
-  title: string;
+  item: MenuItem;
   onClose: () => void;
 }
 
 /**
  * Memoized inline YouTube player mounted right inside the ProductCard image area.
  * Keyed strictly on videoId so favorites/cart/parent updates NEVER reload the iframe.
- * Uses standard youtube.com/embed + postMessage API for instant, stutter-free playback
- * with zero YouTube chrome or navigation bars.
+ * - Renders the iframe inside a true 16:9 cover wrapper (`aspect-video min-w-full min-h-full`)
+ *   centered and scaled `scale(1.35)` inside `overflow-hidden` so 16:9 widescreen YouTube videos
+ *   fill the entire card frame edge-to-edge with zero top/bottom black letterbox bars and all
+ *   YouTube logos, title bars, and Watch Later icons cropped outside the frame.
+ * - Monitors YouTube `infoDelivery` / `onStateChange` via postMessage and loops early
+ *   at `duration - 0.4s` (or state 0) so the YouTube End-Screen never appears.
+ * - Renders the crisp product cover image on top whenever paused.
  */
 const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
   videoId,
-  title,
+  item,
   onClose,
 }: InlineYouTubePromoStageProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const durationRef = useRef<number>(0);
+  const lastLoopResetAtRef = useRef<number>(0);
+  const receivedDeliveryRef = useRef<boolean>(false);
+  const isPlayingRef = useRef<boolean>(true);
+
   const [loaded, setLoaded] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(true);
 
-  const embedSrc = useMemo(() => {
-    const origin =
-      typeof window !== 'undefined' && window.location.origin
-        ? `&origin=${encodeURIComponent(window.location.origin)}`
-        : '';
-    return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1&loop=1&playlist=${videoId}&disablekb=1&fs=0&cc_load_policy=0&enablejsapi=1${origin}`;
-  }, [videoId]);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
-  const sendCommand = (func: 'mute' | 'unMute' | 'playVideo' | 'pauseVideo') => {
+  const embedSrc = useMemo(
+    () =>
+      buildCleanYouTubeEmbedUrl(videoId, {
+        autoplay: true,
+        mute: true,
+        loop: true,
+      }),
+    [videoId]
+  );
+
+  const postToYouTube = useCallback((payload: Record<string, unknown>) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     try {
-      win.postMessage(
-        JSON.stringify({ event: 'command', func, args: [] }),
-        'https://www.youtube.com'
-      );
+      win.postMessage(JSON.stringify(payload), 'https://www.youtube-nocookie.com');
     } catch {
       // Ignore messaging error while iframe boots
     }
-  };
+  }, []);
+
+  const sendCommand = useCallback(
+    (
+      func: 'mute' | 'unMute' | 'playVideo' | 'pauseVideo' | 'seekTo',
+      args: Array<number | boolean> = []
+    ) => {
+      postToYouTube({ event: 'command', func, args });
+    },
+    [postToYouTube]
+  );
+
+  const sendListeningHandshake = useCallback(() => {
+    postToYouTube({ event: 'listening', id: videoId, channel: 'widget' });
+    postToYouTube({
+      event: 'command',
+      func: 'addEventListener',
+      args: ['onStateChange'],
+    });
+  }, [postToYouTube, videoId]);
+
+  const triggerEarlySeamlessLoop = useCallback(() => {
+    const now = Date.now();
+    if (now - lastLoopResetAtRef.current < 450) return;
+    lastLoopResetAtRef.current = now;
+    sendCommand('seekTo', [0, true]);
+    if (isPlayingRef.current) {
+      sendCommand('playVideo');
+    }
+  }, [sendCommand]);
+
+  // Listen for YouTube IFrame API `infoDelivery` & `onStateChange` events for early seamless looping
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== 'https://www.youtube-nocookie.com' &&
+        event.origin !== 'https://www.youtube.com'
+      ) {
+        return;
+      }
+      if (iframeRef.current && event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
+      if (typeof event.data !== 'string') return;
+
+      let parsed: {
+        event?: string;
+        info?: number | { currentTime?: number; duration?: number; playerState?: number };
+      };
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+
+      if (parsed.event === 'onReady') {
+        sendListeningHandshake();
+        return;
+      }
+
+      if (parsed.event === 'onStateChange' && parsed.info === 0) {
+        triggerEarlySeamlessLoop();
+        return;
+      }
+
+      if (parsed.event === 'infoDelivery' && parsed.info && typeof parsed.info === 'object') {
+        receivedDeliveryRef.current = true;
+        const { currentTime, duration, playerState } = parsed.info;
+
+        if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) {
+          durationRef.current = duration;
+        }
+
+        if (playerState === 0) {
+          triggerEarlySeamlessLoop();
+          return;
+        }
+
+        const effectiveDuration = durationRef.current;
+        if (
+          isPlayingRef.current &&
+          typeof currentTime === 'number' &&
+          Number.isFinite(currentTime) &&
+          effectiveDuration > 1 &&
+          currentTime >= effectiveDuration - 0.4
+        ) {
+          triggerEarlySeamlessLoop();
+        }
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [sendListeningHandshake, triggerEarlySeamlessLoop]);
+
+  // Retry `listening` handshake briefly after load until YouTube begins streaming `infoDelivery`
+  useEffect(() => {
+    if (!loaded) return;
+    receivedDeliveryRef.current = false;
+    sendListeningHandshake();
+    const t1 = window.setTimeout(() => {
+      if (!receivedDeliveryRef.current) sendListeningHandshake();
+    }, 350);
+    const t2 = window.setTimeout(() => {
+      if (!receivedDeliveryRef.current) sendListeningHandshake();
+    }, 950);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [loaded, sendListeningHandshake]);
 
   const toggleMute = (e: React.MouseEvent) => {
     e.stopPropagation();
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
     sendCommand(nextMuted ? 'mute' : 'unMute');
-    if (!nextMuted) {
+    if (!nextMuted && isPlaying) {
       sendCommand('playVideo');
     }
+  };
+
+  const togglePlayPause = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextPlaying = !isPlaying;
+    setIsPlaying(nextPlaying);
+    isPlayingRef.current = nextPlaying;
+    sendCommand(nextPlaying ? 'playVideo' : 'pauseVideo');
   };
 
   const handleClose = (e: React.MouseEvent) => {
@@ -72,22 +204,70 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
       className="absolute inset-0 z-10 overflow-hidden bg-black/0"
       onClick={toggleMute}
     >
-      <iframe
-        ref={iframeRef}
-        src={embedSrc}
-        title={`${title} promo video`}
-        allow="autoplay; encrypted-media; picture-in-picture"
-        referrerPolicy="strict-origin-when-cross-origin"
-        loading="eager"
-        onLoad={() => setLoaded(true)}
-        className={`absolute inset-0 w-full h-full scale-[1.24] pointer-events-none border-0 transition-opacity duration-500 ${
-          loaded ? 'opacity-100' : 'opacity-0'
+      {/* True 16:9 object-cover equivalent wrapper for iframes: eliminates top/bottom black letterbox bars
+          and crops YouTube's top title header + bottom-right watermark outside the card frame */}
+      <div
+        className="overflow-hidden"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          className="aspect-video min-w-full min-h-full"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            height: '100%',
+            width: 'auto',
+            aspectRatio: '16 / 9',
+            minWidth: '100%',
+            minHeight: '100%',
+            maxWidth: 'none',
+            maxHeight: 'none',
+            transform: 'translate(-50%, -50%) scale(1.35)',
+            transformOrigin: 'center center',
+            pointerEvents: 'none',
+          }}
+        >
+          <iframe
+            ref={iframeRef}
+            src={embedSrc}
+            title={`${item.name} promo video`}
+            allow="autoplay; encrypted-media; picture-in-picture"
+            referrerPolicy="strict-origin-when-cross-origin"
+            loading="eager"
+            onLoad={() => setLoaded(true)}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              pointerEvents: 'none',
+              border: 0,
+            }}
+            className={`transition-opacity duration-500 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        </div>
+      </div>
+
+      {/* Crisp Product Cover Image overlays paused iframe so YouTube's paused UI never appears */}
+      <div
+        aria-hidden="true"
+        className={`absolute inset-0 z-[5] pointer-events-none transition-opacity duration-200 ${
+          !isPlaying ? 'opacity-100' : 'opacity-0'
         }`}
-      />
+      >
+        <MenuThumbnail item={item} className="w-full h-full object-cover" />
+      </div>
 
       {/* Transparent click-capturing scrim + luxury vignette so YouTube hover nav never shows */}
       <div
-        className="absolute inset-0 pointer-events-auto cursor-pointer"
+        className="absolute inset-0 z-10 pointer-events-auto cursor-pointer"
         title={isMuted ? 'Tap to unmute' : 'Tap to mute'}
         style={{
           background:
@@ -97,30 +277,50 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
 
       {/* Top-Left Live Reel Badge (leaves Heart button clean in top-right) */}
       <span className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1B0C05]/75 backdrop-blur-md border border-[#D9AE73]/40 text-[9.5px] font-semibold tracking-wider uppercase text-[#FCE6B8] pointer-events-none">
-        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-        Promo
+        <span
+          className={`w-1.5 h-1.5 rounded-full ${
+            isPlaying ? 'bg-amber-400 animate-pulse' : 'bg-white/50'
+          }`}
+        />
+        {isPlaying ? 'Promo' : 'Paused'}
       </span>
 
-      {/* Bottom Controls: Mute/Unmute + Close */}
+      {/* Bottom Controls: Unmute + Play/Pause + Close */}
       <div className="absolute bottom-2.5 inset-x-2.5 z-20 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={toggleMute}
-          aria-label={isMuted ? 'Unmute promo video' : 'Mute promo video'}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B0C05]/80 hover:bg-[#1B0C05] backdrop-blur-md border border-[#D9AE73]/40 text-[#FCE6B8] text-[10px] font-semibold transition-colors cursor-pointer"
-        >
-          {isMuted ? (
-            <>
-              <VolumeX className="w-3 h-3" />
-              <span>Unmute</span>
-            </>
-          ) : (
-            <>
-              <Volume2 className="w-3 h-3 text-amber-300" />
-              <span>Sound On</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={isMuted ? 'Unmute promo video' : 'Mute promo video'}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B0C05]/80 hover:bg-[#1B0C05] backdrop-blur-md border border-[#D9AE73]/40 text-[#FCE6B8] text-[10px] font-semibold transition-colors cursor-pointer"
+          >
+            {isMuted ? (
+              <>
+                <VolumeX className="w-3 h-3" />
+                <span>Unmute</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3 h-3 text-amber-300" />
+                <span>Sound On</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={togglePlayPause}
+            aria-label={isPlaying ? 'Pause promo video' : 'Play promo video'}
+            title={isPlaying ? 'Pause' : 'Play'}
+            className="w-7 h-7 rounded-full bg-[#1B0C05]/80 hover:bg-[#1B0C05] backdrop-blur-md border border-[#D9AE73]/40 text-[#FCE6B8] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            {isPlaying ? (
+              <Pause className="w-3 h-3 fill-current" />
+            ) : (
+              <Play className="w-3 h-3 fill-current ml-0.5" />
+            )}
+          </button>
+        </div>
 
         <button
           type="button"
@@ -200,7 +400,7 @@ export function ProductCard({
           {showInlineVideo && parsedYt && onClosePromo && (
             <InlineYouTubePromoStage
               videoId={parsedYt.videoId}
-              title={item.name}
+              item={item}
               onClose={onClosePromo}
             />
           )}

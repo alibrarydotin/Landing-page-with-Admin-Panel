@@ -220,6 +220,7 @@ export const PublicReadOnlyBanner: React.FC = () => {
   return (
     <div
       role="status"
+      style={{ paddingTop: 'calc(0.5rem + env(safe-area-inset-top, 0px))' }}
       className="w-full bg-amber-950/95 border-b border-amber-500/40 text-amber-100 px-4 py-2 text-xs sm:text-sm flex items-center justify-center gap-2 sticky top-0 z-50 backdrop-blur-xs"
     >
       <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />

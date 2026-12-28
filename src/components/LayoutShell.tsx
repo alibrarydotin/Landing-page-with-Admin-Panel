@@ -512,7 +512,11 @@ export function LayoutShell({
 
       {/* Desktop Persistent Sidebar */}
       <aside
-        style={sidebarTintStyle}
+        style={{
+          ...sidebarTintStyle,
+          paddingTop: 'calc(1rem + env(safe-area-inset-top, 0px))',
+          paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
+        }}
         className="hidden lg:flex w-64 shrink-0 bg-light-primary text-light-on-primary min-h-screen flex-col justify-between p-gutter-lg sticky top-0 h-screen overflow-y-auto transition-colors"
       >
         {SidebarContent}
@@ -526,7 +530,11 @@ export function LayoutShell({
             onClick={() => setMobileNavOpen(false)}
           />
           <aside
-            style={sidebarTintStyle}
+            style={{
+              ...sidebarTintStyle,
+              paddingTop: 'calc(1rem + env(safe-area-inset-top, 0px))',
+              paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
+            }}
             className="relative w-72 max-w-[85vw] bg-light-primary text-light-on-primary min-h-screen flex flex-col justify-between p-gutter-lg z-10 overflow-y-auto shadow-xl"
           >
             {SidebarContent}
@@ -537,7 +545,8 @@ export function LayoutShell({
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="bg-light-surface-container-lowest border-b border-light-outline-variant/60 px-3 sm:px-4 lg:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30">
+        <header className="bg-light-surface-container-lowest border-b border-light-outline-variant/60 px-3 sm:px-4 lg:px-6 oms-safe-top sticky top-0 z-30">
+          <div className="py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
             <button
               type="button"
@@ -766,6 +775,7 @@ export function LayoutShell({
               </span>
               <span>New Campaign</span>
             </button>
+          </div>
           </div>
         </header>
 

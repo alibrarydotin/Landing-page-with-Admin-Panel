@@ -307,22 +307,23 @@ export function getHeaderStyles(theme: LandingThemeSettings): {
 
   if (headerStyle === 'solid') {
     return {
-      wrapperClass: 'sticky top-0 z-40 w-full border-b border-[#D7C2B9]/65 shadow-xs',
+      wrapperClass: 'sticky top-0 z-40 w-full oms-safe-top border-b border-[#D7C2B9]/65 shadow-xs',
       inlineStyle: { backgroundColor: theme.surfaceColor || '#FFFFFF' },
     };
   }
   if (headerStyle === 'floating') {
     return {
       wrapperClass:
-        'sticky top-2 z-40 mx-auto w-[calc(100%-1.5rem)] max-w-7xl rounded-2xl border border-[#D7C2B9]/70 shadow-lg backdrop-blur-md',
+        'sticky z-40 mx-auto w-[calc(100%-1.5rem)] max-w-7xl rounded-2xl border border-[#D7C2B9]/70 shadow-lg backdrop-blur-md',
       inlineStyle: {
+        top: 'calc(0.5rem + env(safe-area-inset-top, 0px))',
         backgroundColor: 'color-mix(in srgb, var(--oms-surface, #FFFFFF) 88%, transparent)',
       },
     };
   }
   if (headerStyle === 'brand-tint') {
     return {
-      wrapperClass: 'sticky top-0 z-40 w-full border-b backdrop-blur-md',
+      wrapperClass: 'sticky top-0 z-40 w-full oms-safe-top border-b backdrop-blur-md',
       inlineStyle: {
         backgroundColor: `color-mix(in srgb, ${bg} 86%, ${primary} 6%)`,
         borderColor: `color-mix(in srgb, ${primary} 18%, transparent)`,
@@ -330,7 +331,7 @@ export function getHeaderStyles(theme: LandingThemeSettings): {
     };
   }
   return {
-    wrapperClass: 'sticky top-0 z-40 w-full bg-white/95 backdrop-blur-sm border-b border-[#D7C2B9]/55',
+    wrapperClass: 'sticky top-0 z-40 w-full oms-safe-top bg-white/95 backdrop-blur-sm border-b border-[#D7C2B9]/55',
     inlineStyle: {},
   };
 }

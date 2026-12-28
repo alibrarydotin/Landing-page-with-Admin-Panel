@@ -611,8 +611,8 @@ export function BrochuresShowcaseScreen({
   return (
     <div className="min-h-screen bg-[#fbf9f5] text-[#1c1917] flex flex-col">
       {/* Minimalist Editorial Top Bar */}
-      <header className="sticky top-0 z-40 h-15 bg-[#fbf9f5]/94 backdrop-blur-md border-b border-[#e5ded3]">
-        <div className="max-w-7xl h-full mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-40 oms-safe-top bg-[#fbf9f5]/94 backdrop-blur-md border-b border-[#e5ded3]">
+        <div className="max-w-7xl h-[60px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
           <button
             type="button"
             onClick={onBackToWebsite}

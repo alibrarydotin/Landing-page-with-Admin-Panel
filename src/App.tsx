@@ -347,7 +347,10 @@ export default function App() {
   return (
     <ErrorBoundary>
       {mapsQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3">
+        <div
+          style={{ paddingTop: 'calc(0.625rem + env(safe-area-inset-top, 0px))' }}
+          className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3"
+        >
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
             <a

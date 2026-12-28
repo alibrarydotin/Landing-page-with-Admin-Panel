@@ -1107,11 +1107,12 @@ export function EpubBookReader({
       {/* Auto-Hiding Top Header */}
       <header
         style={{
+          height: 'calc(3.5rem + env(safe-area-inset-top, 0px))',
           backgroundColor: activeTheme.chromeBg,
           borderColor,
           color: textColor,
         }}
-        className={`absolute top-0 inset-x-0 z-40 h-14 px-3 sm:px-5 border-b backdrop-blur-md flex items-center justify-between gap-2 transition-transform duration-300 ${
+        className={`absolute top-0 inset-x-0 z-40 oms-safe-top px-3 sm:px-5 border-b backdrop-blur-md flex items-center justify-between gap-2 transition-transform duration-300 ${
           headerVisible ? 'translate-y-0' : '-translate-y-full'
         }`}
       >
@@ -1178,7 +1179,7 @@ export function EpubBookReader({
 
       {/* Main 3D Paginated Hardcover Stage */}
       <main
-        className="flex-1 relative flex items-center justify-center px-2 sm:px-14 pt-16 pb-16 min-h-0 overflow-hidden"
+        className="flex-1 relative flex items-center justify-center px-2 sm:px-14 oms-safe-reader-stage min-h-0 overflow-hidden"
         onTouchStart={(e) => {
           if (e.touches.length === 1) touchStartXRef.current = e.touches[0].clientX;
         }}
@@ -1486,11 +1487,12 @@ export function EpubBookReader({
         onMouseEnter={() => setBottomBarHover(true)}
         onMouseLeave={() => setBottomBarHover(false)}
         style={{
+          height: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))',
           backgroundColor: activeTheme.chromeBg,
           borderColor,
           color: textColor,
         }}
-        className={`fixed bottom-0 inset-x-0 z-40 h-14 px-2 sm:px-5 border-t backdrop-blur-md flex items-center justify-between gap-1.5 sm:gap-3 transition-transform duration-300 ${
+        className={`fixed bottom-0 inset-x-0 z-40 oms-safe-bottom px-2 sm:px-5 border-t backdrop-blur-md flex items-center justify-between gap-1.5 sm:gap-3 transition-transform duration-300 ${
           showBottomBar ? 'translate-y-0' : 'translate-y-full'
         }`}
       >

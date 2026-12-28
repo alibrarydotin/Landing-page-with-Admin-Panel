@@ -80,6 +80,31 @@
   --radius-xl: 24px;
 }
 
+/* iOS Standalone PWA Safe-Area Utilities (Dynamic Island, Status Bar & Home Indicator) */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+.oms-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.oms-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.oms-safe-top-offset-4 {
+  top: calc(4rem + env(safe-area-inset-top, 0px));
+}
+
+.oms-safe-reader-stage {
+  padding-top: calc(4rem + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+}
+
 .material-symbols-outlined {
   display: inline-block;
   width: 1em;

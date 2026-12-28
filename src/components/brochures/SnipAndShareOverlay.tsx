@@ -844,7 +844,7 @@ export function SnipAndShareOverlay({
           {lockNotice && (
             <div
               data-snip-ui="true"
-              className="fixed top-16 left-1/2 -translate-x-1/2 z-[180] flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-950/95 border border-amber-400/45 text-amber-100 text-xs shadow-xl"
+              className="fixed oms-safe-top-offset-4 left-1/2 -translate-x-1/2 z-[180] flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-950/95 border border-amber-400/45 text-amber-100 text-xs shadow-xl"
             >
               <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span>{lockNotice}</span>
@@ -854,7 +854,7 @@ export function SnipAndShareOverlay({
           {errorMsg && (
             <div
               data-snip-ui="true"
-              className="fixed top-16 left-1/2 -translate-x-1/2 z-[180] px-3.5 py-2 rounded-xl bg-rose-950/95 border border-rose-400/45 text-rose-100 text-xs shadow-xl"
+              className="fixed oms-safe-top-offset-4 left-1/2 -translate-x-1/2 z-[180] px-3.5 py-2 rounded-xl bg-rose-950/95 border border-rose-400/45 text-rose-100 text-xs shadow-xl"
             >
               {errorMsg}
             </div>
