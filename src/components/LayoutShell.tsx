@@ -537,19 +537,19 @@ export function LayoutShell({
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="bg-light-surface-container-lowest border-b border-light-outline-variant/60 px-gutter-lg lg:px-gutter-xl py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md sticky top-0 z-30">
-          <div className="flex items-center gap-gutter-md min-w-0">
+        <header className="bg-light-surface-container-lowest border-b border-light-outline-variant/60 px-3 sm:px-4 lg:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3 sticky top-0 z-30">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-md text-light-primary hover:bg-light-surface-container-low"
+              className="lg:hidden p-1.5 sm:p-2 -ml-1 rounded-md text-light-primary hover:bg-light-surface-container-low shrink-0"
               aria-label="Open navigation menu"
             >
               <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
                 menu
               </span>
             </button>
-            <h1 className="font-headline text-headline-md text-light-on-surface truncate">
+            <h1 className="font-headline text-base sm:text-lg lg:text-headline-md text-light-on-surface truncate min-w-0">
               {activeModule === 'custom-page' && activeCustomPage
                 ? activeCustomPage.title
                 : MODULE_TITLES[activeModule]}
@@ -558,14 +558,14 @@ export function LayoutShell({
               <button
                 type="button"
                 onClick={() => setActiveRole('Store Owner')}
-                className="shrink-0 px-gutter-md py-gutter-xs rounded-full bg-info-container text-on-info-container font-label text-label-sm whitespace-nowrap hover:opacity-90 cursor-pointer"
+                className="shrink-0 px-2.5 py-1 rounded-full bg-info-container text-on-info-container font-label text-[11px] sm:text-label-sm whitespace-nowrap hover:opacity-90 cursor-pointer"
               >
-                Viewing as {activeRole} · Exit
+                {activeRole} · Exit
               </button>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-gutter-md">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 w-full xl:w-auto">
             {/* Interactive Outlet Selector (Branch-Locked for Non-Owner Staff) */}
             {isOutletLocked ? (
               <div
@@ -836,7 +836,7 @@ export function LayoutShell({
         )}
 
         {/* Main Screen Viewport */}
-        <main className="flex-1 p-gutter-lg lg:p-gutter-xl flex flex-col gap-gutter-xl">
+        <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 lg:p-6 flex flex-col gap-gutter-xl">
           {children}
         </main>
       </div>

@@ -513,7 +513,7 @@ export function StudioVideoHotspotDesigner({
   return (
     <div className="bg-white border border-[#d6cfc2] flex flex-col overflow-hidden">
       {/* Designer Header Toolbar */}
-      <div className="px-4 py-3 border-b border-[#e5ded3] bg-[#faf8f4] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[#e5ded3] bg-[#faf8f4] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 flex items-center justify-center bg-[#1c1917] text-[#fbf9f5] shrink-0">
             <Video className="w-4 h-4" />
@@ -528,8 +528,8 @@ export function StudioVideoHotspotDesigner({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-mono text-[10px] uppercase tracking-[0.12em] px-2 py-1 border border-[#d6cfc2] bg-white text-[#57534e] tabular-nums">
+        <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap w-full sm:w-auto">
+          <span className="font-mono text-[10px] uppercase tracking-[0.12em] px-2 py-1 border border-[#d6cfc2] bg-white text-[#57534e] tabular-nums whitespace-nowrap">
             {hotspots.length} {hotspots.length === 1 ? 'Hotspot' : 'Hotspots'}
           </span>
 
@@ -545,7 +545,7 @@ export function StudioVideoHotspotDesigner({
               <ChevronLeft className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-1 px-2 border-x border-[#e5ded3] font-mono text-[11px] text-[#1c1917] tabular-nums">
-              <span className="text-[#78716c]">Page</span>
+              <span className="text-[#78716c] hidden sm:inline">Page</span>
               <input
                 type="number"
                 min={1}
@@ -560,7 +560,7 @@ export function StudioVideoHotspotDesigner({
                     commitPageInput();
                   }
                 }}
-                className="w-10 text-center bg-transparent focus:outline-none focus:bg-[#faf8f4] disabled:opacity-50"
+                className="w-9 sm:w-10 text-center bg-transparent focus:outline-none focus:bg-[#faf8f4] disabled:opacity-50"
               />
               <span className="text-[#78716c]">/ {effectiveTotalPages}</span>
             </div>
@@ -579,24 +579,24 @@ export function StudioVideoHotspotDesigner({
 
       {/* Mode Sub-bar */}
       {pdfDoc && (
-        <div className="px-4 py-2 border-b border-[#e5ded3] bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5">
+        <div className="px-3 sm:px-4 py-2 border-b border-[#e5ded3] bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setDrawEnabled(true)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border text-[11px] font-medium cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
                 drawEnabled
                   ? 'bg-[#1c1917] border-[#1c1917] text-[#fbf9f5]'
                   : 'bg-white border-[#d6cfc2] text-[#44403c] hover:bg-[#f7f4ee]'
               }`}
             >
               <Crosshair className="w-3.5 h-3.5" />
-              Draw Box Mode
+              Draw Box
             </button>
             <button
               type="button"
               onClick={() => setDrawEnabled(false)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border text-[11px] font-medium cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
                 !drawEnabled
                   ? 'bg-[#1c1917] border-[#1c1917] text-[#fbf9f5]'
                   : 'bg-white border-[#d6cfc2] text-[#44403c] hover:bg-[#f7f4ee]'
@@ -608,22 +608,22 @@ export function StudioVideoHotspotDesigner({
             <button
               type="button"
               onClick={addQuickHotspot}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#d6cfc2] bg-[#faf8f4] text-[#1c1917] text-[11px] font-medium hover:bg-[#f2eee7] cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#d6cfc2] bg-[#faf8f4] text-[#1c1917] text-[11px] font-medium hover:bg-[#f2eee7] cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              Quick Add Box
+              Quick Add
             </button>
           </div>
           <span className="text-[11px] text-[#78716c]">
             {drawEnabled
-              ? 'Click & drag anywhere on the page to place a YouTube box'
-              : 'Click a hotspot to move or resize via its corner handle'}
+              ? 'Drag anywhere on the page to place a YouTube box'
+              : 'Tap a hotspot to move or resize via its corner handle'}
           </span>
         </div>
       )}
 
       {/* Live PDF Canvas Stage */}
-      <div className="p-4 sm:p-6 bg-[#ece6dc] flex flex-col items-center justify-center min-h-[420px] relative">
+      <div className="p-3 sm:p-5 lg:p-6 bg-[#ece6dc] flex flex-col items-center justify-center min-h-[260px] sm:min-h-[400px] relative">
         {!pdfFile && !pdfUrl?.trim() ? (
           <div className="max-w-sm text-center py-14 px-6 border border-dashed border-[#c7beaf] bg-[#faf8f4]/80">
             <Film className="w-8 h-8 text-[#78716c] mx-auto mb-3" />
@@ -780,7 +780,7 @@ export function StudioVideoHotspotDesigner({
                       aria-label="Resize video box"
                       onPointerDown={(e) => handleResizePointerDown(e, hotspot)}
                       style={{ backgroundColor: isSelected ? '#1c1917' : accent }}
-                      className="absolute -bottom-1.5 -right-1.5 w-4 h-4 rounded-sm border-2 border-white shadow cursor-nwse-resize z-30"
+                      className="absolute -bottom-2 -right-2 sm:-bottom-1.5 sm:-right-1.5 w-5 h-5 sm:w-4 sm:h-4 rounded-sm border-2 border-white shadow cursor-nwse-resize z-30"
                     />
                   </div>
                 );
@@ -827,8 +827,8 @@ export function StudioVideoHotspotDesigner({
 
       {/* Selected Hotspot Configuration Inspector */}
       {selectedHotspot ? (
-        <div className="p-4 border-t border-[#e5ded3] bg-[#faf8f4] space-y-4">
-          <div className="flex items-center justify-between gap-2">
+        <div className="p-3 sm:p-4 border-t border-[#e5ded3] bg-[#faf8f4] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#78716c]">
                 Editing Hotspot · Page {selectedHotspot.page}
@@ -871,7 +871,7 @@ export function StudioVideoHotspotDesigner({
                   )
                 ) : null}
               </div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <input
                   ref={urlInputRef}
                   id="hotspot-youtube-url"
@@ -885,14 +885,14 @@ export function StudioVideoHotspotDesigner({
                       youtubeId: parsed?.videoId || '',
                     });
                   }}
-                  placeholder="https://www.youtube.com/watch?v=... or youtu.be/... or /shorts/..."
-                  className="flex-1 h-9 px-3 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                  placeholder="https://www.youtube.com/watch?v=... or youtu.be/..."
+                  className="flex-1 min-w-0 w-full h-9 px-3 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
                 />
                 {selectedParsedYt && (
                   <img
                     src={selectedParsedYt.thumbnailUrl}
                     alt="YouTube thumbnail"
-                    className="w-16 h-9 object-cover border border-[#d6cfc2] shrink-0 bg-[#1c1917]"
+                    className="w-20 h-11 sm:w-16 sm:h-9 object-cover border border-[#d6cfc2] shrink-0 bg-[#1c1917]"
                   />
                 )}
               </div>
@@ -958,7 +958,7 @@ export function StudioVideoHotspotDesigner({
                   <span className="block text-xs font-medium text-[#1c1917] mb-1.5">
                     Button Shape
                   </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                     {BUTTON_SHAPE_OPTIONS.map((opt) => {
                       const active =
                         normalizeVideoButtonShape(selectedHotspot.buttonShape) === opt.id;
@@ -1006,7 +1006,7 @@ export function StudioVideoHotspotDesigner({
                   <span className="block text-xs font-medium text-[#1c1917] mb-1.5">
                     Button Size
                   </span>
-                  <div className="inline-flex border border-[#d6cfc2] bg-white">
+                  <div className="flex sm:inline-flex w-full sm:w-auto border border-[#d6cfc2] bg-white">
                     {BUTTON_SIZE_OPTIONS.map((opt, idx) => {
                       const active =
                         normalizeVideoButtonSize(selectedHotspot.buttonSize) === opt.id;
@@ -1017,7 +1017,7 @@ export function StudioVideoHotspotDesigner({
                           onClick={() =>
                             updateHotspot(selectedHotspot.id, { buttonSize: opt.id })
                           }
-                          className={`px-4 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                          className={`flex-1 sm:flex-none px-4 py-1.5 text-xs font-medium cursor-pointer transition-colors text-center ${
                             idx < 2 ? 'border-r border-[#d6cfc2]' : ''
                           } ${
                             active
@@ -1060,7 +1060,7 @@ export function StudioVideoHotspotDesigner({
               <span className="block text-xs font-medium text-[#1c1917] mb-1">
                 Accent Color
               </span>
-              <div className="flex items-center gap-1.5 h-9">
+              <div className="flex flex-wrap items-center gap-2 min-h-[36px] py-0.5">
                 {ACCENT_SWATCHES.map((hex) => (
                   <button
                     key={hex}
@@ -1068,7 +1068,7 @@ export function StudioVideoHotspotDesigner({
                     aria-label={`Color ${hex}`}
                     onClick={() => updateHotspot(selectedHotspot.id, { accentColor: hex })}
                     style={{ backgroundColor: hex }}
-                    className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                    className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform shrink-0 ${
                       selectedHotspot.accentColor.toLowerCase() === hex
                         ? 'border-[#1c1917] scale-110 ring-2 ring-white'
                         : 'border-white shadow-xs hover:scale-105'
@@ -1082,7 +1082,7 @@ export function StudioVideoHotspotDesigner({
                   onChange={(e) =>
                     updateHotspot(selectedHotspot.id, { accentColor: e.target.value })
                   }
-                  className="w-7 h-7 border border-[#d6cfc2] bg-white p-0.5 cursor-pointer ml-1"
+                  className="w-7 h-7 border border-[#d6cfc2] bg-white p-0.5 cursor-pointer shrink-0"
                 />
               </div>
             </div>

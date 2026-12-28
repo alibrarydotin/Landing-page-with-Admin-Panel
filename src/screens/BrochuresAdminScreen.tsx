@@ -185,7 +185,7 @@ function BrochureCoverThumb({
   }, [coverUrl]);
 
   const showImage = Boolean(coverUrl && !failed);
-  const dims = size === 'sm' ? 'w-11 h-14' : 'w-24 h-32';
+  const dims = size === 'sm' ? 'w-16 h-[84px]' : 'w-28 h-[150px]';
 
   return (
     <div
@@ -756,6 +756,7 @@ export function BrochuresAdminScreen() {
 
   const liveCount = brochures.filter((b) => b.published).length;
   const paidCount = brochures.filter((b) => getEffectiveAccessType(b) === 'PAID').length;
+  const epubCount = brochures.filter((b) => getBrochureFileFormat(b) === 'epub').length;
   const hasPreviewInfo = Boolean(draft.fileName || draft.coverThumbnailUrl || draft.fileUrl);
   const isOptimizing = linearizationState === 'optimizing';
   const isReadyToUploadVerified =
@@ -769,56 +770,59 @@ export function BrochuresAdminScreen() {
 
   if (modalOpen) {
     return (
-      <div className="min-h-screen bg-[#fbf9f5] -m-4 sm:-m-6 lg:-m-8 p-4 sm:p-6 lg:p-8 flex flex-col">
-        <form onSubmit={handleSave} className="flex-1 flex flex-col max-w-[1600px] w-full mx-auto space-y-5">
+      <div className="min-h-screen bg-[#fbf9f5] -m-3 sm:-m-4 lg:-m-6 p-3 sm:p-4 lg:p-6 overflow-x-clip flex flex-col">
+        <form onSubmit={handleSave} className="flex-1 flex flex-col max-w-[1600px] w-full mx-auto space-y-4 sm:space-y-5 min-w-0">
           {/* Full-Page Studio Top Action Bar */}
-          <header className="sticky top-0 z-30 bg-[#fbf9f5]/95 backdrop-blur-sm border border-[#e5ded3] shadow-[0_6px_20px_-14px_rgba(28,25,23,0.3)] px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+          <header className="sticky top-0 z-30 bg-[#fbf9f5]/95 backdrop-blur-sm border border-[#e5ded3] shadow-[0_6px_20px_-14px_rgba(28,25,23,0.3)] px-3 sm:px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={closeModal}
-                className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f2eee7] cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f2eee7] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Back to Library
+                <span className="hidden sm:inline">Back to Library</span>
+                <span className="sm:hidden">Back</span>
               </button>
               <div className="h-7 w-px bg-[#e5ded3] hidden sm:block shrink-0" />
-              <div className="min-w-0">
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#78716c] truncate">
-                  Editorial Publishing &amp; Interactive Media Studio
+              <div className="min-w-0 flex-1">
+                <p className="font-mono text-[9px] sm:text-[10px] uppercase tracking-[0.14em] text-[#78716c] truncate">
+                  Editorial Publishing &amp; Media Studio
                 </p>
-                <h1 className="font-display text-lg sm:text-xl text-[#1c1917] leading-tight truncate">
+                <h1 className="font-display text-base sm:text-xl text-[#1c1917] leading-tight truncate">
                   {draft.title.trim() || (editingRecord ? 'Untitled Edition' : 'New Digital Publication')}
                 </h1>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0">
-              <span
-                className={`px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border ${
-                  draft.published
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-[#f4f1eb] border-[#d6cfc2] text-[#57534e]'
-                }`}
-              >
-                {draft.published ? 'Live' : 'Draft'}
-              </span>
-              <span
-                className={`px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border ${
-                  draft.accessType === 'PAID'
-                    ? 'bg-amber-50 border-amber-300 text-amber-900'
-                    : 'bg-white border-[#d6cfc2] text-[#57534e]'
-                }`}
-              >
-                {draft.accessType}
-              </span>
-              <span className="hidden md:inline-flex px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border border-[#e5ded3] bg-white text-[#57534e] tabular-nums">
-                {draft.videoHotspots.length} {draft.videoHotspots.length === 1 ? 'Video' : 'Videos'}
-              </span>
+            <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-2.5 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-[#ece6dc] shrink-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className={`px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border ${
+                    draft.published
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-[#f4f1eb] border-[#d6cfc2] text-[#57534e]'
+                  }`}
+                >
+                  {draft.published ? 'Live' : 'Draft'}
+                </span>
+                <span
+                  className={`px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border ${
+                    draft.accessType === 'PAID'
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'bg-white border-[#d6cfc2] text-[#57534e]'
+                  }`}
+                >
+                  {draft.accessType}
+                </span>
+                <span className="hidden md:inline-flex px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] border border-[#e5ded3] bg-white text-[#57534e] tabular-nums">
+                  {draft.videoHotspots.length} {draft.videoHotspots.length === 1 ? 'Video' : 'Videos'}
+                </span>
+              </div>
               <button
                 type="submit"
                 disabled={saving || uploadingPdf || inspectingPdf || isOptimizing}
-                className="px-4 sm:px-5 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                className="px-4 sm:px-5 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
               >
                 {saving
                   ? 'Saving…'
@@ -885,10 +889,10 @@ export function BrochuresAdminScreen() {
                   <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c]">
                     1 · Drop PDF / EPUB &amp; Cloud Router
                   </h3>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
                     <label
                       htmlFor="brochure-storage-provider"
-                      className="text-[11px] text-[#78716c] whitespace-nowrap"
+                      className="text-[11px] text-[#78716c] whitespace-nowrap shrink-0"
                     >
                       Target:
                     </label>
@@ -902,7 +906,7 @@ export function BrochuresAdminScreen() {
                           storageProvider: e.target.value as BrochureStorageProvider,
                         }));
                       }}
-                      className="h-8 px-2.5 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917] max-w-full"
+                      className="h-9 sm:h-8 px-2.5 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917] w-full sm:w-auto min-w-0"
                     >
                       {STORAGE_TARGETS.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -1202,8 +1206,8 @@ export function BrochuresAdminScreen() {
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 px-2.5 py-2">
-                      <code className="font-mono text-[11px] text-[#1c1917] truncate">
+                    <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 px-2.5 py-2 min-w-0 overflow-hidden">
+                      <code className="font-mono text-[11px] text-[#1c1917] truncate flex-1 min-w-0">
                         {QPDF_LINEARIZE_CMD}
                       </code>
                       <button
@@ -1443,11 +1447,11 @@ export function BrochuresAdminScreen() {
                   </h3>
                 </div>
 
-                <div className="grid grid-cols-2 border border-[#d6cfc2] bg-white">
+                <div className="grid grid-cols-1 sm:grid-cols-2 border border-[#d6cfc2] bg-white">
                   <button
                     type="button"
                     onClick={() => setDraft((prev) => ({ ...prev, accessType: 'FREE' }))}
-                    className={`py-3 px-3.5 text-left cursor-pointer transition-colors border-r border-[#d6cfc2] ${
+                    className={`py-3 px-3.5 text-left cursor-pointer transition-colors border-b sm:border-b-0 sm:border-r border-[#d6cfc2] ${
                       draft.accessType === 'FREE'
                         ? 'bg-[#1c1917] text-[#fbf9f5]'
                         : 'text-[#57534e] hover:bg-[#f7f4ee]'
@@ -1591,8 +1595,8 @@ export function BrochuresAdminScreen() {
                     </div>
 
                     <div className="space-y-2.5 pt-1">
-                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none p-2.5 bg-[#faf8f4] border border-[#e5ded3]">
-                        <span className="text-xs font-medium text-[#1c1917]">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none p-3 bg-[#faf8f4] border border-[#e5ded3]">
+                        <span className="text-xs font-medium text-[#1c1917] leading-snug">
                           Allow Accessible Text Reader (Free pages only)
                         </span>
                         <input
@@ -1604,12 +1608,12 @@ export function BrochuresAdminScreen() {
                               allowAccessibleView: e.target.checked,
                             }))
                           }
-                          className="w-4 h-4 accent-[#1c1917]"
+                          className="w-4 h-4 accent-[#1c1917] shrink-0"
                         />
                       </label>
 
-                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none p-2.5 bg-[#faf8f4] border border-[#e5ded3]">
-                        <span className="text-xs font-medium text-[#1c1917]">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer select-none p-3 bg-[#faf8f4] border border-[#e5ded3]">
+                        <span className="text-xs font-medium text-[#1c1917] leading-snug">
                           Dynamic Watermark (Email / ID / Time)
                         </span>
                         <input
@@ -1622,7 +1626,7 @@ export function BrochuresAdminScreen() {
                               watermarkEnabled: e.target.checked,
                             }))
                           }
-                          className="w-4 h-4 accent-[#1c1917]"
+                          className="w-4 h-4 accent-[#1c1917] shrink-0"
                         />
                       </label>
                     </div>
@@ -1717,31 +1721,28 @@ export function BrochuresAdminScreen() {
   }
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto w-full min-w-0">
       {/* Clean Editorial Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#e5ded3]">
-        <div>
-          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#78716c] mb-1">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-4 sm:pb-5 border-b border-[#e5ded3]">
+        <div className="min-w-0">
+          <p className="font-mono text-[10px] sm:text-[11px] uppercase tracking-[0.16em] text-[#78716c] mb-1 truncate">
             Digital Library · Auto-Linearize &amp; Access Control
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl text-[#1c1917] tracking-tight">
+          <h1 className="font-display text-xl sm:text-2xl lg:text-3xl text-[#1c1917] tracking-tight leading-snug">
             Brochure &amp; Book Access Manager
           </h1>
-          <p className="text-sm text-[#57534e] mt-1 font-sans">
-            <span className="tabular-nums font-medium text-[#1c1917]">{brochures.length}</span>{' '}
-            editions ·{' '}
-            <span className="tabular-nums font-medium text-[#1c1917]">{liveCount}</span> live ·{' '}
-            <span className="tabular-nums font-medium text-[#1c1917]">{paidCount}</span> premium ·
-            Default storage: Cloudinary
+          <p className="text-xs sm:text-sm text-[#57534e] mt-1 font-sans">
+            Multi-Cloud PDF &amp; EPUB Publishing · Default storage:{' '}
+            <span className="font-medium text-[#1c1917]">Cloudinary</span>
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={fetchData}
             aria-label="Refresh brochures"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f7f4ee] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:bg-[#f7f4ee] transition-colors cursor-pointer whitespace-nowrap"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -1749,28 +1750,64 @@ export function BrochuresAdminScreen() {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            Upload Brochure
+            Upload Book
           </button>
         </div>
       </div>
 
+      {/* Compact Editorial KPI Strip (Scannable on Phone, Tablet & Desktop) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="bg-white border border-[#e5ded3] px-3.5 py-3 flex flex-col gap-0.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#78716c]">
+            Total Editions
+          </span>
+          <span className="font-display text-xl sm:text-2xl text-[#1c1917] tabular-nums leading-tight">
+            {brochures.length}
+          </span>
+        </div>
+        <div className="bg-white border border-[#e5ded3] px-3.5 py-3 flex flex-col gap-0.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-emerald-700">
+            Live Public
+          </span>
+          <span className="font-display text-xl sm:text-2xl text-[#1c1917] tabular-nums leading-tight">
+            {liveCount}
+          </span>
+        </div>
+        <div className="bg-white border border-[#e5ded3] px-3.5 py-3 flex flex-col gap-0.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-amber-800">
+            Paid / DRM
+          </span>
+          <span className="font-display text-xl sm:text-2xl text-[#1c1917] tabular-nums leading-tight">
+            {paidCount}
+          </span>
+        </div>
+        <div className="bg-white border border-[#e5ded3] px-3.5 py-3 flex flex-col gap-0.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-violet-800">
+            EPUB eBooks
+          </span>
+          <span className="font-display text-xl sm:text-2xl text-[#1c1917] tabular-nums leading-tight">
+            {epubCount}
+          </span>
+        </div>
+      </div>
+
       {/* Minimal Search & Category Filter Row */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="relative w-full md:w-80">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
+        <div className="relative w-full lg:w-80 shrink-0">
           <Search className="w-4 h-4 text-[#78716c] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search title, category, or provider…"
-            className="w-full h-9 pl-9 pr-3 bg-white border border-[#ded8cc] text-sm text-[#1c1917] placeholder:text-[#a8a29e] focus:outline-none focus:border-[#1c1917]"
+            className="w-full h-10 sm:h-9 pl-9 pr-3 bg-white border border-[#ded8cc] text-sm text-[#1c1917] placeholder:text-[#a8a29e] focus:outline-none focus:border-[#1c1917]"
           />
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+        <div className="flex items-center gap-1.5 w-full min-w-0 flex-1 lg:justify-end overflow-x-auto pb-1 [scrollbar-width:none]">
           {categories.map((cat) => {
             const active = categoryFilter === cat;
             return (
@@ -1915,75 +1952,115 @@ export function BrochuresAdminScreen() {
           </div>
         ) : (
           <>
-            {/* Mobile Responsive Card View (< 768px — Zero horizontal scroll/clipping) */}
-            <div className="md:hidden divide-y divide-[#eee9df]">
+            {/* Mobile & Tablet Responsive Card Grid (< 1280px — 1-col Mobile, 2-col Tablet, Zero horizontal clipping) */}
+            <div className="xl:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4 bg-[#f7f4ee]/60">
               {filteredBrochures.map((item) => {
                 const tier = getEffectiveAccessType(item);
                 const fmt = getBrochureFileFormat(item);
                 const rowBusy = busyRowId === item.id;
                 return (
-                  <article key={item.id} className="p-4 space-y-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewBrochure(item)}
-                        aria-label={`Preview ${item.title}`}
-                        className="shrink-0 cursor-pointer"
-                      >
-                        <BrochureCoverThumb
-                          title={item.title}
-                          category={item.category}
-                          coverUrl={item.coverThumbnailUrl}
-                          size="sm"
-                        />
-                      </button>
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewBrochure(item)}
-                            className="font-display text-base text-[#1c1917] text-left leading-tight hover:underline cursor-pointer line-clamp-1"
-                          >
-                            {item.title}
-                          </button>
-                          {item.featured && (
-                            <Star
-                              className="w-3.5 h-3.5 text-amber-600 fill-amber-500 shrink-0"
-                              aria-label="Featured edition"
-                            />
-                          )}
+                  <article
+                    key={item.id}
+                    className="bg-white border border-[#e5ded3] hover:border-[#1c1917]/30 transition-colors p-3.5 sm:p-4 flex flex-col justify-between gap-3 min-w-0 shadow-[0_2px_10px_-8px_rgba(28,25,23,0.2)]"
+                  >
+                    <div className="space-y-3 min-w-0">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewBrochure(item)}
+                          aria-label={`Preview ${item.title}`}
+                          className="shrink-0 cursor-pointer transition-transform hover:scale-[1.03]"
+                        >
+                          <BrochureCoverThumb
+                            title={item.title}
+                            category={item.category}
+                            coverUrl={item.coverThumbnailUrl}
+                            size="sm"
+                          />
+                        </button>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-start justify-between gap-1.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewBrochure(item)}
+                              className="font-display text-base text-[#1c1917] text-left leading-snug hover:underline cursor-pointer line-clamp-2 min-w-0"
+                            >
+                              {item.title}
+                            </button>
+                            {item.featured && (
+                              <Star
+                                className="w-3.5 h-3.5 text-amber-600 fill-amber-500 shrink-0 mt-1"
+                                aria-label="Featured edition"
+                              />
+                            )}
+                          </div>
+                          <div className="flex items-center flex-wrap gap-1.5 text-[10px]">
+                            <span
+                              className={`font-mono uppercase tracking-[0.1em] px-1.5 py-0.5 border shrink-0 ${
+                                fmt === 'epub'
+                                  ? 'bg-violet-50 border-violet-300 text-violet-900'
+                                  : 'bg-stone-100 border-stone-300 text-stone-700'
+                              }`}
+                            >
+                              {fmt === 'epub' ? 'EPUB' : 'PDF'}
+                            </span>
+                            <span className="font-mono text-[#57534e] tabular-nums">
+                              {item.totalPages} {fmt === 'epub' ? 'ch' : 'pg'}
+                            </span>
+                            <span className="text-[#a8a29e]">·</span>
+                            <span className="text-[#78716c] truncate max-w-[160px]">
+                              {item.category}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#78716c] truncate">
+                            {item.author ? `${item.author} · ` : ''}
+                            {getBrochureProviderLabel(item.storageProvider)}
+                            {fmt === 'epub'
+                              ? ' · 3D eBook'
+                              : item.isLinearized
+                                ? ' · Fast Web View'
+                                : ''}
+                          </p>
                         </div>
-                        <div className="flex items-center flex-wrap gap-1.5 text-[10px]">
-                          <span
-                            className={`font-mono uppercase tracking-[0.1em] px-1.5 py-0.5 border ${
-                              fmt === 'epub'
-                                ? 'bg-violet-50 border-violet-300 text-violet-900'
-                                : 'bg-stone-100 border-stone-300 text-stone-700'
-                            }`}
-                          >
-                            {fmt === 'epub' ? 'EPUB' : 'PDF'}
-                          </span>
-                          <span className="text-[#78716c] truncate">
-                            {item.category} · {item.totalPages} {fmt === 'epub' ? 'ch' : 'pg'}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#78716c] truncate">
-                          {item.author ? `${item.author} · ` : ''}
-                          {getBrochureProviderLabel(item.storageProvider)}
-                        </p>
+                      </div>
+
+                      {/* Compact Access Rule Summary */}
+                      <div className="px-2.5 py-1.5 bg-[#faf8f4] border border-[#eee9df] text-[11px] text-[#57534e] flex items-center gap-1.5 min-w-0">
+                        {tier === 'FREE' ? (
+                          <p className="truncate">
+                            Full Read ·{' '}
+                            <span className="font-medium text-[#1c1917]">
+                              {item.allowDownload ? 'Download On' : 'Read Only'}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="truncate">
+                            Free:{' '}
+                            <span className="font-mono text-[#1c1917]">
+                              {item.freePreviewRanges || 'Pg 1'}
+                            </span>
+                            {' · '}Lock:{' '}
+                            <span className="font-mono text-[#1c1917]">
+                              {item.hardLockAfterPage > 0 ? `>${item.hardLockAfterPage}` : 'Off'}
+                            </span>
+                            {isDynamicWatermarkActive(item) ? ' · Watermark' : ''}
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#f2ede4]">
+                    {/* Touch-Friendly Toggles & Actions Footer */}
+                    <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#f0ebe2]">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <button
                           type="button"
                           disabled={rowBusy}
                           onClick={() => handleQuickToggleAccess(item)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-mono uppercase tracking-[0.08em] border cursor-pointer disabled:opacity-50 ${
+                          title="Switch Free / Paid"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[32px] text-[10px] font-mono uppercase tracking-[0.08em] border cursor-pointer disabled:opacity-50 transition-colors ${
                             tier === 'PAID'
-                              ? 'border-amber-700/35 bg-amber-50 text-amber-900'
-                              : 'border-emerald-700/30 bg-emerald-50 text-emerald-900'
+                              ? 'border-amber-700/35 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                              : 'border-emerald-700/30 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
                           }`}
                         >
                           {tier === 'PAID' && <Lock className="w-2.5 h-2.5" />}
@@ -1993,22 +2070,24 @@ export function BrochuresAdminScreen() {
                           type="button"
                           disabled={rowBusy}
                           onClick={() => handleQuickTogglePublished(item)}
-                          className={`px-2.5 py-1 text-[10px] font-medium border cursor-pointer disabled:opacity-50 ${
+                          title="Switch Live / Draft"
+                          className={`px-2.5 py-1.5 min-h-[32px] text-[10px] font-medium border cursor-pointer disabled:opacity-50 transition-colors ${
                             item.published
-                              ? 'border-emerald-700/30 bg-white text-emerald-800'
-                              : 'border-[#d6cfc2] bg-[#f7f4ee] text-[#57534e]'
+                              ? 'border-emerald-700/30 bg-white text-emerald-800 hover:bg-emerald-50'
+                              : 'border-[#d6cfc2] bg-[#f7f4ee] text-[#57534e] hover:bg-[#eee9df]'
                           }`}
                         >
                           {item.published ? 'Live' : 'Draft'}
                         </button>
                       </div>
 
-                      <div className="inline-flex items-center gap-0.5 shrink-0">
+                      <div className="inline-flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => setPreviewBrochure(item)}
                           title="Preview"
-                          className="p-2 text-[#44403c] hover:text-[#1c1917] cursor-pointer"
+                          aria-label={`Preview ${item.title}`}
+                          className="w-9 h-9 flex items-center justify-center border border-[#e5ded3] bg-white text-[#44403c] hover:text-[#1c1917] hover:bg-[#f7f4ee] cursor-pointer transition-colors"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
@@ -2016,7 +2095,8 @@ export function BrochuresAdminScreen() {
                           type="button"
                           onClick={() => openEditModal(item)}
                           title="Edit"
-                          className="p-2 text-[#44403c] hover:text-[#1c1917] cursor-pointer"
+                          aria-label={`Edit ${item.title}`}
+                          className="w-9 h-9 flex items-center justify-center border border-[#e5ded3] bg-white text-[#44403c] hover:text-[#1c1917] hover:bg-[#f7f4ee] cursor-pointer transition-colors"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -2024,7 +2104,8 @@ export function BrochuresAdminScreen() {
                           type="button"
                           onClick={() => setPendingDelete(item)}
                           title="Delete"
-                          className="p-2 text-[#78716c] hover:text-[#9f1239] cursor-pointer"
+                          aria-label={`Delete ${item.title}`}
+                          className="w-9 h-9 flex items-center justify-center border border-[#e5ded3] bg-white text-[#78716c] hover:text-[#9f1239] hover:border-[#fecdd3] hover:bg-[#fff1f2] cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -2035,8 +2116,8 @@ export function BrochuresAdminScreen() {
               })}
             </div>
 
-            {/* Desktop Editorial Table (>= 768px) */}
-            <div className="hidden md:block overflow-x-auto">
+            {/* Wide Desktop Editorial Table (>= 1280px) */}
+            <div className="hidden xl:block overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[820px]">
                 <thead>
                   <tr className="border-b border-[#e5ded3] bg-[#faf8f4] font-mono text-[10px] uppercase tracking-[0.16em] text-[#78716c]">
