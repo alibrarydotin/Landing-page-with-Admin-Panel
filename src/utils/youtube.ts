@@ -53,7 +53,7 @@ export function parseYouTubeVideo(rawUrl?: string | null): ParsedYouTubeVideo | 
   return {
     videoId: candidateId,
     watchUrl: `https://www.youtube.com/watch?v=${candidateId}`,
-    embedUrl: `https://www.youtube-nocookie.com/embed/${candidateId}?rel=0&modestbranding=1`,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${candidateId}?rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3`,
     thumbnailUrl: `https://img.youtube.com/vi/${candidateId}/hqdefault.jpg`,
   };
 }
@@ -74,6 +74,7 @@ export function buildCleanYouTubeEmbedUrl(
     modestbranding: '1',
     rel: '0',
     showinfo: '0',
+    cc_load_policy: '0',
     iv_load_policy: '3',
     playsinline: '1',
     disablekb: '1',

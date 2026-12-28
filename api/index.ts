@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createAnalyticsSecurityController } from '../server/analyticsSecurityRouter.js';
 import { createAttendanceRouter } from '../server/attendanceRouter.js';
+import { createAudiobookRouter } from '../server/audiobookRouter.js';
 import {
   BOOTSTRAPPED_OWNER_EMAILS,
   verifyStaffRequest,
@@ -116,6 +117,9 @@ function buildApiApp() {
       bootstrappedOwnerEmails: BOOTSTRAPPED_OWNER_EMAILS,
     })
   );
+
+  // AI Hindi & English Audio Book Narrator translation API (server-side Gemini)
+  app.use('/api/audiobook', createAudiobookRouter());
 
   // Guaranteed JSON 404 for unknown /api/* routes (never HTML fallback)
   app.use('/api', (req: Request, res: Response) => {

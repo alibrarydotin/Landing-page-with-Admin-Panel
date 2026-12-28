@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { Maximize2, Minimize2, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import {
   type BrochureVideoButtonShape,
   type BrochureVideoButtonSize,
@@ -208,6 +208,7 @@ function CleanYouTubeHotspotInner({
   onPlayingStateChange,
 }: CleanYouTubeHotspotProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const controlsHideTimerRef = useRef<number | null>(null);
 
@@ -220,6 +221,7 @@ function CleanYouTubeHotspotInner({
   const [isPlaying, setIsPlaying] = useState<boolean>(isAutoplay);
   const [isMuted, setIsMuted] = useState<boolean>(isAutoplay);
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
+  const [isVideoFullscreen, setIsVideoFullscreen] = useState<boolean>(false);
 
   const clearControlsHideTimer = useCallback(() => {
     if (controlsHideTimerRef.current !== null) {
@@ -295,6 +297,21 @@ function CleanYouTubeHotspotInner({
     return () => ro.disconnect();
   }, []);
 
+  // Keep fullscreen icon state synced when exiting with Esc or browser controls
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const activeEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+      setIsVideoFullscreen(Boolean(activeEl && activeEl === videoContainerRef.current));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
   const sendYouTubeCommand = useCallback(
     (func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute') => {
       try {
@@ -362,8 +379,57 @@ function CleanYouTubeHotspotInner({
     revealControlsAndScheduleHide(isPlaying);
   };
 
+  const handleToggleVideoFullscreen = useCallback(
+    async (e: React.MouseEvent) => {
+      e.stopPropagation();
+      const target = videoContainerRef.current as
+        | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+        | null;
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      try {
+        const activeEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+        if (activeEl && activeEl === target) {
+          if (document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (doc.webkitExitFullscreen) {
+            await doc.webkitExitFullscreen();
+          }
+        } else if (target) {
+          if (target.requestFullscreen) {
+            await target.requestFullscreen();
+          } else if (target.webkitRequestFullscreen) {
+            await target.webkitRequestFullscreen();
+          }
+        }
+      } catch {
+        // ignore browsers/iframes that disallow fullscreen requests
+      }
+      revealControlsAndScheduleHide(isPlaying);
+    },
+    [isPlaying, revealControlsAndScheduleHide]
+  );
+
   const handleCloseInline = (e: React.MouseEvent) => {
     e.stopPropagation();
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const activeEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+    if (activeEl && activeEl === videoContainerRef.current) {
+      if (document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => undefined);
+      } else if (doc.webkitExitFullscreen) {
+        try {
+          void doc.webkitExitFullscreen();
+        } catch {
+          // ignore
+        }
+      }
+    }
     sendYouTubeCommand('pauseVideo');
     setIsPlaying(false);
     setIsActive(false);
@@ -387,6 +453,7 @@ function CleanYouTubeHotspotInner({
 
   const accent = hotspot.accentColor || '#d97706';
   const useSmallFrameScale =
+    !isVideoFullscreen &&
     boxSize.w > 0 &&
     boxSize.h > 0 &&
     (boxSize.w < MIN_DIRECT_WIDTH_PX || boxSize.h < MIN_DIRECT_HEIGHT_PX);
@@ -416,6 +483,7 @@ function CleanYouTubeHotspotInner({
       {isActive ? (
         /* Active Clean Inline Video Player with GPU-isolated memoized iframe */
         <div
+          ref={videoContainerRef}
           onMouseMove={() => {
             if (isPlaying) revealControlsAndScheduleHide(true);
           }}
@@ -453,6 +521,31 @@ function CleanYouTubeHotspotInner({
               <span className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-black/75 text-white border border-white/35 shadow-lg">
                 <Play className="w-4 h-4 fill-white ml-0.5" />
               </span>
+            )}
+          </button>
+
+          {/* Top-left compact fullscreen toggle — synced with the same 4.5s auto-hide timer */}
+          <button
+            type="button"
+            onClick={(e) => void handleToggleVideoFullscreen(e)}
+            onMouseEnter={clearControlsHideTimer}
+            onMouseLeave={() => {
+              if (isPlaying) revealControlsAndScheduleHide(true);
+            }}
+            aria-label={isVideoFullscreen ? 'Exit fullscreen' : 'Fullscreen video'}
+            title={isVideoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            style={{
+              opacity: controlsVisible ? 1 : 0,
+              transform: controlsVisible ? 'translateY(0)' : 'translateY(-8px)',
+              transition: 'all 350ms ease',
+              pointerEvents: controlsVisible ? 'auto' : 'none',
+            }}
+            className="absolute top-2 left-2 z-20 bg-black/55 hover:bg-black/80 text-white rounded-md p-1.5 backdrop-blur-sm cursor-pointer"
+          >
+            {isVideoFullscreen ? (
+              <Minimize2 className={isCompact && !isVideoFullscreen ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+            ) : (
+              <Maximize2 className={isCompact && !isVideoFullscreen ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
             )}
           </button>
 

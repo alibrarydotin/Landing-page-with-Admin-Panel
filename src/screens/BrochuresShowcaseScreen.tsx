@@ -82,6 +82,17 @@ function parseBrochureDeepLink(): { id: string | null; page: number } {
     return { id, page };
   }
 
+  const rawHash = (window.location.hash || '').replace(/^#\/?/, '').trim();
+  if (rawHash) {
+    const cleanedHash = rawHash.replace(/^brochures\/?/i, '');
+    const hashMatch = cleanedHash.match(/^([^/?#]+)(?:\/(\d+))?$/);
+    if (hashMatch) {
+      const id = decodeURIComponent(hashMatch[1]);
+      const page = hashMatch[2] ? Math.max(1, Number(hashMatch[2]) || 1) : 1;
+      return { id, page };
+    }
+  }
+
   return { id: null, page: 1 };
 }
 

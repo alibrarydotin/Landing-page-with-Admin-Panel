@@ -690,6 +690,42 @@ textarea:focus-visible {
   }
 }
 
+@keyframes omsEqBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.oms-eq-bar {
+  transform-origin: bottom center;
+  animation: omsEqBar 1.05s ease-in-out infinite;
+}
+
+.oms-eq-bar-1 {
+  animation-duration: 0.88s;
+  animation-delay: 0ms;
+}
+
+.oms-eq-bar-2 {
+  animation-duration: 1.06s;
+  animation-delay: 140ms;
+}
+
+.oms-eq-bar-3 {
+  animation-duration: 0.78s;
+  animation-delay: 260ms;
+}
+
+.oms-eq-bar-4 {
+  animation-duration: 0.96s;
+  animation-delay: 90ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

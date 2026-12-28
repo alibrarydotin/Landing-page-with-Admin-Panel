@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { createAttendanceRouter } from './server/attendanceRouter.js';
+import { createAudiobookRouter } from './server/audiobookRouter.js';
 import { createAnalyticsSecurityController } from './server/analyticsSecurityRouter.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2168,6 +2169,9 @@ async function startServer() {
       bootstrappedOwnerEmails: BOOTSTRAPPED_OWNER_EMAILS,
     })
   );
+
+  // AI Hindi & English Audio Book Narrator translation API (server-side Gemini)
+  app.use('/api/audiobook', createAudiobookRouter());
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

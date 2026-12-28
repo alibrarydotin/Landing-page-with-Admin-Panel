@@ -13,12 +13,15 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Headphones,
   LayoutGrid,
   Lock,
   Maximize2,
   Minimize2,
   Palette,
   RefreshCw,
+  ScanSearch,
+  Scissors,
   Search,
   Share2,
   ShieldAlert,
@@ -48,6 +51,11 @@ import {
 } from '../../utils/brochureAccess';
 import { pdfjsLib } from '../../utils/pdfCanvasRenderer';
 import { CleanYouTubeHotspot } from './CleanYouTubeHotspot';
+import { AudioBookMiniPlayer } from './AudioBookMiniPlayer';
+import { SnipAndShareOverlay } from './SnipAndShareOverlay';
+import { MagicLoupeLens } from './MagicLoupeLens';
+import { useOms } from '../../context/OmsContext';
+import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 
 interface IssuuFlipbookReaderProps {
   brochure: BrochureRecord;
@@ -1179,6 +1187,14 @@ export function IssuuFlipbookReader({
   allowAdminBypass = false,
   visitorLabel,
 }: IssuuFlipbookReaderProps) {
+  const { settings, seoSocial } = useOms();
+  const shareCardLogo = useMemo(
+    () => resolveSlotLogoInfo(settings?.theme, 'shareCards'),
+    [settings?.theme]
+  );
+  const shareCardBrandName =
+    seoSocial?.localBusinessSchema?.businessName?.trim() || 'One More Scoop';
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const spreadWrapperRef = useRef<HTMLDivElement | null>(null);
@@ -1277,6 +1293,19 @@ export function IssuuFlipbookReader({
   const [shareOpen, setShareOpen] = useState<boolean>(false);
   const [shareStartAtPage, setShareStartAtPage] = useState<boolean>(true);
   const [shareCopied, setShareCopied] = useState<boolean>(false);
+
+  // AI Hindi & English Audio Book Narrator state
+  const [audioBookOpen, setAudioBookOpen] = useState<boolean>(false);
+  const [audioBookSpeaking, setAudioBookSpeaking] = useState<boolean>(false);
+  const handleCloseAudioBook = useCallback(() => {
+    setAudioBookOpen(false);
+    setAudioBookSpeaking(false);
+  }, []);
+
+  // Editorial Snip & Share Scissors tool + 3x Crystal Magic Loupe Lens state
+  const [snipToolOpen, setSnipToolOpen] = useState<boolean>(false);
+  const [loupeActive, setLoupeActive] = useState<boolean>(false);
+  const handleCloseSnipTool = useCallback(() => setSnipToolOpen(false), []);
 
   // Hardened anti-piracy state
   const [privacyVeilActive, setPrivacyVeilActive] = useState<boolean>(false);
@@ -2562,7 +2591,7 @@ export function IssuuFlipbookReader({
   // - When zoomed in (zoom > 1.0): lock strictly to smooth 2D hand-panning (drag-to-flip completely paused)
   // - When at normal size (zoom <= 1.0): track directional mouse/touch curl from left or right page surface
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (accessibleMode || thumbnailGridOpen || loadingPdf || pdfError) return;
+    if (accessibleMode || thumbnailGridOpen || loadingPdf || pdfError || snipToolOpen || loupeActive) return;
     if ((e.target as HTMLElement)?.closest('button, a, input, label, form, select, textarea')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
@@ -2831,7 +2860,15 @@ export function IssuuFlipbookReader({
     });
   }, []);
 
-  const bottomBarLockedOpen = searchOpen || shareOpen || paletteOpen || isScrubbing || thumbnailGridOpen;
+  const bottomBarLockedOpen =
+    searchOpen ||
+    shareOpen ||
+    paletteOpen ||
+    isScrubbing ||
+    thumbnailGridOpen ||
+    audioBookOpen ||
+    snipToolOpen ||
+    loupeActive;
   const headerEffectiveVisible = !isVideoPlaying && fsHeaderVisible;
   const bottomBarEffectiveVisible =
     !isVideoPlaying && (!autoHideBottomBar || bottomBarLockedOpen || bottomBarVisible);
@@ -2904,6 +2941,19 @@ export function IssuuFlipbookReader({
     [currentSpread.left, currentSpread.right]
   );
 
+  const freeVisiblePageNumbers = useMemo(
+    () =>
+      visiblePageNumbers.filter(
+        (p) =>
+          resolveBrochurePageAccess(
+            { ...brochure, totalPages: detectedTotalPages },
+            p,
+            effectiveAdminBypass
+          ) === 'free'
+      ),
+    [visiblePageNumbers, brochure, detectedTotalPages, effectiveAdminBypass]
+  );
+
   const spreadHasProtectedPage = useMemo(
     () =>
       visiblePageNumbers.some(
@@ -2916,6 +2966,56 @@ export function IssuuFlipbookReader({
       ),
     [visiblePageNumbers, brochure, detectedTotalPages, effectiveAdminBypass]
   );
+
+  // Auto-deactivate Magic Loupe Lens when turning pages or opening any other overlay
+  const prevLoupeSpreadRef = useRef<number>(safeSpreadIndex);
+  useEffect(() => {
+    if (prevLoupeSpreadRef.current !== safeSpreadIndex) {
+      prevLoupeSpreadRef.current = safeSpreadIndex;
+      setLoupeActive(false);
+    }
+  }, [safeSpreadIndex]);
+
+  useEffect(() => {
+    if (
+      searchOpen ||
+      shareOpen ||
+      paletteOpen ||
+      thumbnailGridOpen ||
+      audioBookOpen ||
+      snipToolOpen ||
+      accessibleMode ||
+      isVideoPlaying
+    ) {
+      setLoupeActive(false);
+    }
+  }, [
+    searchOpen,
+    shareOpen,
+    paletteOpen,
+    thumbnailGridOpen,
+    audioBookOpen,
+    snipToolOpen,
+    accessibleMode,
+    isVideoPlaying,
+  ]);
+
+  // Allow Escape key to turn off Magic Loupe Lens cleanly
+  useEffect(() => {
+    if (!loupeActive) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLoupeActive(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [loupeActive]);
+
+  // Auto-close Snip & Share tool if page becomes protected or video plays
+  useEffect(() => {
+    if (snipToolOpen && (freeVisiblePageNumbers.length === 0 || isVideoPlaying)) {
+      setSnipToolOpen(false);
+    }
+  }, [snipToolOpen, freeVisiblePageNumbers.length, isVideoPlaying]);
 
   // Extract accessible plain text + clickable links strictly for 'free' pages only
   useEffect(() => {
@@ -3770,6 +3870,7 @@ export function IssuuFlipbookReader({
                   {/* Left slot: empty on Cover (Page 1), populated on Interior Spreads & Even Last Page */}
                   {isTwoPageLayout && (
                     <div
+                      data-brochure-page={currentSpread.left ?? undefined}
                       className={`shrink-0 ${
                         currentSpread.left !== null
                           ? isVideoPlaying
@@ -3821,6 +3922,7 @@ export function IssuuFlipbookReader({
 
                   {/* Right slot: Cover (Page 1), right page of spreads, or single-page view */}
                   <div
+                    data-brochure-page={currentSpread.right ?? undefined}
                     className={`shrink-0 ${
                       currentSpread.right !== null
                         ? isVideoPlaying
@@ -4289,6 +4391,98 @@ export function IssuuFlipbookReader({
 
           <button
             type="button"
+            onClick={() => {
+              setAudioBookOpen((v) => {
+                const next = !v;
+                if (next) {
+                  setShareOpen(false);
+                  setPaletteOpen(false);
+                }
+                return next;
+              });
+            }}
+            aria-label="Listen / हिंदी में सुनें (Audio Book)"
+            aria-pressed={audioBookOpen}
+            className={`relative inline-flex items-center gap-1 px-2 h-8 text-xs cursor-pointer transition-colors whitespace-nowrap rounded-sm ${
+              audioBookOpen
+                ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                : audioBookSpeaking
+                  ? 'bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  : 'text-[#f5f2eb]/85 hover:bg-white/10'
+            }`}
+            title="Listen / हिंदी में सुनें (AI Audio Book)"
+          >
+            <Headphones className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden xl:inline font-medium">Listen</span>
+            {audioBookSpeaking && (
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={accessibleMode || freeVisiblePageNumbers.length === 0}
+            onClick={() => {
+              setLoupeActive((v) => {
+                const next = !v;
+                if (next) {
+                  setSnipToolOpen(false);
+                  setSearchOpen(false);
+                  setShareOpen(false);
+                  setPaletteOpen(false);
+                  setAudioBookOpen(false);
+                }
+                return next;
+              });
+            }}
+            aria-label="Toggle 3x Magic Loupe Lens"
+            aria-pressed={loupeActive}
+            className={`w-8 h-8 flex items-center justify-center transition-colors rounded-sm ${
+              accessibleMode || freeVisiblePageNumbers.length === 0
+                ? 'opacity-35 cursor-not-allowed text-[#f5f2eb]/60'
+                : loupeActive
+                  ? 'bg-sky-500/25 text-sky-200 border border-sky-400/45 cursor-pointer'
+                  : 'text-[#f5f2eb]/85 hover:bg-white/10 cursor-pointer'
+            }`}
+            title={
+              freeVisiblePageNumbers.length === 0
+                ? 'Magic Loupe is disabled on locked or preview-blur pages'
+                : loupeActive
+                  ? 'Turn off 3x Magic Loupe Lens (Esc)'
+                  : 'Magic Loupe Lens (3× vector magnifier)'
+            }
+          >
+            <ScanSearch className="w-4 h-4" />
+          </button>
+
+          {!spreadHasProtectedPage && !accessibleMode && freeVisiblePageNumbers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setLoupeActive(false);
+                setSearchOpen(false);
+                setShareOpen(false);
+                setPaletteOpen(false);
+                setSnipToolOpen(true);
+              }}
+              aria-label="Snip and Share clipped poster card"
+              aria-pressed={snipToolOpen}
+              className={`w-8 h-8 flex items-center justify-center transition-colors rounded-sm cursor-pointer ${
+                snipToolOpen
+                  ? 'bg-amber-500/25 text-amber-200 border border-amber-400/45'
+                  : 'text-[#f5f2eb]/85 hover:bg-white/10'
+              }`}
+              title="Snip & Share (clip recipe/quote as branded card)"
+            >
+              <Scissors className="w-4 h-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
             onClick={() => setSearchOpen((v) => !v)}
             aria-label="Search inside brochure"
             aria-expanded={searchOpen}
@@ -4498,6 +4692,62 @@ export function IssuuFlipbookReader({
         </div>
         </div>
       </footer>
+
+      {/* Floating Glass AI Audio Book Narrator (Hindi AI & English) */}
+      <AudioBookMiniPlayer
+        open={audioBookOpen}
+        onClose={handleCloseAudioBook}
+        bookId={brochure.id}
+        bookTitle={brochure.title}
+        pdfDoc={pdfDoc}
+        visiblePageNumbers={visiblePageNumbers}
+        freeVisiblePageNumbers={freeVisiblePageNumbers}
+        canGoNext={canGoNext}
+        onAutoFlipNext={goNext}
+        isVideoPlaying={isVideoPlaying}
+        onSpeakingChange={setAudioBookSpeaking}
+      />
+
+      {/* Compact Top Hint Badge while 3x Magic Loupe Lens is Active */}
+      {loupeActive && (
+        <div
+          role="status"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[166] flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#181a21]/90 backdrop-blur-lg border border-sky-400/35 text-sky-100 text-[11px] font-medium shadow-xl pointer-events-auto"
+        >
+          <ScanSearch className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+          <span>Magic Loupe 3.0× · Move cursor or drag finger</span>
+          <button
+            type="button"
+            onClick={() => setLoupeActive(false)}
+            className="ml-1 w-5 h-5 rounded-full hover:bg-white/15 flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
+            aria-label="Exit Magic Loupe"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
+      {/* 3x Vector-Sharp Circular Magic Loupe Lens */}
+      <MagicLoupeLens
+        active={loupeActive}
+        pdfDoc={pdfDoc}
+        freeVisiblePageNumbers={freeVisiblePageNumbers}
+        getPageAccess={getPageAccess}
+      />
+
+      {/* Snip & Share Scissors Crop Overlay + Branded Poster Share Modal */}
+      <SnipAndShareOverlay
+        active={snipToolOpen}
+        onClose={handleCloseSnipTool}
+        pdfDoc={pdfDoc}
+        bookId={brochure.id}
+        bookTitle={brochure.title}
+        brandName={shareCardBrandName}
+        logoUrl={shareCardLogo.src}
+        logoShape={shareCardLogo.shape}
+        getPageAccess={getPageAccess}
+        stageRef={stageRef}
+      />
     </div>
   );
 }

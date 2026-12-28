@@ -15,6 +15,7 @@ export const DEFAULT_LOGO_PLACEMENTS: Record<LogoSlotKey, LogoSlotSource> = {
   adminLogin: 'admin',
   thermalBills: 'circle',
   pdfReports: 'circle',
+  shareCards: 'circle',
 };
 
 export interface LogoSlotDescriptor {
@@ -85,6 +86,12 @@ export const LOGO_SLOT_DESCRIPTORS: LogoSlotDescriptor[] = [
     area: 'Bills & PDF',
     description: 'A4 revenue, ledger, GST, inventory & invoice PDFs',
   },
+  {
+    key: 'shareCards',
+    label: 'Brochure Snip & Share Cards',
+    area: 'Bills & PDF',
+    description: 'Circular logo emblem on clipped WhatsApp/Instagram reader poster cards',
+  },
 ];
 
 export function resolveLogoSlotSource(
@@ -116,6 +123,9 @@ export function resolveSlotLogoSrc(
   }
   if (slot === 'mobileSidebar') {
     return mobileSidebarCustomUrl || circleUrl || STITCH_LOGO_URL;
+  }
+  if (slot === 'shareCards') {
+    return circleUrl || CLOUDINARY_STORE_PIN_LOGO_URL;
   }
   return circleUrl || STITCH_LOGO_URL;
 }

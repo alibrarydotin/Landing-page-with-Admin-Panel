@@ -879,7 +879,8 @@ export type LogoSlotKey =
   | 'adminSidebar'
   | 'adminLogin'
   | 'thermalBills'
-  | 'pdfReports';
+  | 'pdfReports'
+  | 'shareCards';
 
 export interface LandingThemeSettings {
   presetName: string;
