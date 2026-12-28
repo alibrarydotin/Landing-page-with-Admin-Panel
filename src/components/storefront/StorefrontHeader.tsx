@@ -13,6 +13,8 @@ import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { resolveCustomPages } from '../../utils/customPages';
 import { getServiceControlByRoute } from '../../utils/serviceControls';
 import { getButtonInlineStyle, getHeaderStyles } from '../../utils/themeEffects';
+import { resolveAppBranding } from '../../utils/appBranding';
+import { PWAInstallButton } from '../pwa/PWAInstallButton';
 
 interface StorefrontHeaderProps {
   activeRoute: StorefrontRoute;
@@ -335,6 +337,23 @@ export function StorefrontHeader({
               Theme Settings
             </button>
           )}
+
+          {!isAdminPreview && (() => {
+            const appBranding = resolveAppBranding(settings);
+            return (
+              <PWAInstallButton
+                compact
+                alwaysShow={appBranding.showHomeDownloadBanner}
+                showInstalledBadge
+                appIconUrl={
+                  appBranding.iosSquircleIconUrl ||
+                  appBranding.appleTouchIconUrl ||
+                  appBranding.appIconUrl
+                }
+                appName={appBranding.appName}
+              />
+            );
+          })()}
 
           <button
             type="button"

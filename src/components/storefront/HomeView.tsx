@@ -61,6 +61,7 @@ import { AdvertisementVideoSection } from './AdvertisementVideoSection';
 import { ComingSoonPreBookPayload, ComingSoonShowcase } from './ComingSoonShowcase';
 import { PartnerVenuesShowcase } from './PartnerVenuesShowcase';
 import { ProductCard } from './ProductCard';
+import { HomeAppDownloadSection } from '../pwa/HomeAppDownloadSection';
 
 interface HomeViewProps {
   settings: StoreSettings;
@@ -1459,6 +1460,9 @@ export function HomeView({
               </div>
             </div>
           )}
+
+          {/* Official Customizable Mobile App (PWA) Download Showcase */}
+          <HomeAppDownloadSection settings={settings} />
 
           {onOpenBrochures && (
             <div className="mt-8 rounded-3xl border border-[#D7C2B9]/80 bg-[#FFFDF9] p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">

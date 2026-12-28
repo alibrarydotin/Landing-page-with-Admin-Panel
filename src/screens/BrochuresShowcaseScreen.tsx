@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { EpubBookReader } from '../components/brochures/EpubBookReader';
 import { IssuuFlipbookReader } from '../components/brochures/IssuuFlipbookReader';
+import { PWAInstallButton } from '../components/pwa/PWAInstallButton';
+import { resolveAppBranding } from '../utils/appBranding';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { listPublicBrochures } from '../services/brochureService';
@@ -657,15 +659,33 @@ export function BrochuresShowcaseScreen({
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={onBackToWebsite}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#d6cfc2] bg-white/80 text-xs font-medium text-[#1c1917] hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Back to Website</span>
-            <span className="sm:hidden">Home</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {(() => {
+              const appBranding = resolveAppBranding(settings);
+              return (
+                <PWAInstallButton
+                  compact
+                  alwaysShow={appBranding.showHomeDownloadBanner}
+                  showInstalledBadge
+                  appIconUrl={
+                    appBranding.iosSquircleIconUrl ||
+                    appBranding.appleTouchIconUrl ||
+                    appBranding.appIconUrl
+                  }
+                  appName={appBranding.appName}
+                />
+              );
+            })()}
+            <button
+              type="button"
+              onClick={onBackToWebsite}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#d6cfc2] bg-white/80 text-xs font-medium text-[#1c1917] hover:bg-[#1c1917] hover:text-[#fbf9f5] hover:border-[#1c1917] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Back to Website</span>
+              <span className="sm:hidden">Home</span>
+            </button>
+          </div>
         </div>
       </header>
 

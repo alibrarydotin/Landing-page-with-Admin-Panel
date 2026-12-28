@@ -11,6 +11,7 @@ import { CentralMediaUploadDrawer } from '../components/media/CentralMediaUpload
 import { GoogleBucketSettingsCard } from '../components/GoogleBucketSettingsCard';
 import { parseGoogleMapEmbedInput } from '../components/StoreLocationMap';
 import { AdminStorefrontListsCard } from '../components/settings/AdminStorefrontListsCard';
+import { AppBrandingConfigCard } from '../components/settings/AppBrandingConfigCard';
 import { ThemeColorHistoryStudio } from '../components/ThemeColorHistoryStudio';
 import { AdminUserRole, useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -4219,6 +4220,7 @@ export function SettingsRolesScreen() {
             </div>
           </aside>
           </div>
+          <AppBrandingConfigCard />
           <AdminStorefrontListsCard />
         </div>
       )}

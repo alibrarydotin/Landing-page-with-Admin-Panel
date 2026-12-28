@@ -1082,7 +1082,26 @@ export interface StoreSettings {
   reviewHighlights?: StorefrontReviewHighlight[];
   craftPillars?: StorefrontCraftPillar[];
   advertisementVideos?: AdvertisementVideoItem[];
+  appBranding?: AppBrandingConfig;
   theme: LandingThemeSettings;
+}
+
+export interface AppBrandingConfig {
+  appName: string;
+  appTagline: string;
+  /** External HTTPS icon URL (never Base64) or default /icons/icon-512.png */
+  appIconUrl: string;
+  /** Dedicated custom iOS Squircle preview & primary icon source URL (HTTPS) */
+  iosSquircleIconUrl?: string;
+  /** Dedicated custom Android Circle preview & maskable icon source URL (HTTPS) */
+  androidCircleIconUrl?: string;
+  /** Optional custom generated icon URLs for exact PWA manifest slots */
+  icon192Url?: string;
+  icon512Url?: string;
+  iconMaskable512Url?: string;
+  appleTouchIconUrl?: string;
+  showHomeDownloadBanner: boolean;
+  updatedAtIso?: string;
 }
 
 export type CatalogueHeroEffect =

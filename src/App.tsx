@@ -48,6 +48,8 @@ import {
 import { setQuotaCloudFlushEnabled, setRuntimeUserIsAdmin } from './utils/firebaseQuotaTracker';
 import { resolveCustomPages } from './utils/customPages';
 import { sendAnalyticsHeartbeat, trackPageView } from './utils/trafficTracker';
+import { PWAStatusOverlays } from './components/pwa/PWAStatusOverlays';
+import { resolveAppBranding, syncDynamicPwaHeadAndManifest } from './utils/appBranding';
 
 function ActiveScreenRouter() {
   const { activeModule, setActiveModule, settings, selectedCustomPageId } = useOms();
@@ -179,7 +181,7 @@ function isBrochuresLocation(): boolean {
 
 function UnifiedAppRouter() {
   const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
-  const { activeModule } = useOms();
+  const { activeModule, settings } = useOms();
   const { config: firewallConfig } = useFirewallConfig();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     isAdminHash(window.location.hash)
@@ -187,6 +189,11 @@ function UnifiedAppRouter() {
   const [isBrochuresRoute, setIsBrochuresRoute] = useState<boolean>(() =>
     isBrochuresLocation()
   );
+
+  // Sync Admin-configured PWA icon, title & dynamic Blob-URL manifest on every branding change
+  useEffect(() => {
+    syncDynamicPwaHeadAndManifest(resolveAppBranding(settings));
+  }, [settings.appBranding]);
 
   useEffect(() => {
     const adminActive = Boolean(authReady && firebaseUser?.uid && isAuthorizedAdmin);
@@ -368,6 +375,7 @@ export default function App() {
           <UnifiedAppRouter />
         </OmsProvider>
       </AuthProvider>
+      <PWAStatusOverlays />
     </ErrorBoundary>
   );
 }
