@@ -3,6 +3,7 @@ import type { CloudStorageProviderId } from './oms';
 
 export type BrochureStorageProvider = 'cloudinary' | 'imagekit' | 'r2' | 'gcs';
 export type BrochureAccessType = 'FREE' | 'PAID';
+export type BrochureFileFormat = 'pdf' | 'epub';
 export type BrochureVideoHotspotMode =
   | 'autoplay_on_open'
   | 'subtle_blink_overlay'
@@ -71,10 +72,12 @@ export interface BrochureRecord {
   id: string;
   title: string;
   subtitle?: string;
+  author?: string;
   description?: string;
   category: string;
   published: boolean;
   featured: boolean;
+  fileFormat?: BrochureFileFormat;
   fileUrl: string;
   fileName?: string;
   fileSizeBytes?: number;
@@ -105,10 +108,12 @@ export interface BrochureFormDraft {
   id?: string;
   title: string;
   subtitle: string;
+  author: string;
   description: string;
   category: string;
   published: boolean;
   featured: boolean;
+  fileFormat: BrochureFileFormat;
   fileUrl: string;
   fileName: string;
   fileSizeBytes: number;
@@ -150,6 +155,17 @@ export function isDynamicWatermarkActive(
   brochure: Pick<BrochureRecord, 'dynamicWatermark' | 'watermarkEnabled'>
 ): boolean {
   return Boolean(brochure.dynamicWatermark || brochure.watermarkEnabled);
+}
+
+export function getBrochureFileFormat(
+  brochure: Pick<BrochureRecord, 'fileFormat' | 'fileName' | 'fileUrl'>
+): BrochureFileFormat {
+  if (brochure.fileFormat === 'epub') return 'epub';
+  if (brochure.fileFormat === 'pdf') return 'pdf';
+  const name = (brochure.fileName || '').toLowerCase();
+  const url = (brochure.fileUrl || '').split('?')[0].toLowerCase();
+  if (name.endsWith('.epub') || url.endsWith('.epub')) return 'epub';
+  return 'pdf';
 }
 
 export function toCloudRouterProvider(provider: BrochureStorageProvider): CloudStorageProviderId {

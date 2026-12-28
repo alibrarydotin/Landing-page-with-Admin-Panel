@@ -24,6 +24,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
+import { EpubBookReader } from '../components/brochures/EpubBookReader';
 import { IssuuFlipbookReader } from '../components/brochures/IssuuFlipbookReader';
 import { StudioVideoHotspotDesigner } from '../components/brochures/StudioVideoHotspotDesigner';
 import { useAuth } from '../context/AuthContext';
@@ -41,12 +42,14 @@ import {
   type BrochureFormDraft,
   type BrochureRecord,
   type BrochureStorageProvider,
+  getBrochureFileFormat,
   getBrochureProviderLabel,
   getEffectiveAccessType,
   isDynamicWatermarkActive,
   toCloudRouterProvider,
 } from '../types/brochure';
 import { formatPageSetSummary, parsePageRanges } from '../utils/brochureAccess';
+import { analyzeBrochureEpubFile, isEpubFile } from '../utils/brochureEpubHelper';
 import {
   analyzeBrochurePdfFile,
   compressCoverImageFile,
@@ -95,10 +98,12 @@ function createEmptyDraft(): BrochureFormDraft {
   return {
     title: '',
     subtitle: '',
+    author: '',
     description: '',
     category: 'Corporate',
     published: true,
     featured: false,
+    fileFormat: 'pdf',
     fileUrl: '',
     fileName: '',
     fileSizeBytes: 0,
@@ -123,14 +128,17 @@ function createEmptyDraft(): BrochureFormDraft {
 function recordToDraft(record: BrochureRecord): BrochureFormDraft {
   const accessType = getEffectiveAccessType(record);
   const wm = isDynamicWatermarkActive(record);
+  const fileFormat = getBrochureFileFormat(record);
   return {
     id: record.id,
     title: record.title,
     subtitle: record.subtitle || '',
+    author: record.author || '',
     description: record.description || '',
     category: record.category || 'Corporate',
     published: Boolean(record.published),
     featured: Boolean(record.featured),
+    fileFormat,
     fileUrl: record.fileUrl,
     fileName: record.fileName || '',
     fileSizeBytes: record.fileSizeBytes || 0,
@@ -138,7 +146,7 @@ function recordToDraft(record: BrochureRecord): BrochureFormDraft {
     providerFileId: record.providerFileId || '',
     resourceType: record.resourceType || 'raw',
     totalPages: record.totalPages || 1,
-    isLinearized: Boolean(record.isLinearized),
+    isLinearized: fileFormat === 'epub' ? true : Boolean(record.isLinearized),
     coverThumbnailUrl: record.coverThumbnailUrl || '',
     accessType,
     allowDownload: accessType === 'FREE' ? Boolean(record.allowDownload) : false,
@@ -154,6 +162,10 @@ function recordToDraft(record: BrochureRecord): BrochureFormDraft {
 
 function isPdfFile(file: File): boolean {
   return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+}
+
+function isSupportedBookFile(file: File): boolean {
+  return isPdfFile(file) || isEpubFile(file);
 }
 
 function BrochureCoverThumb({
@@ -453,8 +465,8 @@ export function BrochuresAdminScreen() {
     file: File,
     targetProvider?: BrochureStorageProvider
   ) => {
-    if (!isPdfFile(file)) {
-      setFormError('Please drop or select a valid PDF document (.pdf).');
+    if (!isSupportedBookFile(file)) {
+      setFormError('Please drop or select a valid PDF (.pdf) or EPUB (.epub) eBook.');
       return;
     }
 
@@ -468,12 +480,49 @@ export function BrochuresAdminScreen() {
     setLinearizationState('checking');
     setTitleSourceNote(null);
 
+    if (isEpubFile(file)) {
+      try {
+        const epubInfo = await analyzeBrochureEpubFile(file);
+        setTitleSourceNote(epubInfo.titleSource);
+        setDraft((prev) => ({
+          ...prev,
+          fileFormat: 'epub',
+          title: epubInfo.extractedTitle,
+          author: epubInfo.author || prev.author,
+          description: epubInfo.description || prev.description,
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          totalPages: epubInfo.chapterCount,
+          isLinearized: true,
+          coverThumbnailUrl: epubInfo.coverThumbnailUrl || prev.coverThumbnailUrl,
+          storageProvider: activeProvider,
+          fileUrl: '',
+          providerFileId: '',
+          videoHotspots: [],
+        }));
+        setInspectingPdf(false);
+        setLinearizationState('linearized');
+        setPendingUploadFile(file);
+        showToast?.(`EPUB analyzed: "${epubInfo.extractedTitle}" (${epubInfo.chapterCount} chapters).`);
+      } catch (err) {
+        setInspectingPdf(false);
+        setLinearizationState('idle');
+        setFormError(
+          err instanceof Error
+            ? `Could not inspect EPUB: ${err.message}`
+            : 'Could not read the selected EPUB file.'
+        );
+      }
+      return;
+    }
+
     try {
       const analysis = await analyzeBrochurePdfFile(file);
       setTitleSourceNote(analysis.titleSource);
 
       setDraft((prev) => ({
         ...prev,
+        fileFormat: 'pdf',
         title: analysis.extractedTitle,
         fileName: file.name,
         fileSizeBytes: file.size,
@@ -546,8 +595,8 @@ export function BrochuresAdminScreen() {
     setEmptyDragActive(false);
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
-    if (!isPdfFile(file)) {
-      showToast?.('Only .pdf files can be dropped here.');
+    if (!isSupportedBookFile(file)) {
+      showToast?.('Only .pdf and .epub files can be dropped here.');
       return;
     }
     openCreateModal();
@@ -558,8 +607,8 @@ export function BrochuresAdminScreen() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!isPdfFile(file)) {
-      showToast?.('Please select a valid .pdf file.');
+    if (!isSupportedBookFile(file)) {
+      showToast?.('Please select a valid .pdf or .epub file.');
       return;
     }
     openCreateModal();
@@ -826,15 +875,15 @@ export function BrochuresAdminScreen() {
             </div>
           )}
 
-          {/* Two-Column Studio Workspace */}
-          <div className="grid grid-cols-1 xl:grid-cols-[minmax(400px,490px)_minmax(0,1fr)] gap-6 items-start">
-            {/* LEFT COLUMN: Settings, PDF Upload & DRM Controls */}
-            <div className="bg-white border border-[#d6cfc2] p-5 space-y-6">
-              {/* Section 1: Interactive Drag & Drop PDF Zone + Auto-Linearize + Cloud Router */}
+          {/* Two-Column Studio Workspace (Fully Mobile-Responsive) */}
+          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,480px)_minmax(0,1fr)] gap-4 sm:gap-6 items-start">
+            {/* LEFT COLUMN: Settings, PDF/EPUB Upload & DRM Controls */}
+            <div className="bg-white border border-[#d6cfc2] p-4 sm:p-5 space-y-6 min-w-0">
+              {/* Section 1: Interactive Drag & Drop PDF/EPUB Zone + Cloud Router */}
               <section className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#e5ded3] pb-2">
                   <h3 className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#44403c]">
-                    1 · Drop PDF, Auto-Linearize &amp; Cloud Router
+                    1 · Drop PDF / EPUB &amp; Cloud Router
                   </h3>
                   <div className="flex items-center gap-2">
                     <label
@@ -853,7 +902,7 @@ export function BrochuresAdminScreen() {
                           storageProvider: e.target.value as BrochureStorageProvider,
                         }));
                       }}
-                      className="h-8 px-2.5 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                      className="h-8 px-2.5 bg-white border border-[#d6cfc2] text-xs text-[#1c1917] focus:outline-none focus:border-[#1c1917] max-w-full"
                     >
                       {STORAGE_TARGETS.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -867,7 +916,7 @@ export function BrochuresAdminScreen() {
                 <input
                   ref={pdfInputRef}
                   type="file"
-                  accept=".pdf,application/pdf"
+                  accept=".pdf,.epub,application/pdf,application/epub+zip"
                   onChange={handleSelectPdfFile}
                   className="hidden"
                 />
@@ -926,7 +975,7 @@ export function BrochuresAdminScreen() {
                     <div className="py-6 flex flex-col items-center justify-center gap-2.5 text-center">
                       <div className="w-6 h-6 border-2 border-[#1c1917]/20 border-t-[#1c1917] rounded-full animate-spin" />
                       <p className="text-xs font-medium text-[#1c1917]">
-                        Inspecting PDF metadata, page count, cover &amp; Fast Web View header…
+                        Inspecting book metadata, pages/chapters &amp; embedded cover…
                       </p>
                     </div>
                   ) : hasPreviewInfo ? (
@@ -937,16 +986,32 @@ export function BrochuresAdminScreen() {
                         coverUrl={draft.coverThumbnailUrl}
                         size="md"
                       />
-                      <div className="flex-1 min-w-0 space-y-2">
+                      <div className="flex-1 min-w-0 space-y-2 w-full">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <FileText className="w-4 h-4 text-[#1c1917] shrink-0" />
-                            <p className="text-sm font-medium text-[#1c1917] truncate">
-                              {draft.fileName || draft.title || 'Selected PDF'}
+                            <p className="text-sm font-medium text-[#1c1917] truncate max-w-full">
+                              {draft.fileName || draft.title || 'Selected Book'}
                             </p>
+                            <span
+                              className={`font-mono text-[9px] uppercase tracking-[0.12em] px-1.5 py-0.5 border shrink-0 ${
+                                draft.fileFormat === 'epub'
+                                  ? 'bg-violet-50 border-violet-300 text-violet-900'
+                                  : 'bg-stone-100 border-stone-300 text-stone-700'
+                              }`}
+                            >
+                              {draft.fileFormat === 'epub' ? 'EPUB' : 'PDF'}
+                            </span>
                           </div>
                           <p className="font-mono text-[11px] text-[#57534e] mt-0.5 tabular-nums">
-                            {draft.totalPages} {draft.totalPages === 1 ? 'Page' : 'Pages'}
+                            {draft.totalPages}{' '}
+                            {draft.fileFormat === 'epub'
+                              ? draft.totalPages === 1
+                                ? 'Chapter'
+                                : 'Chapters'
+                              : draft.totalPages === 1
+                                ? 'Page'
+                                : 'Pages'}
                             {draft.fileSizeBytes > 0
                               ? ` · ${formatFileBytes(draft.fileSizeBytes)}`
                               : ''}
@@ -965,7 +1030,11 @@ export function BrochuresAdminScreen() {
                         {linearizationState === 'linearized' && (
                           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-medium">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                            <span>Linearized (Fast Web View)</span>
+                            <span>
+                              {draft.fileFormat === 'epub'
+                                ? 'EPUB Verified & Ready'
+                                : 'Linearized (Fast Web View)'}
+                            </span>
                           </div>
                         )}
 
@@ -1069,7 +1138,7 @@ export function BrochuresAdminScreen() {
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[#d6cfc2] bg-white text-[#1c1917] text-[11px] font-medium hover:bg-[#f2eee7] cursor-pointer"
                             >
                               <UploadCloud className="w-3.5 h-3.5" />
-                              Replace PDF
+                              Replace File
                             </button>
                             <button
                               type="button"
@@ -1097,15 +1166,15 @@ export function BrochuresAdminScreen() {
                       <UploadCloud className="w-8 h-8 text-[#44403c] mx-auto mb-2.5" />
                       <p className="font-display text-lg text-[#1c1917] mb-1">
                         {modalDragActive
-                          ? 'Drop PDF to analyze & auto-linearize'
-                          : 'Drag & drop your PDF brochure here'}
+                          ? 'Drop PDF or EPUB to auto-extract metadata'
+                          : 'Drag & drop a PDF or EPUB eBook here'}
                       </p>
                       <p className="text-xs text-[#57534e] mb-3">
-                        Auto-extracts Title, Total Pages, Cover &amp; runs Fast Web View
-                        auto-linearization (up to 150 MB)
+                        Auto-extracts Title, Author, Cover, Pages/Chapters &amp; Fast Web View
+                        linearization for PDFs
                       </p>
                       <span className="inline-block px-3.5 py-1.5 border border-[#1c1917] text-[#1c1917] text-[11px] font-medium">
-                        Choose .pdf File
+                        Choose .pdf or .epub File
                       </span>
                     </div>
                   )}
@@ -1248,6 +1317,23 @@ export function BrochuresAdminScreen() {
                   </div>
 
                   <div className="sm:col-span-2">
+                    <label
+                      htmlFor="brochure-author"
+                      className="block text-xs font-medium text-[#1c1917] mb-1"
+                    >
+                      Author / Publisher {draft.fileFormat === 'epub' ? '(auto-extracted from EPUB)' : '(optional)'}
+                    </label>
+                    <input
+                      id="brochure-author"
+                      type="text"
+                      value={draft.author}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, author: e.target.value }))}
+                      placeholder="e.g., One More Scoop Editorial"
+                      className="w-full h-10 px-3 bg-white border border-[#d6cfc2] text-sm text-[#1c1917] focus:outline-none focus:border-[#1c1917]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label
                         htmlFor="brochure-description"
@@ -1298,7 +1384,9 @@ export function BrochuresAdminScreen() {
                       htmlFor="brochure-total-pages"
                       className="block text-xs font-medium text-[#1c1917] mb-1"
                     >
-                      Total Pages (auto-detected)
+                      {draft.fileFormat === 'epub'
+                        ? 'Total Chapters (auto-detected)'
+                        : 'Total Pages (auto-detected)'}
                     </label>
                     <input
                       id="brochure-total-pages"
@@ -1552,22 +1640,75 @@ export function BrochuresAdminScreen() {
               </section>
             </div>
 
-            {/* RIGHT COLUMN: Live Interactive Page Designer & Video Placer */}
+            {/* RIGHT COLUMN: Live Interactive Page Designer (PDF) OR EPUB Preview Card */}
             <div className="xl:sticky xl:top-20 min-w-0">
-              <StudioVideoHotspotDesigner
-                pdfFile={pendingUploadFile}
-                pdfUrl={draft.fileUrl}
-                totalPages={draft.totalPages}
-                hotspots={draft.videoHotspots}
-                onChange={(nextHotspots) =>
-                  setDraft((prev) => ({ ...prev, videoHotspots: nextHotspots }))
-                }
-                onTotalPagesDetected={(pages) =>
-                  setDraft((prev) =>
-                    prev.totalPages !== pages && pages > 0 ? { ...prev, totalPages: pages } : prev
-                  )
-                }
-              />
+              {draft.fileFormat === 'epub' ? (
+                <div className="bg-white border border-[#d6cfc2] p-6 sm:p-8 flex flex-col items-center text-center space-y-4">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.16em] px-2.5 py-1 bg-violet-50 border border-violet-200 text-violet-900">
+                    EPUB 3D Reflowable eBook
+                  </span>
+                  <BrochureCoverThumb
+                    title={draft.title || 'Untitled eBook'}
+                    category={draft.category}
+                    coverUrl={draft.coverThumbnailUrl}
+                    size="md"
+                  />
+                  <div className="space-y-1 max-w-sm">
+                    <h3 className="font-display text-2xl text-[#1c1917]">
+                      {draft.title || 'Untitled eBook'}
+                    </h3>
+                    {draft.author && (
+                      <p className="text-sm text-[#57534e]">by {draft.author}</p>
+                    )}
+                    <p className="font-mono text-xs text-[#78716c] tabular-nums">
+                      {draft.totalPages} {draft.totalPages === 1 ? 'Chapter' : 'Chapters'} ·{' '}
+                      {draft.accessType === 'PAID'
+                        ? `Paid DRM (Free: ${draft.freePreviewRanges || 'Ch 1'})`
+                        : 'Free Full Access'}
+                    </p>
+                  </div>
+                  <p className="text-xs text-[#57534e] max-w-md leading-relaxed">
+                    Opens in the dedicated <strong>3D Paginated EPUB Reader</strong> with custom
+                    typography (<span className="font-mono">Aa</span>), 5 eye-comfort themes,
+                    Chapters drawer, Yellow/Green/Pink highlighting, keyword search, and Studio
+                    Hindi &amp; English Audio Book narration.
+                  </p>
+                  {draft.fileUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewBrochure({
+                          ...(draft as unknown as BrochureRecord),
+                          id: editingRecord?.id || draft.id || 'preview-epub',
+                          createdByUid: firebaseUser?.uid || 'admin',
+                          updatedByUid: firebaseUser?.uid || 'admin',
+                          createdAtIso: new Date().toISOString(),
+                          updatedAtIso: new Date().toISOString(),
+                        })
+                      }
+                      className="inline-flex items-center gap-2 px-4 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium hover:bg-[#322d29] cursor-pointer"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      Preview in 3D EPUB Reader
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <StudioVideoHotspotDesigner
+                  pdfFile={pendingUploadFile}
+                  pdfUrl={draft.fileUrl}
+                  totalPages={draft.totalPages}
+                  hotspots={draft.videoHotspots}
+                  onChange={(nextHotspots) =>
+                    setDraft((prev) => ({ ...prev, videoHotspots: nextHotspots }))
+                  }
+                  onTotalPagesDetected={(pages) =>
+                    setDraft((prev) =>
+                      prev.totalPages !== pages && pages > 0 ? { ...prev, totalPages: pages } : prev
+                    )
+                  }
+                />
+              )}
             </div>
           </div>
         </form>
@@ -1706,7 +1847,7 @@ export function BrochuresAdminScreen() {
             <input
               ref={emptyDropInputRef}
               type="file"
-              accept=".pdf,application/pdf"
+              accept=".pdf,.epub,application/pdf,application/epub+zip"
               onChange={handleEmptyStateBrowse}
               className="hidden"
             />
@@ -1736,7 +1877,7 @@ export function BrochuresAdminScreen() {
                 setEmptyDragActive(false);
               }}
               onDrop={handleEmptyStateDrop}
-              className={`border-2 border-dashed py-14 px-6 text-center transition-colors cursor-pointer ${
+              className={`border-2 border-dashed py-12 sm:py-14 px-4 sm:px-6 text-center transition-colors cursor-pointer ${
                 emptyDragActive
                   ? 'border-[#1c1917] bg-[#f4efe6]'
                   : 'border-[#d6cfc2] bg-[#fcfbf8] hover:border-[#1c1917]/60 hover:bg-[#f7f3ec]'
@@ -1745,20 +1886,22 @@ export function BrochuresAdminScreen() {
               <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-[#1c1917] text-[#fbf9f5] flex items-center justify-center">
                 <UploadCloud className="w-6 h-6" />
               </div>
-              <h2 className="font-display text-2xl text-[#1c1917] mb-1.5">
-                {emptyDragActive ? 'Drop your PDF to begin' : 'Drag & Drop a PDF Brochure Here'}
+              <h2 className="font-display text-xl sm:text-2xl text-[#1c1917] mb-1.5">
+                {emptyDragActive
+                  ? 'Drop your PDF or EPUB to begin'
+                  : 'Drag & Drop a PDF Brochure or EPUB eBook'}
               </h2>
-              <p className="text-sm text-[#57534e] max-w-md mx-auto mb-5 leading-relaxed">
-                Drop any <span className="font-mono text-[#1c1917]">.pdf</span> file or click to
-                browse. Title, total pages, cover thumbnail, and in-browser Fast Web View
-                auto-linearization run automatically.
+              <p className="text-xs sm:text-sm text-[#57534e] max-w-md mx-auto mb-5 leading-relaxed">
+                Drop any <span className="font-mono text-[#1c1917]">.pdf</span> or{' '}
+                <span className="font-mono text-[#1c1917]">.epub</span> file to auto-extract Title,
+                Author, Description, Cover thumbnail, and Pages/Chapters.
               </p>
               <span className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium tracking-wide">
                 <CloudUpload className="w-4 h-4" />
-                Browse PDF to Upload
+                Browse PDF / EPUB
               </span>
               <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#a8a29e] mt-4">
-                Auto-linearizes PDFs up to 150 MB · Routes to Cloudinary by default
+                Multi-Cloud Router · Cloudinary, ImageKit &amp; Cloudflare R2
               </p>
             </div>
           </div>
@@ -1771,71 +1914,208 @@ export function BrochuresAdminScreen() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[880px]">
-              <thead>
-                <tr className="border-b border-[#e5ded3] bg-[#faf8f4] font-mono text-[10px] uppercase tracking-[0.16em] text-[#78716c]">
-                  <th className="py-3 px-4 font-medium">Edition</th>
-                  <th className="py-3 px-3 font-medium">Storage</th>
-                  <th className="py-3 px-3 font-medium text-right">Pages</th>
-                  <th className="py-3 px-3 font-medium">Tier Toggle</th>
-                  <th className="py-3 px-3 font-medium">Security / Access</th>
-                  <th className="py-3 px-3 font-medium">Status Toggle</th>
-                  <th className="py-3 px-4 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#eee9df] text-sm">
-                {filteredBrochures.map((item) => {
-                  const tier = getEffectiveAccessType(item);
-                  const rowBusy = busyRowId === item.id;
-                  return (
-                    <tr key={item.id} className="hover:bg-[#fcfbf8] transition-colors align-middle">
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-3.5 min-w-[230px]">
+          <>
+            {/* Mobile Responsive Card View (< 768px — Zero horizontal scroll/clipping) */}
+            <div className="md:hidden divide-y divide-[#eee9df]">
+              {filteredBrochures.map((item) => {
+                const tier = getEffectiveAccessType(item);
+                const fmt = getBrochureFileFormat(item);
+                const rowBusy = busyRowId === item.id;
+                return (
+                  <article key={item.id} className="p-4 space-y-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewBrochure(item)}
+                        aria-label={`Preview ${item.title}`}
+                        className="shrink-0 cursor-pointer"
+                      >
+                        <BrochureCoverThumb
+                          title={item.title}
+                          category={item.category}
+                          coverUrl={item.coverThumbnailUrl}
+                          size="sm"
+                        />
+                      </button>
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <button
                             type="button"
                             onClick={() => setPreviewBrochure(item)}
-                            title={`Preview "${item.title}" in Flipbook Reader`}
-                            aria-label={`Preview ${item.title}`}
-                            className="shrink-0 cursor-pointer transition-transform duration-150 hover:scale-105 hover:ring-2 hover:ring-[#1c1917]/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1c1917]/40"
+                            className="font-display text-base text-[#1c1917] text-left leading-tight hover:underline cursor-pointer line-clamp-1"
                           >
-                            <BrochureCoverThumb
-                              title={item.title}
-                              category={item.category}
-                              coverUrl={item.coverThumbnailUrl}
-                              size="sm"
-                            />
+                            {item.title}
                           </button>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setPreviewBrochure(item)}
-                                title={`Preview "${item.title}" in Flipbook Reader`}
-                                className="font-display text-base text-[#1c1917] truncate hover:underline text-left cursor-pointer"
-                              >
-                                {item.title}
-                              </button>
-                              {item.featured && (
-                                <Star
-                                  className="w-3.5 h-3.5 text-amber-600 fill-amber-500 shrink-0"
-                                  aria-label="Featured edition"
-                                />
-                              )}
-                            </div>
-                            <p className="text-[11px] text-[#78716c] truncate max-w-[270px]">
-                              {item.category}
-                              {item.isLinearized ? ' · Fast Web View' : ' · Standard PDF'}
-                            </p>
-                          </div>
+                          {item.featured && (
+                            <Star
+                              className="w-3.5 h-3.5 text-amber-600 fill-amber-500 shrink-0"
+                              aria-label="Featured edition"
+                            />
+                          )}
                         </div>
-                      </td>
-                      <td className="py-3.5 px-3 text-xs text-[#57534e] whitespace-nowrap">
-                        {getBrochureProviderLabel(item.storageProvider)}
-                      </td>
-                      <td className="py-3.5 px-3 font-mono text-xs tabular-nums text-[#1c1917] text-right whitespace-nowrap">
-                        {item.totalPages}
-                      </td>
+                        <div className="flex items-center flex-wrap gap-1.5 text-[10px]">
+                          <span
+                            className={`font-mono uppercase tracking-[0.1em] px-1.5 py-0.5 border ${
+                              fmt === 'epub'
+                                ? 'bg-violet-50 border-violet-300 text-violet-900'
+                                : 'bg-stone-100 border-stone-300 text-stone-700'
+                            }`}
+                          >
+                            {fmt === 'epub' ? 'EPUB' : 'PDF'}
+                          </span>
+                          <span className="text-[#78716c] truncate">
+                            {item.category} · {item.totalPages} {fmt === 'epub' ? 'ch' : 'pg'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#78716c] truncate">
+                          {item.author ? `${item.author} · ` : ''}
+                          {getBrochureProviderLabel(item.storageProvider)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#f2ede4]">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          disabled={rowBusy}
+                          onClick={() => handleQuickToggleAccess(item)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-mono uppercase tracking-[0.08em] border cursor-pointer disabled:opacity-50 ${
+                            tier === 'PAID'
+                              ? 'border-amber-700/35 bg-amber-50 text-amber-900'
+                              : 'border-emerald-700/30 bg-emerald-50 text-emerald-900'
+                          }`}
+                        >
+                          {tier === 'PAID' && <Lock className="w-2.5 h-2.5" />}
+                          {tier === 'PAID' ? 'Paid' : 'Free'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={rowBusy}
+                          onClick={() => handleQuickTogglePublished(item)}
+                          className={`px-2.5 py-1 text-[10px] font-medium border cursor-pointer disabled:opacity-50 ${
+                            item.published
+                              ? 'border-emerald-700/30 bg-white text-emerald-800'
+                              : 'border-[#d6cfc2] bg-[#f7f4ee] text-[#57534e]'
+                          }`}
+                        >
+                          {item.published ? 'Live' : 'Draft'}
+                        </button>
+                      </div>
+
+                      <div className="inline-flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewBrochure(item)}
+                          title="Preview"
+                          className="p-2 text-[#44403c] hover:text-[#1c1917] cursor-pointer"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          title="Edit"
+                          className="p-2 text-[#44403c] hover:text-[#1c1917] cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDelete(item)}
+                          title="Delete"
+                          className="p-2 text-[#78716c] hover:text-[#9f1239] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Desktop Editorial Table (>= 768px) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[820px]">
+                <thead>
+                  <tr className="border-b border-[#e5ded3] bg-[#faf8f4] font-mono text-[10px] uppercase tracking-[0.16em] text-[#78716c]">
+                    <th className="py-3 px-4 font-medium">Edition</th>
+                    <th className="py-3 px-3 font-medium">Storage</th>
+                    <th className="py-3 px-3 font-medium text-right">Pg / Ch</th>
+                    <th className="py-3 px-3 font-medium">Tier Toggle</th>
+                    <th className="py-3 px-3 font-medium">Security / Access</th>
+                    <th className="py-3 px-3 font-medium">Status Toggle</th>
+                    <th className="py-3 px-4 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#eee9df] text-sm">
+                  {filteredBrochures.map((item) => {
+                    const tier = getEffectiveAccessType(item);
+                    const fmt = getBrochureFileFormat(item);
+                    const rowBusy = busyRowId === item.id;
+                    return (
+                      <tr key={item.id} className="hover:bg-[#fcfbf8] transition-colors align-middle">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-3.5 min-w-[230px]">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewBrochure(item)}
+                              title={`Preview "${item.title}"`}
+                              aria-label={`Preview ${item.title}`}
+                              className="shrink-0 cursor-pointer transition-transform duration-150 hover:scale-105 hover:ring-2 focus-visible:outline-none focus-visible:ring-2"
+                            >
+                              <BrochureCoverThumb
+                                title={item.title}
+                                category={item.category}
+                                coverUrl={item.coverThumbnailUrl}
+                                size="sm"
+                              />
+                            </button>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewBrochure(item)}
+                                  title={`Preview "${item.title}"`}
+                                  className="font-display text-base text-[#1c1917] truncate hover:underline text-left cursor-pointer"
+                                >
+                                  {item.title}
+                                </button>
+                                <span
+                                  className={`font-mono text-[9px] uppercase tracking-[0.1em] px-1.5 py-0.5 border shrink-0 ${
+                                    fmt === 'epub'
+                                      ? 'bg-violet-50 border-violet-300 text-violet-900'
+                                      : 'bg-stone-100 border-stone-300 text-stone-700'
+                                  }`}
+                                >
+                                  {fmt === 'epub' ? 'EPUB' : 'PDF'}
+                                </span>
+                                {item.featured && (
+                                  <Star
+                                    className="w-3.5 h-3.5 text-amber-600 fill-amber-500 shrink-0"
+                                    aria-label="Featured edition"
+                                  />
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#78716c] truncate max-w-[270px]">
+                                {item.author ? `${item.author} · ` : ''}
+                                {item.category}
+                                {fmt === 'epub'
+                                  ? ' · 3D eBook'
+                                  : item.isLinearized
+                                    ? ' · Fast Web View'
+                                    : ' · Standard PDF'}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-[#57534e] whitespace-nowrap">
+                          {getBrochureProviderLabel(item.storageProvider)}
+                        </td>
+                        <td className="py-3.5 px-3 font-mono text-xs tabular-nums text-[#1c1917] text-right whitespace-nowrap">
+                          {item.totalPages}
+                        </td>
                       <td className="py-3.5 px-3 whitespace-nowrap">
                         <button
                           type="button"
@@ -1949,6 +2229,7 @@ export function BrochuresAdminScreen() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
@@ -1988,15 +2269,23 @@ export function BrochuresAdminScreen() {
         </div>
       )}
 
-      {/* Admin Flipbook Preview */}
-      {previewBrochure && (
-        <IssuuFlipbookReader
-          brochure={previewBrochure}
-          allowAdminBypass
-          visitorLabel={firebaseUser?.email || firebaseUser?.uid || undefined}
-          onClose={() => setPreviewBrochure(null)}
-        />
-      )}
+      {/* Admin Reader Preview (routes EPUB -> 3D EPUB Reader, PDF -> Flipbook Reader) */}
+      {previewBrochure &&
+        (getBrochureFileFormat(previewBrochure) === 'epub' ? (
+          <EpubBookReader
+            brochure={previewBrochure}
+            allowAdminBypass
+            visitorLabel={firebaseUser?.email || firebaseUser?.uid || undefined}
+            onClose={() => setPreviewBrochure(null)}
+          />
+        ) : (
+          <IssuuFlipbookReader
+            brochure={previewBrochure}
+            allowAdminBypass
+            visitorLabel={firebaseUser?.email || firebaseUser?.uid || undefined}
+            onClose={() => setPreviewBrochure(null)}
+          />
+        ))}
     </div>
   );
 }

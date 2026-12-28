@@ -89,6 +89,10 @@ interface AudioBookMiniPlayerProps {
   onAutoFlipNext: () => void;
   isVideoPlaying: boolean;
   onSpeakingChange?: (speaking: boolean) => void;
+  /** Optional adapter for EPUB books (returns ordered paragraphs for the given virtual page/chapter number). */
+  externalTextProvider?: (pageNumber: number) => Promise<string[]>;
+  /** Optional token that changes when the visible EPUB spread changes within the same chapter. */
+  externalSpreadToken?: string;
 }
 
 interface SpokenClause {
@@ -314,6 +318,8 @@ export function AudioBookMiniPlayer({
   onAutoFlipNext,
   isVideoPlaying,
   onSpeakingChange,
+  externalTextProvider,
+  externalSpreadToken,
 }: AudioBookMiniPlayerProps) {
   const [language, setLanguage] = useState<AudioBookLanguage>(() => {
     try {
@@ -415,8 +421,25 @@ export function AudioBookMiniPlayer({
 
   const spreadKey = useMemo(
     () =>
-      `${bookId}:${visiblePageNumbers.join('-')}:${freeVisiblePageNumbers.join('-')}:${language}:${narratorStyle}`,
-    [bookId, visiblePageNumbers, freeVisiblePageNumbers, language, narratorStyle]
+      `${bookId}:${visiblePageNumbers.join('-')}:${freeVisiblePageNumbers.join('-')}:${externalSpreadToken || ''}:${language}:${narratorStyle}`,
+    [bookId, visiblePageNumbers, freeVisiblePageNumbers, externalSpreadToken, language, narratorStyle]
+  );
+
+  const extractSourceForPage = useCallback(
+    async (pageNum: number): Promise<{ paragraphs: string[]; sentences: AudiobookSentenceItem[] }> => {
+      if (externalTextProvider) {
+        const rawParas = (await externalTextProvider(pageNum))
+          .map((p) => p.replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        return {
+          paragraphs: rawParas,
+          sentences: buildSentenceItemsFromParagraphs(pageNum, rawParas.map((p) => [p])),
+        };
+      }
+      if (!pdfDoc) return { paragraphs: [], sentences: [] };
+      return extractOrderedPageParagraphs(pdfDoc, pageNum);
+    },
+    [externalTextProvider, pdfDoc]
   );
 
   const isSpreadFullyProtected = visiblePageNumbers.length > 0 && freeVisiblePageNumbers.length === 0;
@@ -905,7 +928,7 @@ export function AudioBookMiniPlayer({
       fetchedFresh: boolean;
       extractedByPage: Map<number, string[]>;
     }> => {
-      if (!pdfDoc) {
+      if (!pdfDoc && !externalTextProvider) {
         return { allSentences: [], usedAnyCache: false, fetchedFresh: false, extractedByPage: new Map() };
       }
 
@@ -917,7 +940,7 @@ export function AudioBookMiniPlayer({
       for (const pageNum of freeVisiblePageNumbers) {
         if (signal.aborted) break;
 
-        if (targetLang === 'hi') {
+        if (targetLang === 'hi' && !externalSpreadToken) {
           const cached = readCachedHindiPage(bookId, pageNum);
           if (cached && cached.paragraphs.length > 0) {
             usedAnyCache = true;
@@ -930,7 +953,7 @@ export function AudioBookMiniPlayer({
           }
         }
 
-        const extracted = await extractOrderedPageParagraphs(pdfDoc, pageNum);
+        const extracted = await extractSourceForPage(pageNum);
         if (signal.aborted) break;
         if (extracted.paragraphs.length === 0) continue;
 
@@ -1034,14 +1057,16 @@ export function AudioBookMiniPlayer({
           throw new Error('Unable to translate this page to Hindi right now. Please switch to English.');
         }
 
-        saveCachedHindiPage(bookId, pageNum, hindiParagraphs);
+        if (!externalSpreadToken) {
+          saveCachedHindiPage(bookId, pageNum, hindiParagraphs);
+        }
         fetchedFresh = true;
         allSentences.push(...buildSentenceItemsFromParagraphs(pageNum, hindiParagraphs));
       }
 
       return { allSentences, usedAnyCache, fetchedFresh, extractedByPage };
     },
-    [pdfDoc, freeVisiblePageNumbers, bookId, bookTitle]
+    [pdfDoc, externalTextProvider, externalSpreadToken, extractSourceForPage, freeVisiblePageNumbers, bookId, bookTitle]
   );
 
   // Main spread loader: Studio-Grade Gemini Audio first (with IndexedDB cache), auto-fallback to zero-cost Neural voice
@@ -1055,7 +1080,7 @@ export function AudioBookMiniPlayer({
       fetchAbortRef.current?.abort();
       clearStudioObjectUrls();
 
-      if (!pdfDoc || isSpreadFullyProtected || freeVisiblePageNumbers.length === 0) {
+      if ((!pdfDoc && !externalTextProvider) || isSpreadFullyProtected || freeVisiblePageNumbers.length === 0) {
         setSentences([]);
         setCurrentIdx(0);
         setIsPreparing(false);
@@ -1073,35 +1098,37 @@ export function AudioBookMiniPlayer({
         // Check IndexedDB cache FIRST for all free visible pages (instant zero-API replay!)
         const cachedTracks: StudioPageTrack[] = [];
         const cachedSentences: AudiobookSentenceItem[] = [];
-        let allPagesHitStudioCache = true;
+        let allPagesHitStudioCache = !externalSpreadToken;
 
-        for (const pageNum of freeVisiblePageNumbers) {
-          const hit = await readCachedStudioAudio(bookId, pageNum, targetLang, targetStyle);
-          if (controller.signal.aborted) return;
-          if (!hit) {
-            allPagesHitStudioCache = false;
-            break;
+        if (allPagesHitStudioCache) {
+          for (const pageNum of freeVisiblePageNumbers) {
+            const hit = await readCachedStudioAudio(bookId, pageNum, targetLang, targetStyle);
+            if (controller.signal.aborted) return;
+            if (!hit) {
+              allPagesHitStudioCache = false;
+              break;
+            }
+            const scriptParas =
+              hit.scriptParagraphs && hit.scriptParagraphs.length > 0
+                ? hit.scriptParagraphs
+                : null;
+            const pageSentences = scriptParas
+              ? buildSentenceItemsFromParagraphs(pageNum, scriptParas)
+              : (await extractSourceForPage(pageNum)).sentences;
+            const startSentenceIdx = cachedSentences.length;
+            cachedSentences.push(...pageSentences);
+            const endSentenceIdx = Math.max(startSentenceIdx, cachedSentences.length - 1);
+            const objUrl = URL.createObjectURL(hit.blob);
+            studioUrlsToRevokeRef.current.push(objUrl);
+            cachedTracks.push({
+              pageNumber: pageNum,
+              url: objUrl,
+              voice: hit.voice || 'Studio',
+              cached: true,
+              startSentenceIdx,
+              endSentenceIdx,
+            });
           }
-          const scriptParas =
-            hit.scriptParagraphs && hit.scriptParagraphs.length > 0
-              ? hit.scriptParagraphs
-              : null;
-          const pageSentences = scriptParas
-            ? buildSentenceItemsFromParagraphs(pageNum, scriptParas)
-            : (await extractOrderedPageParagraphs(pdfDoc, pageNum)).sentences;
-          const startSentenceIdx = cachedSentences.length;
-          cachedSentences.push(...pageSentences);
-          const endSentenceIdx = Math.max(startSentenceIdx, cachedSentences.length - 1);
-          const objUrl = URL.createObjectURL(hit.blob);
-          studioUrlsToRevokeRef.current.push(objUrl);
-          cachedTracks.push({
-            pageNumber: pageNum,
-            url: objUrl,
-            voice: hit.voice || 'Studio',
-            cached: true,
-            startSentenceIdx,
-            endSentenceIdx,
-          });
         }
 
         if (allPagesHitStudioCache && cachedTracks.length > 0) {
@@ -1144,29 +1171,34 @@ export function AudioBookMiniPlayer({
           for (const pageNum of freeVisiblePageNumbers) {
             if (controller.signal.aborted) return;
 
-            // Check single-page IndexedDB cache first
-            const hit = await readCachedStudioAudio(bookId, pageNum, targetLang, targetStyle);
-            if (controller.signal.aborted) return;
-            if (hit && hit.scriptParagraphs && hit.scriptParagraphs.length > 0) {
-              const pSents = buildSentenceItemsFromParagraphs(pageNum, hit.scriptParagraphs);
-              const startSentenceIdx = builtSentences.length;
-              builtSentences.push(...pSents);
-              const endSentenceIdx = Math.max(startSentenceIdx, builtSentences.length - 1);
-              const objUrl = URL.createObjectURL(hit.blob);
-              studioUrlsToRevokeRef.current.push(objUrl);
-              builtTracks.push({
-                pageNumber: pageNum,
-                url: objUrl,
-                voice: hit.voice || 'Studio',
-                cached: true,
-                startSentenceIdx,
-                endSentenceIdx,
-              });
-              continue;
+            // Check single-page IndexedDB cache first (PDF pages only; EPUB spreads vary dynamically by font size)
+            if (!externalSpreadToken) {
+              const hit = await readCachedStudioAudio(bookId, pageNum, targetLang, targetStyle);
+              if (controller.signal.aborted) return;
+              if (hit && hit.scriptParagraphs && hit.scriptParagraphs.length > 0) {
+                const pSents = buildSentenceItemsFromParagraphs(pageNum, hit.scriptParagraphs);
+                const startSentenceIdx = builtSentences.length;
+                builtSentences.push(...pSents);
+                const endSentenceIdx = Math.max(startSentenceIdx, builtSentences.length - 1);
+                const objUrl = URL.createObjectURL(hit.blob);
+                studioUrlsToRevokeRef.current.push(objUrl);
+                builtTracks.push({
+                  pageNumber: pageNum,
+                  url: objUrl,
+                  voice: hit.voice || 'Studio',
+                  cached: true,
+                  startSentenceIdx,
+                  endSentenceIdx,
+                });
+                continue;
+              }
             }
 
             // Extract text (reuse cached Hindi text if we already translated this page)
-            const cachedHi = targetLang === 'hi' ? readCachedHindiPage(bookId, pageNum) : null;
+            const cachedHi =
+              targetLang === 'hi' && !externalSpreadToken
+                ? readCachedHindiPage(bookId, pageNum)
+                : null;
             let reqParagraphs: string[] = [];
             let scriptAlreadyTranslated = false;
 
@@ -1176,7 +1208,7 @@ export function AudioBookMiniPlayer({
                 .filter(Boolean);
               scriptAlreadyTranslated = true;
             } else {
-              const extracted = await extractOrderedPageParagraphs(pdfDoc, pageNum);
+              const extracted = await extractSourceForPage(pageNum);
               if (controller.signal.aborted) return;
               reqParagraphs = extracted.paragraphs;
             }
@@ -1233,20 +1265,22 @@ export function AudioBookMiniPlayer({
                   ? data.scriptParagraphs
                   : reqParagraphs.map((p) => [p]);
 
-              if (targetLang === 'hi') {
+              if (targetLang === 'hi' && !externalSpreadToken) {
                 saveCachedHindiPage(bookId, pageNum, scriptParas);
               }
-              await saveCachedStudioAudio({
-                bookId,
-                pageNumber: pageNum,
-                language: targetLang,
-                style: targetStyle,
-                speedAtSave: speedRef.current,
-                voice: data.voice || 'Studio',
-                mimeType,
-                blob: wavBlob,
-                scriptParagraphs: scriptParas,
-              });
+              if (!externalSpreadToken) {
+                await saveCachedStudioAudio({
+                  bookId,
+                  pageNumber: pageNum,
+                  language: targetLang,
+                  style: targetStyle,
+                  speedAtSave: speedRef.current,
+                  voice: data.voice || 'Studio',
+                  mimeType,
+                  blob: wavBlob,
+                  scriptParagraphs: scriptParas,
+                });
+              }
               anyFreshFromServer = !data.cached;
 
               const pSents = buildSentenceItemsFromParagraphs(pageNum, scriptParas);
@@ -1356,6 +1390,9 @@ export function AudioBookMiniPlayer({
     },
     [
       pdfDoc,
+      externalTextProvider,
+      externalSpreadToken,
+      extractSourceForPage,
       isSpreadFullyProtected,
       freeVisiblePageNumbers,
       bookId,

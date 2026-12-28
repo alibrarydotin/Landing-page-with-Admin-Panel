@@ -2258,10 +2258,12 @@ service cloud.firestore {
           'id',
           'title',
           'subtitle',
+          'author',
           'description',
           'category',
           'published',
           'featured',
+          'fileFormat',
           'fileUrl',
           'fileName',
           'fileSizeBytes',
@@ -2290,10 +2292,12 @@ service cloud.firestore {
         data.id is string && data.id == brochureId && isValidId(data.id) &&
         isStr(data.title, 1, 160) &&
         isOptStr(data, 'subtitle', 280) &&
+        isOptStr(data, 'author', 160) &&
         isOptStr(data, 'description', 1200) &&
         isStr(data.category, 1, 60) &&
         data.published is bool &&
         data.featured is bool &&
+        (!('fileFormat' in data) || (data.fileFormat is string && data.fileFormat in ['pdf', 'epub'])) &&
         isStr(data.fileUrl, 1, 2048) &&
         (data.fileUrl.matches('^https://.*') || data.fileUrl.matches('^/api/.*')) &&
         isOptStr(data, 'fileName', 200) &&

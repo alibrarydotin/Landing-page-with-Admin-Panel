@@ -17,11 +17,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { EpubBookReader } from '../components/brochures/EpubBookReader';
 import { IssuuFlipbookReader } from '../components/brochures/IssuuFlipbookReader';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { listPublicBrochures } from '../services/brochureService';
-import { type BrochureRecord, getEffectiveAccessType } from '../types/brochure';
+import {
+  type BrochureRecord,
+  getBrochureFileFormat,
+  getEffectiveAccessType,
+} from '../types/brochure';
 import type { StorefrontRoute } from '../types/storefront';
 import {
   createUserStack,
@@ -932,9 +937,20 @@ export function BrochuresShowcaseScreen({
                                 <h3 className="font-display text-[13px] sm:text-sm leading-tight text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-1">
                                   {item.title}
                                 </h3>
-                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[#78716c]">
-                                  <span className="font-mono tabular-nums truncate">
-                                    {item.totalPages} {item.totalPages === 1 ? 'pg' : 'pgs'}
+                                <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[10px] text-[#78716c]">
+                                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                    <span
+                                      className={`font-mono text-[8px] uppercase tracking-[0.08em] px-1 py-px rounded-[2px] border shrink-0 ${
+                                        getBrochureFileFormat(item) === 'epub'
+                                          ? 'bg-violet-50 border-violet-300/80 text-violet-900'
+                                          : 'bg-[#f2ede4] border-[#d6cfc2] text-[#57534e]'
+                                      }`}
+                                    >
+                                      {getBrochureFileFormat(item) === 'epub' ? 'EPUB' : 'PDF'}
+                                    </span>
+                                    <span className="font-mono tabular-nums truncate">
+                                      {item.totalPages} {getBrochureFileFormat(item) === 'epub' ? 'ch' : item.totalPages === 1 ? 'pg' : 'pgs'}
+                                    </span>
                                   </span>
                                   <span
                                     className={`inline-flex items-center gap-0.5 font-mono uppercase tracking-[0.1em] font-medium px-1.5 py-0.5 rounded-[2px] shrink-0 ${
@@ -1266,9 +1282,20 @@ export function BrochuresShowcaseScreen({
                                         <p className="font-display text-[13px] sm:text-sm leading-tight text-[#1c1917] group-hover:underline underline-offset-2 line-clamp-1">
                                           {book.title}
                                         </p>
-                                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[#78716c]">
-                                          <span className="font-mono tabular-nums truncate">
-                                            {book.totalPages} {book.totalPages === 1 ? 'pg' : 'pgs'}
+                                        <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[10px] text-[#78716c]">
+                                          <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                            <span
+                                              className={`font-mono text-[8px] uppercase tracking-[0.08em] px-1 py-px rounded-[2px] border shrink-0 ${
+                                                getBrochureFileFormat(book) === 'epub'
+                                                  ? 'bg-violet-50 border-violet-300/80 text-violet-900'
+                                                  : 'bg-[#f2ede4] border-[#d6cfc2] text-[#57534e]'
+                                              }`}
+                                            >
+                                              {getBrochureFileFormat(book) === 'epub' ? 'EPUB' : 'PDF'}
+                                            </span>
+                                            <span className="font-mono tabular-nums truncate">
+                                              {book.totalPages} {getBrochureFileFormat(book) === 'epub' ? 'ch' : book.totalPages === 1 ? 'pg' : 'pgs'}
+                                            </span>
                                           </span>
                                           {isPremium ? (
                                             <span className="inline-flex items-center gap-0.5 font-mono uppercase tracking-[0.1em] font-medium px-1.5 py-0.5 rounded-[2px] bg-amber-100/90 text-amber-900 border border-amber-300/70 shrink-0">
@@ -1344,9 +1371,24 @@ export function BrochuresShowcaseScreen({
                   <span className="font-mono text-[10px] uppercase tracking-[0.14em] px-2 py-0.5 bg-[#f2ede4] border border-[#d6cfc2] text-[#44403c]">
                     {quickViewBook.category}
                   </span>
+                  <span
+                    className={`font-mono text-[10px] uppercase tracking-[0.12em] font-medium px-2 py-0.5 border ${
+                      getBrochureFileFormat(quickViewBook) === 'epub'
+                        ? 'bg-violet-50 border-violet-300 text-violet-900'
+                        : 'bg-stone-100 border-stone-300 text-stone-700'
+                    }`}
+                  >
+                    {getBrochureFileFormat(quickViewBook) === 'epub' ? 'EPUB' : 'PDF'}
+                  </span>
                   <span className="font-mono text-[10px] tabular-nums text-[#78716c]">
                     {quickViewBook.totalPages}{' '}
-                    {quickViewBook.totalPages === 1 ? 'Page' : 'Pages'}
+                    {getBrochureFileFormat(quickViewBook) === 'epub'
+                      ? quickViewBook.totalPages === 1
+                        ? 'Chapter'
+                        : 'Chapters'
+                      : quickViewBook.totalPages === 1
+                        ? 'Page'
+                        : 'Pages'}
                   </span>
                   <span
                     className={`inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] font-medium px-2 py-0.5 ${
@@ -1366,6 +1408,11 @@ export function BrochuresShowcaseScreen({
                   <h2 className="font-display text-2xl sm:text-3xl leading-tight text-[#1c1917] text-balance">
                     {quickViewBook.title}
                   </h2>
+                  {quickViewBook.author && (
+                    <p className="text-xs font-medium text-[#78716c] mt-1">
+                      by {quickViewBook.author}
+                    </p>
+                  )}
                   {quickViewBook.subtitle && (
                     <p className="text-sm text-[#57534e] mt-1.5 leading-relaxed">
                       {quickViewBook.subtitle}
@@ -1482,15 +1529,18 @@ export function BrochuresShowcaseScreen({
                     )}
                   </div>
 
-                  {/* Strictly enforce DRM: show Download PDF ONLY when FREE AND allowDownload === true */}
+                  {/* Strictly enforce DRM: show Download ONLY when FREE AND allowDownload === true */}
                   {quickViewCanDownload && (
                     <a
                       href={quickViewBook.fileUrl}
-                      download={quickViewBook.fileName || `${quickViewBook.title}.pdf`}
+                      download={
+                        quickViewBook.fileName ||
+                        `${quickViewBook.title}.${getBrochureFileFormat(quickViewBook)}`
+                      }
                       className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-[#d6cfc2] bg-white text-[#1c1917] text-xs font-medium hover:border-[#1c1917] hover:bg-[#f4efe6] transition-colors whitespace-nowrap"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      Download PDF
+                      Download {getBrochureFileFormat(quickViewBook) === 'epub' ? 'EPUB' : 'PDF'}
                     </a>
                   )}
                 </div>
@@ -1507,16 +1557,26 @@ export function BrochuresShowcaseScreen({
         </div>
       )}
 
-      {activeReader && (
-        <IssuuFlipbookReader
-          brochure={activeReader.brochure}
-          initialPage={activeReader.initialPage}
-          visitorLabel={visitorWatermarkIdentity}
-          onPageChange={handleReaderPageChange}
-          onClose={closeBrochureReader}
-          onContactUnlock={handleOpenContact}
-        />
-      )}
+      {activeReader &&
+        (getBrochureFileFormat(activeReader.brochure) === 'epub' ? (
+          <EpubBookReader
+            brochure={activeReader.brochure}
+            initialPage={activeReader.initialPage}
+            visitorLabel={visitorWatermarkIdentity}
+            onPageChange={handleReaderPageChange}
+            onClose={closeBrochureReader}
+            onContactUnlock={handleOpenContact}
+          />
+        ) : (
+          <IssuuFlipbookReader
+            brochure={activeReader.brochure}
+            initialPage={activeReader.initialPage}
+            visitorLabel={visitorWatermarkIdentity}
+            onPageChange={handleReaderPageChange}
+            onClose={closeBrochureReader}
+            onContactUnlock={handleOpenContact}
+          />
+        ))}
     </div>
   );
 }

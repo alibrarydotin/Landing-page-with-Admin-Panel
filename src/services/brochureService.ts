@@ -150,7 +150,7 @@ export async function saveBrochureRecord(
   }
   const fileUrl = draft.fileUrl.trim();
   if (!fileUrl || (!fileUrl.startsWith('https://') && !fileUrl.startsWith('/api/'))) {
-    throw new Error('Please upload a PDF file first so a valid HTTPS file URL is available.');
+    throw new Error('Please upload a PDF or EPUB file first so a valid HTTPS file URL is available.');
   }
 
   const id = existing?.id || draft.id || generateBrochureId(title);
@@ -162,15 +162,18 @@ export async function saveBrochureRecord(
   );
   const accessType: BrochureAccessType = draft.accessType === 'PAID' ? 'PAID' : 'FREE';
   const dynamicWatermark = Boolean(draft.dynamicWatermark || draft.watermarkEnabled);
+  const fileFormat = draft.fileFormat === 'epub' ? 'epub' : 'pdf';
 
   const payload: Record<string, unknown> = {
     id,
     title,
     subtitle: draft.subtitle.trim().slice(0, 280),
+    author: (draft.author || '').trim().slice(0, 160),
     description: (draft.description || '').trim().slice(0, 1200),
     category: (draft.category.trim() || 'Corporate').slice(0, 60),
     published: Boolean(draft.published),
     featured: Boolean(draft.featured),
+    fileFormat,
     fileUrl: fileUrl.slice(0, 2048),
     fileName: draft.fileName.trim().slice(0, 200),
     fileSizeBytes: Math.max(0, Math.min(200_000_000, Math.floor(Number(draft.fileSizeBytes) || 0))),
@@ -178,7 +181,7 @@ export async function saveBrochureRecord(
     providerFileId: draft.providerFileId.trim().slice(0, 512),
     resourceType: draft.resourceType || 'raw',
     totalPages,
-    isLinearized: Boolean(draft.isLinearized),
+    isLinearized: fileFormat === 'epub' ? true : Boolean(draft.isLinearized),
     coverThumbnailUrl: draft.coverThumbnailUrl.trim().slice(0, 200000),
     accessType,
     allowDownload: accessType === 'FREE' ? Boolean(draft.allowDownload) : false,

@@ -280,7 +280,7 @@ type ExternalMediaProviderId = 'cloudinary' | 'cloudflare-r2' | 'imagekit';
 const MEDIA_UPLOADER_ROLES = new Set(['Store Owner', 'Outlet Manager']);
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']);
 const ALLOWED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
-const ALLOWED_DOC_MIMES = new Set(['application/pdf']);
+const ALLOWED_DOC_MIMES = new Set(['application/pdf', 'application/epub+zip']);
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 const MAX_DOC_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -309,11 +309,16 @@ function classifyMediaMime(mimeRaw: string): {
     return { ok: true, kind: 'video', maxBytes: MAX_VIDEO_BYTES, ext };
   }
   if (ALLOWED_DOC_MIMES.has(mime)) {
-    return { ok: true, kind: 'document', maxBytes: MAX_DOC_BYTES, ext: '.pdf' };
+    return {
+      ok: true,
+      kind: 'document',
+      maxBytes: MAX_DOC_BYTES,
+      ext: mime === 'application/epub+zip' ? '.epub' : '.pdf',
+    };
   }
   return {
     ok: false,
-    error: 'Unsupported file type. Allowed: JPG, PNG, WEBP, SVG, MP4, WEBM, MOV, and PDF.',
+    error: 'Unsupported file type. Allowed: JPG, PNG, WEBP, SVG, MP4, WEBM, MOV, PDF, and EPUB.',
   };
 }
 
@@ -1446,7 +1451,10 @@ async function startServer() {
           const fileKind: 'image' | 'video' | 'document' =
             mime.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(nameLower)
               ? 'video'
-              : mime === 'application/pdf' || nameLower.endsWith('.pdf')
+              : mime === 'application/pdf' ||
+                  mime === 'application/epub+zip' ||
+                  nameLower.endsWith('.pdf') ||
+                  nameLower.endsWith('.epub')
                 ? 'document'
                 : 'image';
           const folderParts = String(f.filePath || '').split('/').filter(Boolean);
@@ -1464,7 +1472,9 @@ async function startServer() {
               (fileKind === 'video'
                 ? 'video/mp4'
                 : fileKind === 'document'
-                  ? 'application/pdf'
+                  ? nameLower.endsWith('.epub')
+                    ? 'application/epub+zip'
+                    : 'application/pdf'
                   : nameLower.endsWith('.png')
                     ? 'image/png'
                     : nameLower.endsWith('.webp')
@@ -1562,7 +1572,9 @@ async function startServer() {
                   ? 'video/quicktime'
                   : 'video/mp4'
               : fileKind === 'document'
-                ? 'application/pdf'
+                ? format === 'epub' || rawName.toLowerCase().endsWith('.epub')
+                  ? 'application/epub+zip'
+                  : 'application/pdf'
                 : format === 'png'
                   ? 'image/png'
                   : format === 'webp'

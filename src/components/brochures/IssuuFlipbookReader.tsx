@@ -18,6 +18,7 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Palette,
   RefreshCw,
   ScanSearch,
@@ -1200,6 +1201,7 @@ export function IssuuFlipbookReader({
   const spreadWrapperRef = useRef<HTMLDivElement | null>(null);
   const backdropBtnRef = useRef<HTMLDivElement | null>(null);
   const shareBtnRef = useRef<HTMLDivElement | null>(null);
+  const mobileMoreBtnRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const pageCacheRef = useRef<Map<number, CachedPageBitmap>>(new Map());
   const flipRafRef = useRef<number | null>(null);
@@ -1291,6 +1293,7 @@ export function IssuuFlipbookReader({
 
   // Share popover state
   const [shareOpen, setShareOpen] = useState<boolean>(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
   const [shareStartAtPage, setShareStartAtPage] = useState<boolean>(true);
   const [shareCopied, setShareCopied] = useState<boolean>(false);
 
@@ -2694,6 +2697,8 @@ export function IssuuFlipbookReader({
       if (e.key === 'Escape') {
         if (thumbnailGridOpen) {
           setThumbnailGridOpen(false);
+        } else if (mobileMoreOpen) {
+          setMobileMoreOpen(false);
         } else if (paletteOpen) {
           setPaletteOpen(false);
         } else if (shareOpen) {
@@ -2747,6 +2752,7 @@ export function IssuuFlipbookReader({
     onClose,
     paletteOpen,
     shareOpen,
+    mobileMoreOpen,
     searchOpen,
     thumbnailGridOpen,
     isPaidProtected,
@@ -2756,7 +2762,7 @@ export function IssuuFlipbookReader({
 
   // Close popovers on outside click
   useEffect(() => {
-    if (!paletteOpen && !shareOpen) return;
+    if (!paletteOpen && !shareOpen && !mobileMoreOpen) return;
     const onClickOutside = (e: MouseEvent) => {
       if (paletteOpen && backdropBtnRef.current && !backdropBtnRef.current.contains(e.target as Node)) {
         setPaletteOpen(false);
@@ -2764,10 +2770,13 @@ export function IssuuFlipbookReader({
       if (shareOpen && shareBtnRef.current && !shareBtnRef.current.contains(e.target as Node)) {
         setShareOpen(false);
       }
+      if (mobileMoreOpen && mobileMoreBtnRef.current && !mobileMoreBtnRef.current.contains(e.target as Node)) {
+        setMobileMoreOpen(false);
+      }
     };
     window.addEventListener('mousedown', onClickOutside);
     return () => window.removeEventListener('mousedown', onClickOutside);
-  }, [paletteOpen, shareOpen]);
+  }, [paletteOpen, shareOpen, mobileMoreOpen]);
 
   // Body scroll lock while reader modal is open
   useEffect(() => {
@@ -2981,6 +2990,7 @@ export function IssuuFlipbookReader({
       searchOpen ||
       shareOpen ||
       paletteOpen ||
+      mobileMoreOpen ||
       thumbnailGridOpen ||
       audioBookOpen ||
       snipToolOpen ||
@@ -2993,6 +3003,7 @@ export function IssuuFlipbookReader({
     searchOpen,
     shareOpen,
     paletteOpen,
+    mobileMoreOpen,
     thumbnailGridOpen,
     audioBookOpen,
     snipToolOpen,
@@ -4247,7 +4258,7 @@ export function IssuuFlipbookReader({
         })()}
 
         {/* Controls Row: Left page counter | Center Thumbnail Grid + Zoom slider | Right Text, Search, Share, Backdrop Lock, Fullscreen */}
-        <div className="h-[52px] px-3 sm:px-5 flex items-center justify-between gap-2">
+        <div className="h-[52px] px-2 sm:px-5 flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
           {/* Left: Compact Page Counter (4-5 / 5 or 1 / 140) */}
           <form onSubmit={handlePageJumpSubmit} className="flex items-center gap-1 shrink-0 min-w-0">
             <span className="hidden sm:inline font-mono text-xs tabular-nums text-[#f5f2eb]/95 whitespace-nowrap">
@@ -4267,26 +4278,29 @@ export function IssuuFlipbookReader({
                   setPageJumpInput(String(primaryPageNumber));
                 }
               }}
-              className="sm:hidden w-9 h-7 bg-white/10 border border-white/15 text-center font-mono text-xs tabular-nums text-[#f5f2eb] focus:outline-none focus:border-white/40"
+              className="sm:hidden w-8 h-7 bg-white/10 border border-white/15 rounded-sm text-center font-mono text-xs tabular-nums text-[#f5f2eb] focus:outline-none focus:border-white/40"
             />
-            <span className="font-mono text-xs tabular-nums text-[#f5f2eb]/55 whitespace-nowrap">
+            <span className="font-mono text-[11px] sm:text-xs tabular-nums text-[#f5f2eb]/55 whitespace-nowrap">
               / {detectedTotalPages}
             </span>
           </form>
 
           {/* Center: Thumbnail Grid Icon directly next to - / + Zoom Slider & Percentage Badge */}
-          <div className="flex items-center justify-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center justify-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => setThumbnailGridOpen((v) => !v)}
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setThumbnailGridOpen((v) => !v);
+              }}
               aria-label="Toggle page thumbnails"
               aria-pressed={thumbnailGridOpen}
-              className={`w-8 h-8 flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+              className={`w-8 h-8 flex items-center justify-center cursor-pointer transition-colors shrink-0 rounded-sm ${
                 thumbnailGridOpen ? 'bg-white/20 text-white' : 'hover:bg-white/10 text-[#f5f2eb]/85'
               }`}
               title="Page thumbnails"
             >
-              <LayoutGrid className="w-4 h-4" />
+              <LayoutGrid className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
             </button>
 
             <div className="hidden sm:block w-px h-4 bg-white/15 shrink-0" />
@@ -4347,8 +4361,8 @@ export function IssuuFlipbookReader({
             </div>
           </div>
 
-        {/* Right: Spread Mode, Accessible Text, Search, Share (Start at), Backdrop Color Lock & Fullscreen */}
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+        {/* Right: Spread Mode, Accessible Text, Audio Book, Loupe, Snip, Search, Share, Backdrop, Fullscreen & Mobile More Menu */}
+        <div className="flex items-center gap-1.5 sm:gap-1 shrink-0">
           {!isNarrowPortrait && !isSinglePagePdf && (
             <button
               type="button"
@@ -4371,7 +4385,7 @@ export function IssuuFlipbookReader({
               disabled={spreadHasProtectedPage}
               onClick={() => setAccessibleMode((v) => !v)}
               aria-pressed={accessibleMode && !spreadHasProtectedPage}
-              className={`inline-flex items-center gap-1 px-2 h-8 text-xs transition-colors whitespace-nowrap ${
+              className={`hidden sm:inline-flex items-center gap-1 px-2 h-8 text-xs transition-colors whitespace-nowrap ${
                 spreadHasProtectedPage
                   ? 'opacity-35 cursor-not-allowed text-[#f5f2eb]/60'
                   : accessibleMode
@@ -4392,6 +4406,7 @@ export function IssuuFlipbookReader({
           <button
             type="button"
             onClick={() => {
+              setMobileMoreOpen(false);
               setAudioBookOpen((v) => {
                 const next = !v;
                 if (next) {
@@ -4403,7 +4418,7 @@ export function IssuuFlipbookReader({
             }}
             aria-label="Listen / हिंदी में सुनें (Audio Book)"
             aria-pressed={audioBookOpen}
-            className={`relative inline-flex items-center gap-1 px-2 h-8 text-xs cursor-pointer transition-colors whitespace-nowrap rounded-sm ${
+            className={`relative inline-flex items-center justify-center gap-1 w-8 sm:w-auto sm:px-2 h-8 text-xs cursor-pointer transition-colors whitespace-nowrap rounded-sm ${
               audioBookOpen
                 ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
                 : audioBookSpeaking
@@ -4412,12 +4427,12 @@ export function IssuuFlipbookReader({
             }`}
             title="Listen / हिंदी में सुनें (AI Audio Book)"
           >
-            <Headphones className="w-3.5 h-3.5 shrink-0" />
+            <Headphones className="w-[18px] h-[18px] sm:w-3.5 sm:h-3.5 shrink-0" />
             <span className="hidden xl:inline font-medium">Listen</span>
             {audioBookSpeaking && (
               <span
                 aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"
+                className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0 absolute top-1 right-1 sm:static"
               />
             )}
           </button>
@@ -4426,6 +4441,7 @@ export function IssuuFlipbookReader({
             type="button"
             disabled={accessibleMode || freeVisiblePageNumbers.length === 0}
             onClick={() => {
+              setMobileMoreOpen(false);
               setLoupeActive((v) => {
                 const next = !v;
                 if (next) {
@@ -4455,13 +4471,14 @@ export function IssuuFlipbookReader({
                   : 'Magic Loupe Lens (3× vector magnifier)'
             }
           >
-            <ScanSearch className="w-4 h-4" />
+            <ScanSearch className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
           </button>
 
           {!spreadHasProtectedPage && !accessibleMode && freeVisiblePageNumbers.length > 0 && (
             <button
               type="button"
               onClick={() => {
+                setMobileMoreOpen(false);
                 setLoupeActive(false);
                 setSearchOpen(false);
                 setShareOpen(false);
@@ -4477,16 +4494,17 @@ export function IssuuFlipbookReader({
               }`}
               title="Snip & Share (clip recipe/quote as branded card)"
             >
-              <Scissors className="w-4 h-4" />
+              <Scissors className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
             </button>
           )}
 
+          {/* Desktop/Landscape Search Trigger */}
           <button
             type="button"
             onClick={() => setSearchOpen((v) => !v)}
             aria-label="Search inside brochure"
             aria-expanded={searchOpen}
-            className={`w-8 h-8 flex items-center justify-center cursor-pointer transition-colors ${
+            className={`hidden sm:flex w-8 h-8 items-center justify-center cursor-pointer transition-colors ${
               searchOpen ? 'bg-white/20 text-white' : 'text-[#f5f2eb]/85 hover:bg-white/10'
             }`}
             title="Search text"
@@ -4494,14 +4512,14 @@ export function IssuuFlipbookReader({
             <Search className="w-4 h-4" />
           </button>
 
-          {/* Share Trigger + Popover (opens upward above bottom bar) */}
+          {/* Share Trigger + Popover (opens upward above bottom bar; popover also reused by Mobile More menu) */}
           <div ref={shareBtnRef} className="relative">
             <button
               type="button"
               onClick={() => setShareOpen((v) => !v)}
               aria-label="Share brochure link"
               aria-expanded={shareOpen}
-              className={`w-8 h-8 flex items-center justify-center cursor-pointer transition-colors ${
+              className={`hidden sm:flex w-8 h-8 items-center justify-center cursor-pointer transition-colors ${
                 shareOpen ? 'bg-white/20 text-white' : 'text-[#f5f2eb]/85 hover:bg-white/10'
               }`}
               title="Share"
@@ -4513,7 +4531,7 @@ export function IssuuFlipbookReader({
               <div
                 role="dialog"
                 aria-label="Share brochure"
-                className="absolute bottom-11 right-0 w-72 sm:w-80 bg-[#1a1d24] border border-white/15 shadow-2xl p-4 text-[#f5f2eb] z-50"
+                className="fixed bottom-[60px] right-2 sm:absolute sm:bottom-11 sm:right-0 w-[min(18rem,calc(100vw-16px))] sm:w-80 bg-[#1a1d24] border border-white/15 rounded-xl sm:rounded-none shadow-2xl p-4 text-[#f5f2eb] z-50"
               >
                 <p className="text-xs font-medium tracking-wide mb-2.5">Share this Edition</p>
                 <div className="flex items-center gap-1.5 mb-3">
@@ -4550,14 +4568,14 @@ export function IssuuFlipbookReader({
             )}
           </div>
 
-          {/* Reading Backdrop Control + Popover */}
+          {/* Reading Backdrop Control + Popover (popover also reused by Mobile More menu) */}
           <div ref={backdropBtnRef} className="relative">
             <button
               type="button"
               onClick={() => setPaletteOpen((o) => !o)}
               aria-expanded={paletteOpen}
               aria-label="Reading Backdrop color settings"
-              className={`inline-flex items-center gap-1 px-2 h-8 text-xs cursor-pointer transition-colors whitespace-nowrap ${
+              className={`hidden sm:inline-flex items-center gap-1 px-2 h-8 text-xs cursor-pointer transition-colors whitespace-nowrap ${
                 paletteOpen ? 'bg-white/15 text-white' : 'text-[#f5f2eb]/90 hover:bg-white/10'
               }`}
               title="Reading Backdrop"
@@ -4574,7 +4592,7 @@ export function IssuuFlipbookReader({
               <div
                 role="dialog"
                 aria-label="Reading Backdrop preferences"
-                className="absolute bottom-11 right-0 w-72 bg-[#1a1d24] border border-white/15 shadow-2xl p-4 text-[#f5f2eb] z-50"
+                className="fixed bottom-[60px] right-2 sm:absolute sm:bottom-11 sm:right-0 w-[min(18rem,calc(100vw-16px))] sm:w-72 bg-[#1a1d24] border border-white/15 rounded-xl sm:rounded-none shadow-2xl p-4 text-[#f5f2eb] z-50"
               >
                 <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
                   <div>
@@ -4676,17 +4694,184 @@ export function IssuuFlipbookReader({
             )}
           </div>
 
+          {/* Mobile Portrait (<640px) More Tools (⋯) Menu Popover */}
+          <div ref={mobileMoreBtnRef} className="relative sm:hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setShareOpen(false);
+                setPaletteOpen(false);
+                setMobileMoreOpen((v) => !v);
+              }}
+              aria-label="More reader tools"
+              aria-expanded={mobileMoreOpen}
+              title="More Tools"
+              className={`relative w-8 h-8 flex items-center justify-center rounded-sm cursor-pointer transition-colors ${
+                mobileMoreOpen
+                  ? 'bg-white/20 text-white'
+                  : 'text-[#f5f2eb]/85 hover:bg-white/10'
+              }`}
+            >
+              <MoreHorizontal className="w-[18px] h-[18px]" />
+              {(accessibleMode || searchOpen || shareOpen || paletteOpen || Math.round(zoom * 100) !== 100) && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400"
+                />
+              )}
+            </button>
+
+            {mobileMoreOpen && (
+              <div
+                role="dialog"
+                aria-label="More reader tools"
+                className="fixed bottom-[60px] right-2 w-[min(16.5rem,calc(100vw-16px))] rounded-xl bg-[#1a1d24]/98 backdrop-blur-xl border border-white/15 shadow-2xl p-2 text-[#f5f2eb] z-50 flex flex-col gap-1"
+              >
+                <p className="px-2 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                  More Tools
+                </p>
+
+                {brochure.allowAccessibleView && (
+                  <button
+                    type="button"
+                    disabled={spreadHasProtectedPage}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setAccessibleMode((v) => !v);
+                    }}
+                    className={`w-full h-9 px-2.5 rounded-lg flex items-center justify-between text-xs transition-colors ${
+                      spreadHasProtectedPage
+                        ? 'opacity-35 cursor-not-allowed text-white/60'
+                        : accessibleMode
+                          ? 'bg-[#f5f2eb] text-[#24262e] font-semibold cursor-pointer'
+                          : 'text-[#f5f2eb]/90 hover:bg-white/10 cursor-pointer'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <FileText className="w-4 h-4 shrink-0" />
+                      Accessible Text View
+                    </span>
+                    {accessibleMode && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setSearchOpen((v) => !v);
+                  }}
+                  className={`w-full h-9 px-2.5 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-colors ${
+                    searchOpen
+                      ? 'bg-white/15 text-white font-semibold'
+                      : 'text-[#f5f2eb]/90 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Search className="w-4 h-4 shrink-0" />
+                    Search Brochure
+                  </span>
+                  {searchOpen && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setPaletteOpen(false);
+                    setShareOpen(true);
+                  }}
+                  className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between text-xs text-[#f5f2eb]/90 hover:bg-white/10 cursor-pointer transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Share2 className="w-4 h-4 shrink-0" />
+                    Share Edition Link
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setShareOpen(false);
+                    setPaletteOpen(true);
+                  }}
+                  className="w-full h-9 px-2.5 rounded-lg flex items-center justify-between text-xs text-[#f5f2eb]/90 hover:bg-white/10 cursor-pointer transition-colors"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Palette className="w-4 h-4 shrink-0" />
+                    Reading Backdrop
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-white/40"
+                      style={{ backgroundColor: backdropColor }}
+                    />
+                    {backdropLocked && <Lock className="w-3 h-3 text-amber-300" />}
+                  </span>
+                </button>
+
+                {/* Compact Zoom Controls for single-thumb convenience */}
+                <div className="mt-1 pt-2 px-2 pb-1 border-t border-white/10 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-white/60">Zoom</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setZoom((z) => {
+                          const next = Math.max(MIN_ZOOM, Number((z - 0.15).toFixed(2)));
+                          if (next <= 1) setPan({ x: 0, y: 0 });
+                          else setPan((p) => clampPan(p.x, p.y, next));
+                          return next;
+                        })
+                      }
+                      aria-label="Zoom out"
+                      className="w-8 h-7 rounded-md bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetZoomAndPan}
+                      className="w-12 h-7 rounded-md font-mono text-[11px] tabular-nums text-[#f5f2eb]/90 bg-white/5 hover:bg-white/15 cursor-pointer"
+                      title="Reset zoom"
+                    >
+                      {Math.round(zoom * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setZoom((z) => {
+                          const next = Math.min(MAX_ZOOM, Number((z + 0.15).toFixed(2)));
+                          setPan((p) => clampPan(p.x, p.y, next));
+                          return next;
+                        })
+                      }
+                      aria-label="Zoom in"
+                      className="w-8 h-7 rounded-md bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
-            onClick={toggleFullscreen}
+            onClick={() => {
+              setMobileMoreOpen(false);
+              void toggleFullscreen();
+            }}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            className="w-8 h-8 flex items-center justify-center hover:bg-white/10 cursor-pointer transition-colors"
+            className="w-8 h-8 flex items-center justify-center rounded-sm hover:bg-white/10 cursor-pointer transition-colors shrink-0"
             title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
           >
             {isFullscreen ? (
-              <Minimize2 className="w-4 h-4" />
+              <Minimize2 className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
             ) : (
-              <Maximize2 className="w-4 h-4" />
+              <Maximize2 className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
             )}
           </button>
         </div>

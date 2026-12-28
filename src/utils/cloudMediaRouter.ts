@@ -69,11 +69,11 @@ export const CLOUD_MEDIA_CATEGORIES: CloudMediaCategoryOption[] = [
 ];
 
 export const ALLOWED_MEDIA_ACCEPT =
-  '.jpg,.jpeg,.png,.webp,.svg,.mp4,.webm,.mov,.pdf';
+  '.jpg,.jpeg,.png,.webp,.svg,.mp4,.webm,.mov,.pdf,.epub';
 
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']);
 const VIDEO_MIMES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
-const DOC_MIMES = new Set(['application/pdf']);
+const DOC_MIMES = new Set(['application/pdf', 'application/epub+zip']);
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
@@ -148,10 +148,11 @@ export function getMediaRoutingPolicyLabel(
 }
 
 export function inferMimeFromFile(file: File): string {
-  if (file.type && file.type.trim()) {
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.epub')) return 'application/epub+zip';
+  if (file.type && file.type.trim() && file.type.trim().toLowerCase() !== 'application/octet-stream') {
     return file.type.trim().toLowerCase().split(';')[0];
   }
-  const lower = file.name.toLowerCase();
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.webp')) return 'image/webp';
@@ -184,15 +185,16 @@ export function validateMediaFileClient(
     return { ok: true, mimeType, fileKind: 'video', maxBytes: MAX_VIDEO_BYTES };
   }
   if (DOC_MIMES.has(mimeType)) {
-    if (file.size <= 0) return { ok: false, error: 'Selected PDF document is empty.' };
+    const label = mimeType === 'application/epub+zip' ? 'EPUB eBook' : 'PDF document';
+    if (file.size <= 0) return { ok: false, error: `Selected ${label} is empty.` };
     if (file.size > MAX_DOC_BYTES) {
-      return { ok: false, error: `PDF exceeds 25 MB limit (${formatFileBytes(file.size)}).` };
+      return { ok: false, error: `${label} exceeds 25 MB limit (${formatFileBytes(file.size)}).` };
     }
     return { ok: true, mimeType, fileKind: 'document', maxBytes: MAX_DOC_BYTES };
   }
   return {
     ok: false,
-    error: `Unsupported file type for "${file.name}". Allowed: JPG, PNG, WEBP, SVG, MP4, WEBM, MOV, PDF.`,
+    error: `Unsupported file type for "${file.name}". Allowed: JPG, PNG, WEBP, SVG, MP4, WEBM, MOV, PDF, EPUB.`,
   };
 }
 

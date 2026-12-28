@@ -726,6 +726,158 @@ textarea:focus-visible {
   animation-delay: 90ms;
 }
 
+/* Luxury 500ms 3D Page-Fold Overlay Sheet Animations for EPUB Reader */
+@keyframes omsEpubLeafFlipNext {
+  0% {
+    transform: rotateY(0deg);
+    opacity: 0.94;
+    box-shadow: -2px 0 18px rgba(0, 0, 0, 0.08);
+  }
+  28% {
+    opacity: 0.98;
+    box-shadow: -18px 8px 42px rgba(0, 0, 0, 0.28);
+  }
+  55% {
+    opacity: 0.94;
+    box-shadow: -12px 10px 38px rgba(0, 0, 0, 0.24);
+  }
+  100% {
+    transform: rotateY(-172deg);
+    opacity: 0;
+    box-shadow: 12px 0 24px rgba(0, 0, 0, 0.06);
+  }
+}
+
+@keyframes omsEpubLeafFlipPrev {
+  0% {
+    transform: rotateY(0deg);
+    opacity: 0.94;
+    box-shadow: 2px 0 18px rgba(0, 0, 0, 0.08);
+  }
+  28% {
+    opacity: 0.98;
+    box-shadow: 18px 8px 42px rgba(0, 0, 0, 0.28);
+  }
+  55% {
+    opacity: 0.94;
+    box-shadow: 12px 10px 38px rgba(0, 0, 0, 0.24);
+  }
+  100% {
+    transform: rotateY(172deg);
+    opacity: 0;
+    box-shadow: -12px 0 24px rgba(0, 0, 0, 0.06);
+  }
+}
+
+@keyframes omsEpubSheenNext {
+  0% {
+    opacity: 0;
+    transform: translateX(90%) skewX(-10deg);
+  }
+  38% {
+    opacity: 0.65;
+    transform: translateX(10%) skewX(-10deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-110%) skewX(-10deg);
+  }
+}
+
+@keyframes omsEpubSheenPrev {
+  0% {
+    opacity: 0;
+    transform: translateX(-90%) skewX(10deg);
+  }
+  38% {
+    opacity: 0.65;
+    transform: translateX(-10%) skewX(10deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(110%) skewX(10deg);
+  }
+}
+
+@keyframes omsEpubUnderShadowNext {
+  0% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.42;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.oms-epub-stage-perspective {
+  perspective: 2000px;
+  perspective-origin: center center;
+}
+
+.oms-epub-leaf-next {
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  animation: omsEpubLeafFlipNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.oms-epub-leaf-prev {
+  transform-origin: right center;
+  transform-style: preserve-3d;
+  animation: omsEpubLeafFlipPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.oms-epub-sheen-next {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 30%,
+    rgba(255, 255, 255, 0.52) 50%,
+    rgba(0, 0, 0, 0.14) 72%,
+    transparent 100%
+  );
+  animation: omsEpubSheenNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.oms-epub-sheen-prev {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.14) 28%,
+    rgba(255, 255, 255, 0.52) 50%,
+    rgba(255, 255, 255, 0.08) 70%,
+    transparent 100%
+  );
+  animation: omsEpubSheenPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.oms-epub-under-shadow {
+  animation: omsEpubUnderShadowNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.oms-epub-paper-edges-left {
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.14) 0px,
+    rgba(255, 255, 255, 0.65) 1px,
+    rgba(0, 0, 0, 0.07) 2px,
+    rgba(255, 255, 255, 0.4) 3px
+  );
+}
+
+.oms-epub-paper-edges-right {
+  background: repeating-linear-gradient(
+    270deg,
+    rgba(0, 0, 0, 0.14) 0px,
+    rgba(255, 255, 255, 0.65) 1px,
+    rgba(0, 0, 0, 0.07) 2px,
+    rgba(255, 255, 255, 0.4) 3px
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
