@@ -165,6 +165,7 @@ function AttendanceDashboardInner() {
 
   // Live Attendance mode state
   const [attendanceModeOn, setAttendanceModeOn] = useState(true);
+  const [cameraPowerSaver, setCameraPowerSaver] = useState(false);
   const [overlayBox, setOverlayBox] = useState<FaceBox | null>(null);
   const [overlayLandmarks, setOverlayLandmarks] = useState<Array<{ x: number; y: number }> | null>(null);
   const [liveFlashTick, setLiveFlashTick] = useState(0);
@@ -188,6 +189,8 @@ function AttendanceDashboardInner() {
   const liveVideoRef = useRef<HTMLVideoElement | null>(null);
   const scanBusyRef = useRef(false);
   const lastScanMsRef = useRef(0);
+  const lastCameraActivityRef = useRef<number>(Date.now());
+  const prevTabRef = useRef<TabKey>(tab);
   const livenessRef = useRef<{
     earPrev: number;
     eyeClosed: boolean;
@@ -691,6 +694,7 @@ function AttendanceDashboardInner() {
         }
 
         if ('multipleFaces' in detection) {
+          lastCameraActivityRef.current = Date.now();
           setOverlayBox(null);
           setOverlayLandmarks(null);
           setOverlayLabel(`${detection.faceCount} faces`);
@@ -702,7 +706,9 @@ function AttendanceDashboardInner() {
         }
 
         const lv = livenessRef.current;
-        lv.lastFaceSeenMs = Date.now();
+        const nowMs = Date.now();
+        lv.lastFaceSeenMs = nowMs;
+        lastCameraActivityRef.current = nowMs;
         lv.frames += 1;
         setOverlayBox(detection.bbox);
         setOverlayLandmarks(detection.landmarks);
@@ -825,6 +831,7 @@ function AttendanceDashboardInner() {
           });
 
           const atTime = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
+          lastCameraActivityRef.current = Date.now();
           setLastResult({ response: res.data, snapshotDataUrl, atTime });
 
           if (res.data.ok) {
@@ -912,6 +919,65 @@ function AttendanceDashboardInner() {
     resetLivenessBuffer,
     offlineQueue,
   ]);
+
+  const handlePauseCamera = useCallback(() => {
+    stopStream();
+    setCameraPowerSaver(true);
+    setOverlayBox(null);
+    setOverlayLandmarks(null);
+    setOverlayLabel('');
+    setOverlayTone('idle');
+    setChallengePrompt('');
+  }, [stopStream]);
+
+  const handleResumeCamera = useCallback(() => {
+    lastCameraActivityRef.current = Date.now();
+    setCameraPowerSaver(false);
+    setAttendanceModeOn(true);
+    void ensureStream();
+  }, [ensureStream]);
+
+  // Reset inactivity timer whenever the live camera starts up or detects activity
+  useEffect(() => {
+    if (cameraActive && tab === 'live' && !cameraPowerSaver) {
+      lastCameraActivityRef.current = Date.now();
+    }
+  }, [cameraActive, tab, cameraPowerSaver]);
+
+  // 60-second inactivity auto-off power saver when no face/attendance occurs
+  useEffect(() => {
+    if (tab !== 'live' || !cameraActive || cameraPowerSaver || enrollTarget) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastCameraActivityRef.current >= 60_000) {
+        handlePauseCamera();
+        setRecognitionBanner(
+          'Camera paused automatically after 60s of inactivity to save battery & privacy.'
+        );
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, cameraActive, cameraPowerSaver, enrollTarget, handlePauseCamera]);
+
+  // Immediately stop camera when app/browser tab is hidden or minimized
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handlePauseCamera();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [handlePauseCamera]);
+
+  // Immediately stop camera when leaving the Live Attendance tab
+  useEffect(() => {
+    if (prevTabRef.current === 'live' && tab !== 'live') {
+      handlePauseCamera();
+    }
+    prevTabRef.current = tab;
+  }, [tab, handlePauseCamera]);
 
   const handleSyncOffline = async () => {
     const pending = offlineQueue.filter((i) => i.status === 'QUEUED');
@@ -1791,7 +1857,7 @@ function AttendanceDashboardInner() {
 
             <button
               type="button"
-              onClick={() => (cameraActive ? stopStream() : void ensureStream())}
+              onClick={() => (cameraActive ? handlePauseCamera() : handleResumeCamera())}
               className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#D4A359] px-3.5 py-2.5 text-xs font-bold text-[#2C160C] hover:bg-[#E2B770] transition cursor-pointer"
             >
               {cameraActive ? <CameraOff className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
@@ -1985,24 +2051,32 @@ function AttendanceDashboardInner() {
       {!loading && tab === 'live' && (
         <div className="order-2 sm:order-4 grid gap-3 sm:gap-6 lg:grid-cols-12 min-w-0 w-full">
           <div className="lg:col-span-7 space-y-2.5 sm:space-y-4 min-w-0 w-full">
-            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-2.5 sm:p-5 shadow-sm space-y-2 sm:space-y-4 w-full min-w-0 overflow-hidden">
-              <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="w-full max-w-full overflow-hidden box-border rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-3.5 sm:p-6 shadow-sm space-y-3 sm:space-y-4 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 min-w-0">
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-sm sm:text-base font-bold text-[#2C160C] truncate">Live AI Recognition Camera</h2>
-                  <p className="hidden sm:block text-xs text-[#6D4C41] break-words">
+                  <h2 className="text-base sm:text-xl font-bold text-[#2C160C] leading-tight break-words">
+                    Live AI Recognition Camera
+                  </h2>
+                  <p className="mt-1 text-xs sm:text-sm leading-relaxed text-[#6D4C41] break-words">
                     Auto-detects, verifies liveness, matches encrypted 128-D embeddings on server, and logs Check-In / Check-Out.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setAttendanceModeOn((v) => !v)}
-                  className={`shrink-0 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                    attendanceModeOn
+                  onClick={() => {
+                    if (attendanceModeOn && !cameraPowerSaver) {
+                      setAttendanceModeOn(false);
+                    } else {
+                      handleResumeCamera();
+                    }
+                  }}
+                  className={`self-start shrink-0 rounded-full px-3 py-1 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                    attendanceModeOn && !cameraPowerSaver
                       ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                       : 'bg-[#EFE5D8] text-[#3E2723] hover:bg-[#E4D5C2]'
                   }`}
                 >
-                  {attendanceModeOn ? 'Auto-Scan ON' : 'Auto-Scan PAUSED'}
+                  {attendanceModeOn && !cameraPowerSaver ? 'Auto-Scan ACTIVE' : 'Auto-Scan PAUSED'}
                 </button>
               </div>
 
@@ -2012,9 +2086,13 @@ function AttendanceDashboardInner() {
                 overlayLandmarks={overlayLandmarks}
                 overlayLabel={overlayLabel}
                 overlayTone={overlayTone}
-                autoStart={attendanceModeOn}
-                aspectClass="w-full max-w-sm lg:max-w-lg mx-auto aspect-[3/4] lg:aspect-[4/3] max-h-[54dvh] lg:max-h-[62dvh]"
-                scanning={attendanceModeOn && cameraActive && modelsReady}
+                autoStart={attendanceModeOn && !cameraPowerSaver}
+                powerSaverPaused={cameraPowerSaver}
+                onResumeCamera={handleResumeCamera}
+                onPauseCamera={handlePauseCamera}
+                showStopButton
+                aspectClass="w-full max-w-lg mx-auto aspect-[3/4] sm:aspect-[4/3] max-h-[52dvh]"
+                scanning={attendanceModeOn && cameraActive && modelsReady && !cameraPowerSaver}
                 flashTick={liveFlashTick}
                 guidePose={
                   challengePrompt
@@ -2030,7 +2108,7 @@ function AttendanceDashboardInner() {
 
               {/* Live status bar */}
               <div
-                className={`w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-2xl border px-3 sm:px-4 py-2 sm:py-3 text-xs flex items-start gap-2 sm:gap-2.5 ${
+                className={`w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-2xl border p-3 sm:p-4 text-xs flex items-start gap-2.5 ${
                   overlayTone === 'ok'
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
                     : overlayTone === 'error'
@@ -2052,20 +2130,20 @@ function AttendanceDashboardInner() {
                 <div className="flex-1 min-w-0 break-words whitespace-normal">
                   <p className="font-semibold break-words whitespace-normal leading-snug">{recognitionBanner}</p>
                   {challengePrompt && (
-                    <p className="mt-1 text-[11px] font-bold text-[#6B1D3B] break-words whitespace-normal">
+                    <p className="mt-1 text-[11px] sm:text-xs font-bold text-[#6B1D3B] break-words whitespace-normal">
                       Challenge: {challengePrompt}
                     </p>
                   )}
-                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] opacity-80">
-                    <span className="whitespace-nowrap">Blinks: {liveBlinkCount}</span>
-                    <span className="whitespace-nowrap">Head Motion: {liveMotionOk ? 'Detected' : 'Waiting'}</span>
-                    <span className="whitespace-nowrap">Enrolled Staff: {enrolledActiveCount} / {activeEmployeesList.length}</span>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs opacity-85 min-w-0">
+                    <span className="break-words">Blinks: {liveBlinkCount}</span>
+                    <span className="break-words">Head Motion: {liveMotionOk ? 'Detected' : 'Waiting'}</span>
+                    <span className="break-words">Enrolled Staff: {enrolledActiveCount} / {activeEmployeesList.length}</span>
                   </div>
                 </div>
               </div>
 
               {/* Honest Anti-Spoofing Disclosure */}
-              <div className="w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-xl bg-[#FBF6EE] border border-[#C98E40]/25 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#6D4C41]">
+              <div className="w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-xl bg-[#FBF6EE] border border-[#C98E40]/25 p-3 sm:p-4 text-[11px] sm:text-xs leading-relaxed text-[#6D4C41]">
                 <strong className="text-[#2C160C]">Security Transparency:</strong> Standard webcam blink &amp;
                 head-movement checks deter casual photo replay, but do not equal certified hardware 3D passive
                 anti-spoofing. Uncertain matches, similar-looking staff, or flagged glare automatically route to{' '}

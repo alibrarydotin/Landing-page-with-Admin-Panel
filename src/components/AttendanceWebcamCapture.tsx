@@ -7,6 +7,7 @@ import {
   Camera,
   CameraOff,
   Maximize2,
+  Moon,
   RefreshCw,
   ScanFace,
   Sun,
@@ -32,6 +33,10 @@ interface AttendanceWebcamCaptureProps {
   guidePose?: EnrollmentPose | null;
   guideText?: string;
   flashTick?: number; // increment to trigger emerald capture flash ring
+  powerSaverPaused?: boolean;
+  onResumeCamera?: () => void;
+  onPauseCamera?: () => void;
+  showStopButton?: boolean;
 }
 
 const JAW_RANGE = [0, 17];
@@ -68,7 +73,7 @@ export function AttendanceWebcamCapture({
   overlayLabel,
   overlayTone = 'idle',
   autoStart = true,
-  aspectClass = 'w-full max-w-sm lg:max-w-lg mx-auto aspect-[3/4] lg:aspect-[4/3] max-h-[54dvh] lg:max-h-[62dvh]',
+  aspectClass = 'w-full max-w-lg mx-auto aspect-[3/4] sm:aspect-[4/3] max-h-[52dvh]',
   className = '',
   showControls = false,
   showScanGuide = true,
@@ -77,6 +82,10 @@ export function AttendanceWebcamCapture({
   guidePose = null,
   guideText,
   flashTick = 0,
+  powerSaverPaused = false,
+  onResumeCamera,
+  onPauseCamera,
+  showStopButton = false,
 }: AttendanceWebcamCaptureProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -219,11 +228,36 @@ export function AttendanceWebcamCapture({
   const clampedPct = hasProgress ? Math.max(0, Math.min(100, progressPct!)) : 0;
   const dashOffset = ringPerimeter * (1 - clampedPct / 100);
 
+  const bottomCueLabel = (() => {
+    if (guideText) return guideText;
+    if (guidePose === 'LEFT') return 'Turn Left';
+    if (guidePose === 'RIGHT') return 'Turn Right';
+    if (guidePose === 'UP') return 'Tilt Slightly Up';
+    if (guidePose === 'CENTER_CLOSE') return 'Move Slightly Closer';
+    return '';
+  })();
+
+  const handleStopClick = () => {
+    if (onPauseCamera) {
+      onPauseCamera();
+    } else {
+      stopStream();
+    }
+  };
+
+  const handleResumeClick = () => {
+    if (onResumeCamera) {
+      onResumeCamera();
+    } else {
+      void ensureStream();
+    }
+  };
+
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl bg-neutral-950 shadow-lg transition-all duration-300 ${
+      className={`relative w-full max-w-full box-border overflow-hidden rounded-2xl bg-neutral-950 shadow-lg flex flex-col items-center justify-center text-center transition-all duration-300 ${
         faceLightOn && isActive
-          ? 'border-2 border-white ring-8 ring-white/95 shadow-[0_0_48px_rgba(255,255,255,0.9)]'
+          ? 'border-2 border-white ring-4 ring-inset ring-white/95 shadow-[inset_0_0_48px_16px_rgba(255,255,255,0.72)]'
           : 'border border-[#3E2723]/30'
       } ${aspectClass} ${className}`}
     >
@@ -232,7 +266,7 @@ export function AttendanceWebcamCapture({
         autoPlay
         muted
         playsInline
-        className={`w-full h-full object-contain ${isFrontCamera ? 'scale-x-[-1]' : ''} ${
+        className={`absolute inset-0 w-full h-full object-contain ${isFrontCamera ? 'scale-x-[-1]' : ''} ${
           faceLightOn && isActive ? 'brightness-110 contrast-[1.03]' : ''
         } transition-opacity duration-200 ${isActive ? 'opacity-100' : 'opacity-0'}`}
       />
@@ -258,7 +292,7 @@ export function AttendanceWebcamCapture({
 
           {/* Precision Still Oval Cutout with Soft Matte Vignette */}
           <div
-            className="relative w-[54%] max-w-[185px] aspect-[3/4] max-h-[80%] rounded-[50%]"
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[52%] max-w-[165px] aspect-[3/4] max-h-[78%] rounded-[50%]"
             style={{
               boxShadow: faceLightOn
                 ? '0 0 0 9999px rgba(255, 255, 255, 0.34)'
@@ -357,11 +391,11 @@ export function AttendanceWebcamCapture({
             )}
           </div>
 
-          {/* Top Overlay Row: Status Pill + Floating Top-Right Camera Control Pill */}
-          <div className="absolute inset-x-2.5 top-2.5 flex items-start justify-between gap-2 z-10">
+          {/* Top Overlay Row: Status Pill + Compact Top-Right Camera Controls */}
+          <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1.5 z-10">
             <div className="min-w-0 flex-1 flex items-center">
               {overlayLabel ? (
-                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/80 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/80 px-2.5 py-1.5 text-[10.5px] sm:text-[11px] font-semibold tracking-wide text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md">
                   <span
                     className={`h-2 w-2 shrink-0 rounded-full ${
                       overlayTone === 'ok'
@@ -375,31 +409,21 @@ export function AttendanceWebcamCapture({
                   />
                   <span className="truncate">{overlayLabel}</span>
                 </div>
-              ) : guidePose === 'FRONT' && scanning ? (
-                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/80 px-3 py-1.5 text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+              ) : guidePose === 'FRONT' && scanning && !bottomCueLabel ? (
+                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/80 px-2.5 py-1.5 text-[10.5px] sm:text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
                   <ScanFace className="h-3.5 w-3.5 shrink-0 text-[#F5C469]" />
                   <span className="truncate">Keep Face Centered</span>
-                </div>
-              ) : guidePose === 'CENTER_CLOSE' ? (
-                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 shadow-lg ring-1 ring-emerald-400/35 backdrop-blur-md animate-pulse">
-                  <Maximize2 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Move Slightly Closer</span>
-                </div>
-              ) : guidePose === 'UP' ? (
-                <div className="oms-nudge-up inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3 py-1.5 text-[11px] font-semibold text-[#F5C469] shadow-lg ring-1 ring-[#F5C469]/35 backdrop-blur-md">
-                  <ArrowUp className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Tilt Slightly Up</span>
                 </div>
               ) : null}
             </div>
 
             {/* Compact Floating Top-Right Camera Control Pill */}
-            <div className="pointer-events-auto shrink-0 inline-flex items-center gap-1 rounded-full bg-[#120C09]/80 p-1 text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+            <div className="pointer-events-auto shrink-0 inline-flex items-center gap-1 rounded-full bg-[#120C09]/80 p-0.5 sm:p-1 text-[10.5px] sm:text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
               {hasMultipleCameras && (
                 <button
                   type="button"
                   onClick={() => void toggleFacingMode()}
-                  className="min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-semibold text-white transition cursor-pointer"
+                  className="min-h-[32px] px-2 sm:px-2.5 inline-flex items-center gap-1 rounded-full bg-white/15 hover:bg-white/25 font-semibold text-white transition cursor-pointer"
                   aria-label="Switch front or rear camera"
                   title="Switch front or rear camera"
                 >
@@ -413,7 +437,7 @@ export function AttendanceWebcamCapture({
                 aria-pressed={faceLightOn}
                 aria-label="Toggle screen brightness boost for face lighting"
                 title={faceLightOn ? 'Turn off Face Light boost' : 'Turn on Face Light screen boost'}
-                className={`min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                className={`min-h-[32px] px-2 sm:px-2.5 inline-flex items-center gap-1 rounded-full font-semibold transition cursor-pointer ${
                   faceLightOn
                     ? 'bg-amber-300 text-[#2C160C] shadow-[0_0_16px_rgba(252,211,77,0.85)]'
                     : 'bg-white/10 hover:bg-white/20 text-[#FBF6EE]'
@@ -430,29 +454,33 @@ export function AttendanceWebcamCapture({
                       : 'text-[#F5C469]'
                   }`}
                 />
-                <span>{faceLightOn ? 'Light ON' : 'Light'}</span>
+                <span>{faceLightOn ? 'ON' : 'Light'}</span>
               </button>
+              {showStopButton && (
+                <button
+                  type="button"
+                  onClick={handleStopClick}
+                  aria-label="Stop camera"
+                  title="Stop camera to save battery & privacy"
+                  className="min-h-[32px] px-2 sm:px-2.5 inline-flex items-center gap-1 rounded-full bg-rose-500/85 hover:bg-rose-600 text-white font-semibold transition cursor-pointer"
+                >
+                  <CameraOff className="h-3.5 w-3.5 shrink-0" />
+                  <span className="whitespace-nowrap">Stop</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Side Directional Cues (Enrollment Only — sleek dark glass) */}
-          {guidePose === 'LEFT' && (
-            <div className="oms-nudge-left absolute left-4 top-1/2 -translate-y-1/2 flex items-center gap-1.5 rounded-full bg-[#120C09]/85 ring-1 ring-white/20 px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md">
-              <ArrowLeft className="h-3.5 w-3.5 text-[#F5C469]" />
-              <span>Turn Left</span>
-            </div>
-          )}
-          {guidePose === 'RIGHT' && (
-            <div className="oms-nudge-right absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-1.5 rounded-full bg-[#120C09]/85 ring-1 ring-white/20 px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md">
-              <span>Turn Right</span>
-              <ArrowRight className="h-3.5 w-3.5 text-[#F5C469]" />
-            </div>
-          )}
-
-          {/* Sleek Bottom Guidance Caption */}
-          {guideText && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[90%] truncate rounded-full bg-[#120C09]/80 px-3.5 py-1.5 text-[11px] font-medium text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
-              {guideText}
+          {/* Sleek Centered Bottom Directional / Guidance Pill (never overlaps the face oval) */}
+          {bottomCueLabel && (
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[92%] inline-flex items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3.5 py-1.5 text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/20 backdrop-blur-md z-10">
+              {guidePose === 'LEFT' && <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-[#F5C469]" />}
+              {guidePose === 'UP' && <ArrowUp className="h-3.5 w-3.5 shrink-0 text-[#F5C469]" />}
+              {guidePose === 'CENTER_CLOSE' && (
+                <Maximize2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              )}
+              <span className="truncate">{bottomCueLabel}</span>
+              {guidePose === 'RIGHT' && <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#F5C469]" />}
             </div>
           )}
         </div>
@@ -473,41 +501,61 @@ export function AttendanceWebcamCapture({
       )}
 
       {!isActive && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-[#FBF6EE]">
+        <div className="relative z-[4] flex w-full max-w-full flex-col items-center justify-center p-4 sm:p-6 text-center text-[#FBF6EE]">
           {status === 'requesting' ? (
             <>
               <RefreshCw className="h-8 w-8 animate-spin text-[#D4A359] mb-3" />
-              <p className="text-sm font-medium">Activating Admin PC Webcam…</p>
-              <p className="mt-1 text-xs text-[#FBF6EE]/70">
+              <p className="text-sm sm:text-base font-medium">Activating Admin PC Webcam…</p>
+              <p className="mt-1 max-w-xs text-xs sm:text-sm text-[#FBF6EE]/70 break-words">
                 Allow camera access once — it stays live inside Attendance and auto-turns off when you leave.
               </p>
             </>
           ) : status === 'error' ? (
             <>
               <AlertCircle className="h-9 w-9 text-rose-400 mb-3" />
-              <p className="text-sm font-semibold text-rose-200">Camera Unavailable</p>
-              <p className="mt-1 max-w-sm text-xs text-[#FBF6EE]/80">{errorMessage}</p>
+              <p className="text-base sm:text-lg font-semibold text-rose-200">Camera Unavailable</p>
+              <p className="mt-1 max-w-xs text-xs sm:text-sm text-[#FBF6EE]/80 break-words">{errorMessage}</p>
               <button
                 type="button"
                 onClick={() => void ensureStream()}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#C98E40] px-4 py-2 text-xs font-semibold text-[#1F120C] hover:bg-[#D4A359] transition cursor-pointer"
+                className="mt-4 inline-flex w-auto max-w-full items-center justify-center gap-2 rounded-xl bg-[#C98E40] px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#1F120C] hover:bg-[#D4A359] transition cursor-pointer"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Retry Camera
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>Retry Camera</span>
+              </button>
+            </>
+          ) : powerSaverPaused ? (
+            <>
+              <div className="mb-3 flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-full bg-[#D4A359]/15 ring-1 ring-[#D4A359]/35">
+                <Moon className="h-6 w-6 sm:h-7 sm:w-7 text-[#F5C469]" />
+              </div>
+              <p className="text-base sm:text-lg font-semibold text-white break-words">
+                Camera Paused (Power Saver)
+              </p>
+              <p className="mt-1.5 max-w-xs text-xs sm:text-sm leading-relaxed text-[#FBF6EE]/70 break-words">
+                Automatically paused to save battery &amp; privacy after inactivity or switching away.
+              </p>
+              <button
+                type="button"
+                onClick={handleResumeClick}
+                className="mt-4 inline-flex w-auto max-w-full items-center justify-center gap-2 rounded-full bg-[#D4A359] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#1F120C] shadow-lg hover:bg-[#E2B770] active:scale-[0.98] transition cursor-pointer"
+              >
+                <Camera className="h-4 w-4 shrink-0" />
+                <span>Tap to Resume Camera</span>
               </button>
             </>
           ) : (
             <>
               <CameraOff className="h-9 w-9 text-[#D4A359]/80 mb-3" />
-              <p className="text-sm font-semibold">Webcam Off</p>
-              <p className="mt-1 max-w-xs text-xs text-[#FBF6EE]/70">
+              <p className="text-base sm:text-lg font-semibold">Webcam Off</p>
+              <p className="mt-1 max-w-xs text-xs sm:text-sm text-[#FBF6EE]/70 break-words">
                 {permissionState === 'denied'
                   ? 'Camera permission is blocked. Allow it in your browser site settings, then retry.'
                   : 'Click Start Camera once and choose "Allow while visiting the site" so your browser won\'t ask again.'}
               </p>
               <button
                 type="button"
-                onClick={() => void ensureStream()}
+                onClick={handleResumeClick}
                 className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#C98E40] px-4 py-2 text-xs font-semibold text-[#1F120C] hover:bg-[#D4A359] transition cursor-pointer"
               >
                 <Camera className="h-3.5 w-3.5" />
@@ -522,7 +570,7 @@ export function AttendanceWebcamCapture({
         <div className="absolute bottom-3 right-3 flex items-center gap-2">
           <button
             type="button"
-            onClick={stopStream}
+            onClick={handleStopClick}
             className="inline-flex items-center gap-1.5 rounded-xl bg-black/60 backdrop-blur-sm px-3 py-1.5 text-[11px] font-medium text-white hover:bg-black/80 transition cursor-pointer"
           >
             <CameraOff className="h-3.5 w-3.5" />

@@ -55,6 +55,7 @@ import {
   StoreSettings,
 } from '../../types/oms';
 import {
+  deleteUserExhibitionPass,
   encodeExhibitionQrPayload,
   isPassStatusCheckedIn,
   isPassStatusConfirmed,
@@ -197,6 +198,9 @@ export function AccountModal({
   const [myExhibitionPasses, setMyExhibitionPasses] = useState<ExhibitionPassDoc[]>([]);
   const [localPassIds, setLocalPassIds] = useState<string[]>(() => readStoredMyPassIds());
   const [liveFlagTickMs, setLiveFlagTickMs] = useState(() => Date.now());
+  const [confirmDeletePassId, setConfirmDeletePassId] = useState<string | null>(null);
+  const [deletingPassId, setDeletingPassId] = useState<string | null>(null);
+  const [passDeleteError, setPassDeleteError] = useState<string | null>(null);
   const [confirmDeleteCakeId, setConfirmDeleteCakeId] = useState<string | null>(null);
   const [zoomCake, setZoomCake] = useState<LockedCakeDesign | null>(null);
   const [downloadingOrderId, setDownloadingOrderId] = useState<string | null>(null);
@@ -1357,6 +1361,82 @@ export function AccountModal({
                                 · {pass.entries[pass.entries.length - 1].outlet}
                               </div>
                             )}
+
+                            {/* Bottom Action Row: Safe Delete / Cancel Pass with Inline Confirmation */}
+                            <div className="pt-2 border-t border-[#EFE2D8] flex flex-wrap items-center justify-between gap-2">
+                              {checkedIn ? (
+                                <span className="text-[11px] text-[#6E5C53] italic">
+                                  Verified at gate · kept for entry audit
+                                </span>
+                              ) : confirmDeletePassId === pass.passId ? (
+                                <div className="w-full flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2">
+                                  <span className="text-xs font-medium text-rose-800">
+                                    Remove this QR pass permanently?
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={deletingPassId === pass.passId}
+                                      onClick={() => {
+                                        setDeletingPassId(pass.passId);
+                                        setPassDeleteError(null);
+                                        void deleteUserExhibitionPass(pass)
+                                          .then(() => {
+                                            setMyExhibitionPasses((prev) =>
+                                              prev.filter((item) => item.passId !== pass.passId)
+                                            );
+                                            setConfirmDeletePassId(null);
+                                          })
+                                          .catch((err) => {
+                                            setPassDeleteError(
+                                              err instanceof Error
+                                                ? err.message
+                                                : 'Unable to delete this pass right now. Please try again.'
+                                            );
+                                          })
+                                          .finally(() => setDeletingPassId(null));
+                                      }}
+                                      className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                                    >
+                                      {deletingPassId === pass.passId ? 'Deleting...' : 'Yes, Delete'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={deletingPassId === pass.passId}
+                                      onClick={() => {
+                                        setConfirmDeletePassId(null);
+                                        setPassDeleteError(null);
+                                      }}
+                                      className="px-3 py-1 rounded-lg bg-white border border-rose-200 text-[#411902] text-xs font-medium hover:bg-rose-100/50 cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  <span className="text-[10.5px] text-[#85746C]">
+                                    Need to cancel or remove a duplicate?
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPassDeleteError(null);
+                                      setConfirmDeletePassId(pass.passId);
+                                    }}
+                                    className="text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Delete Pass</span>
+                                  </button>
+                                </>
+                              )}
+                              {passDeleteError && confirmDeletePassId === pass.passId && (
+                                <p className="w-full text-[11px] text-rose-700 font-medium">
+                                  {passDeleteError}
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </div>

@@ -8,6 +8,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  deleteDoc,
   getDoc,
   getDocs,
   onSnapshot,
@@ -31,6 +32,7 @@ import {
 export const EXHIBITION_PASSES_COLLECTION = 'exhibitionPasses';
 export const LS_MY_EXHIBITION_PASS_IDS = 'oms_my_exhibition_pass_ids_v1';
 export const LS_MY_EXHIBITION_PASS_CACHE = 'oms_my_exhibition_pass_cache_v1';
+export const LS_DELETED_MY_PASS_IDS = 'oms_deleted_my_exhibition_pass_ids_v1';
 export const VERIFIED_FLAG_DURATION_MS = 24 * 60 * 60 * 1000;
 
 const PASS_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -166,6 +168,45 @@ export function cacheMyPassLocally(pass: ExhibitionPassDoc): void {
   }
 }
 
+export function readDeletedMyPassIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(LS_DELETED_MY_PASS_IDS);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(
+      Array.isArray(parsed) ? parsed.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean) : []
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function forgetMyPassLocally(passIds: string[]): void {
+  const toRemove = new Set(passIds.map((x) => x.trim().toUpperCase()).filter(Boolean));
+  if (toRemove.size === 0) return;
+  try {
+    const nextIds = readStoredMyPassIds().filter((id) => !toRemove.has(id.toUpperCase()));
+    localStorage.setItem(LS_MY_EXHIBITION_PASS_IDS, JSON.stringify(nextIds));
+
+    const nextCache = readCachedMyPasses().filter(
+      (p) =>
+        !toRemove.has((p.passId || '').toUpperCase()) &&
+        !(p.registrationId && toRemove.has(p.registrationId.toUpperCase()))
+    );
+    localStorage.setItem(LS_MY_EXHIBITION_PASS_CACHE, JSON.stringify(nextCache));
+
+    const nextDeleted = readDeletedMyPassIds();
+    toRemove.forEach((id) => nextDeleted.add(id));
+    localStorage.setItem(LS_DELETED_MY_PASS_IDS, JSON.stringify(Array.from(nextDeleted).slice(-100)));
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('oms:exhibition-pass-saved'));
+    }
+  } catch {
+    // Ignore storage quota issues gracefully
+  }
+}
+
 export function extractPassIdFromScanText(raw: string): string | null {
   const trimmed = (raw || '').trim();
   if (!trimmed) return null;
@@ -215,6 +256,31 @@ export async function generateExhibitionQrDataUrl(
   }
 }
 
+function toIsoTimestampString(val: unknown): string | undefined {
+  if (!val) return undefined;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    return trimmed || undefined;
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return new Date(val).toISOString();
+  }
+  if (typeof val === 'object') {
+    const maybeTs = val as { toDate?: () => Date; seconds?: number };
+    if (typeof maybeTs.toDate === 'function') {
+      try {
+        return maybeTs.toDate().toISOString();
+      } catch {
+        return undefined;
+      }
+    }
+    if (typeof maybeTs.seconds === 'number' && Number.isFinite(maybeTs.seconds)) {
+      return new Date(maybeTs.seconds * 1000).toISOString();
+    }
+  }
+  return undefined;
+}
+
 function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPassDoc {
   const entriesRaw = Array.isArray(data.entries) ? data.entries : [];
   const entries: ExhibitionPassEntryLog[] = entriesRaw
@@ -255,11 +321,8 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
         ? (data.status as ExhibitionPassDoc['status'])
         : undefined,
     confirmedAt:
-      typeof data.confirmedAt === 'string' && data.confirmedAt
-        ? data.confirmedAt
-        : typeof data.confirmedAtIso === 'string' && data.confirmedAtIso
-          ? data.confirmedAtIso
-          : undefined,
+      toIsoTimestampString(data.confirmedAtIso) ||
+      toIsoTimestampString(data.confirmedAt),
     qrDataUrl:
       typeof data.qrDataUrl === 'string' && data.qrDataUrl ? data.qrDataUrl : undefined,
     fullName: String(data.fullName || ''),
@@ -290,8 +353,18 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
     verifiedFlagActive: Boolean(data.verifiedFlagActive),
     verifiedExpiresAt:
       typeof data.verifiedExpiresAt === 'number' ? data.verifiedExpiresAt : undefined,
-    createdAtIso: String(data.createdAtIso || new Date().toISOString()),
-    updatedAtIso: String(data.updatedAtIso || new Date().toISOString()),
+    createdAtIso:
+      toIsoTimestampString(data.createdAtIso) ||
+      toIsoTimestampString(data.createdAt) ||
+      toIsoTimestampString(data.updatedAtIso) ||
+      toIsoTimestampString(data.updatedAt) ||
+      new Date(0).toISOString(),
+    updatedAtIso:
+      toIsoTimestampString(data.updatedAtIso) ||
+      toIsoTimestampString(data.updatedAt) ||
+      toIsoTimestampString(data.createdAtIso) ||
+      toIsoTimestampString(data.createdAt) ||
+      new Date(0).toISOString(),
   };
 }
 
@@ -615,10 +688,13 @@ export function subscribeUserExhibitionPasses(
   };
 
   const emit = () => {
+    const deletedSet = readDeletedMyPassIds();
     const merged = new Map<string, ExhibitionPassDoc>();
 
     // Seed with local cached passes that match this user or browser
     localById.forEach((p, id) => {
+      if (deletedSet.has(id.toUpperCase())) return;
+      if (p.registrationId && deletedSet.has(p.registrationId.toUpperCase())) return;
       if (matchesUser(p) || explicitIds.has(id.toUpperCase())) {
         merged.set(id, p);
       }
@@ -626,12 +702,16 @@ export function subscribeUserExhibitionPasses(
 
     // Merge catering module registrations (authoritative status for Admin Mark Confirmed & legacy EXH-* passes)
     cateringById.forEach((p, id) => {
+      if (deletedSet.has(id.toUpperCase())) return;
+      if (p.registrationId && deletedSet.has(p.registrationId.toUpperCase())) return;
       const existing = merged.get(id);
       merged.set(id, existing ? mergePassRecords(p, existing) : p);
     });
 
     // Merge dedicated exhibitionPasses docs (authoritative for live OTP, entries, 24h Verified Flag)
     cloudById.forEach((p, id) => {
+      if (deletedSet.has(id.toUpperCase())) return;
+      if (p.registrationId && deletedSet.has(p.registrationId.toUpperCase())) return;
       const existing = merged.get(id);
       merged.set(id, existing ? mergePassRecords(p, existing) : p);
     });
@@ -799,11 +879,22 @@ export function subscribeUserExhibitionPasses(
   };
 }
 
+function sortPassesNewestFirst(list: ExhibitionPassDoc[]): ExhibitionPassDoc[] {
+  return [...list].sort((a, b) => {
+    const aTime = Date.parse(a.createdAtIso || a.updatedAtIso || '') || 0;
+    const bTime = Date.parse(b.createdAtIso || b.updatedAtIso || '') || 0;
+    if (bTime !== aTime) return bTime - aTime;
+    return (b.updatedAtIso || '').localeCompare(a.updatedAtIso || '');
+  });
+}
+
 export function subscribeAllExhibitionPasses(
   onChange: (passes: ExhibitionPassDoc[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const q = query(collection(db, EXHIBITION_PASSES_COLLECTION), limit(200));
+  // Query without orderBy('createdAt') so older docs missing createdAt are never silently excluded;
+  // sorting happens client-side using createdAtIso -> createdAt -> updatedAtIso.
+  const q = query(collection(db, EXHIBITION_PASSES_COLLECTION), limit(250));
   return onSnapshot(
     q,
     (snap) => {
@@ -811,14 +902,77 @@ export function subscribeAllExhibitionPasses(
       snap.forEach((docSnap) => {
         list.push(mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>));
       });
-      list.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso));
-      onChange(list);
+      onChange(sortPassesNewestFirst(list));
     },
     (err) => {
       logFirestoreError(err, OperationType.LIST, EXHIBITION_PASSES_COLLECTION);
       onError?.(err);
     }
   );
+}
+
+export async function fetchAllExhibitionPasses(): Promise<ExhibitionPassDoc[]> {
+  try {
+    const q = query(collection(db, EXHIBITION_PASSES_COLLECTION), limit(250));
+    const snap = await getDocs(q);
+    const list: ExhibitionPassDoc[] = [];
+    snap.forEach((docSnap) => {
+      list.push(mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>));
+    });
+    return sortPassesNewestFirst(list);
+  } catch (err) {
+    logFirestoreError(err, OperationType.LIST, EXHIBITION_PASSES_COLLECTION);
+    throw err;
+  }
+}
+
+export async function updateExhibitionPassStatusAdmin(params: {
+  passId: string;
+  status: 'Confirmed' | 'Checked In' | 'Pending';
+  confirmedAtIso?: string;
+}): Promise<boolean> {
+  const cleanId = extractPassIdFromScanText(params.passId) || params.passId.trim().toUpperCase();
+  if (!cleanId) return false;
+  const resolved = await resolveExhibitionPassDoc(cleanId);
+  if (!resolved) return false;
+
+  const targetStatus =
+    params.status === 'Checked In'
+      ? 'checked_in'
+      : params.status === 'Confirmed'
+        ? 'confirmed'
+        : 'pending';
+  const nowIso = params.confirmedAtIso || new Date().toISOString();
+
+  try {
+    await updateDoc(resolved.ref, {
+      status: targetStatus,
+      ...(targetStatus === 'confirmed'
+        ? { confirmedAt: serverTimestamp(), confirmedAtIso: nowIso }
+        : {}),
+      updatedAtIso: nowIso,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
+    throw error;
+  }
+}
+
+export async function deleteExhibitionPassAdmin(passId: string): Promise<boolean> {
+  const cleanId = extractPassIdFromScanText(passId) || passId.trim().toUpperCase();
+  if (!cleanId) return false;
+  const resolved = await resolveExhibitionPassDoc(cleanId);
+  if (!resolved) return false;
+
+  try {
+    await deleteDoc(resolved.ref);
+    return true;
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
+    throw error;
+  }
 }
 
 export async function requestPassOtpAtGate(rawPassId: string): Promise<{
@@ -962,4 +1116,65 @@ export async function resetPassOtpRequest(passId: string): Promise<void> {
     updatedAtIso: new Date().toISOString(),
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function deleteUserExhibitionPass(
+  pass: Pick<ExhibitionPassDoc, 'passId' | 'registrationId' | 'scanStatus' | 'status'>
+): Promise<{ removedFromCloud: boolean; removedFromCatering: boolean }> {
+  const idsToRemove = [pass.passId, pass.registrationId || ''].filter(Boolean);
+  let removedFromCloud = false;
+  let removedFromCatering = false;
+
+  // 1. Delete from dedicated /exhibitionPasses collection (supports both docId and passId query)
+  try {
+    const resolved = await resolveExhibitionPassDoc(pass.passId);
+    if (resolved) {
+      await deleteDoc(resolved.ref);
+      removedFromCloud = true;
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, `${EXHIBITION_PASSES_COLLECTION}/${pass.passId}`);
+    // Re-throw permission/network errors ONLY if this was a signed-in dedicated pass that failed deletion
+    if (auth.currentUser) {
+      throw error;
+    }
+  }
+
+  // 2. Also remove from workspaceModules/catering exhibitionRegistrations when permitted (Admins/Staff)
+  try {
+    const cateringRef = doc(db, 'workspaceModules', 'catering');
+    const snap = await getDoc(cateringRef);
+    if (snap.exists()) {
+      const docData = snap.data() as {
+        payload?: {
+          exhibitionRegistrations?: ExhibitionRegistration[];
+          [key: string]: unknown;
+        };
+      };
+      const existingRegs = Array.isArray(docData?.payload?.exhibitionRegistrations)
+        ? docData.payload!.exhibitionRegistrations!
+        : [];
+      const removeSet = new Set(idsToRemove.map((id) => id.trim().toUpperCase()));
+      const filtered = existingRegs.filter((reg) => {
+        const regId = (reg.id || '').trim().toUpperCase();
+        const linkedId = (reg.linkedPassId || '').trim().toUpperCase();
+        return !removeSet.has(regId) && !(linkedId && removeSet.has(linkedId));
+      });
+      if (filtered.length !== existingRegs.length) {
+        await updateDoc(cateringRef, {
+          'payload.exhibitionRegistrations': filtered,
+          updatedBy: auth.currentUser?.uid || 'user',
+          updatedAt: serverTimestamp(),
+        });
+        removedFromCatering = true;
+      }
+    }
+  } catch {
+    // Expected for non-staff visitors (workspaceModules/catering writes are staff/admin-only)
+  }
+
+  // 3. Remove from local cache & remember locally deleted ID so UI updates immediately
+  forgetMyPassLocally(idsToRemove);
+
+  return { removedFromCloud, removedFromCatering };
 }

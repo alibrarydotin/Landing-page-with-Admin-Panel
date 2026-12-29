@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Building2,
@@ -8,6 +8,7 @@ import {
   ImagePlus,
   Plus,
   QrCode,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Ticket,
@@ -20,9 +21,18 @@ import { ExhibitionGateScannerTab } from '../components/exhibition/ExhibitionGat
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useOms } from '../context/OmsContext';
 import {
+  deleteExhibitionPassAdmin,
+  fetchAllExhibitionPasses,
+  isPassStatusCheckedIn,
+  isPassStatusConfirmed,
+  subscribeAllExhibitionPasses,
+  updateExhibitionPassStatusAdmin,
+} from '../services/exhibitionPassService';
+import {
   CateringPartnerBrand,
   EventOrganiserProfile,
   ExhibitionCategory,
+  ExhibitionPassDoc,
   ExhibitionPresenter,
   ExhibitionRegistration,
   MasterChefProfile,
@@ -32,6 +42,32 @@ import {
   validateAndProcessLogoImage,
   validateAndProcessProductImage,
 } from '../utils/imageUpload';
+
+type PassFilterKey = 'all' | 'pending' | 'confirmed' | 'checked_in';
+
+interface MergedAdminPassRow {
+  passId: string;
+  registrationId?: string;
+  kind: string;
+  fullName: string;
+  phone: string;
+  email?: string;
+  city?: string;
+  brandOrHouse?: string;
+  dishToPresent?: string;
+  guestCount: number;
+  preferredSlot?: string;
+  notes?: string;
+  status: 'Pending' | 'Confirmed' | 'Checked In';
+  normalizedStatus: 'pending' | 'confirmed' | 'checked_in';
+  otpRequested: boolean;
+  entryMode?: 'free' | 'paid';
+  ticketPriceInr?: number;
+  createdAt: string;
+  confirmedAt?: string;
+  hasCloudDoc: boolean;
+  hasCateringDoc: boolean;
+}
 
 type AdminTab =
   | 'overview'
@@ -99,8 +135,57 @@ export function FoodExhibitionAdminScreen() {
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [configDraft, setConfigDraft] = useState(foodExhibitionConfig);
+  const [cloudPasses, setCloudPasses] = useState<ExhibitionPassDoc[]>([]);
+  const [cloudPassesError, setCloudPassesError] = useState<string | null>(null);
+  const [refreshingPasses, setRefreshingPasses] = useState(false);
+  const [passFilter, setPassFilter] = useState<PassFilterKey>('all');
+  const [busyPassId, setBusyPassId] = useState<string | null>(null);
+  const [confirmDeletePassId, setConfirmDeletePassId] = useState<string | null>(null);
   const heroUploadRef = useRef<HTMLInputElement | null>(null);
   const cateringHeroUploadRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeAllExhibitionPasses(
+      (list) => {
+        setCloudPasses(list);
+        setCloudPassesError(null);
+      },
+      (err) => {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to load exhibition passes from Firestore.';
+        setCloudPassesError(msg);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const handleRefreshPasses = useCallback(async () => {
+    setRefreshingPasses(true);
+    try {
+      const fresh = await fetchAllExhibitionPasses();
+      setCloudPasses(fresh);
+      setCloudPassesError(null);
+      showToast(`Synced ${fresh.length} pass${fresh.length === 1 ? '' : 'es'} from Firestore`);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to refresh passes from Firestore.';
+      setCloudPassesError(msg);
+      showToast(msg);
+    } finally {
+      setRefreshingPasses(false);
+    }
+  }, [showToast]);
+
+  const handleCloudPassMutated = useCallback((updated: ExhibitionPassDoc) => {
+    setCloudPasses((prev) => {
+      const exists = prev.some((p) => p.passId === updated.passId);
+      return exists
+        ? prev.map((p) => (p.passId === updated.passId ? updated : p))
+        : [updated, ...prev];
+    });
+  }, []);
 
   // Presenter form state
   const [editingPresenter, setEditingPresenter] = useState<ExhibitionPresenter | null>(null);
@@ -393,9 +478,178 @@ export function FoodExhibitionAdminScreen() {
     resetOrgForm();
   };
 
-  const pendingRegistrations = exhibitionRegistrations.filter(
-    (r) => r.status === 'Pending'
+  const mergedPasses = useMemo<MergedAdminPassRow[]>(() => {
+    const map = new Map<string, MergedAdminPassRow>();
+
+    // 1. Seed with workspaceModules/catering registrations (legacy EXH-* & presenter apps)
+    for (const reg of exhibitionRegistrations) {
+      const passId = (reg.linkedPassId || reg.id).trim().toUpperCase();
+      if (!passId) continue;
+      const checkedIn = isPassStatusCheckedIn(reg.status);
+      const confirmed = isPassStatusConfirmed(reg.status);
+      const normalizedStatus: MergedAdminPassRow['normalizedStatus'] = checkedIn
+        ? 'checked_in'
+        : confirmed
+          ? 'confirmed'
+          : 'pending';
+      map.set(passId, {
+        passId,
+        registrationId: reg.id,
+        kind: reg.kind || 'VIP Visitor Pass',
+        fullName: reg.fullName || '',
+        phone: reg.phone || '',
+        email: reg.email,
+        brandOrHouse: reg.brandOrHouse,
+        dishToPresent: reg.dishToPresent,
+        guestCount: Math.max(1, Number(reg.guestCount) || 1),
+        preferredSlot: reg.preferredSlot,
+        notes: reg.notes,
+        status: checkedIn ? 'Checked In' : confirmed ? 'Confirmed' : 'Pending',
+        normalizedStatus,
+        otpRequested: false,
+        createdAt: reg.createdAt || new Date(0).toISOString(),
+        confirmedAt: reg.confirmedAt,
+        hasCloudDoc: false,
+        hasCateringDoc: true,
+      });
+    }
+
+    // 2. Overlay dedicated /exhibitionPasses docs (highest priority for live status, OTP & entries)
+    for (const pass of cloudPasses) {
+      const passId = (pass.passId || '').trim().toUpperCase();
+      if (!passId) continue;
+      const existing = map.get(passId);
+      const checkedIn =
+        isPassStatusCheckedIn(pass.status) ||
+        pass.scanStatus === 'verified' ||
+        (pass.entries && pass.entries.length > 0);
+      const confirmed = !checkedIn && isPassStatusConfirmed(pass.status);
+      const normalizedStatus: MergedAdminPassRow['normalizedStatus'] = checkedIn
+        ? 'checked_in'
+        : confirmed
+          ? 'confirmed'
+          : existing?.normalizedStatus === 'checked_in'
+            ? 'checked_in'
+            : existing?.normalizedStatus === 'confirmed'
+              ? 'confirmed'
+              : 'pending';
+
+      const displayStatus: MergedAdminPassRow['status'] =
+        normalizedStatus === 'checked_in'
+          ? 'Checked In'
+          : normalizedStatus === 'confirmed'
+            ? 'Confirmed'
+            : 'Pending';
+
+      map.set(passId, {
+        passId,
+        registrationId: pass.registrationId || existing?.registrationId,
+        kind: pass.visitorType || existing?.kind || 'VIP Visitor Pass',
+        fullName: pass.fullName || existing?.fullName || 'Guest',
+        phone: pass.phone || existing?.phone || '',
+        email: pass.email || existing?.email,
+        city: pass.city || existing?.city,
+        brandOrHouse: existing?.brandOrHouse,
+        dishToPresent: existing?.dishToPresent,
+        guestCount: Math.max(1, Number(pass.guestCount || existing?.guestCount) || 1),
+        preferredSlot: pass.preferredSlot || existing?.preferredSlot,
+        notes: pass.notes || existing?.notes,
+        status: displayStatus,
+        normalizedStatus,
+        otpRequested: !checkedIn && pass.scanStatus === 'otp_requested',
+        entryMode: pass.entryMode,
+        ticketPriceInr: pass.ticketPriceInr,
+        createdAt: pass.createdAtIso || existing?.createdAt || new Date(0).toISOString(),
+        confirmedAt: pass.confirmedAt || existing?.confirmedAt,
+        hasCloudDoc: true,
+        hasCateringDoc: Boolean(existing?.hasCateringDoc),
+      });
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      const aTime = Date.parse(a.createdAt || '') || 0;
+      const bTime = Date.parse(b.createdAt || '') || 0;
+      if (bTime !== aTime) return bTime - aTime;
+      return b.passId.localeCompare(a.passId);
+    });
+  }, [cloudPasses, exhibitionRegistrations]);
+
+  const pendingRegistrations = mergedPasses.filter(
+    (r) => r.normalizedStatus === 'pending'
   ).length;
+  const confirmedRegistrations = mergedPasses.filter(
+    (r) => r.normalizedStatus === 'confirmed'
+  ).length;
+  const checkedInRegistrations = mergedPasses.filter(
+    (r) => r.normalizedStatus === 'checked_in'
+  ).length;
+
+  const filteredMergedPasses = useMemo(() => {
+    if (passFilter === 'all') return mergedPasses;
+    return mergedPasses.filter((r) => r.normalizedStatus === passFilter);
+  }, [mergedPasses, passFilter]);
+
+  const handleConfirmMergedPass = useCallback(
+    async (row: MergedAdminPassRow) => {
+      const nowIso = new Date().toISOString();
+      setBusyPassId(row.passId);
+      try {
+        if (row.hasCloudDoc) {
+          setCloudPasses((prev) =>
+            prev.map((p) =>
+              p.passId.toUpperCase() === row.passId
+                ? { ...p, status: 'confirmed', confirmedAt: p.confirmedAt || nowIso, updatedAtIso: nowIso }
+                : p
+            )
+          );
+          await updateExhibitionPassStatusAdmin({
+            passId: row.passId,
+            status: 'Confirmed',
+            confirmedAtIso: nowIso,
+          });
+        }
+        if (row.hasCateringDoc && row.registrationId) {
+          updateExhibitionRegistrationStatus(row.registrationId, 'Confirmed');
+        } else {
+          showToast(`Marked pass ${row.passId} as Confirmed`);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to confirm pass in Firestore.';
+        showToast(msg);
+      } finally {
+        setBusyPassId(null);
+      }
+    },
+    [showToast, updateExhibitionRegistrationStatus]
+  );
+
+  const handleDeleteMergedPass = useCallback(
+    async (row: MergedAdminPassRow) => {
+      setBusyPassId(row.passId);
+      try {
+        if (row.hasCloudDoc) {
+          await deleteExhibitionPassAdmin(row.passId);
+          setCloudPasses((prev) =>
+            prev.filter((p) => p.passId.toUpperCase() !== row.passId)
+          );
+        }
+        if (row.hasCateringDoc && row.registrationId) {
+          deleteExhibitionRegistration(row.registrationId);
+        } else {
+          showToast(`Deleted pass ${row.passId}`);
+        }
+        setConfirmDeletePassId(null);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to delete pass from Firestore.';
+        showToast(msg);
+      } finally {
+        setBusyPassId(null);
+      }
+    },
+    [deleteExhibitionRegistration, showToast]
+  );
 
   return (
     <div className="flex flex-col gap-gutter-xl">
@@ -545,7 +799,7 @@ export function FoodExhibitionAdminScreen() {
               VIP &amp; Presenter RSVPs
             </p>
             <p className="font-mono text-2xl font-bold text-light-secondary tabular-nums mt-1">
-              {exhibitionRegistrations.length}{' '}
+              {mergedPasses.length}{' '}
               {pendingRegistrations > 0 && (
                 <span className="text-xs font-sans font-semibold text-warning">
                   ({pendingRegistrations} pending)
@@ -569,7 +823,7 @@ export function FoodExhibitionAdminScreen() {
             { id: 'partners', label: `Partner Brands & Logos (${cateringPartnerBrands.length})`, icon: Building2 },
             { id: 'chefs', label: `Master Chefs (${masterChefs.length})`, icon: ChefHat },
             { id: 'organisers', label: `Event Organisers (${eventOrganisers.length})`, icon: Users },
-            { id: 'registrations', label: `Passes & Applications (${exhibitionRegistrations.length})`, icon: Ticket },
+            { id: 'registrations', label: `Passes & Applications (${mergedPasses.length})`, icon: Ticket },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -927,6 +1181,9 @@ export function FoodExhibitionAdminScreen() {
           verifiedBy="Admin Gate Desk"
           outletName={activeOutlet?.name || 'Renukoot Flagship'}
           onNotify={(msg) => showToast(msg)}
+          cloudPasses={cloudPasses}
+          cloudLoadError={cloudPassesError}
+          onPassMutated={handleCloudPassMutated}
         />
       )}
 
@@ -1911,29 +2168,89 @@ export function FoodExhibitionAdminScreen() {
       {/* TAB 6: VIP PASSES & PRESENTER APPLICATIONS */}
       {tab === 'registrations' && (
         <div className="rounded-xl bg-light-surface-container-lowest border border-light-outline-variant/60 overflow-hidden">
-          {exhibitionRegistrations.length === 0 ? (
+          <div className="p-4 sm:px-gutter-lg border-b border-light-outline-variant/50 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-title text-title-md text-light-on-surface flex items-center gap-2">
+                  <Ticket className="w-4 h-4 text-light-primary shrink-0" />
+                  <span>Passes &amp; Applications ({filteredMergedPasses.length})</span>
+                </h3>
+                <p className="text-xs text-light-on-surface-variant mt-0.5">
+                  Live-synced with Firestore <code className="font-mono">/exhibitionPasses</code> &amp; catering applications.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRefreshPasses()}
+                disabled={refreshingPasses}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-light-outline-variant bg-light-surface-bright hover:bg-light-surface-container text-xs font-semibold text-light-on-surface transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-light-primary ${refreshingPasses ? 'animate-spin' : ''}`} />
+                <span>{refreshingPasses ? 'Refreshing…' : 'Refresh'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${mergedPasses.length})` },
+                  { id: 'pending', label: `Pending Confirmation (${pendingRegistrations})` },
+                  { id: 'confirmed', label: `Confirmed (${confirmedRegistrations})` },
+                  { id: 'checked_in', label: `Checked In (${checkedInRegistrations})` },
+                ] as const
+              ).map((pill) => {
+                const active = passFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setPassFilter(pill.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-light-primary text-light-on-primary shadow-xs'
+                        : 'bg-light-surface-container-low text-light-on-surface-variant hover:bg-light-surface-container'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {cloudPassesError && (
+              <div className="rounded-lg bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-xs text-[#991B1B]">
+                <strong>Firestore Sync Notice:</strong> {cloudPassesError}. Verify{' '}
+                <code className="font-mono">/exhibitionPasses</code> rules are published in Firebase Console.
+              </div>
+            )}
+          </div>
+
+          {filteredMergedPasses.length === 0 ? (
             <div className="p-10 text-center text-light-on-surface-variant text-body-md">
-              No VIP passes or presenter applications recorded yet.
+              {passFilter === 'all'
+                ? 'No VIP passes or presenter applications recorded yet.'
+                : 'No passes match the selected status filter.'}
             </div>
           ) : (
             <div className="divide-y divide-light-outline-variant/40">
-              {exhibitionRegistrations.map((reg) => {
-                const rawStatus = String(reg.status || '').trim().toLowerCase();
-                const isCheckedIn = rawStatus === 'checked in' || rawStatus === 'checked_in';
-                const isConfirmed = rawStatus === 'confirmed';
-                const digits = (reg.phone || '').replace(/[^\d]/g, '');
+              {filteredMergedPasses.map((row) => {
+                const isCheckedIn = row.normalizedStatus === 'checked_in';
+                const isConfirmed = row.normalizedStatus === 'confirmed';
+                const isBusy = busyPassId === row.passId;
+                const isConfirmingDelete = confirmDeletePassId === row.passId;
+                const digits = (row.phone || '').replace(/[^\d]/g, '');
                 return (
                   <div
-                    key={reg.id}
+                    key={row.passId}
                     className="p-4 sm:p-gutter-lg flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 hover:bg-light-surface-bright transition-colors"
                   >
                     <div className="min-w-0 flex-1 flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs font-bold text-light-primary">
-                          {reg.id}
+                          {row.passId}
                         </span>
                         <span className="text-xs font-semibold text-light-secondary">
-                          · {reg.kind}
+                          · {row.kind}
                         </span>
                         <span
                           className={`text-xs font-semibold ${
@@ -1944,23 +2261,41 @@ export function FoodExhibitionAdminScreen() {
                                 : 'text-amber-700'
                           }`}
                         >
-                          · {reg.status}
+                          · {row.status}
                         </span>
-                        <OrderDateTimeBadge value={reg.createdAt} recordId={reg.id} />
+                        {row.otpRequested && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10.5px] font-bold">
+                            OTP Requested
+                          </span>
+                        )}
+                        {row.entryMode === 'paid' && (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 text-[10.5px] font-semibold">
+                            Paid ₹{row.ticketPriceInr ?? 0}
+                          </span>
+                        )}
+                        <OrderDateTimeBadge value={row.createdAt} recordId={row.passId} />
                       </div>
                       <p className="font-title text-title-md text-light-on-surface break-words">
-                        {reg.fullName}{' '}
+                        {row.fullName}{' '}
                         <span className="font-mono text-xs font-normal text-light-on-surface-variant">
-                          ({reg.phone} · {reg.guestCount} guests · {reg.preferredSlot})
+                          ({row.phone}
+                          {row.city ? ` · ${row.city}` : ''} · {row.guestCount} guest
+                          {row.guestCount === 1 ? '' : 's'}
+                          {row.preferredSlot ? ` · ${row.preferredSlot}` : ''})
                         </span>
                       </p>
-                      {reg.brandOrHouse && (
-                        <p className="text-xs text-light-primary font-medium break-words">
-                          House: {reg.brandOrHouse} — Dish: {reg.dishToPresent}
+                      {row.email && (
+                        <p className="text-xs text-light-on-surface-variant break-words">
+                          Email: {row.email}
                         </p>
                       )}
-                      {reg.notes && (
-                        <p className="text-xs text-light-on-surface-variant break-words">{reg.notes}</p>
+                      {row.brandOrHouse && (
+                        <p className="text-xs text-light-primary font-medium break-words">
+                          House: {row.brandOrHouse} — Dish: {row.dishToPresent}
+                        </p>
+                      )}
+                      {row.notes && (
+                        <p className="text-xs text-light-on-surface-variant break-words">{row.notes}</p>
                       )}
                     </div>
 
@@ -1977,8 +2312,8 @@ export function FoodExhibitionAdminScreen() {
                         <span
                           className="bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-semibold px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap"
                           title={
-                            reg.confirmedAt
-                              ? `Confirmed on ${new Date(reg.confirmedAt).toLocaleString('en-IN')}`
+                            row.confirmedAt
+                              ? `Confirmed on ${new Date(row.confirmedAt).toLocaleString('en-IN')}`
                               : 'Pass confirmed'
                           }
                         >
@@ -1988,17 +2323,18 @@ export function FoodExhibitionAdminScreen() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => updateExhibitionRegistrationStatus(reg.id, 'Confirmed')}
-                          className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-sm inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                          disabled={isBusy}
+                          onClick={() => void handleConfirmMergedPass(row)}
+                          className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-sm inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap disabled:opacity-60"
                         >
                           <Clock className="w-3.5 h-3.5 shrink-0" />
-                          Mark Confirmed
+                          {isBusy ? 'Confirming…' : 'Mark Confirmed'}
                         </button>
                       )}
                       {digits.length >= 10 && (
                         <a
                           href={`https://wa.me/${digits.length === 10 ? `91${digits}` : digits}?text=${encodeURIComponent(
-                            `Hello ${reg.fullName}! Your ${reg.kind} (${reg.id}) for ${foodExhibitionConfig.editionTitle} on ${foodExhibitionConfig.eventDate} is ${reg.status}. Venue: ${foodExhibitionConfig.venueName}.`
+                            `Hello ${row.fullName}! Your ${row.kind} (${row.passId}) for ${foodExhibitionConfig.editionTitle} on ${foodExhibitionConfig.eventDate} is ${row.status}. Venue: ${foodExhibitionConfig.venueName}.`
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -2007,14 +2343,39 @@ export function FoodExhibitionAdminScreen() {
                           WhatsApp Pass
                         </a>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => deleteExhibitionRegistration(reg.id)}
-                        aria-label={`Delete ${reg.id}`}
-                        className="p-1.5 rounded-full text-light-error hover:bg-light-error-container/50 cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {isConfirmingDelete ? (
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1">
+                          <span className="text-[11px] font-semibold text-rose-800 whitespace-nowrap">
+                            Delete?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteMergedPass(row)}
+                            className="px-2 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                          >
+                            {isBusy ? '…' : 'Yes'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeletePassId(null)}
+                            className="px-2 py-0.5 rounded-full bg-white text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeletePassId(row.passId)}
+                          aria-label={`Delete ${row.passId}`}
+                          className="p-1.5 rounded-full text-light-error hover:bg-light-error-container/50 cursor-pointer shrink-0 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

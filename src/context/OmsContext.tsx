@@ -4288,6 +4288,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       exhibitionRegistrations: prev.exhibitionRegistrations.filter((r) => r.id !== id),
     }));
+    window.setTimeout(() => void syncDirtyRef.current(), 15);
     showToast('Removed exhibition registration');
   };
 

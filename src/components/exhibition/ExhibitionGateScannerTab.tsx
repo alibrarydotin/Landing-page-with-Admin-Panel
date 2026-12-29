@@ -29,6 +29,9 @@ interface ExhibitionGateScannerTabProps {
   verifiedBy: string;
   outletName: string;
   onNotify: (msg: string) => void;
+  cloudPasses?: ExhibitionPassDoc[];
+  cloudLoadError?: string | null;
+  onPassMutated?: (updated: ExhibitionPassDoc) => void;
 }
 
 interface BarcodeDetectorLike {
@@ -45,9 +48,15 @@ export function ExhibitionGateScannerTab({
   verifiedBy,
   outletName,
   onNotify,
+  cloudPasses,
+  cloudLoadError,
+  onPassMutated,
 }: ExhibitionGateScannerTabProps) {
-  const [passes, setPasses] = useState<ExhibitionPassDoc[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [localPasses, setLocalPasses] = useState<ExhibitionPassDoc[]>([]);
+  const [localLoadError, setLocalLoadError] = useState<string | null>(null);
+  const usingSharedPasses = Array.isArray(cloudPasses);
+  const passes = usingSharedPasses ? cloudPasses : localPasses;
+  const loadError = usingSharedPasses ? (cloudLoadError ?? null) : localLoadError;
   const [searchTerm, setSearchTerm] = useState('');
   const [manualPassId, setManualPassId] = useState('');
   const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
@@ -78,18 +87,19 @@ export function ExhibitionGateScannerTab({
   hardwareZoomRef.current = hardwareZoomSupported;
 
   useEffect(() => {
+    if (usingSharedPasses) return;
     const unsub = subscribeAllExhibitionPasses(
       (list) => {
-        setPasses(list);
-        setLoadError(null);
+        setLocalPasses(list);
+        setLocalLoadError(null);
       },
       (err) => {
         const msg = err instanceof Error ? err.message : 'Unable to load exhibition passes from Firestore.';
-        setLoadError(msg);
+        setLocalLoadError(msg);
       }
     );
     return () => unsub();
-  }, []);
+  }, [usingSharedPasses]);
 
   const selectedPass = useMemo(
     () => (selectedPassId ? passes.find((p) => p.passId === selectedPassId) ?? null : null),
@@ -161,13 +171,21 @@ export function ExhibitionGateScannerTab({
           return;
         }
         setSelectedPassId(found.passId);
-        setPasses((prev) =>
-          prev.some((p) => p.passId === found.passId) ? prev : [found, ...prev]
-        );
+        if (onPassMutated) {
+          onPassMutated(found);
+        } else {
+          setLocalPasses((prev) =>
+            prev.some((p) => p.passId === found.passId) ? prev : [found, ...prev]
+          );
+        }
         if (autoTriggerOtp) {
           setBusyAction('send-otp');
           const { pass: otpUpdated } = await requestPassOtpAtGate(found.passId);
-          setPasses((prev) => prev.map((p) => (p.passId === otpUpdated.passId ? otpUpdated : p)));
+          if (onPassMutated) {
+            onPassMutated(otpUpdated);
+          } else {
+            setLocalPasses((prev) => prev.map((p) => (p.passId === otpUpdated.passId ? otpUpdated : p)));
+          }
           setGateMessage({
             kind: 'success',
             text: `QR Verified! Unique 6-digit OTP pushed live to ${found.fullName}'s phone below their QR code. Ask the guest for their 6-Digit OTP.`,
@@ -188,7 +206,7 @@ export function ExhibitionGateScannerTab({
         setBusyAction(null);
       }
     },
-    [onNotify, passes]
+    [onNotify, onPassMutated, passes]
   );
 
   const startCamera = async (overrideFacing?: 'environment' | 'user') => {

@@ -2346,7 +2346,10 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /exhibitionPasses/{passId} {
       allow get: if isValidId(passId);
-      allow list: if isStaff() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow list: if isStaff() || (
+        isVerifiedUser() &&
+        (resource.data.userId == request.auth.uid || resource.data.uid == request.auth.uid)
+      );
 
       allow create: if isValidId(passId) &&
         passId.matches('^OMS-EXH-[A-Z0-9]{6}$') &&
@@ -2358,7 +2361,8 @@ service cloud.firestore {
         incoming().scanStatus == 'registered' &&
         incoming().verifiedFlagActive == false &&
         incoming().entries is list &&
-        incoming().entries.size() == 0;
+        incoming().entries.size() == 0 &&
+        (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid));
 
       allow update: if isVerifiedUser() &&
         isValidId(passId) &&
@@ -2367,7 +2371,16 @@ service cloud.firestore {
         incoming().createdAtIso == existing().createdAtIso &&
         incoming().scanStatus in ['registered', 'otp_requested', 'verified'];
 
-      allow delete: if isAdmin() && isValidId(passId);
+      allow delete: if isValidId(passId) && (
+        isAdmin() ||
+        (isVerifiedUser() &&
+          existing().scanStatus != 'verified' &&
+          existing().get('status', '') != 'checked_in' &&
+          (
+            ('userId' in existing() && existing().userId == request.auth.uid) ||
+            ('uid' in existing() && existing().uid == request.auth.uid)
+          ))
+      );
     }
 
     // ---------------------------------------------------------
