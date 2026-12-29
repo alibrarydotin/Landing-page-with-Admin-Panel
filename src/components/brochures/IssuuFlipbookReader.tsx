@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   AlertCircle,
@@ -40,6 +41,12 @@ import {
   getEffectiveAccessType,
   isDynamicWatermarkActive,
 } from '../../types/brochure';
+import {
+  exitDocumentFullscreen,
+  getFullscreenElement,
+  requestElementFullscreen,
+  useBodyScrollLock,
+} from '../../utils/readerFullscreen';
 import {
   type BrochurePageAccess,
   DEFAULT_READER_BG_COLOR,
@@ -1259,9 +1266,12 @@ export function IssuuFlipbookReader({
   // Silent 3D page-fold / curl animation state
   const [flipState, setFlipState] = useState<FlipState | null>(null);
 
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(getFullscreenElement()));
+  const userExitedFsRef = useRef<boolean>(false);
+  const firstTapFsAttemptedRef = useRef<boolean>(false);
   const [fsHeaderVisible, setFsHeaderVisible] = useState<boolean>(true);
   const fsHideTimerRef = useRef<number | null>(null);
+  useBodyScrollLock();
   const [autoHideBottomBar, setAutoHideBottomBar] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && window.localStorage.getItem('reader_autohide_bottom_bar') === 'true';
@@ -2917,8 +2927,11 @@ export function IssuuFlipbookReader({
     scheduleHeaderHide();
 
     const onFsChange = () => {
-      const entered = Boolean(document.fullscreenElement);
-      setIsFullscreen(entered);
+      const entered = Boolean(getFullscreenElement());
+      setIsFullscreen((prev) => {
+        if (prev && !entered) userExitedFsRef.current = true;
+        return entered;
+      });
       setFsHeaderVisible(true);
       scheduleHeaderHide();
     };
@@ -2932,10 +2945,12 @@ export function IssuuFlipbookReader({
     };
 
     document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
     window.addEventListener('mousemove', onTopEdgeMove, { passive: true });
     return () => {
       clearHeaderHideTimer();
       document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
       window.removeEventListener('mousemove', onTopEdgeMove);
     };
   }, [clearHeaderHideTimer, scheduleHeaderHide, revealHeader]);
@@ -3028,16 +3043,35 @@ export function IssuuFlipbookReader({
   }, [autoHideBottomBar, bottomBarLockedOpen, clearBottomHideTimer, scheduleBottomBarHide, revealBottomBar]);
 
   const toggleFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement && containerRef.current?.requestFullscreen) {
-        await containerRef.current.requestFullscreen();
-      } else if (document.fullscreenElement && document.exitFullscreen) {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // ignore iframe fullscreen denials
+    if (!getFullscreenElement()) {
+      userExitedFsRef.current = false;
+      const entered = await requestElementFullscreen(containerRef.current);
+      setIsFullscreen(entered);
+    } else {
+      userExitedFsRef.current = true;
+      await exitDocumentFullscreen();
+      setIsFullscreen(Boolean(getFullscreenElement()));
     }
   };
+
+  const handleFirstTapAutoFullscreen = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (firstTapFsAttemptedRef.current || userExitedFsRef.current || getFullscreenElement()) {
+        return;
+      }
+      // Do not hijack Close button tap into fullscreen entry
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[aria-label="Close reader"]')) return;
+      firstTapFsAttemptedRef.current = true;
+      void requestElementFullscreen(containerRef.current);
+    },
+    []
+  );
+
+  const handleCloseReader = useCallback(() => {
+    void exitDocumentFullscreen();
+    onClose();
+  }, [onClose]);
 
   const visiblePageNumbers = useMemo(
     () => [currentSpread.left, currentSpread.right].filter((p): p is number => typeof p === 'number'),
@@ -3303,14 +3337,15 @@ export function IssuuFlipbookReader({
   void displayedContentWidth;
   void displayedPageHeight;
 
-  return (
+  const readerNode = (
     <div
       ref={containerRef}
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={`Reading ${brochure.title}`}
-      className={`flipbook-reader-root fixed inset-0 z-[120] flex flex-col overflow-hidden outline-none focus:outline-none focus-visible:outline-none transition-colors duration-300 ${
+      onPointerDownCapture={handleFirstTapAutoFullscreen}
+      className={`flipbook-reader-root fixed inset-0 z-[9999] w-screen h-[100dvh] flex flex-col overflow-hidden bg-neutral-950 outline-none focus:outline-none focus-visible:outline-none transition-colors duration-300 ${
         isPaidProtected ? 'select-none' : ''
       }`}
       style={{ backgroundColor: backdropColor, outline: 'none' }}
@@ -3475,9 +3510,23 @@ export function IssuuFlipbookReader({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => void toggleFullscreen()}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            className={`w-9 h-9 flex items-center justify-center cursor-pointer transition-colors border shrink-0 ${
+              isLightBackdrop
+                ? 'border-black/12 text-[#1c1917] hover:bg-black/8'
+                : 'border-white/15 text-[#f5f2eb] hover:bg-white/10'
+            }`}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCloseReader}
             aria-label="Close reader"
-            className={`w-9 h-9 flex items-center justify-center cursor-pointer transition-colors border ${
+            className={`w-9 h-9 flex items-center justify-center cursor-pointer transition-colors border shrink-0 ${
               isLightBackdrop
                 ? 'border-black/12 text-[#1c1917] hover:bg-black/8'
                 : 'border-white/15 text-[#f5f2eb] hover:bg-white/10'
@@ -3859,7 +3908,8 @@ export function IssuuFlipbookReader({
               </button>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleCloseReader}
+                aria-label="Close reader"
                 className="px-4 py-2 border border-[#d6cfc2] text-[#1c1917] text-xs font-medium cursor-pointer hover:bg-[#f2eee7]"
               >
                 Close
@@ -5035,4 +5085,6 @@ export function IssuuFlipbookReader({
       />
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(readerNode, document.body) : readerNode;
 }

@@ -21,6 +21,7 @@ import { EpubBookReader } from '../components/brochures/EpubBookReader';
 import { IssuuFlipbookReader } from '../components/brochures/IssuuFlipbookReader';
 import { PWAInstallButton } from '../components/pwa/PWAInstallButton';
 import { resolveAppBranding } from '../utils/appBranding';
+import { exitDocumentFullscreen, requestElementFullscreen } from '../utils/readerFullscreen';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { listPublicBrochures } from '../services/brochureService';
@@ -519,6 +520,8 @@ export function BrochuresShowcaseScreen({
   const openBrochureReader = useCallback((brochure: BrochureRecord, initialPage = 1) => {
     setQuickViewBook(null);
     setStackPopoverOpen(false);
+    // Invoke native fullscreen directly inside the user click gesture (gracefully falls back to 100dvh)
+    void requestElementFullscreen(document.documentElement);
     setActiveReader({ brochure, initialPage });
     setReadingHistory(recordReadingProgress(brochure.id, initialPage, brochure.totalPages || 1));
     try {
@@ -533,6 +536,7 @@ export function BrochuresShowcaseScreen({
   }, []);
 
   const closeBrochureReader = useCallback(() => {
+    void exitDocumentFullscreen();
     setActiveReader(null);
     try {
       window.history.replaceState(null, '', '/#/brochures');

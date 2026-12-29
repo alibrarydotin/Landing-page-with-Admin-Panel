@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ePub, { type Book, type NavItem, type Rendition } from 'epubjs';
 import {
   AlertCircle,
@@ -22,6 +23,12 @@ import {
   getEffectiveAccessType,
 } from '../../types/brochure';
 import { parsePageRanges } from '../../utils/brochureAccess';
+import {
+  exitDocumentFullscreen,
+  getFullscreenElement,
+  requestElementFullscreen,
+  useBodyScrollLock,
+} from '../../utils/readerFullscreen';
 import {
   EPUB_FONT_OPTIONS,
   EPUB_LINE_HEIGHTS,
@@ -243,7 +250,10 @@ export function EpubBookReader({
   const [headerVisible, setHeaderVisible] = useState(true);
   const [bottomBarAutoHide, setBottomBarAutoHide] = useState(false);
   const [bottomBarHover, setBottomBarHover] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(getFullscreenElement()));
+  const userExitedFsRef = useRef<boolean>(false);
+  const firstTapFsAttemptedRef = useRef<boolean>(false);
+  useBodyScrollLock();
 
   // Drawers & Popovers
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -865,27 +875,53 @@ export function EpubBookReader({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Fullscreen sync
+  // Fullscreen sync (standard + WebKit)
   useEffect(() => {
     const onFs = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const entered = Boolean(getFullscreenElement());
+      setIsFullscreen((prev) => {
+        if (prev && !entered) userExitedFsRef.current = true;
+        return entered;
+      });
       window.setTimeout(() => syncRenditionDimensions(true), 150);
     };
     document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
+    document.addEventListener('webkitfullscreenchange', onFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
+    };
   }, [syncRenditionDimensions]);
 
   const toggleFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement && rootRef.current) {
-        await rootRef.current.requestFullscreen();
-      } else if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // ignore
+    if (!getFullscreenElement()) {
+      userExitedFsRef.current = false;
+      const entered = await requestElementFullscreen(rootRef.current);
+      setIsFullscreen(entered);
+    } else {
+      userExitedFsRef.current = true;
+      await exitDocumentFullscreen();
+      setIsFullscreen(Boolean(getFullscreenElement()));
     }
   };
+
+  const handleFirstTapAutoFullscreen = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (firstTapFsAttemptedRef.current || userExitedFsRef.current || getFullscreenElement()) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[aria-label="Close reader"]')) return;
+      firstTapFsAttemptedRef.current = true;
+      void requestElementFullscreen(rootRef.current);
+    },
+    []
+  );
+
+  const handleCloseReader = useCallback(() => {
+    void exitDocumentFullscreen();
+    onClose();
+  }, [onClose]);
 
   // Auto-hide top header after 3.2s when idle unless a popover/drawer is open
   useEffect(() => {
@@ -1092,17 +1128,18 @@ export function EpubBookReader({
   const borderColor = activeTheme.border;
   const spineShadowEnabled = prefs.centerSpineShadow && isLandscape;
 
-  return (
+  const readerNode = (
     <div
       ref={rootRef}
       role="dialog"
       aria-modal="true"
       aria-label={`${brochure.title} EPUB Reader`}
+      onPointerDownCapture={handleFirstTapAutoFullscreen}
       onMouseMove={() => {
         if (!headerVisible) setHeaderVisible(true);
       }}
       style={{ backgroundColor: activeTheme.bg, color: textColor }}
-      className="fixed inset-0 z-[100] flex flex-col select-none overflow-hidden transition-colors duration-300"
+      className="fixed inset-0 z-[9999] w-screen h-[100dvh] flex flex-col select-none overflow-hidden bg-neutral-950 transition-colors duration-300"
     >
       {/* Auto-Hiding Top Header */}
       <header
@@ -1119,7 +1156,7 @@ export function EpubBookReader({
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseReader}
             aria-label="Close reader"
             style={{ borderColor, color: textColor }}
             className="inline-flex items-center gap-1.5 h-8 px-2.5 border text-xs font-medium hover:opacity-80 cursor-pointer shrink-0"
@@ -1389,7 +1426,7 @@ export function EpubBookReader({
                 </p>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleCloseReader}
                   className="px-4 py-2 bg-[#1c1917] text-[#fbf9f5] text-xs font-medium cursor-pointer"
                 >
                   Return to Library
@@ -2037,4 +2074,6 @@ export function EpubBookReader({
       />
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(readerNode, document.body) : readerNode;
 }

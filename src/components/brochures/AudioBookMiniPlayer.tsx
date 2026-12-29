@@ -1707,7 +1707,7 @@ export function AudioBookMiniPlayer({
           />
         </div>
 
-        <div className="p-3 flex flex-col gap-2.5">
+        <div className="py-3 px-3 sm:px-4 flex flex-col gap-2.5 overflow-hidden">
           {/* Header Row: Brand/Status + Studio/Neural Badge + Script + Close */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -1949,10 +1949,12 @@ export function AudioBookMiniPlayer({
             </button>
           )}
 
-          {/* Main Transport Controls + Animated Equalizer + Speed + Auto-Flip Toggle */}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
+          {/* Main Transport Controls + Animated Equalizer + Speed + Auto-Flip Toggle
+              Mobile (<640px): Row 1 = Transport + Visualizer (left) & Auto-Flip (right); Row 2 = Full-width 4-col Speed Bar
+              Desktop (sm+): Single row = Transport -> Speed -> Auto-Flip */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-2.5 gap-x-2 pt-0.5">
             {/* Prev Paragraph / Play-Pause / Equalizer Bars / Next Paragraph */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="order-1 flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 disabled={isSpreadFullyProtected || isPreparing || sentences.length === 0}
@@ -2015,15 +2017,36 @@ export function AudioBookMiniPlayer({
               </button>
             </div>
 
-            {/* Speed Selector Pills */}
-            <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-black/30 border border-white/10 shrink-0">
+            {/* Auto-Flip Next Page Toggle (Row 1 right on mobile, far right on desktop) */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoFlip}
+              onClick={() => setAutoFlip((v) => !v)}
+              title="Automatically turn to the next page when narration finishes"
+              className={`order-2 sm:order-3 h-7 px-2.5 rounded-lg text-[10px] font-medium inline-flex items-center gap-1.5 border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                autoFlip
+                  ? 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
+                  : 'bg-white/[0.05] border-white/10 text-white/55 hover:text-white'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  autoFlip ? 'bg-emerald-400' : 'bg-white/35'
+                }`}
+              />
+              <span>Auto-Flip</span>
+            </button>
+
+            {/* Speed Selector Pills (Row 2 full-width 4-col bar on mobile, middle cluster on desktop) */}
+            <div className="order-3 sm:order-2 grid grid-cols-4 gap-1 w-full sm:w-auto sm:flex sm:items-center sm:gap-0.5 p-0.5 rounded-lg bg-black/30 border border-white/10 sm:shrink-0">
               {SPEED_OPTIONS.map((sp) => (
                 <button
                   key={sp}
                   type="button"
                   onClick={() => handleSelectSpeed(sp)}
                   aria-pressed={speed === sp}
-                  className={`px-1.5 h-6 rounded-md font-mono text-[10px] font-medium cursor-pointer transition-colors ${
+                  className={`px-1.5 h-7 sm:h-6 rounded-md font-mono text-[10px] font-medium cursor-pointer transition-colors whitespace-nowrap text-center ${
                     speed === sp
                       ? 'bg-white/20 text-amber-200'
                       : 'text-white/55 hover:text-white'
@@ -2033,27 +2056,6 @@ export function AudioBookMiniPlayer({
                 </button>
               ))}
             </div>
-
-            {/* Auto-Flip Next Page Toggle (ON by default) */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoFlip}
-              onClick={() => setAutoFlip((v) => !v)}
-              title="Automatically turn to the next page when narration finishes"
-              className={`h-7 px-2 rounded-lg text-[10px] font-medium inline-flex items-center gap-1.5 border cursor-pointer transition-colors shrink-0 ${
-                autoFlip
-                  ? 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
-                  : 'bg-white/[0.05] border-white/10 text-white/55 hover:text-white'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  autoFlip ? 'bg-emerald-400' : 'bg-white/35'
-                }`}
-              />
-              <span>Auto-Flip</span>
-            </button>
           </div>
         </div>
       </div>
