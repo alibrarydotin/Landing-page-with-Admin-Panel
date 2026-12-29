@@ -517,6 +517,29 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   const prefersReduced = useReducedMotion();
   const inviteContainerRef = useRef<HTMLDivElement | null>(null);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [topControlsVisible, setTopControlsVisible] = useState(true);
+  const controlsHideTimerRef = useRef<number | null>(null);
+
+  const revealTopControls = useCallback(() => {
+    setTopControlsVisible(true);
+    if (controlsHideTimerRef.current !== null) {
+      window.clearTimeout(controlsHideTimerRef.current);
+    }
+    controlsHideTimerRef.current = window.setTimeout(() => {
+      setTopControlsVisible(false);
+      controlsHideTimerRef.current = null;
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    revealTopControls();
+    return () => {
+      if (controlsHideTimerRef.current !== null) {
+        window.clearTimeout(controlsHideTimerRef.current);
+        controlsHideTimerRef.current = null;
+      }
+    };
+  }, [revealTopControls]);
 
   const { settings } = useOms();
   const brandLogoCandidates = useMemo(
@@ -905,6 +928,10 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   return (
     <div
       ref={inviteContainerRef}
+      onTouchStart={revealTopControls}
+      onClick={revealTopControls}
+      onMouseMove={revealTopControls}
+      onScroll={revealTopControls}
       className="fixed inset-0 z-[9999] w-screen h-[100dvh] overflow-y-auto overflow-x-hidden bg-[#1E060D] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       style={{
         color: theme.ink,
@@ -964,15 +991,22 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
             style={{ borderColor: `${theme.accent}42` }}
           />
 
-          {/* Subtle Unobtrusive Top Fullscreen + Back Mini Pills on Cover */}
+          {/* Subtle Unobtrusive Top Fullscreen + Back Mini Pills on Cover (Auto-Hide after 1.5s) */}
           <div
-            className="fixed left-4 right-4 z-[60] flex items-center justify-between pointer-events-none"
+            className={`fixed left-4 right-4 z-[60] flex items-center justify-between transition-all duration-300 ${
+              topControlsVisible
+                ? 'opacity-100 translate-y-0 pointer-events-none'
+                : 'opacity-0 -translate-y-2 pointer-events-none'
+            }`}
             style={{ top: 'calc(env(safe-area-inset-top, 0px) + 14px)' }}
           >
             <button
               type="button"
               onClick={handleExitInvite}
-              className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer"
+              tabIndex={topControlsVisible ? 0 : -1}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer ${
+                topControlsVisible ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
             >
               <ArrowLeft className="w-3 h-3 shrink-0" />
               <span>{isAdminPreview ? 'Close' : 'Back'}</span>
@@ -980,8 +1014,11 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
             <button
               type="button"
               onClick={handleToggleFullscreen}
+              tabIndex={topControlsVisible ? 0 : -1}
               aria-label={isNativeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer ${
+                topControlsVisible ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
             >
               {isNativeFullscreen ? (
                 <Minimize2 className="w-3 h-3 shrink-0" />
