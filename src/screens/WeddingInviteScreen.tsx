@@ -12,6 +12,7 @@ import {
   Heart,
   MapPin,
   Maximize2,
+  Minimize2,
   RotateCcw,
   Sparkles,
   Users,
@@ -27,6 +28,8 @@ import {
   CeremonyMotifIcon,
 } from '../components/invites/InviteLuxuryElements';
 import { AdaptiveHeroCarousel } from '../components/invites/AdaptiveHeroCarousel';
+import { DreamyCloudMomentsCarousel } from '../components/invites/DreamyCloudMomentsCarousel';
+import { BrassFiligreeCrest } from '../components/invites/BrassFiligreeCrest';
 import { SacredSpiritualEmblem } from '../components/invites/SacredSpiritualEmblem';
 import { AnimatedVenueMapCard } from '../components/invites/AnimatedVenueMapCard';
 import { FeastMenuDrawer } from '../components/invites/FeastMenuDrawer';
@@ -467,6 +470,43 @@ const EditorialGalleryFrame: React.FC<{
   );
 };
 
+const getCeremonyAuraColor = (name: string): string => {
+  const n = (name || '').toLowerCase();
+  if (n.includes('haldi') || n.includes('turmeric') || n.includes('mayra')) {
+    return 'rgba(245, 158, 11, 0.25)'; // Warm marigold gold #F59E0B/25
+  }
+  if (n.includes('mehendi') || n.includes('mehndi') || n.includes('henna')) {
+    return 'rgba(16, 185, 129, 0.22)'; // Emerald sage #10B981/20
+  }
+  if (n.includes('sangeet') || n.includes('cocktail') || n.includes('music')) {
+    return 'rgba(124, 58, 237, 0.22)'; // Royal indigo-berry #7C3AED/20
+  }
+  if (
+    n.includes('wedding') ||
+    n.includes('phera') ||
+    n.includes('shaadi') ||
+    n.includes('nikah') ||
+    n.includes('anand') ||
+    n.includes('baraat')
+  ) {
+    return 'rgba(190, 18, 60, 0.25)'; // Crimson rose-gold #BE123C/25
+  }
+  if (n.includes('reception') || n.includes('gala') || n.includes('dinner')) {
+    return 'rgba(217, 119, 6, 0.22)'; // Champagne amber #D97706/20
+  }
+  return 'rgba(223, 185, 115, 0.22)';
+};
+
+const getCeremonyAccentBar = (name: string): string => {
+  const n = (name || '').toLowerCase();
+  if (n.includes('haldi') || n.includes('turmeric')) return '#F59E0B';
+  if (n.includes('mehendi') || n.includes('mehndi')) return '#10B981';
+  if (n.includes('sangeet') || n.includes('cocktail')) return '#7C3AED';
+  if (n.includes('wedding') || n.includes('phera') || n.includes('shaadi')) return '#BE123C';
+  if (n.includes('reception') || n.includes('gala')) return '#D97706';
+  return '#DFB973';
+};
+
 export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   slug,
   initialInvite,
@@ -475,6 +515,9 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   onBackToSite,
 }) => {
   const prefersReduced = useReducedMotion();
+  const inviteContainerRef = useRef<HTMLDivElement | null>(null);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+
   const { settings } = useOms();
   const brandLogoCandidates = useMemo(
     () => resolveBrandCircleIconCandidates(settings),
@@ -498,6 +541,82 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   const [activeFnIndex, setActiveFnIndex] = useState(0);
   const [galleryIndex, setGalleryIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  // Lock background document body scroll while full-screen invitation is open
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsNativeFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs as EventListener);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs as EventListener);
+    };
+  }, []);
+
+  const enterNativeFullscreen = useCallback(() => {
+    const el = inviteContainerRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    if (!el || typeof document === 'undefined') return;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    if (document.fullscreenElement || doc.webkitFullscreenElement) return;
+    try {
+      if (typeof el.requestFullscreen === 'function') {
+        const maybePromise = el.requestFullscreen();
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch(() => {});
+        }
+      } else if (typeof el.webkitRequestFullscreen === 'function') {
+        el.webkitRequestFullscreen();
+      }
+    } catch {
+      // Silently ignore browser fullscreen policy denials
+    }
+  }, []);
+
+  const exitNativeFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        document.exitFullscreen().catch(() => {});
+      } else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+        doc.webkitExitFullscreen();
+      }
+    } catch {
+      // Silently ignore
+    }
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (isNativeFullscreen) {
+      exitNativeFullscreen();
+    } else {
+      enterNativeFullscreen();
+    }
+  }, [isNativeFullscreen, enterNativeFullscreen, exitNativeFullscreen]);
+
+  const handleExitInvite = useCallback(() => {
+    exitNativeFullscreen();
+    if (isAdminPreview && onClosePreview) {
+      onClosePreview();
+    } else if (onBackToSite) {
+      onBackToSite();
+    } else {
+      window.location.hash = '#/';
+    }
+  }, [exitNativeFullscreen, isAdminPreview, onClosePreview, onBackToSite]);
 
   // Floating Royal Wedding Feast Menu Drawer state
   const [feastMenuOpen, setFeastMenuOpen] = useState(false);
@@ -729,8 +848,8 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   if (loading) {
     return (
       <div
-        className="min-h-[100dvh] w-full flex flex-col items-center justify-center gap-4 px-6"
-        style={{ backgroundColor: '#2B0912', color: '#F3DFB4' }}
+        className="fixed inset-0 z-[9999] w-screen h-[100dvh] flex flex-col items-center justify-center gap-4 px-6 bg-[#1E060D] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+        style={{ color: '#F3DFB4' }}
       >
         <div
           className="w-10 h-10 rounded-full border-2 border-t-transparent animate-spin"
@@ -745,7 +864,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
 
   if (notFound || !invite) {
     return (
-      <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center gap-5 px-6 bg-[#FBF5EC] text-[#24120C] text-center">
+      <div className="fixed inset-0 z-[9999] w-screen h-[100dvh] overflow-y-auto flex flex-col items-center justify-center gap-5 px-6 bg-[#FBF5EC] text-[#24120C] text-center pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <Heart className="w-9 h-9 text-[#6B1A30]" />
         <div className="space-y-2 max-w-sm">
           <h1
@@ -779,16 +898,23 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   }
 
   const currentGalleryPhoto = gallery[Math.min(galleryIndex, gallery.length - 1)];
+  const activeCeremonyAura = getCeremonyAuraColor(
+    invite.functions[activeFnIndex]?.name || ''
+  );
 
   return (
     <div
-      className="relative min-h-[100dvh] w-full overflow-x-hidden"
+      ref={inviteContainerRef}
+      className="fixed inset-0 z-[9999] w-screen h-[100dvh] overflow-y-auto overflow-x-hidden bg-[#1E060D] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       style={{
-        backgroundColor: theme.surface,
         color: theme.ink,
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
       }}
     >
+      <div
+        className="relative min-h-full w-full overflow-x-hidden"
+        style={{ backgroundColor: theme.surface }}
+      >
       {/* Subtle drifting stardust & rose-petal atmosphere behind opened content */}
       <VelvetAtmosphere variant="ivory" accent={theme.accent} />
 
@@ -837,6 +963,34 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
             className="pointer-events-none fixed inset-4 sm:inset-6 rounded-2xl border"
             style={{ borderColor: `${theme.accent}42` }}
           />
+
+          {/* Subtle Unobtrusive Top Fullscreen + Back Mini Pills on Cover */}
+          <div
+            className="fixed left-4 right-4 z-[60] flex items-center justify-between pointer-events-none"
+            style={{ top: 'calc(env(safe-area-inset-top, 0px) + 14px)' }}
+          >
+            <button
+              type="button"
+              onClick={handleExitInvite}
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer"
+            >
+              <ArrowLeft className="w-3 h-3 shrink-0" />
+              <span>{isAdminPreview ? 'Close' : 'Back'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              aria-label={isNativeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer"
+            >
+              {isNativeFullscreen ? (
+                <Minimize2 className="w-3 h-3 shrink-0" />
+              ) : (
+                <Maximize2 className="w-3 h-3 shrink-0" />
+              )}
+              <span>{isNativeFullscreen ? 'Exit' : 'Fullscreen'}</span>
+            </button>
+          </div>
 
           {/* Top Sacred Spiritual Emblem & Royal Kicker */}
           <div className="relative z-10 flex flex-col items-center gap-2">
@@ -891,7 +1045,10 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
           <div className="relative z-10 flex flex-col items-center gap-3">
             <motion.button
               type="button"
-              onClick={() => setCoverOpened(true)}
+              onClick={() => {
+                enterNativeFullscreen();
+                setCoverOpened(true);
+              }}
               whileHover={{ scale: 1.03 }}
               whileTap={{ scale: 0.96 }}
               className="inline-flex items-center gap-2.5 px-8 py-3.5 rounded-full text-xs sm:text-sm font-bold uppercase tracking-[0.18em] cursor-pointer"
@@ -924,15 +1081,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
       >
         <button
           type="button"
-          onClick={() => {
-            if (isAdminPreview && onClosePreview) {
-              onClosePreview();
-            } else if (onBackToSite) {
-              onBackToSite();
-            } else {
-              window.location.hash = '#/';
-            }
-          }}
+          onClick={handleExitInvite}
           className="inline-flex items-center gap-1.5 text-xs font-semibold hover:opacity-75 transition-opacity cursor-pointer"
           style={{ color: theme.ink }}
         >
@@ -950,19 +1099,38 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
           {invite.coupleTitle}
         </span>
 
-        <button
-          type="button"
-          onClick={() => setCoverOpened(false)}
-          className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border hover:bg-black/5 transition-colors cursor-pointer"
-          style={{
-            borderColor: `${theme.accent}88`,
-            color: theme.ink,
-          }}
-          title="Replay royal cover animation"
-        >
-          <RotateCcw className="w-3 h-3 shrink-0" />
-          <span>Cover</span>
-        </button>
+        <div className="inline-flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            aria-label={isNativeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            title={isNativeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            className="inline-flex items-center justify-center w-7 h-7 rounded-full border hover:bg-black/5 transition-colors cursor-pointer"
+            style={{
+              borderColor: `${theme.accent}88`,
+              color: theme.ink,
+            }}
+          >
+            {isNativeFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCoverOpened(false)}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border hover:bg-black/5 transition-colors cursor-pointer"
+            style={{
+              borderColor: `${theme.accent}88`,
+              color: theme.ink,
+            }}
+            title="Replay royal cover animation"
+          >
+            <RotateCcw className="w-3 h-3 shrink-0" />
+            <span>Cover</span>
+          </button>
+        </div>
       </header>
 
       {(isAdminPreview || rulesPending) && (
@@ -1032,6 +1200,19 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
             </div>
           </div>
         </section>
+
+        {/* COMPACT DREAMY CLOUD COUPLE MOMENTS 3D AUTO-CINE CAROUSEL */}
+        {gallery.length > 0 && (
+          <DreamyCloudMomentsCarousel
+            photos={gallery}
+            coupleTitle={invite.coupleTitle}
+            theme={theme}
+            onSelectPhoto={(idx) => {
+              setGalleryIndex(idx);
+              setLightboxOpen(true);
+            }}
+          />
+        )}
 
         {/* AUTHENTIC INDIAN WEDDING: IN LOVING MEMORY (Elders' Eternal Blessings) */}
         <InLovingMemoryCard section={invite.inLovingMemory} theme={theme} />
@@ -1107,49 +1288,133 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
                 })}
               </div>
 
-              <div
-                ref={fnScrollRef}
-                onScroll={handleFnScroll}
-                className="relative z-10 flex gap-3 sm:gap-5 overflow-x-auto snap-x snap-mandatory px-[8vw] sm:px-[16%] pb-7 pt-2 max-w-5xl mx-auto"
-                style={{ scrollbarWidth: 'none', perspective: '1200px', transformStyle: 'preserve-3d' }}
-              >
-                {invite.functions.map((fn, idx) => {
-                  const delta = idx - activeFnIndex;
-                  const isActiveCard = delta === 0;
-                  const clampedRot = prefersReduced ? 0 : delta < 0 ? 18 : delta > 0 ? -18 : 0;
-                  const absDelta = Math.abs(delta);
-                  const cardScale = prefersReduced ? 1 : isActiveCard ? 1 : absDelta === 1 ? 0.9 : 0.84;
-                  const cardOpacity = isActiveCard ? 1 : absDelta === 1 ? 0.8 : 0.62;
-                  return (
-                  <article
-                    key={fn.id}
-                    onClick={() => handleSelectFunction(idx)}
-                    className={`snap-center shrink-0 w-[82vw] max-w-[346px] rounded-[26px] overflow-hidden border bg-[#FFFDF9] flex flex-col cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                      isActiveCard ? 'z-20' : 'z-10'
-                    }`}
-                    style={{
-                      borderColor: isActiveCard ? theme.accent : `${theme.accent}66`,
-                      boxShadow: isActiveCard
-                        ? `0 26px 56px -22px ${theme.coverBg}77, 0 0 0 1px ${theme.accent}AA`
-                        : '0 14px 32px -22px rgba(36,18,12,0.28)',
-                      transform: `perspective(1200px) rotateY(${clampedRot}deg) scale(${cardScale})`,
-                      opacity: cardOpacity,
-                      transformOrigin: delta < 0 ? 'right center' : delta > 0 ? 'left center' : 'center center',
-                    }}
-                  >
-                    {fn.imageUrl && (
-                      <div className="relative aspect-[16/10] w-full overflow-hidden">
-                        <InvitePhoto
-                          src={fn.imageUrl}
-                          alt={fn.name}
-                          accent={theme.accent}
-                          bg={theme.coverBg}
-                          className="w-full h-full object-cover"
+              {/* 3D Perspective Stage with Localized Ceremony Ambient Aura ONLY */}
+              <div className="relative overflow-hidden py-3">
+                {/* Soft localized radial glow strictly behind the Ceremony carousel */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-3xl h-[86%] rounded-full blur-3xl transition-all duration-[1200ms] ease-in-out"
+                  style={{
+                    background: `radial-gradient(ellipse at center, ${activeCeremonyAura} 0%, transparent 72%)`,
+                  }}
+                />
+
+                {/* Left / Right 3D Navigation Arrows */}
+                {invite.functions.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous ceremony"
+                      onClick={() =>
+                        handleSelectFunction(
+                          (activeFnIndex - 1 + invite.functions.length) %
+                            invite.functions.length
+                        )
+                      }
+                      className="hidden sm:flex items-center justify-center absolute left-4 lg:left-8 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full border backdrop-blur-md shadow-lg transition hover:scale-105 active:scale-95 cursor-pointer"
+                      style={{
+                        backgroundColor: 'rgba(255,253,249,0.9)',
+                        borderColor: `${theme.accent}AA`,
+                        color: theme.coverBg,
+                      }}
+                    >
+                      <ChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next ceremony"
+                      onClick={() =>
+                        handleSelectFunction((activeFnIndex + 1) % invite.functions.length)
+                      }
+                      className="hidden sm:flex items-center justify-center absolute right-4 lg:right-8 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full border backdrop-blur-md shadow-lg transition hover:scale-105 active:scale-95 cursor-pointer"
+                      style={{
+                        backgroundColor: 'rgba(255,253,249,0.9)',
+                        borderColor: `${theme.accent}AA`,
+                        color: theme.coverBg,
+                      }}
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </>
+                )}
+
+                <div
+                  ref={fnScrollRef}
+                  onScroll={handleFnScroll}
+                  className="relative z-10 flex gap-3 sm:gap-5 overflow-x-auto snap-x snap-mandatory px-[8vw] sm:px-[16%] pb-7 pt-3 max-w-5xl mx-auto"
+                  style={{ scrollbarWidth: 'none', perspective: '1400px', transformStyle: 'preserve-3d' }}
+                >
+                  {invite.functions.map((fn, idx) => {
+                    const delta = idx - activeFnIndex;
+                    const isActiveCard = delta === 0;
+                    const clampedRot = prefersReduced ? 0 : delta < 0 ? 22 : delta > 0 ? -22 : 0;
+                    const absDelta = Math.abs(delta);
+                    const cardScale = prefersReduced ? 1 : isActiveCard ? 1 : absDelta === 1 ? 0.88 : 0.82;
+                    const cardTranslateZ = prefersReduced ? 0 : isActiveCard ? 0 : absDelta === 1 ? -28 : -48;
+                    const cardOpacity = isActiveCard ? 1 : absDelta === 1 ? 0.75 : 0.55;
+                    const ceremonyAccentDot = getCeremonyAccentBar(fn.name);
+                    return (
+                    <article
+                      key={fn.id}
+                      onClick={() => handleSelectFunction(idx)}
+                      className={`relative snap-center shrink-0 w-[82vw] max-w-[346px] rounded-[26px] overflow-hidden border bg-[#FFFDF9] flex flex-col cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isActiveCard ? 'z-20' : 'z-10'
+                      }`}
+                      style={{
+                        borderColor: isActiveCard ? theme.accent : `${theme.accent}66`,
+                        boxShadow: isActiveCard
+                          ? `0 28px 60px -22px ${theme.coverBg}80, 0 0 0 1px ${theme.accent}CC`
+                          : '0 14px 32px -22px rgba(36,18,12,0.28)',
+                        transform: `perspective(1400px) translateZ(${cardTranslateZ}px) rotateY(${clampedRot}deg) scale(${cardScale})`,
+                        opacity: cardOpacity,
+                        transformOrigin: delta < 0 ? 'right center' : delta > 0 ? 'left center' : 'center center',
+                      }}
+                    >
+                      {/* Decorative Royal Header Ribbon / Arch Motif */}
+                      <div
+                        aria-hidden="true"
+                        className="relative z-20 h-6 flex items-center justify-center shrink-0 border-b"
+                        style={{
+                          background: `linear-gradient(180deg, ${theme.coverBg} 0%, ${theme.coverBgDeep} 100%)`,
+                          borderColor: `${theme.accent}66`,
+                        }}
+                      >
+                        <span
+                          className="h-px w-8 opacity-65"
+                          style={{ backgroundColor: theme.accent }}
                         />
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/62 via-transparent to-transparent"
+                        <span
+                          className="mx-2 w-2 h-2 rounded-full border"
+                          style={{
+                            backgroundColor: ceremonyAccentDot,
+                            borderColor: '#FFF4D2',
+                            boxShadow: `0 0 8px ${ceremonyAccentDot}`,
+                          }}
                         />
+                        <span
+                          className="h-px w-8 opacity-65"
+                          style={{ backgroundColor: theme.accent }}
+                        />
+                      </div>
+
+                      {fn.imageUrl && (
+                        <div className="relative aspect-[16/10] w-full overflow-hidden">
+                          <InvitePhoto
+                            src={fn.imageUrl}
+                            alt={fn.name}
+                            accent={theme.accent}
+                            bg={theme.coverBg}
+                            className="w-full h-full object-cover"
+                          />
+                          {/* Soft top arch framing accent */}
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-4 top-2 h-4 rounded-t-full border-t border-x border-[#F3DFB4]/55"
+                          />
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/62 via-transparent to-transparent"
+                          />
                         <div className="absolute bottom-3 left-4 right-4 text-[#FFF9F0]">
                           <h4
                             className="text-2xl font-bold leading-none"
@@ -1243,7 +1508,8 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
                     </div>
                   </article>
                   );
-                })}
+                  })}
+                </div>
               </div>
             </>
           )}
@@ -1555,11 +1821,16 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
       </main>
 
       {/* Subtle Branded Footer */}
+      {/* Antiqued Brass Metal Filigree Artwork Crest directly above footer divider */}
+      <div className="relative z-10 px-4 sm:px-6 text-center">
+        <BrassFiligreeCrest />
+      </div>
+
       <footer
-        className="relative z-10 px-6 pt-6 text-center border-t"
+        className="relative z-10 px-6 pt-5 text-center border-t pb-24"
         style={{
-          borderColor: `${theme.accent}44`,
-          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px)',
+          borderColor: `${theme.accent}66`,
+          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 96px)',
         }}
       >
         <p className="text-xs" style={{ color: theme.inkMuted }}>
@@ -1581,7 +1852,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
           ========================================================= */}
       {coverOpened && (
         <div
-          className="fixed right-5 z-50 flex items-center gap-2.5"
+          className="fixed right-5 z-[60] flex items-center gap-2.5"
           style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)' }}
         >
           <AnimatePresence>
@@ -1791,6 +2062,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
+      </div>
     </div>
   );
 };
