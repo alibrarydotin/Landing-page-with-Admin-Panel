@@ -167,9 +167,22 @@ export function cacheMyPassLocally(pass: ExhibitionPassDoc): void {
 }
 
 export function extractPassIdFromScanText(raw: string): string | null {
-  const text = (raw || '').trim().toUpperCase();
-  const match = text.match(/OMS-EXH-[A-Z0-9]{6}/);
-  return match ? match[0] : null;
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as { passId?: unknown };
+    if (typeof parsed?.passId === 'string' && parsed.passId.trim()) {
+      return parsed.passId.trim().toUpperCase();
+    }
+  } catch {
+    // Plain text QR or manual input
+  }
+  const upper = trimmed.toUpperCase();
+  const omsMatch = upper.match(/OMS-EXH-[A-Z0-9]{6}/);
+  if (omsMatch) return omsMatch[0];
+  const exhMatch = upper.match(/EXH-[A-Z0-9]+/);
+  if (exhMatch) return exhMatch[0];
+  return upper;
 }
 
 export function encodeExhibitionQrPayload(
@@ -212,8 +225,21 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
       outlet: String(item.outlet || 'Renukoot Flagship'),
     }));
 
+  const entryHistoryRaw = Array.isArray(data.entryHistory) ? data.entryHistory : [];
+  const entryHistory = entryHistoryRaw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      timestamp: String(item.timestamp || item.scannedAt || ''),
+      verifiedBy: String(item.verifiedBy || 'Admin Gate Desk'),
+    }));
+
+  const normalizedScanStatus: ExhibitionPassDoc['scanStatus'] =
+    data.scanStatus === 'otp_requested' || data.scanStatus === 'verified'
+      ? data.scanStatus
+      : 'registered';
+
   return {
-    passId: String(data.passId || id),
+    passId: String(data.passId || id).trim().toUpperCase(),
     editionTitle: String(data.editionTitle || 'The Grand Artisanal Food Exhibition'),
     venueName: String(data.venueName || 'Renukoot'),
     eventDate: String(data.eventDate || ''),
@@ -252,15 +278,15 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
         ? data.paymentReference
         : undefined,
     notes: typeof data.notes === 'string' && data.notes ? data.notes : undefined,
-    scanStatus:
-      data.scanStatus === 'otp_requested' || data.scanStatus === 'verified'
-        ? data.scanStatus
-        : 'registered',
+    scanStatus: normalizedScanStatus,
     activeOtp:
-      typeof data.activeOtp === 'string' && data.activeOtp ? data.activeOtp : undefined,
+      normalizedScanStatus === 'otp_requested' && typeof data.activeOtp === 'string' && data.activeOtp
+        ? data.activeOtp
+        : null,
     otpGeneratedAtMs:
       typeof data.otpGeneratedAtMs === 'number' ? data.otpGeneratedAtMs : undefined,
     entries,
+    entryHistory,
     verifiedFlagActive: Boolean(data.verifiedFlagActive),
     verifiedExpiresAt:
       typeof data.verifiedExpiresAt === 'number' ? data.verifiedExpiresAt : undefined,
@@ -336,15 +362,26 @@ function mergePassRecords(
       normalizePhone10(primary.phone || secondary.phone),
     entries:
       primary.entries && primary.entries.length > 0 ? primary.entries : secondary.entries || [],
+    entryHistory:
+      primary.entryHistory && primary.entryHistory.length > 0
+        ? primary.entryHistory
+        : secondary.entryHistory || [],
     verifiedFlagActive: primary.verifiedFlagActive || secondary.verifiedFlagActive,
     verifiedExpiresAt: primary.verifiedExpiresAt || secondary.verifiedExpiresAt,
-    activeOtp: primary.activeOtp || secondary.activeOtp,
     scanStatus:
       primary.scanStatus === 'verified' || secondary.scanStatus === 'verified'
         ? 'verified'
         : primary.scanStatus === 'otp_requested' || secondary.scanStatus === 'otp_requested'
           ? 'otp_requested'
           : 'registered',
+    activeOtp:
+      primary.scanStatus === 'verified' || secondary.scanStatus === 'verified'
+        ? null
+        : primary.scanStatus === 'otp_requested'
+          ? primary.activeOtp || secondary.activeOtp || null
+          : secondary.scanStatus === 'otp_requested'
+            ? secondary.activeOtp || null
+            : null,
   };
 }
 
@@ -483,18 +520,57 @@ export async function syncExhibitionPassConfirmationToCloud(params: {
   }
 }
 
+async function resolveExhibitionPassDoc(rawInput: string) {
+  const cleanPassId = extractPassIdFromScanText(rawInput) || rawInput.trim().toUpperCase();
+  if (!cleanPassId) return null;
+
+  // 1. Direct document ID lookup (fast path for OMS-EXH-XXXXXX docs)
+  const directRef = doc(db, EXHIBITION_PASSES_COLLECTION, cleanPassId);
+  try {
+    const directSnap = await getDoc(directRef);
+    if (directSnap.exists()) {
+      return {
+        cleanPassId,
+        ref: directRef,
+        docId: directSnap.id,
+        data: directSnap.data() as Record<string, unknown>,
+      };
+    }
+  } catch {
+    // Fall through to query lookup below
+  }
+
+  // 2. Fallback query by passId field (finds docs stored under random auto-IDs)
+  const q = query(
+    collection(db, EXHIBITION_PASSES_COLLECTION),
+    where('passId', '==', cleanPassId),
+    limit(1)
+  );
+  const querySnap = await getDocs(q);
+  if (!querySnap.empty) {
+    const first = querySnap.docs[0];
+    return {
+      cleanPassId,
+      ref: doc(db, EXHIBITION_PASSES_COLLECTION, first.id),
+      docId: first.id,
+      data: first.data() as Record<string, unknown>,
+    };
+  }
+
+  return null;
+}
+
 export async function fetchExhibitionPassById(
   rawPassId: string
 ): Promise<ExhibitionPassDoc | null> {
-  const passId = extractPassIdFromScanText(rawPassId) || rawPassId.trim().toUpperCase();
-  if (!/^OMS-EXH-[A-Z0-9]{6}$/.test(passId)) return null;
+  const cleanPassId = extractPassIdFromScanText(rawPassId) || rawPassId.trim().toUpperCase();
+  if (!cleanPassId) return null;
   try {
-    const ref = doc(db, EXHIBITION_PASSES_COLLECTION, passId);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    return mapDocToPass(snap.id, snap.data() as Record<string, unknown>);
+    const resolved = await resolveExhibitionPassDoc(cleanPassId);
+    if (!resolved) return null;
+    return mapDocToPass(resolved.docId, resolved.data);
   } catch (error) {
-    logFirestoreError(error, OperationType.GET, `${EXHIBITION_PASSES_COLLECTION}/${passId}`);
+    logFirestoreError(error, OperationType.GET, `${EXHIBITION_PASSES_COLLECTION}/${cleanPassId}`);
     throw error;
   }
 }
@@ -609,10 +685,8 @@ export function subscribeUserExhibitionPasses(
         q,
         (snap) => {
           snap.forEach((docSnap) => {
-            cloudById.set(
-              docSnap.id,
-              mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>)
-            );
+            const mapped = mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>);
+            cloudById.set(mapped.passId, mapped);
           });
           emit();
         },
@@ -751,15 +825,14 @@ export async function requestPassOtpAtGate(rawPassId: string): Promise<{
   pass: ExhibitionPassDoc;
   otpSent: true;
 }> {
-  const passId = extractPassIdFromScanText(rawPassId) || rawPassId.trim().toUpperCase();
-  if (!/^OMS-EXH-[A-Z0-9]{6}$/.test(passId)) {
-    throw new Error('Invalid Pass ID format. Expected OMS-EXH-XXXXXX.');
+  const cleanPassId = extractPassIdFromScanText(rawPassId) || rawPassId.trim().toUpperCase();
+  if (!cleanPassId) {
+    throw new Error('Invalid Pass ID. Scan a valid Exhibition QR Code or enter OMS-EXH-XXXXXX.');
   }
 
-  const ref = doc(db, EXHIBITION_PASSES_COLLECTION, passId);
-  const existingSnap = await getDoc(ref);
-  if (!existingSnap.exists()) {
-    throw new Error(`No exhibition pass found for ${passId}.`);
+  const resolved = await resolveExhibitionPassDoc(cleanPassId);
+  if (!resolved) {
+    throw new Error(`No exhibition pass found for "${cleanPassId}".`);
   }
 
   // Collect all currently active OTPs so no two active passes share an OTP
@@ -786,7 +859,7 @@ export async function requestPassOtpAtGate(rawPassId: string): Promise<{
   const nowIso = new Date(nowMs).toISOString();
 
   try {
-    await updateDoc(ref, {
+    await updateDoc(resolved.ref, {
       scanStatus: 'otp_requested',
       activeOtp: uniqueOtp,
       otpGeneratedAtMs: nowMs,
@@ -795,12 +868,12 @@ export async function requestPassOtpAtGate(rawPassId: string): Promise<{
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${passId}`);
+    logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
     throw error;
   }
 
-  const updated = mapDocToPass(passId, {
-    ...(existingSnap.data() as Record<string, unknown>),
+  const updated = mapDocToPass(resolved.docId, {
+    ...resolved.data,
     scanStatus: 'otp_requested',
     activeOtp: uniqueOtp,
     otpGeneratedAtMs: nowMs,
@@ -815,18 +888,17 @@ export async function verifyPassOtpAtGate(params: {
   verifiedBy: string;
   outlet: string;
 }): Promise<ExhibitionPassDoc> {
-  const passId = extractPassIdFromScanText(params.passId) || params.passId.trim().toUpperCase();
+  const cleanPassId = extractPassIdFromScanText(params.passId) || params.passId.trim().toUpperCase();
   const cleanOtp = params.enteredOtp.replace(/[^\d]/g, '').slice(0, 6);
   if (cleanOtp.length !== 6) {
     throw new Error('Enter the 6-digit numeric OTP displayed on the visitor phone.');
   }
 
-  const ref = doc(db, EXHIBITION_PASSES_COLLECTION, passId);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) {
-    throw new Error(`Pass ${passId} not found.`);
+  const resolved = await resolveExhibitionPassDoc(cleanPassId);
+  if (!resolved) {
+    throw new Error(`Pass "${cleanPassId}" not found.`);
   }
-  const current = mapDocToPass(snap.id, snap.data() as Record<string, unknown>);
+  const current = mapDocToPass(resolved.docId, resolved.data);
   if (current.scanStatus !== 'otp_requested' || !current.activeOtp) {
     throw new Error('No active OTP request for this pass. Scan the QR code first to generate OTP.');
   }
@@ -837,33 +909,42 @@ export async function verifyPassOtpAtGate(params: {
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const verifiedExpiresAt = nowMs + VERIFIED_FLAG_DURATION_MS;
+  const adminLabel = params.verifiedBy.trim() || 'Admin Gate Desk';
   const newEntry: ExhibitionPassEntryLog = {
     scannedAt: nowIso,
-    verifiedBy: params.verifiedBy.trim() || 'Admin Gate Desk',
+    verifiedBy: adminLabel,
     outlet: params.outlet.trim() || 'Renukoot Flagship',
   };
   const nextEntries = [...current.entries, newEntry];
+  const nextEntryHistory = [
+    ...(current.entryHistory || []),
+    { timestamp: nowIso, verifiedBy: adminLabel },
+  ];
 
   try {
-    await updateDoc(ref, {
+    await updateDoc(resolved.ref, {
+      status: 'checked_in',
       scanStatus: 'verified',
-      activeOtp: '',
+      activeOtp: null,
       entries: nextEntries,
+      entryHistory: nextEntryHistory,
       verifiedFlagActive: true,
       verifiedExpiresAt,
       updatedAtIso: nowIso,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${passId}`);
+    logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
     throw error;
   }
 
   return {
     ...current,
+    status: 'checked_in',
     scanStatus: 'verified',
-    activeOtp: undefined,
+    activeOtp: null,
     entries: nextEntries,
+    entryHistory: nextEntryHistory,
     verifiedFlagActive: true,
     verifiedExpiresAt,
     updatedAtIso: nowIso,
@@ -872,13 +953,12 @@ export async function verifyPassOtpAtGate(params: {
 
 export async function resetPassOtpRequest(passId: string): Promise<void> {
   const cleanId = extractPassIdFromScanText(passId) || passId.trim().toUpperCase();
-  const ref = doc(db, EXHIBITION_PASSES_COLLECTION, cleanId);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) return;
-  const current = mapDocToPass(snap.id, snap.data() as Record<string, unknown>);
-  await updateDoc(ref, {
+  const resolved = await resolveExhibitionPassDoc(cleanId);
+  if (!resolved) return;
+  const current = mapDocToPass(resolved.docId, resolved.data);
+  await updateDoc(resolved.ref, {
     scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
-    activeOtp: '',
+    activeOtp: null,
     updatedAtIso: new Date().toISOString(),
     updatedAt: serverTimestamp(),
   });

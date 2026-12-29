@@ -1277,7 +1277,7 @@ export function AccountModal({
                         )}
 
                         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
-                          <div className="flex flex-col items-center gap-2 shrink-0">
+                          <div className="flex flex-col items-center gap-2 shrink-0 w-full sm:w-auto">
                             <ExhibitionQrCode
                               value={encodeExhibitionQrPayload(pass)}
                               qrDataUrl={pass.qrDataUrl}
@@ -1288,28 +1288,28 @@ export function AccountModal({
                               <QrCode className="w-3.5 h-3.5 text-[#A5374F]" />
                               <span>{pass.passId}</span>
                             </span>
+                            {otpLive && (
+                              <div className="w-full max-w-[260px] rounded-xl bg-gradient-to-br from-emerald-50 via-[#FFF8E1] to-amber-50 border-2 border-emerald-500 p-3 text-center shadow-[0_0_22px_rgba(16,185,129,0.28)]">
+                                <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-emerald-800 flex items-center justify-center gap-1.5">
+                                  <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                                  <span>Live Gate OTP</span>
+                                </p>
+                                <p className="font-mono text-2xl font-bold tracking-[0.35em] text-[#1D1B17] mt-1 tabular-nums select-all">
+                                  {pass.activeOtp}
+                                </p>
+                                <p className="text-[10.5px] text-emerald-900/90 mt-1 leading-snug">
+                                  Share this 6-digit OTP with the Exhibition Gate Admin to confirm entry
+                                </p>
+                              </div>
+                            )}
                           </div>
 
                           <div className="flex-1 w-full min-w-0 flex flex-col gap-3">
-                            {/* LIVE SCAN-TRIGGERED 6-DIGIT NUMERIC OTP */}
-                            {otpLive ? (
-                              <div className="rounded-xl bg-[#FFF8E1] border-2 border-[#D97706] p-3.5 text-center shadow-xs">
-                                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#92400E] flex items-center justify-center gap-1.5">
-                                  <KeyRound className="w-3.5 h-3.5" />
-                                  <span>Live Gate Verification OTP</span>
-                                </p>
-                                <p className="font-mono text-3xl sm:text-4xl font-extrabold tracking-[0.28em] text-[#411902] mt-1.5 tabular-nums select-all">
-                                  {pass.activeOtp}
-                                </p>
-                                <p className="text-[11px] text-[#78350F] mt-1">
-                                  Share this unique 6-digit code with our gate desk right now.
-                                </p>
-                              </div>
-                            ) : (
+                            {!otpLive && (
                               <div className="rounded-xl bg-[#FAF6F0] border border-[#E6D7C8] px-3.5 py-2.5 text-xs text-[#52443D]">
                                 Show this QR code at the exhibition gate. Once scanned by our team,
                                 your live <strong>6-digit numeric OTP</strong> will appear right
-                                here automatically.
+                                below your QR automatically.
                               </div>
                             )}
 

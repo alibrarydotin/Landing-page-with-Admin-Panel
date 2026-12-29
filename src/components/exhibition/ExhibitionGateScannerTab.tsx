@@ -9,7 +9,9 @@ import {
   Search,
   Send,
   ShieldCheck,
+  SwitchCamera,
   Users,
+  ZoomIn,
 } from 'lucide-react';
 import {
   extractPassIdFromScanText,
@@ -56,9 +58,24 @@ export function ExhibitionGateScannerTab({
   // Camera scanner state
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [zoomRange, setZoomRange] = useState<{ min: number; max: number; step: number }>({
+    min: 1,
+    max: 3,
+    step: 0.1,
+  });
+  const [hardwareZoomSupported, setHardwareZoomSupported] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const trackRef = useRef<MediaStreamTrack | null>(null);
   const scanTimerRef = useRef<number | null>(null);
+  const decodeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const zoomLevelRef = useRef<number>(1);
+  const hardwareZoomRef = useRef<boolean>(false);
+
+  zoomLevelRef.current = zoomLevel;
+  hardwareZoomRef.current = hardwareZoomSupported;
 
   useEffect(() => {
     const unsub = subscribeAllExhibitionPasses(
@@ -88,24 +105,52 @@ export function ExhibitionGateScannerTab({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    trackRef.current = null;
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
     setCameraActive(false);
+    setHardwareZoomSupported(false);
+    setZoomLevel(1);
   }, []);
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
+  const applyZoom = useCallback(
+    async (nextRaw: number) => {
+      const clamped = Math.max(zoomRange.min, Math.min(zoomRange.max, Number(nextRaw) || 1));
+      setZoomLevel(clamped);
+      const track = trackRef.current;
+      if (track && hardwareZoomRef.current) {
+        try {
+          await track.applyConstraints({
+            advanced: [{ zoom: clamped } as MediaTrackConstraintSet],
+          });
+        } catch {
+          // Silently fall back to CSS software zoom if device rejects constraint
+          setHardwareZoomSupported(false);
+        }
+      }
+    },
+    [zoomRange.max, zoomRange.min]
+  );
+
   const handleSelectByRawCode = useCallback(
-    async (raw: string) => {
-      const parsedId = extractPassIdFromScanText(raw) || raw.trim().toUpperCase();
-      if (!parsedId) return;
+    async (raw: string, autoTriggerOtp = false) => {
+      const parsedId = extractPassIdFromScanText(raw);
+      if (!parsedId) {
+        setGateMessage({
+          kind: 'error',
+          text: 'Could not read a Pass ID from the input. Paste JSON QR text or type OMS-EXH-XXXXXX.',
+        });
+        return;
+      }
       setManualPassId(parsedId);
       setOtpInput('');
       setBusyAction('lookup');
       setGateMessage(null);
       try {
-        const fromList = passes.find((p) => p.passId === parsedId);
+        const fromList = passes.find((p) => p.passId.toUpperCase() === parsedId);
         const found = fromList ?? (await fetchExhibitionPassById(parsedId));
         if (!found) {
           setGateMessage({
@@ -119,10 +164,21 @@ export function ExhibitionGateScannerTab({
         setPasses((prev) =>
           prev.some((p) => p.passId === found.passId) ? prev : [found, ...prev]
         );
-        setGateMessage({
-          kind: 'info',
-          text: `Loaded pass ${found.passId} for ${found.fullName}. Tap "Scan & Send 6-Digit OTP" to authenticate.`,
-        });
+        if (autoTriggerOtp) {
+          setBusyAction('send-otp');
+          const { pass: otpUpdated } = await requestPassOtpAtGate(found.passId);
+          setPasses((prev) => prev.map((p) => (p.passId === otpUpdated.passId ? otpUpdated : p)));
+          setGateMessage({
+            kind: 'success',
+            text: `QR Verified! Unique 6-digit OTP pushed live to ${found.fullName}'s phone below their QR code. Ask the guest for their 6-Digit OTP.`,
+          });
+          onNotify(`QR Verified · OTP sent to ${found.passId}`);
+        } else {
+          setGateMessage({
+            kind: 'info',
+            text: `Loaded pass ${found.passId} for ${found.fullName}. Tap "Scan & Send 6-Digit OTP" to authenticate.`,
+          });
+        }
       } catch (err) {
         setGateMessage({
           kind: 'error',
@@ -132,21 +188,49 @@ export function ExhibitionGateScannerTab({
         setBusyAction(null);
       }
     },
-    [passes]
+    [onNotify, passes]
   );
 
-  const startCamera = async () => {
+  const startCamera = async (overrideFacing?: 'environment' | 'user') => {
+    const targetFacing = overrideFacing ?? facingMode;
     setCameraError(null);
+    if (overrideFacing) {
+      stopCamera();
+      setFacingMode(overrideFacing);
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('Camera is not supported in this browser. Use manual Pass ID lookup below.');
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 640 } },
+        video: {
+          facingMode: { ideal: targetFacing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
         audio: false,
       });
       streamRef.current = stream;
+      const track = stream.getVideoTracks()[0] ?? null;
+      trackRef.current = track;
+
+      const caps = (track?.getCapabilities?.() ?? {}) as {
+        zoom?: { min?: number; max?: number; step?: number };
+      };
+      if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number' && caps.zoom.max > caps.zoom.min) {
+        const min = Math.max(1, caps.zoom.min);
+        const max = Math.min(5, caps.zoom.max);
+        const step = caps.zoom.step && caps.zoom.step > 0 ? caps.zoom.step : 0.1;
+        setHardwareZoomSupported(true);
+        setZoomRange({ min, max, step });
+        setZoomLevel(min);
+      } else {
+        setHardwareZoomSupported(false);
+        setZoomRange({ min: 1, max: 3, step: 0.1 });
+        setZoomLevel(1);
+      }
+
       setCameraActive(true);
       window.setTimeout(() => {
         if (videoRef.current) {
@@ -160,24 +244,46 @@ export function ExhibitionGateScannerTab({
         scanTimerRef.current = window.setInterval(() => {
           const video = videoRef.current;
           if (!video || video.readyState < 2) return;
+
+          // If software zoom > 1x is active, crop the center frame onto an offscreen canvas for accurate decoding
+          let source: ImageBitmapSource = video;
+          const z = zoomLevelRef.current;
+          if (!hardwareZoomRef.current && z > 1.05 && video.videoWidth > 0 && video.videoHeight > 0) {
+            let canvas = decodeCanvasRef.current;
+            if (!canvas) {
+              canvas = document.createElement('canvas');
+              decodeCanvasRef.current = canvas;
+            }
+            const cw = Math.round(video.videoWidth / z);
+            const ch = Math.round(video.videoHeight / z);
+            const sx = Math.round((video.videoWidth - cw) / 2);
+            const sy = Math.round((video.videoHeight - ch) / 2);
+            canvas.width = cw;
+            canvas.height = ch;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(video, sx, sy, cw, ch, 0, 0, cw, ch);
+              source = canvas;
+            }
+          }
+
           detector
-            .detect(video)
+            .detect(source)
             .then((barcodes) => {
               const rawValue = barcodes[0]?.rawValue;
               if (rawValue) {
                 const passId = extractPassIdFromScanText(rawValue);
                 if (passId) {
                   stopCamera();
-                  void handleSelectByRawCode(passId);
-                  onNotify(`QR scanned: ${passId}`);
+                  void handleSelectByRawCode(rawValue, true);
                 }
               }
             })
             .catch(() => {});
-        }, 500);
+        }, 420);
       } else {
         setCameraError(
-          'Live QR auto-decode is unavailable in this browser. Camera preview is active — enter the OMS-EXH code shown below the visitor QR manually.'
+          'Live QR auto-decode is unavailable in this browser. Camera preview is active — enter or paste the Pass ID / QR text below.'
         );
       }
     } catch {
@@ -297,18 +403,32 @@ export function ExhibitionGateScannerTab({
                 Scan visitor QR code or enter Pass ID (<span className="font-mono">OMS-EXH-XXXXXX</span>)
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => (cameraActive ? stopCamera() : void startCamera())}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                cameraActive
-                  ? 'bg-[#B91C1C] text-white'
-                  : 'bg-light-primary text-light-on-primary'
-              }`}
-            >
-              {cameraActive ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
-              <span>{cameraActive ? 'Stop Camera' : 'Open Scanner'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {cameraActive && (
+                <button
+                  type="button"
+                  onClick={() => void startCamera(facingMode === 'environment' ? 'user' : 'environment')}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-full border border-light-outline-variant bg-light-surface-bright text-xs font-semibold text-light-on-surface hover:bg-light-surface-container cursor-pointer whitespace-nowrap"
+                  aria-label="Switch front or back camera"
+                  title="Switch front or back camera"
+                >
+                  <SwitchCamera className="w-3.5 h-3.5 text-light-primary" />
+                  <span className="hidden sm:inline">{facingMode === 'environment' ? 'Back' : 'Front'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => (cameraActive ? stopCamera() : void startCamera())}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  cameraActive
+                    ? 'bg-[#B91C1C] text-white'
+                    : 'bg-light-primary text-light-on-primary'
+                }`}
+              >
+                {cameraActive ? <CameraOff className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
+                <span>{cameraActive ? 'Stop' : 'Open Scanner'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="w-full max-w-sm mx-auto aspect-square rounded-2xl overflow-hidden bg-[#17120E] relative border border-light-outline-variant/60 flex items-center justify-center">
@@ -319,13 +439,21 @@ export function ExhibitionGateScannerTab({
                   playsInline
                   muted
                   autoPlay
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover transition-transform duration-150 origin-center"
+                  style={
+                    !hardwareZoomSupported && zoomLevel > 1
+                      ? { transform: `scale(${zoomLevel})` }
+                      : undefined
+                  }
                 />
                 <div
                   aria-hidden="true"
                   className="pointer-events-none w-[62%] aspect-square rounded-2xl border-2 border-[#E6B980] shadow-[0_0_0_9999px_rgba(0,0,0,0.42)] absolute"
                 />
-                <p className="absolute bottom-3 inset-x-3 text-center text-[11px] font-semibold text-white bg-black/55 rounded-full py-1 px-3">
+                <div className="absolute top-2.5 right-2.5 rounded-full bg-black/65 backdrop-blur-xs px-2.5 py-1 text-[10.5px] font-mono font-bold text-[#F5D8A8]">
+                  {zoomLevel.toFixed(1)}x {hardwareZoomSupported ? 'Optical' : 'Zoom'}
+                </div>
+                <p className="absolute bottom-3 inset-x-3 text-center text-[11px] font-semibold text-white bg-black/60 rounded-full py-1 px-3">
                   Point camera at visitor Exhibition QR Code
                 </p>
               </>
@@ -333,12 +461,56 @@ export function ExhibitionGateScannerTab({
               <div className="text-center px-6 text-white/75 flex flex-col items-center gap-2">
                 <QrCode className="w-10 h-10 text-[#E6B980]" />
                 <p className="text-xs leading-relaxed">
-                  Tap <strong>Open Scanner</strong> to use your mobile or webcam, or type the Pass ID
+                  Tap <strong>Open Scanner</strong> to use your mobile or webcam, or type/paste the Pass ID
                   below to verify manually.
                 </p>
               </div>
             )}
           </div>
+
+          {/* Sleek Camera Zoom Control Bar (1x, 1.5x, 2x, 3x + Smooth Range Slider) */}
+          {cameraActive && (
+            <div className="rounded-xl bg-[#FAF6F0] border border-[#D7C2B9] px-3.5 py-2.5 flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#411902]">
+                  <ZoomIn className="w-3.5 h-3.5 text-[#A5374F]" />
+                  <span>Camera Zoom</span>
+                  <span className="font-mono text-[#A5374F]">{zoomLevel.toFixed(1)}x</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  {[1, 1.5, 2, 3]
+                    .filter((preset) => preset <= zoomRange.max + 0.05)
+                    .map((preset) => {
+                      const active = Math.abs(zoomLevel - preset) < 0.08;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => void applyZoom(preset)}
+                          className={`px-2.5 py-1 rounded-full font-mono text-[11px] font-bold transition cursor-pointer ${
+                            active
+                              ? 'bg-[#411902] text-[#F5D8A8] shadow-xs'
+                              : 'bg-white text-[#411902] border border-[#D7C2B9] hover:bg-[#EFE2D8]'
+                          }`}
+                        >
+                          {preset}x
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+              <input
+                type="range"
+                min={zoomRange.min}
+                max={zoomRange.max}
+                step={zoomRange.step}
+                value={zoomLevel}
+                onChange={(e) => void applyZoom(parseFloat(e.target.value))}
+                aria-label="Camera zoom level"
+                className="w-full accent-[#411902] cursor-pointer"
+              />
+            </div>
+          )}
 
           {cameraError && (
             <p className="text-xs text-[#92400E] bg-[#FFF8E1] border border-[#FFE082] rounded-lg px-3 py-2">
@@ -349,16 +521,16 @@ export function ExhibitionGateScannerTab({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void handleSelectByRawCode(manualPassId);
+              void handleSelectByRawCode(manualPassId, false);
             }}
             className="flex gap-2"
           >
             <input
               type="text"
               value={manualPassId}
-              onChange={(e) => setManualPassId(e.target.value.toUpperCase())}
-              placeholder="OMS-EXH-XXXXXX"
-              className="flex-1 px-3.5 py-2.5 rounded-lg border border-light-outline-variant bg-light-surface-bright font-mono text-sm uppercase"
+              onChange={(e) => setManualPassId(e.target.value)}
+              placeholder="OMS-EXH-XXXXXX or paste QR text"
+              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg border border-light-outline-variant bg-light-surface-bright font-mono text-sm"
             />
             <button
               type="submit"
@@ -480,30 +652,42 @@ export function ExhibitionGateScannerTab({
               {/* Step 2: Confirm OTP from Visitor's Phone */}
               <form
                 onSubmit={(e) => void handleVerifyOtp(e)}
-                className="rounded-xl border border-[#D7C2B9] bg-white p-4 flex flex-col sm:flex-row sm:items-end gap-3"
+                className={`rounded-xl border p-4 flex flex-col gap-3 ${
+                  selectedPass.scanStatus === 'otp_requested'
+                    ? 'border-emerald-300 bg-emerald-50/50 shadow-xs'
+                    : 'border-[#D7C2B9] bg-white'
+                }`}
               >
-                <div className="flex-1">
-                  <label className="block text-xs font-semibold text-[#411902] mb-1.5 flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5 text-[#A5374F]" />
-                    <span>Enter 6-Digit OTP Shown on Visitor&apos;s Phone</span>
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={otpInput}
-                    onChange={(e) => setOtpInput(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
-                    placeholder="• • • • • •"
-                    className="w-full h-11 px-4 rounded-xl border border-[#D7C2B9] bg-[#FAF6F0] font-mono text-lg tracking-[0.35em] text-center font-bold text-[#411902] focus:outline-none focus:ring-2 focus:ring-[#1E6B43]/30"
-                  />
+                {selectedPass.scanStatus === 'otp_requested' && (
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>QR Verified! Ask Guest for their 6-Digit OTP</span>
+                  </div>
+                )}
+                <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                  <div className="flex-1">
+                    <label className="block text-xs font-semibold text-[#411902] mb-1.5 flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-[#A5374F]" />
+                      <span>Enter 6-Digit OTP Shown on Visitor&apos;s Phone</span>
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={otpInput}
+                      onChange={(e) => setOtpInput(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
+                      placeholder="• • • • • •"
+                      className="w-full h-11 px-4 rounded-xl border border-[#D7C2B9] bg-[#FAF6F0] font-mono text-lg tracking-[0.35em] text-center font-bold text-[#411902] focus:outline-none focus:ring-2 focus:ring-[#1E6B43]/30"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyAction !== null || otpInput.length !== 6}
+                    className="h-11 px-6 rounded-full bg-[#1E6B43] hover:bg-[#14532D] text-white text-xs font-bold cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                  >
+                    {busyAction === 'verify-otp' ? 'Verifying...' : 'Verify OTP & Log Entry'}
+                  </button>
                 </div>
-                <button
-                  type="submit"
-                  disabled={busyAction !== null || otpInput.length !== 6}
-                  className="h-11 px-6 rounded-full bg-[#1E6B43] hover:bg-[#14532D] text-white text-xs font-bold cursor-pointer disabled:opacity-45 whitespace-nowrap"
-                >
-                  {busyAction === 'verify-otp' ? 'Verifying...' : 'Verify OTP & Check In'}
-                </button>
               </form>
 
               {/* Entry Log History */}

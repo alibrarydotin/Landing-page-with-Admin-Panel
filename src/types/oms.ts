@@ -665,9 +665,10 @@ export interface ExhibitionPassDoc {
   paymentReference?: string;
   notes?: string;
   scanStatus: ExhibitionPassScanStatus;
-  activeOtp?: string;
+  activeOtp?: string | null;
   otpGeneratedAtMs?: number;
   entries: ExhibitionPassEntryLog[];
+  entryHistory?: Array<{ timestamp: string; verifiedBy: string }>;
   verifiedFlagActive: boolean;
   verifiedExpiresAt?: number;
   createdAtIso: string;
