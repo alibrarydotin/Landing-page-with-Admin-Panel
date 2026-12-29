@@ -1760,11 +1760,15 @@ export function ApiLicenseVaultScreen() {
   const billing = useMemo(
     () =>
       calculateIndiaBillingEstimate(
-        { ...dailyStats, realtimeUpdateUnits: localBreakdown.realtimeUpdateUnits },
+        { ...dailyStats, realtimeUpdateUnits: 0 },
         effectiveUsdToInr
       ),
-    [dailyStats, localBreakdown.realtimeUpdateUnits, effectiveUsdToInr]
+    [dailyStats, effectiveUsdToInr]
   );
+  const localRealtimeBillingNote = useMemo(() => {
+    const units = localBreakdown.realtimeUpdateUnits || 0;
+    return `Cloud-aggregated estimate excludes browser-local realtime update units (${units.toLocaleString('en-IN')} units recorded in this browser today).`;
+  }, [localBreakdown.realtimeUpdateUnits]);
 
   // Theme helper classes
   const t = darkMode
@@ -2397,12 +2401,18 @@ export function ApiLicenseVaultScreen() {
 
             <div className="flex flex-wrap items-center gap-2">
               {billing.isWithinFreeTier ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-xs font-bold">
+                <span
+                  title={localRealtimeBillingNote}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-xs font-bold"
+                >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Safe / Within Free Tier (₹0.00)
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-400 text-xs font-bold">
+                <span
+                  title={localRealtimeBillingNote}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-400 text-xs font-bold"
+                >
                   <AlertTriangle className="w-3.5 h-3.5" />
                   Projected Overage: {formatInr(billing.totalPayableInr)}
                 </span>

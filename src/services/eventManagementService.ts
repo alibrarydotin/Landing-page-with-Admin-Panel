@@ -145,11 +145,11 @@ export function subscribeEnquiries(
           const docs = snap.docs
             .map((d) => d.data() as CustomerEnquiryDoc)
             .sort((a, b) => (b.createdAtIso || '').localeCompare(a.createdAtIso || ''));
-          if (docs.length > 0 || !customerUid) {
-            if (!customerUid && docs.length > 0) {
+          if (!snap.metadata.fromCache || docs.length > 0) {
+            if (!customerUid) {
               writeJson(LS_ENQUIRIES_KEY, docs);
             }
-            emit(docs.length > 0 ? docs : filterLocal(readJson<CustomerEnquiryDoc[]>(LS_ENQUIRIES_KEY, [])));
+            emit(docs);
           }
         },
         (err) => {
@@ -306,7 +306,6 @@ export async function saveEventProject(project: EventProjectDoc): Promise<{ sync
     : [clean, ...local];
   writeJson(LS_PROJECTS_KEY, next);
   updateSharedChannelValue('eventProjects:all', next);
-  broadcastCacheChange('eventProjects');
 
   try {
     const refDoc = doc(db, 'eventProjects', clean.id);
@@ -317,6 +316,7 @@ export async function saveEventProject(project: EventProjectDoc): Promise<{ sync
       createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    broadcastCacheChange('eventProjects');
     return { syncedToCloud: true };
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, `eventProjects/${clean.id}`);
@@ -354,7 +354,7 @@ export function subscribeEventProjectWorkspace(
     (emit) => {
       let state = getLocalSubData(projectId);
 
-      const emitIfNonEmpty = () => {
+      const commitWorkspace = () => {
         setLocalSubData(projectId, state);
         emit({ ...state });
       };
@@ -362,14 +362,14 @@ export function subscribeEventProjectWorkspace(
       const unsubFn = onSnapshot(
         query(collection(db, 'eventProjects', projectId, 'functions'), limit(50)),
         (snap) => {
-          if (!snap.empty) {
+          if (!snap.empty || !snap.metadata.fromCache) {
             state = {
               ...state,
               functions: snap.docs
                 .map((d) => d.data() as EventFunctionDoc)
                 .sort((a, b) => a.sortOrder - b.sortOrder),
             };
-            emitIfNonEmpty();
+            commitWorkspace();
           }
         },
         (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/functions`)
@@ -378,12 +378,12 @@ export function subscribeEventProjectWorkspace(
       const unsubSel = onSnapshot(
         query(collection(db, 'eventProjects', projectId, 'serviceSelections'), limit(200)),
         (snap) => {
-          if (!snap.empty) {
+          if (!snap.empty || !snap.metadata.fromCache) {
             state = {
               ...state,
               serviceSelections: snap.docs.map((d) => d.data() as FunctionServiceSelectionDoc),
             };
-            emitIfNonEmpty();
+            commitWorkspace();
           }
         },
         (err) =>
@@ -393,12 +393,12 @@ export function subscribeEventProjectWorkspace(
       const unsubTasks = onSnapshot(
         query(collection(db, 'eventProjects', projectId, 'tasks'), limit(200)),
         (snap) => {
-          if (!snap.empty) {
+          if (!snap.empty || !snap.metadata.fromCache) {
             state = {
               ...state,
               tasks: snap.docs.map((d) => d.data() as EventChecklistTaskDoc),
             };
-            emitIfNonEmpty();
+            commitWorkspace();
           }
         },
         (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/tasks`)
@@ -407,12 +407,12 @@ export function subscribeEventProjectWorkspace(
       const unsubGuests = onSnapshot(
         query(collection(db, 'eventProjects', projectId, 'guests'), limit(500)),
         (snap) => {
-          if (!snap.empty) {
+          if (!snap.empty || !snap.metadata.fromCache) {
             state = {
               ...state,
               guests: snap.docs.map((d) => d.data() as EventGuestDoc),
             };
-            emitIfNonEmpty();
+            commitWorkspace();
           }
         },
         (err) => logFirestoreError(err, OperationType.LIST, `eventProjects/${projectId}/guests`)

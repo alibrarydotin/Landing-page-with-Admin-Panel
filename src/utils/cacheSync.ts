@@ -15,6 +15,7 @@ export type CacheSyncScope =
   | 'quotaBreakdown';
 
 interface CacheSyncMessage {
+  eventId?: string;
   scope: CacheSyncScope;
   senderId: string;
   ts: number;
@@ -23,16 +24,31 @@ interface CacheSyncMessage {
 const CHANNEL_NAME = 'oms_cache_sync_v1';
 const STORAGE_KEY = 'oms_cache_sync_signal_v1';
 const TAB_ID = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+const MAX_SEEN_EVENT_IDS = 200;
 
 type Listener = (msg: CacheSyncMessage) => void;
 const scopeListeners = new Map<CacheSyncScope, Set<Listener>>();
+const seenEventIdSet = new Set<string>();
+const seenEventIdQueue: string[] = [];
 
 let broadcastChannel: BroadcastChannel | null = null;
 let initialized = false;
 
+function markEventSeen(eventId: string): boolean {
+  if (seenEventIdSet.has(eventId)) return false;
+  seenEventIdSet.add(eventId);
+  seenEventIdQueue.push(eventId);
+  if (seenEventIdQueue.length > MAX_SEEN_EVENT_IDS) {
+    const oldest = seenEventIdQueue.shift();
+    if (oldest) seenEventIdSet.delete(oldest);
+  }
+  return true;
+}
+
 function dispatchIncoming(msg: CacheSyncMessage | null | undefined): void {
   if (!msg || typeof msg !== 'object') return;
   if (msg.senderId === TAB_ID) return;
+  if (msg.eventId && !markEventSeen(msg.eventId)) return;
   const set = scopeListeners.get(msg.scope);
   if (!set || set.size === 0) return;
   set.forEach((cb) => {
@@ -72,7 +88,9 @@ function ensureInitialized(): void {
 export function broadcastCacheChange(scope: CacheSyncScope): void {
   if (typeof window === 'undefined') return;
   ensureInitialized();
+  const eventId = `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
   const msg: CacheSyncMessage = {
+    eventId,
     scope,
     senderId: TAB_ID,
     ts: Date.now(),

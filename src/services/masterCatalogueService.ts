@@ -74,7 +74,11 @@ let inFlightCatalogueScope: 'published' | 'all' | null = null;
 let catalogueFetchGeneration = 0;
 let lastCatalogueItemDoc: QueryDocumentSnapshot<DocumentData> | null = null;
 let hasMoreCatalogueItemsFlag = false;
-let usedFallbackItemsOrdering = false;
+const usedFallbackItemsOrderingByScope: Record<'published' | 'all', boolean> = {
+  published: false,
+  all: false,
+};
+let lastCatalogueCursorMode: { scope: 'published' | 'all'; fallback: boolean } | null = null;
 let cachedCatalogueMemory: MasterCatalogueSnapshot | null = null;
 let catalogueSignOutHookBound = false;
 let catalogueCrossTabBound = false;
@@ -87,7 +91,9 @@ function resetCatalogueMemoryAndCache(clearLocalDrafts = false): void {
   inFlightCatalogueScope = null;
   lastCatalogueItemDoc = null;
   hasMoreCatalogueItemsFlag = false;
-  usedFallbackItemsOrdering = false;
+  usedFallbackItemsOrderingByScope.published = false;
+  usedFallbackItemsOrderingByScope.all = false;
+  lastCatalogueCursorMode = null;
   cachedCatalogueMemory = null;
   if (clearLocalDrafts && typeof window !== 'undefined') {
     try {
@@ -113,7 +119,9 @@ function ensureCatalogueSignOutHook(): void {
       const prevScope = lastCatalogueScope === 'all' ? false : true;
       lastCatalogueFetchAtMs = 0;
       lastCatalogueItemDoc = null;
-      usedFallbackItemsOrdering = false;
+      usedFallbackItemsOrderingByScope.published = false;
+      usedFallbackItemsOrderingByScope.all = false;
+      lastCatalogueCursorMode = null;
       void refreshMasterCatalogue({ publishedOnly: prevScope, force: true });
     });
   }
@@ -548,14 +556,17 @@ export async function refreshMasterCatalogue(options?: {
             limit(CATALOGUE_SUBS_LIMIT)
           );
 
+      let scopeFallbackUsed = false;
       const fetchItemsPage = async () => {
         try {
           const snap = await getDocs(buildCatalogueItemsQuery(fetchAll, null, false));
-          usedFallbackItemsOrdering = false;
+          scopeFallbackUsed = false;
+          usedFallbackItemsOrderingByScope[scopeNeeded] = false;
           return snap;
         } catch (err) {
           if (isMissingIndexError(err)) {
-            usedFallbackItemsOrdering = true;
+            scopeFallbackUsed = true;
+            usedFallbackItemsOrderingByScope[scopeNeeded] = true;
             return await getDocs(buildCatalogueItemsQuery(fetchAll, null, true));
           }
           throw err;
@@ -604,6 +615,7 @@ export async function refreshMasterCatalogue(options?: {
       };
 
       lastCatalogueItemDoc = nextCursor;
+      lastCatalogueCursorMode = { scope: scopeNeeded, fallback: scopeFallbackUsed };
       hasMoreCatalogueItemsFlag = hasMore;
       cachedCatalogueMemory = nextState;
       lastCatalogueFetchAtMs = Date.now();
@@ -644,20 +656,39 @@ export async function refreshMasterCatalogue(options?: {
 export async function loadMoreCatalogueItems(options?: {
   publishedOnly?: boolean;
 }): Promise<{ added: number; hasMore: boolean }> {
-  if (!lastCatalogueItemDoc || !hasMoreCatalogueItemsFlag) {
+  if (!hasMoreCatalogueItemsFlag) {
     return { added: 0, hasMore: false };
   }
-  const fetchAll = options?.publishedOnly === false || lastCatalogueScope === 'all';
+  const fetchAll = options?.publishedOnly === false;
+  const scopeKey: 'published' | 'all' = fetchAll ? 'all' : 'published';
+  const useFallback = usedFallbackItemsOrderingByScope[scopeKey];
+  if (
+    !lastCatalogueItemDoc ||
+    !lastCatalogueCursorMode ||
+    lastCatalogueCursorMode.scope !== scopeKey ||
+    lastCatalogueCursorMode.fallback !== useFallback
+  ) {
+    // Never mix cursors across published/all scopes or different orderBy modes.
+    lastCatalogueItemDoc = null;
+    lastCatalogueCursorMode = null;
+    return { added: 0, hasMore: false };
+  }
+
   try {
     let snap;
+    let usedFallbackForThisPage = useFallback;
     try {
       snap = await getDocs(
-        buildCatalogueItemsQuery(fetchAll, lastCatalogueItemDoc, usedFallbackItemsOrdering)
+        buildCatalogueItemsQuery(fetchAll, lastCatalogueItemDoc, useFallback)
       );
     } catch (err) {
-      if (!usedFallbackItemsOrdering && isMissingIndexError(err)) {
-        usedFallbackItemsOrdering = true;
-        snap = await getDocs(buildCatalogueItemsQuery(fetchAll, lastCatalogueItemDoc, true));
+      if (!useFallback && isMissingIndexError(err)) {
+        // Fallback ordering requires resetting the cursor instead of reusing sortOrder cursor.
+        usedFallbackItemsOrderingByScope[scopeKey] = true;
+        usedFallbackForThisPage = true;
+        lastCatalogueItemDoc = null;
+        lastCatalogueCursorMode = null;
+        snap = await getDocs(buildCatalogueItemsQuery(fetchAll, null, true));
       } else {
         throw err;
       }
@@ -672,6 +703,7 @@ export async function loadMoreCatalogueItems(options?: {
 
     const newItems = snap.docs.map((d) => d.data() as CatalogueItemDoc);
     lastCatalogueItemDoc = snap.docs[snap.docs.length - 1];
+    lastCatalogueCursorMode = { scope: scopeKey, fallback: usedFallbackForThisPage };
     hasMoreCatalogueItemsFlag = snap.docs.length === CATALOGUE_ITEMS_PAGE_SIZE;
 
     const current = getWorkingSnapshot();
@@ -758,6 +790,76 @@ function getUid(): string {
   return auth.currentUser?.uid || 'local_admin';
 }
 
+function isValidNonSeedCreator(uid?: string): boolean {
+  return Boolean(uid && uid !== 'seed_system' && uid !== 'local_admin' && uid !== 'system');
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'permission-denied' ||
+    msg.includes('permission-denied') ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
+async function writeCatalogueDocSafely<T extends { id: string; createdByUid?: string }>(
+  collectionName: 'cataloguePages' | 'catalogueCategories' | 'catalogueSubcategories' | 'catalogueItems',
+  cleanDoc: T,
+  existingLocal: T | undefined,
+  uid: string
+): Promise<void> {
+  const refDoc = doc(db, collectionName, cleanDoc.id);
+  const canTryMerge = Boolean(existingLocal && isValidNonSeedCreator(existingLocal.createdByUid));
+  if (canTryMerge) {
+    try {
+      await setDoc(
+        refDoc,
+        {
+          ...cleanDoc,
+          createdByUid: existingLocal!.createdByUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return;
+    } catch (error) {
+      if (!isPermissionDeniedError(error)) {
+        throw error;
+      }
+      // Document may have been deleted remotely or is a seed record; fall back to verified full write.
+    }
+  }
+
+  const prev = await getDoc(refDoc);
+  const prevData = prev.exists() ? prev.data() : null;
+  const creatorUid =
+    prevData && isValidNonSeedCreator(prevData.createdByUid)
+      ? prevData.createdByUid
+      : uid;
+  const createdAtVal = prevData && prevData.createdAt ? prevData.createdAt : serverTimestamp();
+  try {
+    await setDoc(refDoc, {
+      ...cleanDoc,
+      createdByUid: creatorUid,
+      createdAt: createdAtVal,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (!isPermissionDeniedError(error)) {
+      throw error;
+    }
+    // Final fallback: write full document with current UID and fresh timestamps.
+    await setDoc(refDoc, {
+      ...cleanDoc,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
 export async function saveCataloguePage(page: MasterCataloguePageDoc): Promise<{ syncedToCloud: boolean }> {
   const uid = getUid();
   const nowIso = new Date().toISOString();
@@ -774,30 +876,11 @@ export async function saveCataloguePage(page: MasterCataloguePageDoc): Promise<{
   const nextPages = existingLocal
     ? local.pages.map((p) => (p.id === cleanPage.id ? cleanPage : p))
     : [...local.pages, cleanPage];
-  emitLocal({ ...local, pages: nextPages.sort(compareBySortOrderThenId) }, true);
+  emitLocal({ ...local, pages: nextPages.sort(compareBySortOrderThenId) }, false);
 
   try {
-    const existingRef = doc(db, 'cataloguePages', cleanPage.id);
-    if (existingLocal && existingLocal.createdByUid) {
-      await setDoc(
-        existingRef,
-        {
-          ...cleanPage,
-          createdByUid: existingLocal.createdByUid,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } else {
-      const prev = await getDoc(existingRef);
-      const payload = {
-        ...cleanPage,
-        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(existingRef, payload);
-    }
+    await writeCatalogueDocSafely('cataloguePages', cleanPage, existingLocal, uid);
+    broadcastCacheChange('masterCatalogue');
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
@@ -823,29 +906,11 @@ export async function saveCatalogueCategory(
   const next = existingLocal
     ? local.categories.map((c) => (c.id === cleanCat.id ? cleanCat : c))
     : [...local.categories, cleanCat];
-  emitLocal({ ...local, categories: next.sort(compareBySortOrderThenId) }, true);
+  emitLocal({ ...local, categories: next.sort(compareBySortOrderThenId) }, false);
 
   try {
-    const refDoc = doc(db, 'catalogueCategories', cleanCat.id);
-    if (existingLocal && existingLocal.createdByUid) {
-      await setDoc(
-        refDoc,
-        {
-          ...cleanCat,
-          createdByUid: existingLocal.createdByUid,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } else {
-      const prev = await getDoc(refDoc);
-      await setDoc(refDoc, {
-        ...cleanCat,
-        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await writeCatalogueDocSafely('catalogueCategories', cleanCat, existingLocal, uid);
+    broadcastCacheChange('masterCatalogue');
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `catalogueCategories/${cleanCat.id}`);
@@ -871,29 +936,11 @@ export async function saveCatalogueSubcategory(
   const next = existingLocal
     ? local.subcategories.map((s) => (s.id === cleanSub.id ? cleanSub : s))
     : [...local.subcategories, cleanSub];
-  emitLocal({ ...local, subcategories: next.sort(compareBySortOrderThenId) }, true);
+  emitLocal({ ...local, subcategories: next.sort(compareBySortOrderThenId) }, false);
 
   try {
-    const refDoc = doc(db, 'catalogueSubcategories', cleanSub.id);
-    if (existingLocal && existingLocal.createdByUid) {
-      await setDoc(
-        refDoc,
-        {
-          ...cleanSub,
-          createdByUid: existingLocal.createdByUid,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } else {
-      const prev = await getDoc(refDoc);
-      await setDoc(refDoc, {
-        ...cleanSub,
-        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await writeCatalogueDocSafely('catalogueSubcategories', cleanSub, existingLocal, uid);
+    broadcastCacheChange('masterCatalogue');
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `catalogueSubcategories/${cleanSub.id}`);
@@ -922,29 +969,10 @@ export async function saveCatalogueItem(
   const next = existingLocal
     ? local.items.map((it) => (it.id === cleanItem.id ? cleanItem : it))
     : [...local.items, cleanItem];
-  emitLocal({ ...local, items: next.sort(compareBySortOrderThenId) }, true);
+  emitLocal({ ...local, items: next.sort(compareBySortOrderThenId) }, false);
 
   try {
-    const refDoc = doc(db, 'catalogueItems', cleanItem.id);
-    if (existingLocal && existingLocal.createdByUid) {
-      await setDoc(
-        refDoc,
-        {
-          ...cleanItem,
-          createdByUid: existingLocal.createdByUid,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    } else {
-      const prev = await getDoc(refDoc);
-      await setDoc(refDoc, {
-        ...cleanItem,
-        createdByUid: prev.exists() ? (prev.data().createdByUid || uid) : uid,
-        createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await writeCatalogueDocSafely('catalogueItems', cleanItem, existingLocal, uid);
 
     if (privateMeta) {
       const metaDoc: CatalogueItemPrivateMetaDoc = stripUndefined({
@@ -960,6 +988,7 @@ export async function saveCatalogueItem(
         updatedAt: serverTimestamp(),
       });
     }
+    broadcastCacheChange('masterCatalogue');
     return { syncedToCloud: true };
   } catch (error) {
     logFirestoreError(error, OperationType.WRITE, `catalogueItems/${cleanItem.id}`);
@@ -991,10 +1020,11 @@ export async function deleteCataloguePage(pageId: string): Promise<void> {
       subcategories: local.subcategories.filter((s) => s.pageId !== pageId),
       items: local.items.filter((i) => i.pageId !== pageId),
     },
-    true
+    false
   );
   try {
     await deleteDoc(doc(db, 'cataloguePages', pageId));
+    broadcastCacheChange('masterCatalogue');
   } catch (error) {
     logFirestoreError(error, OperationType.DELETE, `cataloguePages/${pageId}`);
   }
@@ -1009,10 +1039,11 @@ export async function deleteCatalogueCategory(categoryId: string): Promise<void>
       subcategories: local.subcategories.filter((s) => s.categoryId !== categoryId),
       items: local.items.filter((i) => i.categoryId !== categoryId),
     },
-    true
+    false
   );
   try {
     await deleteDoc(doc(db, 'catalogueCategories', categoryId));
+    broadcastCacheChange('masterCatalogue');
   } catch (error) {
     logFirestoreError(error, OperationType.DELETE, `catalogueCategories/${categoryId}`);
   }
@@ -1026,10 +1057,11 @@ export async function deleteCatalogueSubcategory(subcategoryId: string): Promise
       subcategories: local.subcategories.filter((s) => s.id !== subcategoryId),
       items: local.items.filter((i) => i.subcategoryId !== subcategoryId),
     },
-    true
+    false
   );
   try {
     await deleteDoc(doc(db, 'catalogueSubcategories', subcategoryId));
+    broadcastCacheChange('masterCatalogue');
   } catch (error) {
     logFirestoreError(error, OperationType.DELETE, `catalogueSubcategories/${subcategoryId}`);
   }
@@ -1042,10 +1074,11 @@ export async function deleteCatalogueItem(itemId: string): Promise<void> {
       ...local,
       items: local.items.filter((i) => i.id !== itemId),
     },
-    true
+    false
   );
   try {
     await deleteDoc(doc(db, 'catalogueItems', itemId));
+    broadcastCacheChange('masterCatalogue');
   } catch (error) {
     logFirestoreError(error, OperationType.DELETE, `catalogueItems/${itemId}`);
   }

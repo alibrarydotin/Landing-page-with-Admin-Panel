@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, Timer } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -27,7 +27,11 @@ import {
 } from './OrderItemThumbnail';
 import { resolveOrderItemCakeSpec } from '../utils/customerCakeStorage';
 import { OrderDateTimeBadge } from './OrderDateTimeBadge';
-import { PcPrinterManagerModal } from './PcPrinterManagerModal';
+const PcPrinterManagerModal = lazy(() =>
+  import('./PcPrinterManagerModal').then((m) => ({
+    default: m.PcPrinterManagerModal,
+  }))
+);
 import {
   buildA4InvoicePdfArtifact,
   buildThermalReceiptPdfArtifact,
@@ -1212,31 +1216,35 @@ export function OrderDetailDrawer() {
         </div>
       )}
 
-      <PcPrinterManagerModal
-        open={pcPrinterModalOpen}
-        onClose={() => setPcPrinterModalOpen(false)}
-        bridgeConnected={pcBridgeConnected}
-        triggeredFromBlockedPrint
-        scanning={pcPrintersScanning}
-        printers={pcPrinters}
-        defaultPrinterName={defaultPcPrinter}
-        kotPrinterName={kotPcPrinter}
-        printerProfile={billPaperProfile}
-        outletName={outlet.name}
-        onRefreshPrinters={() => scanPcPrintersForDrawer(false)}
-        onSilentPollPrinters={() => scanPcPrintersForDrawer(true)}
-        onSetDefaultPrinter={handleSetDefaultDrawerPrinter}
-        onSetKotPrinter={(name) => {
-          setKotPcPrinter(name);
-          saveKotPrinterLocally(name);
-          updateSettings({ ...settings, kotPrinterName: name });
-        }}
-        onSelectPrinterProfile={(prof) => {
-          setBillPaperProfile(prof);
-          updateSettings({ ...settings, printerProfile: prof });
-        }}
-        onNotify={showToast}
-      />
+      {pcPrinterModalOpen && (
+        <Suspense fallback={null}>
+          <PcPrinterManagerModal
+            open={pcPrinterModalOpen}
+            onClose={() => setPcPrinterModalOpen(false)}
+            bridgeConnected={pcBridgeConnected}
+            triggeredFromBlockedPrint
+            scanning={pcPrintersScanning}
+            printers={pcPrinters}
+            defaultPrinterName={defaultPcPrinter}
+            kotPrinterName={kotPcPrinter}
+            printerProfile={billPaperProfile}
+            outletName={outlet.name}
+            onRefreshPrinters={() => scanPcPrintersForDrawer(false)}
+            onSilentPollPrinters={() => scanPcPrintersForDrawer(true)}
+            onSetDefaultPrinter={handleSetDefaultDrawerPrinter}
+            onSetKotPrinter={(name) => {
+              setKotPcPrinter(name);
+              saveKotPrinterLocally(name);
+              updateSettings({ ...settings, kotPrinterName: name });
+            }}
+            onSelectPrinterProfile={(prof) => {
+              setBillPaperProfile(prof);
+              updateSettings({ ...settings, printerProfile: prof });
+            }}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PdfCredentialViewerModal } from '../components/PdfCredentialViewerModal';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StorefrontFooter } from '../components/StorefrontFooter';
+
+const PdfCredentialViewerModal = lazy(() =>
+  import('../components/PdfCredentialViewerModal').then((m) => ({
+    default: m.PdfCredentialViewerModal,
+  }))
+);
 import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
 import { AboutContactView } from '../components/storefront/AboutContactView';
 import { AccountModal } from '../components/storefront/AccountModal';
@@ -1832,12 +1837,14 @@ export function StorefrontPreviewScreen({
       />
 
       {viewingCredential && (
-        <PdfCredentialViewerModal
-          credential={viewingCredential}
-          settings={settings}
-          outlet={outlets[0]}
-          onClose={() => setViewingCredential(null)}
-        />
+        <Suspense fallback={null}>
+          <PdfCredentialViewerModal
+            credential={viewingCredential}
+            settings={settings}
+            outlet={outlets[0]}
+            onClose={() => setViewingCredential(null)}
+          />
+        </Suspense>
       )}
 
       {selectedMasterModal && (

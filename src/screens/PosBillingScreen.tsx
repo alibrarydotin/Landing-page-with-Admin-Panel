@@ -20,11 +20,20 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { MenuThumbnail } from '../components/MenuThumbnail';
-import { BarcodeStickerModal } from '../components/BarcodeStickerModal';
-import { PcPrinterManagerModal } from '../components/PcPrinterManagerModal';
+
+const BarcodeStickerModal = lazy(() =>
+  import('../components/BarcodeStickerModal').then((m) => ({
+    default: m.BarcodeStickerModal,
+  }))
+);
+const PcPrinterManagerModal = lazy(() =>
+  import('../components/PcPrinterManagerModal').then((m) => ({
+    default: m.PcPrinterManagerModal,
+  }))
+);
 import {
   buildA4InvoicePdfArtifact,
   buildThermalReceiptPdfArtifact,
@@ -3637,56 +3646,64 @@ export function PosBillingScreen() {
       )}
 
       {/* PC INSTALLED PRINTERS & DEFAULT SETUP MODAL */}
-      <PcPrinterManagerModal
-        open={pcPrinterModalOpen}
-        onClose={() => {
-          setPcPrinterModalOpen(false);
-          setPrintBlockedPrompt(false);
-        }}
-        bridgeConnected={pcBridgeConnected}
-        previewRelayEnabled={previewRelayEnabled}
-        triggeredFromBlockedPrint={printBlockedPrompt}
-        scanning={pcPrintersScanning}
-        printers={pcPrinters}
-        defaultPrinterName={defaultPcPrinter}
-        kotPrinterName={kotPcPrinter}
-        printerProfile={printerProfile}
-        outletName={posOutlet.name}
-        onRefreshPrinters={() => scanPcPrinters(false)}
-        onSilentPollPrinters={() => scanPcPrinters(true)}
-        onTogglePreviewRelay={(enabled) => {
-          setPreviewRelayEnabled(enabled);
-          try {
-            localStorage.setItem('oms_pos_preview_relay_v23', enabled ? '1' : '0');
-          } catch {
-            // ignore storage errors
-          }
-          showToast(
-            enabled
-              ? 'Preview Print Relay ON — bills print via silent background bridge & auto-delete temp file'
-              : 'Preview Print Relay turned OFF'
-          );
-        }}
-        onSetDefaultPrinter={handleSetDefaultPcPrinter}
-        onSetKotPrinter={handleSetKotPcPrinter}
-        onSelectPrinterProfile={handleSelectPrinterProfile}
-        onNotify={showToast}
-      />
+      {pcPrinterModalOpen && (
+        <Suspense fallback={null}>
+          <PcPrinterManagerModal
+            open={pcPrinterModalOpen}
+            onClose={() => {
+              setPcPrinterModalOpen(false);
+              setPrintBlockedPrompt(false);
+            }}
+            bridgeConnected={pcBridgeConnected}
+            previewRelayEnabled={previewRelayEnabled}
+            triggeredFromBlockedPrint={printBlockedPrompt}
+            scanning={pcPrintersScanning}
+            printers={pcPrinters}
+            defaultPrinterName={defaultPcPrinter}
+            kotPrinterName={kotPcPrinter}
+            printerProfile={printerProfile}
+            outletName={posOutlet.name}
+            onRefreshPrinters={() => scanPcPrinters(false)}
+            onSilentPollPrinters={() => scanPcPrinters(true)}
+            onTogglePreviewRelay={(enabled) => {
+              setPreviewRelayEnabled(enabled);
+              try {
+                localStorage.setItem('oms_pos_preview_relay_v23', enabled ? '1' : '0');
+              } catch {
+                // ignore storage errors
+              }
+              showToast(
+                enabled
+                  ? 'Preview Print Relay ON — bills print via silent background bridge & auto-delete temp file'
+                  : 'Preview Print Relay turned OFF'
+              );
+            }}
+            onSetDefaultPrinter={handleSetDefaultPcPrinter}
+            onSetKotPrinter={handleSetKotPcPrinter}
+            onSelectPrinterProfile={handleSelectPrinterProfile}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* PRODUCT SKU BARCODE & A4 STICKER PRINT DIRECTORY MODAL */}
-      <BarcodeStickerModal
-        open={barcodeSheetOpen}
-        onClose={() => setBarcodeSheetOpen(false)}
-        menuItems={menuItems}
-        menuCategories={menuCategories}
-        skuById={skuById}
-        brandName={settings.upiPayeeName?.trim() || 'One More Scoop'}
-        onQuickAddToBill={(item, sku) => {
-          addToCart(item);
-          showToast(`Added ${item.name} (${sku}) to bill`);
-        }}
-        onNotify={showToast}
-      />
+      {barcodeSheetOpen && (
+        <Suspense fallback={null}>
+          <BarcodeStickerModal
+            open={barcodeSheetOpen}
+            onClose={() => setBarcodeSheetOpen(false)}
+            menuItems={menuItems}
+            menuCategories={menuCategories}
+            skuById={skuById}
+            brandName={settings.upiPayeeName?.trim() || 'One More Scoop'}
+            onQuickAddToBill={(item, sku) => {
+              addToCart(item);
+              showToast(`Added ${item.name} (${sku}) to bill`);
+            }}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
 
       {/* Hidden Print-Only Portal (Renders clean 80mm / 58mm / A4 receipt when window.print() triggers) */}
       <ThermalPrintPortal

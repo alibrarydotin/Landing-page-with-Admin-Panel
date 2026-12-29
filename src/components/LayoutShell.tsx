@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { ScanFace } from 'lucide-react';
+import { ModuleErrorBoundary } from './ErrorBoundary';
+import { ScreenSuspenseFallback } from './ScreenSuspenseFallback';
 import { TeamChatPanel } from './TeamChatPanel';
 import { PageIconDisplay } from './PageIconDisplay';
 import { useAuth } from '../context/AuthContext';
@@ -847,7 +849,18 @@ export function LayoutShell({
 
         {/* Main Screen Viewport */}
         <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 lg:p-6 flex flex-col gap-gutter-xl">
-          {children}
+          <ModuleErrorBoundary
+            key={activeModule}
+            moduleLabel={
+              activeModule === 'custom-page' && activeCustomPage
+                ? activeCustomPage.title
+                : MODULE_TITLES[activeModule]
+            }
+          >
+            <Suspense fallback={<ScreenSuspenseFallback compact />}>
+              {children}
+            </Suspense>
+          </ModuleErrorBoundary>
         </main>
       </div>
 

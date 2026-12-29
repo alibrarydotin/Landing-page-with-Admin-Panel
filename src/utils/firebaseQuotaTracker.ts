@@ -397,8 +397,7 @@ function pruneOldBreakdowns(store: Record<string, DailyEnterpriseBreakdown>): vo
   }
 }
 
-function flushBreakdownToStorageNow(): void {
-  if (typeof window === 'undefined') return;
+function commitBreakdownFlush(): void {
   const deltaKeys = Object.keys(pendingLocalDeltas);
   if (deltaKeys.length === 0) return;
 
@@ -410,16 +409,39 @@ function flushBreakdownToStorageNow(): void {
     if (!delta) return;
     if (!latest[dk]) latest[dk] = createEmptyBreakdown(dk);
     mergeBreakdownInto(latest[dk], delta);
-    delete pendingLocalDeltas[dk];
   });
   pruneOldBreakdowns(latest);
-  breakdownStore = latest;
+
   try {
     window.localStorage.setItem(LOCAL_BREAKDOWN_STORAGE_KEY, JSON.stringify(latest));
+    deltaKeys.forEach((dk) => {
+      delete pendingLocalDeltas[dk];
+    });
+    breakdownStore = latest;
     broadcastCacheChange('quotaBreakdown');
   } catch {
-    // ignore storage quota errors
+    // Leave pendingLocalDeltas intact so failed writes can be retried.
   }
+}
+
+function flushBreakdownToStorageNow(): void {
+  if (typeof window === 'undefined') return;
+  if (Object.keys(pendingLocalDeltas).length === 0) return;
+
+  const locks = (typeof navigator !== 'undefined' && 'locks' in navigator)
+    ? navigator.locks
+    : undefined;
+
+  if (locks && typeof locks.request === 'function') {
+    void locks.request('oms_quota_breakdown_lock', () => {
+      commitBreakdownFlush();
+    }).catch(() => {
+      commitBreakdownFlush();
+    });
+    return;
+  }
+
+  commitBreakdownFlush();
 }
 
 function scheduleBreakdownSave(): void {

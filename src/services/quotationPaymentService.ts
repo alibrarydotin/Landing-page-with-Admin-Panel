@@ -324,7 +324,6 @@ export async function saveQuotation(quote: QuotationDoc): Promise<{ syncedToClou
     : [clean, ...local];
   writeJson(LS_QUOTES_KEY, next);
   updateSharedChannelValue('quotations:all', next);
-  broadcastCacheChange('quotations');
 
   try {
     const refDoc = doc(db, 'quotations', clean.id);
@@ -335,6 +334,7 @@ export async function saveQuotation(quote: QuotationDoc): Promise<{ syncedToClou
       createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    broadcastCacheChange('quotations');
     return { syncedToCloud: true };
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, `quotations/${clean.id}`);
@@ -429,7 +429,6 @@ export async function savePaymentLedgerEntry(
     : [clean, ...local];
   writeJson(LS_PAYMENTS_KEY, next);
   updateSharedChannelValue('paymentLedger:all', next);
-  broadcastCacheChange('paymentLedger');
 
   try {
     const refDoc = doc(db, 'paymentLedger', clean.id);
@@ -440,6 +439,7 @@ export async function savePaymentLedgerEntry(
       createdAt: prev.exists() ? prev.data().createdAt : serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    broadcastCacheChange('paymentLedger');
     return { syncedToCloud: true };
   } catch (err) {
     logFirestoreError(err, OperationType.WRITE, `paymentLedger/${clean.id}`);

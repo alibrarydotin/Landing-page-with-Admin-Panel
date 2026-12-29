@@ -1,7 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { CentralMediaUploadDrawer } from '../components/media/CentralMediaUploadDrawer';
-import { PdfCredentialViewerModal } from '../components/PdfCredentialViewerModal';
 import { PdfThumbnailPreview } from '../components/PdfThumbnailPreview';
+
+const PdfCredentialViewerModal = lazy(() =>
+  import('../components/PdfCredentialViewerModal').then((m) => ({
+    default: m.PdfCredentialViewerModal,
+  }))
+);
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import {
@@ -1058,12 +1063,16 @@ export function CertificationsAwardsScreen() {
       )}
 
       {/* Crystal-Clear In-App PDF Document Viewer */}
-      <PdfCredentialViewerModal
-        credential={viewingCred}
-        settings={settings}
-        outlet={activeOutlet}
-        onClose={() => setViewingCred(null)}
-      />
+      {viewingCred && (
+        <Suspense fallback={null}>
+          <PdfCredentialViewerModal
+            credential={viewingCred}
+            settings={settings}
+            outlet={activeOutlet}
+            onClose={() => setViewingCred(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Central Media Library PDF Picker (strictly uploads to Cloudinary) */}
       <CentralMediaUploadDrawer

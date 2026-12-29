@@ -3,43 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { CampaignModal } from './components/CampaignModal';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LayoutShell } from './components/LayoutShell';
-import { OrderDetailDrawer } from './components/OrderDetailDrawer';
+import { ScreenSuspenseFallback } from './components/ScreenSuspenseFallback';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { OmsProvider, useOms } from './context/OmsContext';
 import { TeamChatProvider } from './context/TeamChatContext';
-import { AdminLoginScreen } from './screens/AdminLoginScreen';
-import { ApiLicenseVaultScreen } from './screens/ApiLicenseVaultScreen';
-import { BranchesScreen } from './screens/BranchesScreen';
-import { BhojanMenuStudioScreen } from './screens/BhojanMenuStudioScreen';
-import { BulkEventsScreen } from './screens/BulkEventsScreen';
-import { CakeStudioAdminScreen } from './screens/CakeStudioAdminScreen';
-import { CertificationsAwardsScreen } from './screens/CertificationsAwardsScreen';
-import { CustomersLoyaltyScreen } from './screens/CustomersLoyaltyScreen';
-import { FoodExhibitionAdminScreen } from './screens/FoodExhibitionAdminScreen';
-import { InventoryRecipesScreen } from './screens/InventoryRecipesScreen';
-import { MarketingScreen } from './screens/MarketingScreen';
-import { MediaLibraryScreen } from './screens/MediaLibraryScreen';
-import { BrochuresAdminScreen } from './screens/BrochuresAdminScreen';
-import { BrochuresShowcaseScreen } from './screens/BrochuresShowcaseScreen';
-import { OrdersKitchenScreen } from './screens/OrdersKitchenScreen';
-import { OverviewScreen } from './screens/OverviewScreen';
 import { CustomPageRenderer } from './components/CustomPageRenderer';
-import { PageBuilderStudioScreen } from './screens/PageBuilderStudioScreen';
-import { PlannerChatScreen } from './screens/PlannerChatScreen';
-import { PosBillingScreen } from './screens/PosBillingScreen';
-import { ProductsPricingScreen } from './screens/ProductsPricingScreen';
-import { ReportsAnalyticsScreen } from './screens/ReportsAnalyticsScreen';
-import { ServicesStatusScreen } from './screens/ServicesStatusScreen';
-import { SettingsRolesScreen } from './screens/SettingsRolesScreen';
 import { StorefrontPreviewScreen } from './screens/StorefrontPreviewScreen';
-import { TopPicksReviewsScreen } from './screens/TopPicksReviewsScreen';
-import { QuotationsPaymentsScreen } from './screens/QuotationsPaymentsScreen';
-import { VendorsVenuesScreen } from './screens/VendorsVenuesScreen';
-import { AttendanceScreen } from './screens/AttendanceScreen';
 import {
   PublicMaintenanceScreen,
   PublicReadOnlyBanner,
@@ -50,6 +21,97 @@ import { resolveCustomPages } from './utils/customPages';
 import { sendAnalyticsHeartbeat, trackPageView } from './utils/trafficTracker';
 import { PWAStatusOverlays } from './components/pwa/PWAStatusOverlays';
 import { resolveAppBranding, syncDynamicPwaHeadAndManifest } from './utils/appBranding';
+
+const LayoutShell = lazy(() =>
+  import('./components/LayoutShell').then((m) => ({ default: m.LayoutShell }))
+);
+const CampaignModal = lazy(() =>
+  import('./components/CampaignModal').then((m) => ({ default: m.CampaignModal }))
+);
+const OrderDetailDrawer = lazy(() =>
+  import('./components/OrderDetailDrawer').then((m) => ({ default: m.OrderDetailDrawer }))
+);
+const AdminLoginScreen = lazy(() =>
+  import('./screens/AdminLoginScreen').then((m) => ({ default: m.AdminLoginScreen }))
+);
+const BrochuresShowcaseScreen = lazy(() =>
+  import('./screens/BrochuresShowcaseScreen').then((m) => ({ default: m.BrochuresShowcaseScreen }))
+);
+const OverviewScreen = lazy(() =>
+  import('./screens/OverviewScreen').then((m) => ({ default: m.OverviewScreen }))
+);
+const OrdersKitchenScreen = lazy(() =>
+  import('./screens/OrdersKitchenScreen').then((m) => ({ default: m.OrdersKitchenScreen }))
+);
+const ProductsPricingScreen = lazy(() =>
+  import('./screens/ProductsPricingScreen').then((m) => ({ default: m.ProductsPricingScreen }))
+);
+const PosBillingScreen = lazy(() =>
+  import('./screens/PosBillingScreen').then((m) => ({ default: m.PosBillingScreen }))
+);
+const BulkEventsScreen = lazy(() =>
+  import('./screens/BulkEventsScreen').then((m) => ({ default: m.BulkEventsScreen }))
+);
+const BhojanMenuStudioScreen = lazy(() =>
+  import('./screens/BhojanMenuStudioScreen').then((m) => ({ default: m.BhojanMenuStudioScreen }))
+);
+const CakeStudioAdminScreen = lazy(() =>
+  import('./screens/CakeStudioAdminScreen').then((m) => ({ default: m.CakeStudioAdminScreen }))
+);
+const FoodExhibitionAdminScreen = lazy(() =>
+  import('./screens/FoodExhibitionAdminScreen').then((m) => ({ default: m.FoodExhibitionAdminScreen }))
+);
+const TopPicksReviewsScreen = lazy(() =>
+  import('./screens/TopPicksReviewsScreen').then((m) => ({ default: m.TopPicksReviewsScreen }))
+);
+const CustomersLoyaltyScreen = lazy(() =>
+  import('./screens/CustomersLoyaltyScreen').then((m) => ({ default: m.CustomersLoyaltyScreen }))
+);
+const InventoryRecipesScreen = lazy(() =>
+  import('./screens/InventoryRecipesScreen').then((m) => ({ default: m.InventoryRecipesScreen }))
+);
+const MarketingScreen = lazy(() =>
+  import('./screens/MarketingScreen').then((m) => ({ default: m.MarketingScreen }))
+);
+const ReportsAnalyticsScreen = lazy(() =>
+  import('./screens/ReportsAnalyticsScreen').then((m) => ({ default: m.ReportsAnalyticsScreen }))
+);
+const BranchesScreen = lazy(() =>
+  import('./screens/BranchesScreen').then((m) => ({ default: m.BranchesScreen }))
+);
+const PlannerChatScreen = lazy(() =>
+  import('./screens/PlannerChatScreen').then((m) => ({ default: m.PlannerChatScreen }))
+);
+const ApiLicenseVaultScreen = lazy(() =>
+  import('./screens/ApiLicenseVaultScreen').then((m) => ({ default: m.ApiLicenseVaultScreen }))
+);
+const CertificationsAwardsScreen = lazy(() =>
+  import('./screens/CertificationsAwardsScreen').then((m) => ({ default: m.CertificationsAwardsScreen }))
+);
+const ServicesStatusScreen = lazy(() =>
+  import('./screens/ServicesStatusScreen').then((m) => ({ default: m.ServicesStatusScreen }))
+);
+const PageBuilderStudioScreen = lazy(() =>
+  import('./screens/PageBuilderStudioScreen').then((m) => ({ default: m.PageBuilderStudioScreen }))
+);
+const SettingsRolesScreen = lazy(() =>
+  import('./screens/SettingsRolesScreen').then((m) => ({ default: m.SettingsRolesScreen }))
+);
+const VendorsVenuesScreen = lazy(() =>
+  import('./screens/VendorsVenuesScreen').then((m) => ({ default: m.VendorsVenuesScreen }))
+);
+const QuotationsPaymentsScreen = lazy(() =>
+  import('./screens/QuotationsPaymentsScreen').then((m) => ({ default: m.QuotationsPaymentsScreen }))
+);
+const MediaLibraryScreen = lazy(() =>
+  import('./screens/MediaLibraryScreen').then((m) => ({ default: m.MediaLibraryScreen }))
+);
+const BrochuresAdminScreen = lazy(() =>
+  import('./screens/BrochuresAdminScreen').then((m) => ({ default: m.BrochuresAdminScreen }))
+);
+const AttendanceScreen = lazy(() =>
+  import('./screens/AttendanceScreen').then((m) => ({ default: m.AttendanceScreen }))
+);
 
 function ActiveScreenRouter() {
   const { activeModule, setActiveModule, settings, selectedCustomPageId } = useOms();
@@ -181,7 +243,7 @@ function isBrochuresLocation(): boolean {
 
 function UnifiedAppRouter() {
   const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
-  const { activeModule, settings } = useOms();
+  const { activeModule, settings, isCampaignModalOpen, selectedOrderId } = useOms();
   const { config: firewallConfig } = useFirewallConfig();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
     isAdminHash(window.location.hash)
@@ -291,10 +353,12 @@ function UnifiedAppRouter() {
     return (
       <>
         {firewallConfig.readOnlySafeModeEnabled && <PublicReadOnlyBanner />}
-        <BrochuresShowcaseScreen
-          onBackToWebsite={() => openPublicWebsite()}
-          onNavigateSection={(route) => openPublicWebsite(route)}
-        />
+        <Suspense fallback={<ScreenSuspenseFallback />}>
+          <BrochuresShowcaseScreen
+            onBackToWebsite={() => openPublicWebsite()}
+            onNavigateSection={(route) => openPublicWebsite(route)}
+          />
+        </Suspense>
       </>
     );
   }
@@ -318,17 +382,31 @@ function UnifiedAppRouter() {
 
   // Private Admin Route (#/oms-console): Strict Firebase Auth + Role Gate
   if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
-    return <AdminLoginScreen onBackToWebsite={openPublicWebsite} />;
+    return (
+      <Suspense fallback={<ScreenSuspenseFallback />}>
+        <AdminLoginScreen onBackToWebsite={openPublicWebsite} />
+      </Suspense>
+    );
   }
 
   return (
     <TeamChatProvider>
       <RoleSyncGuard />
-      <LayoutShell onViewPublicWebsite={openPublicWebsite}>
-        <ActiveScreenRouter />
-      </LayoutShell>
-      <CampaignModal />
-      <OrderDetailDrawer />
+      <Suspense fallback={<ScreenSuspenseFallback />}>
+        <LayoutShell onViewPublicWebsite={openPublicWebsite}>
+          <ActiveScreenRouter />
+        </LayoutShell>
+      </Suspense>
+      {isCampaignModalOpen && (
+        <Suspense fallback={null}>
+          <CampaignModal />
+        </Suspense>
+      )}
+      {selectedOrderId && (
+        <Suspense fallback={null}>
+          <OrderDetailDrawer />
+        </Suspense>
+      )}
     </TeamChatProvider>
   );
 }
