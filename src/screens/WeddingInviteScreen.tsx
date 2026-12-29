@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Download,
   Heart,
   MapPin,
   Maximize2,
@@ -58,10 +57,7 @@ import {
   WeddingInviteRsvpDoc,
   WeddingInviteThemePreset,
 } from '../types/weddingInvite';
-import {
-  buildGoogleCalendarUrl,
-  downloadIcsFile,
-} from '../utils/calendarExport';
+import { buildGoogleCalendarUrl } from '../utils/calendarExport';
 
 interface WeddingInviteScreenProps {
   slug: string;
@@ -157,7 +153,6 @@ const PullTasselReveal: React.FC<{
   muhuratTimeDisplay: string;
   venueName: string;
   calendarUrl: string;
-  onDownloadIcs: () => void;
 }> = ({
   revealed,
   onReveal,
@@ -173,7 +168,6 @@ const PullTasselReveal: React.FC<{
   muhuratTimeDisplay,
   venueName,
   calendarUrl,
-  onDownloadIcs,
 }) => {
   const prefersReduced = useReducedMotion();
   const [pullPx, setPullPx] = useState(0);
@@ -264,13 +258,13 @@ const PullTasselReveal: React.FC<{
               />
             )}
 
-            {/* Working Save to Calendar controls */}
-            <div className="flex flex-wrap items-center justify-center gap-2.5 mt-4">
+            {/* Working Save to Calendar button */}
+            <div className="flex justify-center mt-4">
               <a
                 href={calendarUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition-transform active:scale-95 hover:opacity-95"
+                className="mx-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold transition-transform active:scale-95 hover:opacity-95 shadow-sm"
                 style={{
                   backgroundColor: coverBg,
                   color: accentSoft,
@@ -279,18 +273,6 @@ const PullTasselReveal: React.FC<{
                 <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
                 <span>Save to Calendar</span>
               </a>
-              <button
-                type="button"
-                onClick={onDownloadIcs}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition-transform active:scale-95 hover:bg-black/5 cursor-pointer"
-                style={{
-                  borderColor: `${accent}AA`,
-                  color: ink,
-                }}
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>.ICS</span>
-              </button>
             </div>
           </div>
 
@@ -1270,7 +1252,6 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
           muhuratTimeDisplay={invite.muhuratTimeDisplay}
           venueName={invite.venueName}
           calendarUrl={calendarUrl}
-          onDownloadIcs={() => downloadIcsFile(calendarEvent, invite.slug)}
         />
 
         {/* STEP 3: CEREMONIES WITH BESPOKE ANIMATED SVG ICONS & FABRIC SWATCHES */}
