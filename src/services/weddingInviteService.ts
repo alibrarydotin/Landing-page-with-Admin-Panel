@@ -220,6 +220,26 @@ function sanitizeInviteDoc(invite: WeddingInviteDoc): WeddingInviteDoc {
           quote: (invite.balManuhar.quote || '').trim().slice(0, 320),
         }
       : undefined,
+    spiritualEmblem: invite.spiritualEmblem || 'ganesha',
+    spiritualBlessingLine: (invite.spiritualBlessingLine || '').trim().slice(0, 140),
+    feastMenu: Array.isArray(invite.feastMenu)
+      ? invite.feastMenu.slice(0, 8).map((cat, cIdx) => ({
+          id: (cat.id || `fm-cat-${cIdx}`).slice(0, 60),
+          title: (cat.title || '').trim().slice(0, 80),
+          subtitle: (cat.subtitle || '').trim().slice(0, 140),
+          items: Array.isArray(cat.items)
+            ? cat.items
+                .filter((it) => it && typeof it.name === 'string' && it.name.trim())
+                .slice(0, 20)
+                .map((it, iIdx) => ({
+                  id: (it.id || `fm-it-${cIdx}-${iIdx}`).slice(0, 60),
+                  name: it.name.trim().slice(0, 90),
+                  description: (it.description || '').trim().slice(0, 180),
+                  dietary: it.dietary || 'Pure Veg',
+                }))
+            : [],
+        }))
+      : undefined,
     published: isPublished,
     status: isPublished ? 'published' : 'draft',
     createdAtIso: invite.createdAtIso || nowIso,

@@ -9,9 +9,7 @@ import {
   ChevronRight,
   Clock,
   Download,
-  FileDown,
   Heart,
-  Loader2,
   MapPin,
   Maximize2,
   RotateCcw,
@@ -21,23 +19,25 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CeremonyMotifIcon,
   GoldFoilMonogramCrest,
   GoldSparkleBurst,
   MandalaCornerFiligree,
   VelvetAtmosphere,
   WeddingCountdownClock,
+  CeremonyMotifIcon,
 } from '../components/invites/InviteLuxuryElements';
 import { AdaptiveHeroCarousel } from '../components/invites/AdaptiveHeroCarousel';
+import { SacredSpiritualEmblem } from '../components/invites/SacredSpiritualEmblem';
+import { AnimatedVenueMapCard } from '../components/invites/AnimatedVenueMapCard';
+import { FeastMenuDrawer } from '../components/invites/FeastMenuDrawer';
 import {
   BalManuharCard,
   FamilyWelcomeCard,
   InLovingMemoryCard,
 } from '../components/invites/IndianWeddingSections';
-import {
-  applyInviteAmbientCssVars,
-  resetInviteAmbientCssVars,
-} from '../utils/ambientPalette';
+import { resetInviteAmbientCssVars } from '../utils/ambientPalette';
+import { useOms } from '../context/OmsContext';
+import { resolveBrandCircleIconCandidates } from '../utils/appBranding';
 import {
   fetchWeddingInviteBySlug,
   submitInviteRsvp,
@@ -59,7 +59,6 @@ import {
   buildGoogleCalendarUrl,
   downloadIcsFile,
 } from '../utils/calendarExport';
-import { generateMobileKeepsakePdf } from '../utils/weddingKeepsakePdf';
 
 interface WeddingInviteScreenProps {
   slug: string;
@@ -476,6 +475,18 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   onBackToSite,
 }) => {
   const prefersReduced = useReducedMotion();
+  const { settings } = useOms();
+  const brandLogoCandidates = useMemo(
+    () => resolveBrandCircleIconCandidates(settings),
+    [settings.appBranding]
+  );
+  const brandLogoKey = brandLogoCandidates.join('|');
+  const [brandLogoIdx, setBrandLogoIdx] = useState(0);
+  useEffect(() => {
+    setBrandLogoIdx(0);
+  }, [brandLogoKey]);
+  const activeBrandLogoUrl = brandLogoCandidates[brandLogoIdx] || '';
+
   const [invite, setInvite] = useState<WeddingInviteDoc | null>(() => initialInvite || null);
   const [loading, setLoading] = useState(() => !initialInvite);
   const [notFound, setNotFound] = useState(false);
@@ -488,10 +499,9 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   const [galleryIndex, setGalleryIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
-  // Floating Keepsake PDF state
-  const [pdfGenerating, setPdfGenerating] = useState(false);
-  const [pdfTooltipOpen, setPdfTooltipOpen] = useState(false);
-  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+  // Floating Royal Wedding Feast Menu Drawer state
+  const [feastMenuOpen, setFeastMenuOpen] = useState(false);
+  const [menuTooltipOpen, setMenuTooltipOpen] = useState(false);
 
   // Quick RSVP form
   const [guestName, setGuestName] = useState('');
@@ -583,23 +593,18 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
     [invite?.themeId]
   );
 
-  // Active ambient morphing theme driven by the Hero Carousel
-  const [ambientTheme, setAmbientTheme] = useState<WeddingInviteThemePreset | null>(null);
-  const theme = ambientTheme || baseTheme;
+  // LOCK consistent Royal Velvet, Warm Ivory & Champagne Gold palette across the entire page.
+  // Only the top Hero banner's subtle radial backdrop glow responds to the active Hero slide.
+  const theme = baseTheme;
+  const [heroAmbientGlow, setHeroAmbientGlow] = useState<string>(baseTheme.coverBg);
 
-  // Reset ambient override when invite base theme changes
   useEffect(() => {
-    setAmbientTheme(null);
-  }, [baseTheme.id, invite?.slug]);
+    setHeroAmbientGlow(baseTheme.coverBg);
+  }, [baseTheme.coverBg, invite?.slug]);
 
-  // Apply root CSS variables whenever active morph theme changes
+  // Guarantee zero leftover invite CSS vars from earlier sessions
   useEffect(() => {
-    if (!invite) return;
-    applyInviteAmbientCssVars(theme);
-  }, [invite, theme]);
-
-  // Cleanly remove all invite CSS variables when navigating away from #/invite/:slug
-  useEffect(() => {
+    resetInviteAmbientCssVars();
     return () => {
       resetInviteAmbientCssVars();
     };
@@ -607,17 +612,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
 
   const handleAmbientPaletteChange = useCallback(
     (palette: WeddingInviteThemePreset) => {
-      setAmbientTheme((prev) => {
-        if (
-          prev &&
-          prev.coverBg === palette.coverBg &&
-          prev.surface === palette.surface &&
-          prev.accent === palette.accent
-        ) {
-          return prev;
-        }
-        return palette;
-      });
+      setHeroAmbientGlow((prev) => (prev === palette.coverBg ? prev : palette.coverBg));
     },
     []
   );
@@ -705,22 +700,6 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
     setActiveFnIndex((prev) => (prev === closestIdx ? prev : closestIdx));
   }, []);
 
-  const handleDownloadKeepsakePdf = async () => {
-    if (!invite || pdfGenerating) return;
-    setPdfGenerating(true);
-    setPdfNotice(null);
-    try {
-      await generateMobileKeepsakePdf(invite);
-      setPdfNotice('9:16 Keepsake PDF downloaded!');
-      window.setTimeout(() => setPdfNotice(null), 2800);
-    } catch {
-      setPdfNotice('Could not generate PDF right now. Please try again.');
-      window.setTimeout(() => setPdfNotice(null), 3200);
-    } finally {
-      setPdfGenerating(false);
-    }
-  };
-
   const handleSubmitRsvp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invite) return;
@@ -803,10 +782,10 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
 
   return (
     <div
-      className="relative min-h-[100dvh] w-full overflow-x-hidden transition-[background-color,color] duration-[1200ms] ease-in-out"
+      className="relative min-h-[100dvh] w-full overflow-x-hidden"
       style={{
-        backgroundColor: `var(--oms-invite-surface, ${theme.surface})`,
-        color: `var(--oms-invite-ink, ${theme.ink})`,
+        backgroundColor: theme.surface,
+        color: theme.ink,
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
       }}
     >
@@ -859,8 +838,15 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
             style={{ borderColor: `${theme.accent}42` }}
           />
 
-          {/* Top royal kicker */}
-          <div className="relative z-10 flex flex-col items-center gap-1.5">
+          {/* Top Sacred Spiritual Emblem & Royal Kicker */}
+          <div className="relative z-10 flex flex-col items-center gap-2">
+            <SacredSpiritualEmblem
+              emblemId={invite.spiritualEmblem ?? 'ganesha'}
+              customLine={invite.spiritualBlessingLine}
+              color={theme.accent}
+              secondaryColor={theme.accentSoft}
+              variant="cover"
+            />
             <span
               className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.36em]"
               style={{ color: theme.accent }}
@@ -994,10 +980,25 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
         </div>
       )}
 
-      <main className="relative z-10 pb-20">
-        {/* Hero Ambient Media Carousel (Images with Ken Burns + MP4/YouTube Video) & Couple Story */}
-        <section className="px-4 sm:px-6 pt-7 pb-4">
-          <div className="max-w-lg mx-auto flex flex-col items-center text-center gap-6">
+      <main className="relative z-10 pb-24">
+        {/* Top Sacred Blessing Header + Hero Banner with Slide-Reactive Ambient Glow Only */}
+        <section className="relative px-4 sm:px-6 pt-6 pb-4 overflow-hidden">
+          {/* Subtle ambient radial glow strictly behind the top Hero banner */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 w-[560px] max-w-[125vw] h-[520px] rounded-full blur-3xl opacity-30 transition-[background-color] duration-[1200ms] ease-in-out"
+            style={{ backgroundColor: heroAmbientGlow }}
+          />
+
+          <div className="relative max-w-lg mx-auto flex flex-col items-center text-center gap-6">
+            <SacredSpiritualEmblem
+              emblemId={invite.spiritualEmblem ?? 'ganesha'}
+              customLine={invite.spiritualBlessingLine}
+              color={theme.coverBg}
+              secondaryColor={theme.inkMuted}
+              variant="page"
+            />
+
             <AdaptiveHeroCarousel
               slides={heroSlides}
               baseTheme={baseTheme}
@@ -1109,23 +1110,31 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
               <div
                 ref={fnScrollRef}
                 onScroll={handleFnScroll}
-                className="relative z-10 flex gap-4 overflow-x-auto snap-x snap-mandatory px-4 sm:px-8 pb-5 max-w-4xl mx-auto"
-                style={{ scrollbarWidth: 'none' }}
+                className="relative z-10 flex gap-3 sm:gap-5 overflow-x-auto snap-x snap-mandatory px-[8vw] sm:px-[16%] pb-7 pt-2 max-w-5xl mx-auto"
+                style={{ scrollbarWidth: 'none', perspective: '1200px', transformStyle: 'preserve-3d' }}
               >
                 {invite.functions.map((fn, idx) => {
-                  const isActiveCard = idx === activeFnIndex;
+                  const delta = idx - activeFnIndex;
+                  const isActiveCard = delta === 0;
+                  const clampedRot = prefersReduced ? 0 : delta < 0 ? 18 : delta > 0 ? -18 : 0;
+                  const absDelta = Math.abs(delta);
+                  const cardScale = prefersReduced ? 1 : isActiveCard ? 1 : absDelta === 1 ? 0.9 : 0.84;
+                  const cardOpacity = isActiveCard ? 1 : absDelta === 1 ? 0.8 : 0.62;
                   return (
                   <article
                     key={fn.id}
                     onClick={() => handleSelectFunction(idx)}
-                    className={`snap-center shrink-0 w-[86vw] max-w-[346px] rounded-[26px] overflow-hidden border bg-[#FFFDF9] shadow-[0_18px_42px_-24px_rgba(36,18,12,0.34)] flex flex-col cursor-pointer transition-[border-color,box-shadow] duration-300 ${
-                      isActiveCard ? 'ring-1' : ''
+                    className={`snap-center shrink-0 w-[82vw] max-w-[346px] rounded-[26px] overflow-hidden border bg-[#FFFDF9] flex flex-col cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      isActiveCard ? 'z-20' : 'z-10'
                     }`}
                     style={{
-                      borderColor: isActiveCard ? theme.coverBg : `${theme.accent}77`,
+                      borderColor: isActiveCard ? theme.accent : `${theme.accent}66`,
                       boxShadow: isActiveCard
-                        ? `0 22px 48px -24px ${theme.coverBg}66`
-                        : undefined,
+                        ? `0 26px 56px -22px ${theme.coverBg}77, 0 0 0 1px ${theme.accent}AA`
+                        : '0 14px 32px -22px rgba(36,18,12,0.28)',
+                      transform: `perspective(1200px) rotateY(${clampedRot}deg) scale(${cardScale})`,
+                      opacity: cardOpacity,
+                      transformOrigin: delta < 0 ? 'right center' : delta > 0 ? 'left center' : 'center center',
                     }}
                   >
                     {fn.imageUrl && (
@@ -1320,67 +1329,14 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
         <FamilyWelcomeCard section={invite.familyWelcome} theme={theme} />
         <BalManuharCard section={invite.balManuhar} theme={theme} />
 
-        {/* STEP 4B: LUXURY GOLD-BORDERED VENUE & GOOGLE MAPS CARD */}
-        <section className="px-4 sm:px-6 py-6">
-          <div
-            className="max-w-lg mx-auto rounded-[28px] p-7 sm:p-8 text-center space-y-4 border shadow-[0_24px_60px_-28px_rgba(43,9,18,0.55)] relative overflow-hidden"
-            style={{
-              background: `radial-gradient(circle at 50% 0%, ${theme.coverBg} 0%, ${theme.coverBgDeep} 100%)`,
-              color: '#FFF9F0',
-              borderColor: `${theme.accent}99`,
-            }}
-          >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-2.5 rounded-[20px] border"
-              style={{ borderColor: `${theme.accent}3D` }}
-            />
-            <div
-              className="relative w-12 h-12 rounded-full mx-auto flex items-center justify-center border"
-              style={{
-                borderColor: `${theme.accent}99`,
-                color: theme.accentSoft,
-              }}
-            >
-              <MapPin className="w-5 h-5" />
-            </div>
-            <div className="relative space-y-1.5">
-              <p
-                className="text-[10px] font-semibold uppercase tracking-[0.28em]"
-                style={{ color: theme.accentSoft }}
-              >
-                The Wedding Venue
-              </p>
-              <h3
-                className="text-2xl sm:text-3xl font-bold leading-snug"
-                style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
-              >
-                {invite.venueName}
-              </h3>
-              <p className="text-xs opacity-85 max-w-sm mx-auto leading-relaxed">
-                {invite.venueAddress}
-              </p>
-            </div>
-            {invite.googleMapsUrl && (
-              <a
-                href={invite.googleMapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="relative inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full text-xs font-bold uppercase tracking-[0.14em] transition-transform active:scale-95 hover:opacity-95"
-                style={{
-                  background: `linear-gradient(135deg, #FFF0C8 0%, ${theme.accent} 100%)`,
-                  color: theme.coverBgDeep,
-                }}
-              >
-                <MapPin className="w-4 h-4 shrink-0" />
-                <span>Open Venue in Google Maps</span>
-              </a>
-            )}
-            {invite.contactLine && (
-              <p className="relative text-[11px] opacity-80 pt-1">{invite.contactLine}</p>
-            )}
-          </div>
-        </section>
+        {/* STEP 4B: LARGE ANIMATED INTERACTIVE VENUE MAP CARD */}
+        <AnimatedVenueMapCard
+          venueName={invite.venueName}
+          venueAddress={invite.venueAddress}
+          googleMapsUrl={invite.googleMapsUrl}
+          contactLine={invite.contactLine}
+          theme={theme}
+        />
 
         {/* STEP 4C: QUICK GUEST RSVP / BLESSINGS CARD */}
         <section className="px-4 sm:px-6 py-8">
@@ -1499,7 +1455,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => setAttending(opt.id)}
-                          className="py-2.5 px-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer"
+                          className="whitespace-nowrap text-[11px] sm:text-sm px-2 sm:px-3 py-3 rounded-xl border font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                           style={{
                             backgroundColor: active ? theme.coverBg : '#FFFFFF',
                             color: active ? theme.accentSoft : theme.ink,
@@ -1513,13 +1469,13 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block space-y-1">
+                <div className="grid grid-cols-[96px_1fr] sm:grid-cols-[118px_1fr] gap-3">
+                  <label className="block space-y-1 min-w-0">
                     <span
-                      className="text-[11px] font-semibold inline-flex items-center gap-1"
+                      className="text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                       style={{ color: theme.ink }}
                     >
-                      <Users className="w-3 h-3" /> Guests Count
+                      <Users className="w-3 h-3 shrink-0" /> Guests
                     </span>
                     <input
                       type="number"
@@ -1529,28 +1485,35 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
                       onChange={(e) =>
                         setGuestCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))
                       }
-                      className="w-full px-3.5 py-2.5 rounded-xl border text-sm bg-white tabular-nums focus:outline-none focus:ring-2"
+                      className="w-full px-3 py-2.5 rounded-xl border text-sm bg-white tabular-nums focus:outline-none focus:ring-2"
                       style={{ borderColor: `${theme.accent}77` }}
                     />
                   </label>
-                  <label className="block space-y-1">
+                  <label className="block space-y-1 min-w-0">
                     <span
-                      className="text-[11px] font-semibold inline-flex items-center gap-1"
+                      className="text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                       style={{ color: theme.ink }}
                     >
-                      <Utensils className="w-3 h-3" /> Dietary Pref
+                      <Utensils className="w-3 h-3 shrink-0" /> Dietary Pref
                     </span>
-                    <select
-                      value={dietaryPref}
-                      onChange={(e) => setDietaryPref(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl border text-sm bg-white focus:outline-none focus:ring-2"
-                      style={{ borderColor: `${theme.accent}77` }}
-                    >
-                      <option value="100% Pure Veg">100% Pure Veg</option>
-                      <option value="Jain (No Onion/Garlic)">Jain (No Onion/Garlic)</option>
-                      <option value="Eggless Desserts Only">Eggless Desserts Only</option>
-                      <option value="Vegan / Gluten-Free">Vegan / Gluten-Free</option>
-                    </select>
+                    <div className="relative">
+                      <select
+                        value={dietaryPref}
+                        onChange={(e) => setDietaryPref(e.target.value)}
+                        className="w-full min-w-0 appearance-none pl-3 pr-8 py-2.5 rounded-xl border text-sm bg-white truncate focus:outline-none focus:ring-2 cursor-pointer"
+                        style={{ borderColor: `${theme.accent}77` }}
+                      >
+                        <option value="100% Pure Veg">100% Pure Veg</option>
+                        <option value="Jain (No Onion/Garlic)">Jain (No Onion/Garlic)</option>
+                        <option value="Eggless Desserts Only">Eggless Desserts Only</option>
+                        <option value="Vegan / Gluten-Free">Vegan / Gluten-Free</option>
+                      </select>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="pointer-events-none w-4 h-4 absolute right-2.5 top-1/2 -translate-y-1/2 opacity-70"
+                        style={{ color: theme.ink }}
+                      />
+                    </div>
                   </label>
                 </div>
 
@@ -1563,7 +1526,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
                     placeholder="Wishing you both a lifetime of joy..."
-                    className="w-full px-3.5 py-2 rounded-xl border text-sm bg-white focus:outline-none focus:ring-2 resize-none"
+                    className="w-full px-3.5 py-2.5 rounded-xl border text-sm bg-white focus:outline-none focus:ring-2 resize-none"
                     style={{ borderColor: `${theme.accent}77` }}
                   />
                 </label>
@@ -1572,17 +1535,19 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
                   <p className="text-xs font-medium text-rose-700">{rsvpError}</p>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={rsvpSubmitting}
-                  className="w-full py-3 rounded-full text-xs font-bold uppercase tracking-[0.18em] transition-transform active:scale-[0.99] disabled:opacity-60 cursor-pointer"
-                  style={{
-                    backgroundColor: theme.coverBg,
-                    color: theme.accentSoft,
-                  }}
-                >
-                  {rsvpSubmitting ? 'Confirming RSVP…' : 'Confirm RSVP'}
-                </button>
+                <div className="pt-1 pb-24 sm:pb-8">
+                  <button
+                    type="submit"
+                    disabled={rsvpSubmitting}
+                    className="w-full py-3.5 rounded-full text-xs font-bold uppercase tracking-[0.18em] transition-transform active:scale-[0.99] disabled:opacity-60 cursor-pointer shadow-md"
+                    style={{
+                      backgroundColor: theme.coverBg,
+                      color: theme.accentSoft,
+                    }}
+                  >
+                    {rsvpSubmitting ? 'Confirming RSVP…' : 'Confirm RSVP & Send Blessings'}
+                  </button>
+                </div>
               </form>
             )}
           </div>
@@ -1612,87 +1577,139 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
       </footer>
 
       {/* =========================================================
-          FLOATING ANIMATED CIRCULAR BUTTON -> 9:16 KEEPSAKE PDF
+          FLOATING ANIMATED RED "ONE MORE SCOOP" EMBLEM -> FEAST MENU
           ========================================================= */}
       {coverOpened && (
         <div
-          className="fixed right-5 z-40 flex items-center gap-2.5"
+          className="fixed right-5 z-50 flex items-center gap-2.5"
           style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)' }}
         >
           <AnimatePresence>
-            {(pdfTooltipOpen || pdfNotice) && (
+            {menuTooltipOpen && (
               <motion.span
                 initial={{ opacity: 0, x: 8, scale: 0.95 }}
                 animate={{ opacity: 1, x: 0, scale: 1 }}
                 exit={{ opacity: 0, x: 8, scale: 0.95 }}
                 transition={{ duration: 0.18 }}
-                className="px-3 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap shadow-lg border"
+                className="px-3.5 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap shadow-lg border"
                 style={{
-                  backgroundColor: theme.coverBgDeep,
-                  color: theme.accentSoft,
-                  borderColor: `${theme.accent}88`,
+                  backgroundColor: '#7F1D1D',
+                  color: '#FFF6DC',
+                  borderColor: '#DFB973',
                 }}
               >
-                {pdfNotice || (pdfGenerating ? 'Crafting 9:16 PDF…' : 'Save Keepsake PDF')}
+                View Feast Menu
               </motion.span>
             )}
           </AnimatePresence>
 
           <button
             type="button"
-            onClick={handleDownloadKeepsakePdf}
-            onMouseEnter={() => setPdfTooltipOpen(true)}
-            onMouseLeave={() => setPdfTooltipOpen(false)}
-            onFocus={() => setPdfTooltipOpen(true)}
-            onBlur={() => setPdfTooltipOpen(false)}
-            disabled={pdfGenerating}
-            aria-label="Save Keepsake PDF (9:16 Mobile Vertical)"
-            className="relative w-12 h-12 rounded-full flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 transition-transform active:scale-90 hover:scale-105 disabled:opacity-75"
-            style={{
-              boxShadow: `0 8px 26px -4px ${theme.coverBg}AA, 0 0 18px ${theme.accent}66`,
-            }}
-          >
-            {/* Continuous rotating metallic gold ring */}
-            <motion.span
-              aria-hidden="true"
-              animate={prefersReduced ? undefined : { rotate: 360 }}
-              transition={
-                prefersReduced
-                  ? undefined
-                  : { duration: 7, repeat: Infinity, ease: 'linear' }
-              }
-              className="absolute inset-0 rounded-full"
-              style={{
-                background: `conic-gradient(from 0deg, ${theme.accent}, #FFF4D2, #9A6D22, ${theme.accentSoft}, ${theme.accent})`,
-              }}
-            />
-            {/* Ambient pulse halo */}
-            {!prefersReduced && (
-              <motion.span
-                aria-hidden="true"
-                animate={{ scale: [1, 1.24, 1], opacity: [0.45, 0, 0.45] }}
-                transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
-                className="pointer-events-none absolute inset-0 rounded-full"
-                style={{ border: `1.5px solid ${theme.accent}` }}
-              />
-            )}
-            {/* Inner velvet jewel circle */}
-            <span
-              className="relative z-10 w-[42px] h-[42px] rounded-full flex items-center justify-center"
-              style={{
-                background: `radial-gradient(circle at 35% 30%, ${theme.coverBg}, ${theme.coverBgDeep})`,
-                color: theme.accentSoft,
-              }}
-            >
-              {pdfGenerating ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <FileDown className="w-[18px] h-[18px]" />
-              )}
-            </span>
-          </button>
-        </div>
-      )}
+            onClick={() => setFeastMenuOpen(true)}
+            onMouseEnter={() => setMenuTooltipOpen(true)}
+            onMouseLeave={() => setMenuTooltipOpen(false)}
+            onFocus={() => setMenuTooltipOpen(true)}
+            onBlur={() => setMenuTooltipOpen(false)}
+                aria-label="View Royal Wedding Feast Menu by One More Scoop"
+                className="relative w-14 h-14 rounded-full flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 transition-transform active:scale-90 hover:scale-105"
+                style={{
+                  boxShadow:
+                    '0 10px 30px -4px rgba(153,27,27,0.68), 0 0 24px rgba(223,185,115,0.58)',
+                }}
+              >
+                {/* Continuous slow-rotating champagne-gold dashed filigree ring */}
+                <motion.svg
+                  viewBox="0 0 64 64"
+                  aria-hidden="true"
+                  animate={prefersReduced ? undefined : { rotate: 360 }}
+                  transition={
+                    prefersReduced
+                      ? undefined
+                      : { duration: 14, repeat: Infinity, ease: 'linear' }
+                  }
+                  className="pointer-events-none absolute -inset-[5px] w-[66px] h-[66px]"
+                >
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r="29.5"
+                    fill="none"
+                    stroke="#DFB973"
+                    strokeWidth="1.25"
+                    strokeDasharray="3.5 3.2"
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx="32"
+                    cy="2.5"
+                    r="1.75"
+                    fill="#FFF4D2"
+                  />
+                  <circle
+                    cx="32"
+                    cy="61.5"
+                    r="1.75"
+                    fill="#FFF4D2"
+                  />
+                </motion.svg>
+
+                {/* Thin luminous gold inner bevel ring */}
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-full"
+                  style={{
+                    background:
+                      'conic-gradient(from 0deg, #DFB973, #FFF4D2, #A87B2C, #F3DFB4, #DFB973)',
+                  }}
+                />
+
+                {/* Ambient subtle warm pulse glow halo */}
+                {!prefersReduced && (
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{ scale: [1, 1.28, 1], opacity: [0.55, 0, 0.55] }}
+                    transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+                    className="pointer-events-none absolute inset-0 rounded-full"
+                    style={{ border: '1.5px solid #DFB973' }}
+                  />
+                )}
+
+                {/* Full-bleed circular red One More Scoop brand logo */}
+                <span
+                  className="relative z-10 w-[50px] h-[50px] rounded-full flex items-center justify-center overflow-hidden"
+                  style={{ backgroundColor: '#B50B12' }}
+                >
+                  {activeBrandLogoUrl ? (
+                    <img
+                      src={activeBrandLogoUrl}
+                      alt="One More Scoop — View Feast Menu"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover rounded-full"
+                      onError={() => setBrandLogoIdx((prev) => prev + 1)}
+                    />
+                  ) : (
+                    <span
+                      className="flex items-center justify-center text-[11px] font-bold tracking-wider text-[#FFF6DC]"
+                      style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
+                    >
+                      OMS
+                    </span>
+                  )}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Luxury Royal Wedding Feast & Hospitality Menu Drawer */}
+          <FeastMenuDrawer
+            open={feastMenuOpen}
+            onClose={() => setFeastMenuOpen(false)}
+            coupleTitle={invite.coupleTitle}
+            inviteSlug={invite.slug}
+            categories={invite.feastMenu}
+            theme={theme}
+            brandLogoUrls={brandLogoCandidates}
+          />
 
       {/* =========================================================
           FULL-SCREEN EDITORIAL PHOTO LIGHTBOX

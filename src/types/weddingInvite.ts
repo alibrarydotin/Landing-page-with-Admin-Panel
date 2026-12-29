@@ -79,6 +79,30 @@ export interface WeddingBalManuharSection {
   quote: string;
 }
 
+export type WeddingSpiritualEmblemId =
+  | 'ganesha'
+  | 'bismillah'
+  | 'ik-onkar'
+  | 'cross'
+  | 'jain'
+  | 'none';
+
+export type WeddingFeastDietaryTag = 'Pure Veg' | 'Jain' | 'Eggless' | 'Vegan';
+
+export interface WeddingFeastMenuItem {
+  id: string;
+  name: string;
+  description?: string;
+  dietary?: WeddingFeastDietaryTag;
+}
+
+export interface WeddingFeastMenuCategory {
+  id: string;
+  title: string;
+  subtitle?: string;
+  items: WeddingFeastMenuItem[];
+}
+
 export interface WeddingInviteDoc {
   slug: string;
   coupleTitle: string;
@@ -86,6 +110,8 @@ export interface WeddingInviteDoc {
   groomName: string;
   monogram: string;
   familyLine: string;
+  spiritualEmblem?: WeddingSpiritualEmblemId;
+  spiritualBlessingLine?: string;
   storyHeadline: string;
   storyBody: string;
   weddingDateDisplay: string;
@@ -102,6 +128,7 @@ export interface WeddingInviteDoc {
   heroMedia?: WeddingHeroSlide[];
   galleryPhotos: WeddingInviteGalleryPhoto[];
   functions: WeddingInviteFunction[];
+  feastMenu?: WeddingFeastMenuCategory[];
   inLovingMemory?: WeddingLovingMemorySection;
   familyWelcome?: WeddingFamilyWelcomeSection;
   balManuhar?: WeddingBalManuharSection;

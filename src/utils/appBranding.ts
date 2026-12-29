@@ -94,6 +94,31 @@ export function resolveAppBranding(
   };
 }
 
+export const DEFAULT_RED_BRAND_LOGO_URL = DEFAULT_APP_ICON_MASKABLE_512;
+
+/**
+ * Returns an ordered, deduplicated list of circular red One More Scoop brand
+ * logo URLs: prefers the custom Android Circle PWA icon saved in App Icon
+ * Manager / Firestore (`appBranding.androidCircleIconUrl`), then custom
+ * maskable icon, and falls back to the bundled full-bleed crimson-red & gold
+ * "ONE MORE SCOOP · ICE CREAM" assets.
+ */
+export function resolveBrandCircleIconCandidates(
+  settings?: Pick<StoreSettings, 'appBranding'> | null
+): string[] {
+  const branding = resolveAppBranding(settings);
+  const rawList = [
+    branding.androidCircleIconUrl || '',
+    branding.iconMaskable512Url && branding.iconMaskable512Url !== DEFAULT_APP_ICON_MASKABLE_512
+      ? branding.iconMaskable512Url
+      : '',
+    DEFAULT_APP_ICON_MASKABLE_512,
+    DEFAULT_APP_ICON_URL,
+    '/assets/aistudio/One_More_Scoop_Logo_App_6c5af35c.png',
+  ];
+  return Array.from(new Set(rawList.filter(Boolean)));
+}
+
 function toAbsoluteUrl(src: string): string {
   if (typeof window === 'undefined') return src;
   try {

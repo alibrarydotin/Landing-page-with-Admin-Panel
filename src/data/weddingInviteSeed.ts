@@ -1,4 +1,5 @@
 import {
+  WeddingFeastMenuCategory,
   WeddingInviteDoc,
   WeddingInviteThemeId,
   WeddingInviteThemePreset,
@@ -90,6 +91,53 @@ export const BAL_MANUHAR_PRESET_QUOTES: string[] = [
   'Chhote haathon se pyara sa nyota — please come and party with us!',
 ];
 
+export const DEFAULT_ROYAL_FEAST_MENU: WeddingFeastMenuCategory[] = [
+  {
+    id: 'welcome-drinks',
+    title: 'Welcome Drinks & Mocktails',
+    subtitle: 'Chilled artisanal coolers served upon arrival',
+    items: [
+      { id: 'wd-1', name: 'Shahi Kesar Badam Thandai', description: 'Slow-infused saffron, roasted almond & green cardamom milk', dietary: 'Pure Veg' },
+      { id: 'wd-2', name: 'Rose Petal & Lychee Fizz', description: 'Damask rose elixir topped with crisp sparkling botanical soda', dietary: 'Jain' },
+      { id: 'wd-3', name: 'Spiced Kokum & Mint Cooler', description: 'Coastal tang brightened with fresh crushed pudina leaves', dietary: 'Vegan' },
+      { id: 'wd-4', name: 'Smoked Cold Brew Tonic', description: 'Single-origin espresso misted over citrus tonic & rosemary', dietary: 'Vegan' },
+    ],
+  },
+  {
+    id: 'chaat-starters',
+    title: 'Live Chaat & Starters',
+    subtitle: 'Crisp street classics & charcoal-seared small plates',
+    items: [
+      { id: 'cs-1', name: 'Banarasi Tamatar Chaat', description: 'Earthen-pot spiced tomatoes finished with desi ghee & sev', dietary: 'Pure Veg' },
+      { id: 'cs-2', name: 'Palak Patta Chaat', description: 'Lacy crispy spinach leaves, sweet yogurt & pomegranate jewels', dietary: 'Jain' },
+      { id: 'cs-3', name: 'Paneer Malai Tikka', description: 'Charcoal-grilled cottage cheese marinated in cashew cream', dietary: 'Jain' },
+      { id: 'cs-4', name: 'Truffle Dahi Ke Kebab', description: 'Melt-in-mouth spiced hung-curd medallions with mint chutney', dietary: 'Pure Veg' },
+    ],
+  },
+  {
+    id: 'royal-mains',
+    title: 'Royal Main Course',
+    subtitle: 'Heirloom Awadhi & North Indian wedding dastarkhwan',
+    items: [
+      { id: 'rm-1', name: 'Dal One More Scoop (24-Hr Slow Simmer)', description: 'Black lentils finished overnight with white butter & cream', dietary: 'Pure Veg' },
+      { id: 'rm-2', name: 'Awadhi Paneer Lababdar', description: 'Velvety roasted tomato gravy studded with saffron & melon seeds', dietary: 'Jain' },
+      { id: 'rm-3', name: 'Subz Dum Pukht Biryani', description: 'Aged basmati layered with caramelized mint, rose water & saffron', dietary: 'Pure Veg' },
+      { id: 'rm-4', name: 'Assorted Tandoori Breads', description: 'Butter naan, laccha paratha, garlic kulcha & saffron sheermal', dietary: 'Jain' },
+    ],
+  },
+  {
+    id: 'gelato-desserts',
+    title: 'Artisanal Gelato & Live Desserts',
+    subtitle: 'Signature handcrafted sweet finale by One More Scoop',
+    items: [
+      { id: 'gd-1', name: 'Belgian Dark Chocolate & Sea Salt Gelato', description: 'Churned fresh in small batches — live scoop station', dietary: 'Eggless' },
+      { id: 'gd-2', name: 'Saffron Pistachio Kulfi Gelato', description: 'Slow-reduced malai spun with Kashmiri kesar & Iranian pista', dietary: 'Jain' },
+      { id: 'gd-3', name: 'Royal Berry Compote Cheesecake Jars', description: 'Silky eggless cream cheese layered with wild berry reduction', dietary: 'Eggless' },
+      { id: 'gd-4', name: 'Warm Moong Dal Halwa & Gulab Jamun', description: 'Served live in brass chafers topped with roasted pistachio slivers', dietary: 'Pure Veg' },
+    ],
+  },
+];
+
 export const DEMO_WEDDING_INVITE: WeddingInviteDoc = {
   slug: DEMO_WEDDING_INVITE_SLUG,
   coupleTitle: 'Aarav & Ananya',
@@ -97,6 +145,7 @@ export const DEMO_WEDDING_INVITE: WeddingInviteDoc = {
   groomName: 'Aarav',
   monogram: 'A & A',
   familyLine: 'Together with the Singhania & Kapoor Families',
+  spiritualEmblem: 'ganesha',
   storyHeadline: 'Two Stories, One Timeless Celebration',
   storyBody:
     'With the blessings of our elders and joyful hearts, we invite you to celebrate three luminous days of marigold mornings, Sufi twilight melodies, sacred vows under the sandstone arches, and a grand candlelit feast.',
@@ -268,6 +317,7 @@ export const DEMO_WEDDING_INVITE: WeddingInviteDoc = {
     kidsNames: 'Aarav, Myra, Riddhi & Kabir',
     quote: BAL_MANUHAR_PRESET_QUOTES[0],
   },
+  feastMenu: DEFAULT_ROYAL_FEAST_MENU,
   rsvpDeadlineLabel: 'Kindly confirm by 10 November 2026',
   contactLine: 'Concierge & Hospitality Desk · +91 98390 00000',
   published: true,

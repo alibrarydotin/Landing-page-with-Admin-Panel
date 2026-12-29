@@ -12,16 +12,22 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Utensils,
   X,
 } from 'lucide-react';
 import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import { WeddingInviteScreen } from '../../screens/WeddingInviteScreen';
 import {
   BAL_MANUHAR_PRESET_QUOTES,
+  DEFAULT_ROYAL_FEAST_MENU,
   DEMO_WEDDING_INVITE,
   WEDDING_INVITE_THEMES,
   resolveSafeInviteImageUrl,
 } from '../../data/weddingInviteSeed';
+import {
+  SACRED_EMBLEM_OPTIONS,
+  SacredEmblemIcon,
+} from './SacredSpiritualEmblem';
 import {
   deleteWeddingInvite,
   saveWeddingInvite,
@@ -31,13 +37,22 @@ import {
   subscribeInviteRsvps,
 } from '../../services/weddingInviteService';
 import {
+  WeddingFeastDietaryTag,
   WeddingHeroMediaType,
   WeddingInviteDoc,
   WeddingInviteFunction,
   WeddingInviteRsvpDoc,
   WeddingInviteThemeId,
+  WeddingSpiritualEmblemId,
 } from '../../types/weddingInvite';
 import { isLikelyVideoUrl } from '../../utils/ambientPalette';
+
+const DIETARY_TAG_OPTIONS: WeddingFeastDietaryTag[] = [
+  'Pure Veg',
+  'Jain',
+  'Eggless',
+  'Vegan',
+];
 
 function buildShareUrl(slug: string): string {
   if (typeof window === 'undefined') return `#/invite/${slug}`;
@@ -76,6 +91,7 @@ function makeBlankInvite(): WeddingInviteDoc {
     groomName: '',
     monogram: '',
     familyLine: 'Together with their loving families',
+    spiritualEmblem: 'ganesha',
     storyHeadline: 'Two Hearts, One Joyous Celebration',
     storyBody:
       'With immense joy and blessings of our elders, we invite you to celebrate our wedding festivities.',
@@ -696,6 +712,77 @@ export const WeddingInvitesAdminTab: React.FC = () => {
             </div>
           </div>
 
+          {/* Sacred Spiritual Blessing Emblem Selector */}
+          <div className="space-y-2.5 border-t border-light-outline-variant/40 pt-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-[11px] font-semibold block">
+                Sacred Spiritual Blessing Emblem (Top of Cover &amp; Page)
+              </span>
+              <span className="text-[10px] text-light-on-surface-variant">
+                Rendered in embossed gold-foil vector filigree
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {SACRED_EMBLEM_OPTIONS.map((opt) => {
+                const currentEmblem: WeddingSpiritualEmblemId = editing.spiritualEmblem || 'ganesha';
+                const active = currentEmblem === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setEditing({ ...editing, spiritualEmblem: opt.id })}
+                    className={`p-3 rounded-lg border text-center flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      active
+                        ? 'border-[#6B1A30] bg-[#FAF3EB] ring-1 ring-[#6B1A30]'
+                        : 'border-light-outline-variant/60 bg-white hover:bg-light-surface-container-low'
+                    }`}
+                  >
+                    <div
+                      className="w-10 h-10 rounded-full flex items-center justify-center border"
+                      style={{
+                        backgroundColor: opt.id === 'none' ? '#F8F4EE' : '#2B0912',
+                        borderColor: active ? '#C59A4B' : 'rgba(197,154,75,0.45)',
+                      }}
+                    >
+                      {opt.id === 'none' ? (
+                        <X className="w-4 h-4 text-light-on-surface-variant" />
+                      ) : (
+                        <SacredEmblemIcon
+                          emblemId={opt.id}
+                          color="#DFB973"
+                          sizeClass="w-8 h-8"
+                        />
+                      )}
+                    </div>
+                    <span className="text-[11px] font-bold leading-tight text-light-on-surface">
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {(editing.spiritualEmblem || 'ganesha') !== 'none' && (
+              <label className="space-y-1 block pt-1">
+                <span className="text-[11px] font-semibold">
+                  Optional Custom Blessing Line (overrides default subtitle)
+                </span>
+                <input
+                  type="text"
+                  value={editing.spiritualBlessingLine || ''}
+                  onChange={(e) =>
+                    setEditing({ ...editing, spiritualBlessingLine: e.target.value })
+                  }
+                  placeholder={
+                    SACRED_EMBLEM_OPTIONS.find(
+                      (o) => o.id === (editing.spiritualEmblem || 'ganesha')
+                    )?.secondaryLine || 'With Divine Blessings'
+                  }
+                  className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                />
+              </label>
+            )}
+          </div>
+
           {/* Story, Date & Venue */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <label className="space-y-1 sm:col-span-2">
@@ -865,7 +952,7 @@ export const WeddingInvitesAdminTab: React.FC = () => {
                 Ambient Hero Media Carousel (Images + Video Loop)
               </h4>
               <p className="text-[11px] text-light-on-surface-variant mt-0.5">
-                Each slide smoothly morphs the invitation&apos;s ambient palette (1200ms). Images get slow Ken Burns zoom; videos autoplay muted with an unmute button.
+                Each slide softly shifts the Hero backdrop glow while keeping the royal invitation palette consistent. Images get slow Ken Burns zoom; videos autoplay muted with an unmute button.
               </p>
             </div>
 
@@ -1061,7 +1148,7 @@ export const WeddingInvitesAdminTab: React.FC = () => {
                 <span>Indian Wedding Family Honour, Blessings &amp; Bal-Manuhar</span>
               </h4>
               <p className="text-[11px] text-light-on-surface-variant mt-0.5">
-                Optional heartfelt sections displayed on both the live interactive invite and the 9:16 Keepsake PDF.
+                Optional heartfelt sections displayed on the live interactive wedding invitation.
               </p>
             </div>
 
@@ -1413,6 +1500,188 @@ export const WeddingInvitesAdminTab: React.FC = () => {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Royal Wedding Feast & Hospitality Menu Editor */}
+          <div className="space-y-3 border-t border-light-outline-variant/40 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-light-on-surface-variant flex items-center gap-1.5">
+                  <Utensils className="w-3.5 h-3.5 text-[#991B1B]" />
+                  <span>Royal Wedding Feast Menu ({(editing.feastMenu ?? DEFAULT_ROYAL_FEAST_MENU).length} Categories)</span>
+                </h4>
+                <p className="text-[11px] text-light-on-surface-variant mt-0.5">
+                  Opens when guests tap the floating crimson One More Scoop emblem inside the invitation.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditing({
+                      ...editing,
+                      feastMenu: DEFAULT_ROYAL_FEAST_MENU.map((cat) => ({
+                        ...cat,
+                        items: cat.items.map((item) => ({ ...item })),
+                      })),
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-light-outline-variant bg-white text-[11px] font-semibold hover:bg-light-surface-container-low cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3 text-[#991B1B]" />
+                  <span>Load Royal Default Menu</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = editing.feastMenu ?? DEFAULT_ROYAL_FEAST_MENU.map((cat) => ({
+                      ...cat,
+                      items: cat.items.map((item) => ({ ...item })),
+                    }));
+                    setEditing({
+                      ...editing,
+                      feastMenu: [
+                        ...base,
+                        {
+                          id: `cat-${Date.now().toString(36)}`,
+                          title: 'New Menu Category',
+                          subtitle: '',
+                          items: [],
+                        },
+                      ],
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-light-primary hover:underline cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Category</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {(editing.feastMenu ?? DEFAULT_ROYAL_FEAST_MENU).map((cat, cIdx, allCats) => {
+                const cloneMenu = () =>
+                  allCats.map((c) => ({ ...c, items: c.items.map((i) => ({ ...i })) }));
+                return (
+                  <div
+                    key={cat.id}
+                    className="p-3.5 rounded-lg border border-light-outline-variant/60 bg-light-surface-container-low space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={cat.title}
+                        onChange={(e) => {
+                          const next = cloneMenu();
+                          next[cIdx].title = e.target.value;
+                          setEditing({ ...editing, feastMenu: next });
+                        }}
+                        placeholder="Category Title (e.g. Royal Main Course)"
+                        className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded border border-light-outline-variant bg-white text-xs font-bold"
+                      />
+                      <input
+                        type="text"
+                        value={cat.subtitle || ''}
+                        onChange={(e) => {
+                          const next = cloneMenu();
+                          next[cIdx].subtitle = e.target.value;
+                          setEditing({ ...editing, feastMenu: next });
+                        }}
+                        placeholder="Optional subtitle"
+                        className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded border border-light-outline-variant bg-white text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = cloneMenu().filter((c) => c.id !== cat.id);
+                          setEditing({ ...editing, feastMenu: next });
+                        }}
+                        className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+                      >
+                        Remove Category
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {cat.items.map((item, iIdx) => (
+                        <div
+                          key={item.id}
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-light-outline-variant/50"
+                        >
+                          <input
+                            type="text"
+                            value={item.name}
+                            onChange={(e) => {
+                              const next = cloneMenu();
+                              next[cIdx].items[iIdx].name = e.target.value;
+                              setEditing({ ...editing, feastMenu: next });
+                            }}
+                            placeholder="Dish Name"
+                            className="sm:col-span-4 px-2 py-1 rounded border border-light-outline-variant text-xs font-semibold"
+                          />
+                          <input
+                            type="text"
+                            value={item.description || ''}
+                            onChange={(e) => {
+                              const next = cloneMenu();
+                              next[cIdx].items[iIdx].description = e.target.value;
+                              setEditing({ ...editing, feastMenu: next });
+                            }}
+                            placeholder="Short description / serving note"
+                            className="sm:col-span-5 px-2 py-1 rounded border border-light-outline-variant text-xs"
+                          />
+                          <select
+                            value={item.dietary || 'Pure Veg'}
+                            onChange={(e) => {
+                              const next = cloneMenu();
+                              next[cIdx].items[iIdx].dietary = e.target.value as WeddingFeastDietaryTag;
+                              setEditing({ ...editing, feastMenu: next });
+                            }}
+                            className="sm:col-span-2 px-2 py-1 rounded border border-light-outline-variant bg-white text-[11px] font-semibold"
+                          >
+                            {DIETARY_TAG_OPTIONS.map((tag) => (
+                              <option key={tag} value={tag}>
+                                {tag}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = cloneMenu();
+                              next[cIdx].items = next[cIdx].items.filter((i) => i.id !== item.id);
+                              setEditing({ ...editing, feastMenu: next });
+                            }}
+                            aria-label={`Remove ${item.name || 'dish'}`}
+                            className="sm:col-span-1 flex justify-end sm:justify-center p-1 text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = cloneMenu();
+                          next[cIdx].items.push({
+                            id: `dish-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`,
+                            name: '',
+                            description: '',
+                            dietary: 'Pure Veg',
+                          });
+                          setEditing({ ...editing, feastMenu: next });
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6B1A30] hover:underline cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Dish to {cat.title || 'Category'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
