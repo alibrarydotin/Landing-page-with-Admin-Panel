@@ -567,10 +567,15 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   }, []);
 
   const enterNativeFullscreen = useCallback(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    // Never trigger native fullscreen API on mobile/tablet touch viewports
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches;
+    const isFine = window.matchMedia('(pointer: fine)').matches;
+    if (isCoarse || !isFine || window.innerWidth < 1024) return;
     const el = inviteContainerRef.current as
       | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
       | null;
-    if (!el || typeof document === 'undefined') return;
+    if (!el) return;
     const doc = document as Document & { webkitFullscreenElement?: Element | null };
     if (document.fullscreenElement || doc.webkitFullscreenElement) return;
     try {
@@ -998,7 +1003,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
               onClick={handleToggleFullscreen}
               tabIndex={topControlsVisible ? 0 : -1}
               aria-label={isNativeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer ${
+              className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-md border border-[#DFB973]/45 text-[#FFF6DC] text-[10px] font-semibold uppercase tracking-[0.14em] hover:bg-black/55 transition cursor-pointer ${
                 topControlsVisible ? 'pointer-events-auto' : 'pointer-events-none'
               }`}
             >
@@ -1064,10 +1069,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
           <div className="relative z-10 flex flex-col items-center gap-3">
             <motion.button
               type="button"
-              onClick={() => {
-                enterNativeFullscreen();
-                setCoverOpened(true);
-              }}
+              onClick={() => setCoverOpened(true)}
               whileHover={{ scale: 1.03 }}
               whileTap={{ scale: 0.96 }}
               className="inline-flex items-center gap-2.5 px-8 py-3.5 rounded-full text-xs sm:text-sm font-bold uppercase tracking-[0.18em] cursor-pointer"
@@ -1124,7 +1126,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
             onClick={handleToggleFullscreen}
             aria-label={isNativeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
             title={isNativeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            className="inline-flex items-center justify-center w-7 h-7 rounded-full border hover:bg-black/5 transition-colors cursor-pointer"
+            className="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-full border hover:bg-black/5 transition-colors cursor-pointer"
             style={{
               borderColor: `${theme.accent}88`,
               color: theme.ink,

@@ -149,24 +149,6 @@ export const WeddingInvitesAdminTab: React.FC = () => {
       groomName: invite.groomName.trim() || 'Groom',
       monogram: invite.monogram.trim() || 'B & G',
     });
-    if (typeof document !== 'undefined') {
-      const root = document.documentElement as HTMLElement & {
-        webkitRequestFullscreen?: () => Promise<void> | void;
-      };
-      const doc = document as Document & { webkitFullscreenElement?: Element | null };
-      if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
-        try {
-          if (typeof root.requestFullscreen === 'function') {
-            const p = root.requestFullscreen();
-            if (p && typeof p.catch === 'function') p.catch(() => {});
-          } else if (typeof root.webkitRequestFullscreen === 'function') {
-            root.webkitRequestFullscreen();
-          }
-        } catch {
-          // Ignore browser fullscreen restriction gracefully
-        }
-      }
-    }
     setPreviewInvite(draft);
   };
 
