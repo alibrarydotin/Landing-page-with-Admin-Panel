@@ -115,16 +115,18 @@ export function EditStaffModal({
       const updatedEmp: AttendanceEmployee = {
         ...(res.ok && res.data.employee ? res.data.employee : employee),
         ...nextPayload,
+        staffId: nextPayload.employeeCode,
+        status: nextPayload.active ? 'ACTIVE' : 'INACTIVE',
         updatedAtIso: new Date().toISOString(),
       };
       const cloudSave = await saveStaffToCloud(updatedEmp);
       if (!cloudSave.ok) {
         onCloudWarning?.(
-          `Firestore write failed at ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Changes saved locally so they are not lost.`
+          `Firestore write failed at ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Please retry while online.`
         );
       } else if (!res.ok) {
         onCloudWarning?.(
-          `Server sync deferred (HTTP ${res.status || 'offline'}). Saved staff edits to Firestore ${cloudSave.collectionPath} & local backup.`
+          `Server sync deferred (HTTP ${res.status || 'offline'}). Saved staff edits directly to Firestore ${cloudSave.collectionPath}.`
         );
       }
       onSaved(updatedEmp);

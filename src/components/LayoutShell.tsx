@@ -579,37 +579,37 @@ export function LayoutShell({
             {isOutletLocked ? (
               <div
                 title="Your staff account is locked to this assigned outlet by the Store Owner"
-                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-primary/35 font-label text-label-md text-light-on-surface whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-primary/35 font-label text-label-md text-light-on-surface max-w-full min-w-0"
               >
                 <span
-                  className="material-symbols-outlined text-body-md text-light-primary"
+                  className="material-symbols-outlined text-body-md text-light-primary shrink-0"
                   aria-hidden="true"
                 >
                   lock
                 </span>
-                <span>{currentOutletLabel}</span>
-                <span className="ml-1 px-1.5 py-0.5 rounded bg-light-primary/10 text-light-primary text-[10px] font-semibold uppercase tracking-wide">
-                  Branch Locked
+                <span className="truncate max-w-[150px] sm:max-w-none">{currentOutletLabel}</span>
+                <span className="ml-1 px-1.5 py-0.5 rounded bg-light-primary/10 text-light-primary text-[10px] font-semibold uppercase tracking-wide shrink-0">
+                  Locked
                 </span>
               </div>
             ) : (
-              <div className="relative" ref={dropdownRef}>
+              <div className="relative max-w-full" ref={dropdownRef}>
                 <button
                   type="button"
                   onClick={() => setOutletMenuOpen((v) => !v)}
                   aria-expanded={outletMenuOpen}
                   aria-haspopup="listbox"
-                  className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-outline-variant/60 font-label text-label-md text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-low border border-light-outline-variant/60 font-label text-label-md text-light-on-surface hover:bg-light-surface-container transition-colors duration-state-change max-w-full min-w-0 cursor-pointer"
                 >
                   <span
-                    className="material-symbols-outlined text-body-md text-light-primary"
+                    className="material-symbols-outlined text-body-md text-light-primary shrink-0"
                     aria-hidden="true"
                   >
                     storefront
                   </span>
-                  <span>{currentOutletLabel}</span>
+                  <span className="truncate max-w-[160px] sm:max-w-none">{currentOutletLabel}</span>
                   <span
-                    className="material-symbols-outlined text-body-md text-light-on-surface-variant"
+                    className="material-symbols-outlined text-body-md text-light-on-surface-variant shrink-0"
                     aria-hidden="true"
                   >
                     expand_more
@@ -693,7 +693,7 @@ export function LayoutShell({
 
             {/* Quick Access: Live Landing Page & User Account Profile */}
             {allowedModulesForActiveRole.includes('storefront-preview') && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => openStorefrontSection('home')}

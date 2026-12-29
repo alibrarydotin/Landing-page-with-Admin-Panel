@@ -183,15 +183,20 @@ export function FaceEnrollmentModal({
       const nowIso = new Date().toISOString();
       const updatedEmp: AttendanceEmployee = {
         ...(res.ok && res.data.employee ? res.data.employee : employee),
+        staffId: (res.ok && res.data.employee ? res.data.employee.employeeCode : employee.employeeCode).toUpperCase(),
+        status: (res.ok && res.data.employee ? res.data.employee.active : employee.active) ? 'ACTIVE' : 'INACTIVE',
         faceEnrolled: true,
+        isFaceEnrolled: true,
         enrolledSampleCount: collected.length,
+        enrolledCount: collected.length,
+        faceDescriptors: payload,
         enrollmentModel: FACE_MODEL_NAME,
         faceEnrolledAtIso: employee.faceEnrolledAtIso || nowIso,
         faceProfileUpdatedAtIso: nowIso,
         updatedAtIso: nowIso,
       };
 
-      // Always persist face descriptor + staff metadata to named Firestore DB + localStorage fallback
+      // Persist 128-D face descriptors directly inside Firestore /staff/{staffId} (single source of truth)
       const [{ result: faceSave }, staffSave] = await Promise.all([
         saveFaceProfileToCloud({
           staffId: updatedEmp.id,
@@ -206,17 +211,17 @@ export function FaceEnrollmentModal({
       const warnings: string[] = [];
       if (!faceSave.ok) {
         warnings.push(
-          `Firestore write failed at ${faceSave.collectionPath} (${faceSave.errorCode || 'error'}: ${faceSave.errorMessage || 'rejected'}). Saved locally so face data is kept.`
+          `Firestore write failed at ${faceSave.collectionPath} (${faceSave.errorCode || 'error'}: ${faceSave.errorMessage || 'rejected'}). Please retry while online.`
         );
       }
       if (!staffSave.ok) {
         warnings.push(
-          `Firestore write failed at ${staffSave.collectionPath} (${staffSave.errorCode || 'error'}: ${staffSave.errorMessage || 'rejected'}). Saved locally so staff data is kept.`
+          `Firestore write failed at ${staffSave.collectionPath} (${staffSave.errorCode || 'error'}: ${staffSave.errorMessage || 'rejected'}). Please retry while online.`
         );
       }
       if (!res.ok) {
         warnings.push(
-          `Server sync deferred (HTTP ${res.status || 'offline'}: ${res.data.error || 'instance cold-start'}). Saved persistently for automatic restore.`
+          `Server sync deferred (HTTP ${res.status || 'offline'}: ${res.data.error || 'instance cold-start'}). Saved directly to Firestore for automatic sync.`
         );
       }
 
@@ -225,7 +230,7 @@ export function FaceEnrollmentModal({
         onCloudWarning?.(joined);
         setPhase('done');
         setStatusMessage(
-          `Saved ${collected.length} face sample(s) for ${employee.name}. ${joined}`
+          `Processed ${collected.length} face sample(s) for ${employee.name}. ${joined}`
         );
         onEnrolled(updatedEmp);
         return;
@@ -233,7 +238,7 @@ export function FaceEnrollmentModal({
 
       setPhase('done');
       setStatusMessage(
-        `Saved ${collected.length} facial embeddings for ${employee.name} to Firestore & local backup.`
+        `Saved ${collected.length} facial embeddings for ${employee.name} directly to Firestore.`
       );
       onEnrolled(updatedEmp);
     },

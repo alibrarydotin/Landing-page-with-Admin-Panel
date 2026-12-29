@@ -29,6 +29,11 @@ import {
   StorefrontServiceStatus,
 } from '../types/oms';
 import { attendanceFetch } from '../utils/attendanceApi';
+import {
+  extractFaceProfilesFromStaff,
+  subscribeAttendanceStaffRealtime,
+  updateStaffAdminFaceAuthInCloud,
+} from '../utils/attendancePersistence';
 import { processMaterialPhotoFile } from '../utils/mediaTools';
 import {
   formatServiceResumeDisplay,
@@ -81,9 +86,58 @@ export function ServicesStatusScreen() {
   const [secOverviewLoading, setSecOverviewLoading] = useState(false);
   const [secStatus, setSecStatus] = useState<AdminSecurityStatus | null>(null);
   const [delegatedStaff, setDelegatedStaff] = useState<DelegatedAdminFaceStaff[]>([]);
+  const [delegatedLoaded, setDelegatedLoaded] = useState(false);
   const [bypassReason, setBypassReason] = useState('');
   const [confirmBypassToggle, setConfirmBypassToggle] = useState(false);
   const [secBusyId, setSecBusyId] = useState<string | null>(null);
+
+  // Live Firestore /staff listener (single source of truth shared between AI Studio & Vercel)
+  useEffect(() => {
+    if (!isStoreOwner) return;
+    const unsub = subscribeAttendanceStaffRealtime(
+      (cloudEmployees) => {
+        const mapped: DelegatedAdminFaceStaff[] = cloudEmployees
+          .filter((e) => e.active)
+          .map((e) => ({
+            id: e.id,
+            employeeCode: e.employeeCode,
+            name: e.name,
+            department: e.department,
+            designation: e.designation,
+            outletName: e.outletName,
+            faceEnrolled: Boolean(e.isFaceEnrolled || e.faceEnrolled),
+            enrolledSampleCount: e.enrolledCount ?? e.enrolledSampleCount ?? 0,
+            active: e.active,
+            authorizedForAdminFace: Boolean(e.adminFaceAuthorized || e.authorizedForAdminFace),
+          }))
+          .sort((a, b) => Number(b.faceEnrolled) - Number(a.faceEnrolled) || a.name.localeCompare(b.name));
+        setDelegatedStaff(mapped);
+        setDelegatedLoaded(true);
+
+        // Keep server RAM synced silently for /admin-security/unlock
+        const profiles = extractFaceProfilesFromStaff(cloudEmployees);
+        const authorizedIds = cloudEmployees
+          .filter((e) => e.active && (e.adminFaceAuthorized || e.authorizedForAdminFace))
+          .map((e) => e.id);
+        void attendanceFetch('/hydrate', {
+          method: 'POST',
+          body: {
+            employees: cloudEmployees,
+            faceProfiles: Object.values(profiles),
+            authorizedAdminFaceEmployeeIds: authorizedIds,
+            replaceEmployees: true,
+          },
+        }).catch(() => {
+          // Non-fatal; Firestore remains canonical
+        });
+      },
+      (errInfo) => {
+        console.warn('[ServicesStatus] Firestore /staff listener error:', errInfo);
+        setDelegatedLoaded(true);
+      }
+    );
+    return () => unsub();
+  }, [isStoreOwner]);
 
   const loadOwnerSecurityOverview = useCallback(async () => {
     if (!isStoreOwner) return;
@@ -92,11 +146,9 @@ export function ServicesStatusScreen() {
       const res = await attendanceFetch<{
         ok: boolean;
         status?: AdminSecurityStatus;
-        staff?: DelegatedAdminFaceStaff[];
       }>('/owner-security/overview');
-      if (res.ok && res.data.ok) {
-        if (res.data.status) setSecStatus(res.data.status);
-        if (Array.isArray(res.data.staff)) setDelegatedStaff(res.data.staff);
+      if (res.ok && res.data.ok && res.data.status) {
+        setSecStatus(res.data.status);
       }
     } catch {
       // Fail quietly if attendance backend isn't reachable
@@ -139,21 +191,33 @@ export function ServicesStatusScreen() {
 
   const handleToggleDelegatedAdmin = async (member: DelegatedAdminFaceStaff) => {
     const nextEnabled = !member.authorizedForAdminFace;
+    if (nextEnabled && !member.faceEnrolled) {
+      showToast(`${member.name} needs an enrolled face first before granting Admin Face access.`);
+      return;
+    }
     setSecBusyId(member.id);
     try {
+      // Write directly to Firestore /staff (single source of truth synced to AI Studio & Vercel)
+      const cloudRes = await updateStaffAdminFaceAuthInCloud(member.id, nextEnabled);
+      if (!cloudRes.ok) {
+        showToast(
+          `Could not save to Firestore (${cloudRes.errorCode || 'error'}: ${cloudRes.errorMessage || 'rejected'}).`
+        );
+        return;
+      }
+
+      // Mirror toggle to backend server memory best-effort for audit & unlock check
       const res = await attendanceFetch<{
         ok: boolean;
         status?: AdminSecurityStatus;
-        error?: string;
       }>('/owner-security/delegated-admins', {
         method: 'POST',
         body: { employeeId: member.id, enabled: nextEnabled },
-      });
-      if (!res.ok || !res.data.ok) {
-        showToast(res.data.error || 'Could not update delegated admin face login.');
-        return;
+      }).catch(() => null);
+      if (res?.ok && res.data.status) {
+        setSecStatus(res.data.status);
       }
-      if (res.data.status) setSecStatus(res.data.status);
+
       setDelegatedStaff((prev) =>
         prev.map((s) =>
           s.id === member.id ? { ...s, authorizedForAdminFace: nextEnabled } : s
@@ -414,8 +478,8 @@ export function ServicesStatusScreen() {
       {/* Owner-Only Emergency Control: Attendance Face Security & Delegated Admin Login */}
       {isStoreOwner && (
         <section className="rounded-2xl bg-light-surface-container-lowest border border-[#C98E40]/40 p-5 sm:p-6 shadow-xs space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-1 max-w-2xl">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div className="space-y-1 max-w-2xl min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-lg bg-[#2C160C] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#D4A359]">
                   Owner Only Control
@@ -430,9 +494,9 @@ export function ServicesStatusScreen() {
                   </span>
                 )}
               </div>
-              <h3 className="font-display text-lg font-bold text-light-on-surface flex items-center gap-2">
-                <ScanFace className="w-5 h-5 text-[#C98E40]" />
-                Sub-Admin Face Recognition Security &amp; Delegated Admin Login
+              <h3 className="font-display text-lg font-bold text-light-on-surface flex items-start gap-2 break-words">
+                <ScanFace className="w-5 h-5 text-[#C98E40] shrink-0 mt-0.5" />
+                <span>Sub-Admin Face Recognition Security &amp; Delegated Admin Login</span>
               </h3>
               <p className="text-xs text-light-on-surface-variant leading-relaxed">
                 Agar sub-admin achanak chhutti par hon, tabiyat kharab ho ya change ho jaye, toh aap yahan se Face Security ko temporarily <strong>Inactive/OFF</strong> kar sakte hain — ya kisi bhi enrolled staff ko <strong>Admin Face Login</strong> access de sakte hain taki unke face se Attendance panel unlock ho sake.
@@ -443,7 +507,7 @@ export function ServicesStatusScreen() {
               type="button"
               onClick={() => void loadOwnerSecurityOverview()}
               disabled={secOverviewLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container px-3 py-2 text-xs font-semibold text-light-on-surface cursor-pointer disabled:opacity-50"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container px-3 py-2 text-xs font-semibold text-light-on-surface cursor-pointer disabled:opacity-50 shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${secOverviewLoading ? 'animate-spin' : ''}`} />
               Refresh
@@ -452,24 +516,26 @@ export function ServicesStatusScreen() {
 
           {/* Emergency Bypass Toggle Panel */}
           <div
-            className={`rounded-xl border p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+            className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
               secStatus?.emergencyBypassEnabled
                 ? 'border-amber-300 bg-amber-50/70'
                 : 'border-light-outline-variant/60 bg-light-surface-container-low/60'
             }`}
           >
-            <div className="space-y-1 text-xs">
+            <div className="space-y-1 text-xs min-w-0">
               <p className="font-bold text-light-on-surface flex items-center gap-1.5">
                 {secStatus?.emergencyBypassEnabled ? (
-                  <ShieldAlert className="w-4 h-4 text-amber-700" />
+                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
                 ) : (
-                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
                 )}
-                {secStatus?.emergencyBypassEnabled
-                  ? 'Emergency Mode ON: Sub-Admin Face Lock bypassed hai'
-                  : 'Normal Mode: Password + Admin Face lock active hai'}
+                <span>
+                  {secStatus?.emergencyBypassEnabled
+                    ? 'Emergency Mode ON: Sub-Admin Face Lock bypassed hai'
+                    : 'Normal Mode: Password + Admin Face lock active hai'}
+                </span>
               </p>
-              <p className="text-[11px] text-light-on-surface-variant">
+              <p className="text-[11px] text-light-on-surface-variant break-words">
                 {secStatus?.emergencyBypassEnabled
                   ? `Turned OFF by ${secStatus.emergencyBypassByEmail || 'Owner'}${
                       secStatus.emergencyBypassUpdatedAtIso
@@ -480,13 +546,13 @@ export function ServicesStatusScreen() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
               {secStatus?.emergencyBypassEnabled ? (
                 <button
                   type="button"
                   disabled={secBusyId === 'TOGGLE_LOCK'}
                   onClick={() => void handleToggleEmergencyBypass(false)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                 >
                   {secBusyId === 'TOGGLE_LOCK' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -496,41 +562,43 @@ export function ServicesStatusScreen() {
                   Re-Activate Face Lock
                 </button>
               ) : confirmBypassToggle ? (
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                   <input
                     type="text"
                     value={bypassReason}
                     onChange={(e) => setBypassReason(e.target.value)}
                     placeholder="Reason (e.g. Sub-admin sick leave)"
-                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs text-light-on-surface min-w-[200px]"
+                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs text-light-on-surface w-full sm:w-auto sm:min-w-[200px]"
                   />
-                  <button
-                    type="button"
-                    disabled={secBusyId === 'TOGGLE_LOCK'}
-                    onClick={() => void handleToggleEmergencyBypass(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
-                  >
-                    {secBusyId === 'TOGGLE_LOCK' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Confirm OFF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmBypassToggle(false);
-                      setBypassReason('');
-                    }}
-                    className="rounded-lg border border-light-outline-variant px-2.5 py-1.5 text-xs font-semibold text-light-on-surface-variant hover:bg-white cursor-pointer"
-                  >
-                    Cancel
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={secBusyId === 'TOGGLE_LOCK'}
+                      onClick={() => void handleToggleEmergencyBypass(true)}
+                      className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                    >
+                      {secBusyId === 'TOGGLE_LOCK' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Confirm OFF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmBypassToggle(false);
+                        setBypassReason('');
+                      }}
+                      className="rounded-lg border border-light-outline-variant px-2.5 py-1.5 text-xs font-semibold text-light-on-surface-variant hover:bg-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={() => setConfirmBypassToggle(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs font-bold text-white cursor-pointer"
                 >
-                  <ShieldOff className="w-3.5 h-3.5" />
+                  <ShieldOff className="w-3.5 h-3.5 shrink-0" />
                   Turn Face Lock OFF (Emergency)
                 </button>
               )}
@@ -539,8 +607,8 @@ export function ServicesStatusScreen() {
 
           {/* Delegated Admin Face Login Staff Assignment */}
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="min-w-0">
                 <h4 className="text-sm font-bold text-light-on-surface">
                   Delegated Admin Face Login (Staff List)
                 </h4>
@@ -548,48 +616,48 @@ export function ServicesStatusScreen() {
                   Authorized staff apne enrolled face se Attendance panel unlock kar sakte hain (password ke sath).
                 </p>
               </div>
-              <span className="text-[11px] font-semibold text-light-on-surface-variant">
+              <span className="text-[11px] font-semibold text-light-on-surface-variant shrink-0">
                 Authorized: {delegatedStaff.filter((s) => s.authorizedForAdminFace).length} / {delegatedStaff.length}
               </span>
             </div>
 
-            {secOverviewLoading && delegatedStaff.length === 0 ? (
+            {!delegatedLoaded && delegatedStaff.length === 0 ? (
               <div className="flex items-center gap-2 text-xs text-light-on-surface-variant py-4">
                 <Loader2 className="w-4 h-4 animate-spin text-[#C98E40]" />
-                Loading staff face profiles…
+                Loading live Firestore staff profiles…
               </div>
             ) : delegatedStaff.length === 0 ? (
               <div className="rounded-xl border border-dashed border-light-outline-variant p-4 text-center text-xs text-light-on-surface-variant">
                 No active staff profiles found yet. Add staff from Face Attendance to delegate access.
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                 {delegatedStaff.map((member) => (
                   <div
                     key={member.id}
-                    className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition ${
+                    className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition min-w-0 ${
                       member.authorizedForAdminFace
                         ? 'border-emerald-300 bg-emerald-50/50'
                         : 'border-light-outline-variant/60 bg-light-surface-container-low/40'
                     }`}
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono text-[10px] font-semibold text-light-on-surface-variant">
                           {member.employeeCode}
                         </span>
                         {member.faceEnrolled ? (
-                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 whitespace-nowrap">
                             Face Ready ({member.enrolledSampleCount})
                           </span>
                         ) : (
-                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 whitespace-nowrap">
                             Enroll Face First
                           </span>
                         )}
                       </div>
-                      <p className="text-sm font-bold text-light-on-surface">{member.name}</p>
-                      <p className="text-[11px] text-light-on-surface-variant">
+                      <p className="text-sm font-bold text-light-on-surface break-words">{member.name}</p>
+                      <p className="text-[11px] text-light-on-surface-variant break-words">
                         {member.designation} · {member.outletName}
                       </p>
                     </div>
@@ -605,15 +673,17 @@ export function ServicesStatusScreen() {
                       }`}
                     >
                       {secBusyId === member.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       ) : member.authorizedForAdminFace ? (
-                        <UserX className="w-3.5 h-3.5" />
+                        <UserX className="w-3.5 h-3.5 shrink-0" />
                       ) : (
-                        <UserCheck className="w-3.5 h-3.5 text-[#D4A359]" />
+                        <UserCheck className="w-3.5 h-3.5 text-[#D4A359] shrink-0" />
                       )}
-                      {member.authorizedForAdminFace
-                        ? 'Revoke Admin Face Login'
-                        : 'Grant Admin Face Login'}
+                      <span className="truncate">
+                        {member.authorizedForAdminFace
+                          ? 'Revoke Admin Face Login'
+                          : 'Grant Admin Face Login'}
+                      </span>
                     </button>
                   </div>
                 ))}
@@ -624,8 +694,8 @@ export function ServicesStatusScreen() {
       )}
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-light-surface-container border border-light-outline-variant/60">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex overflow-x-auto no-scrollbar whitespace-nowrap items-center gap-1 p-1 rounded-xl bg-light-surface-container border border-light-outline-variant/60 max-w-full">
           {(
             [
               { id: 'all', label: `All Services (${services.length})` },
@@ -640,7 +710,7 @@ export function ServicesStatusScreen() {
                 key={tab.id}
                 type="button"
                 onClick={() => setFilterTab(tab.id)}
-                className={`px-3.5 py-2 rounded-lg text-label-md font-semibold transition-colors cursor-pointer ${
+                className={`shrink-0 px-3.5 py-2 rounded-lg text-label-md font-semibold transition-colors cursor-pointer ${
                   active
                     ? 'bg-light-primary text-light-on-primary shadow-xs'
                     : 'text-light-on-surface-variant hover:text-light-on-surface'

@@ -1906,36 +1906,51 @@ service cloud.firestore {
       );
     }
 
-    // Staff registry (department, designation, role, outlet, consent & enrollment metadata)
-    match /staff/{staffId} {
-      allow get, list: if isVerifiedUser() && isAttendanceApprover();
-      allow create, update: if isAdmin() &&
-        isValidId(staffId) &&
-        incoming().keys().hasAll([
+    function isValidStaffRecord(data, staffId) {
+      return data.keys().hasAll([
           'id', 'employeeCode', 'name', 'department', 'designation',
           'active', 'biometricConsentGranted', 'faceEnrolled',
           'enrolledSampleCount', 'createdAtIso', 'updatedAtIso'
         ]) &&
-        incoming().keys().hasOnly([
-          'id', 'employeeCode', 'linkedStaffId', 'name', 'email',
+        data.keys().hasOnly([
+          'id', 'staffId', 'employeeCode', 'linkedStaffId', 'name', 'email',
           'department', 'designation', 'whatsappPhone', 'role',
-          'outletName', 'scheduleId', 'baseMonthlySalary', 'active',
-          'biometricConsentId', 'biometricConsentGranted',
-          'alternativeVerificationAllowed', 'faceEnrolled',
-          'enrolledSampleCount', 'enrollmentModel', 'faceEnrolledAtIso',
+          'outletName', 'scheduleId', 'baseMonthlySalary', 'active', 'status',
+          'biometricConsentId', 'biometricConsentGranted', 'consentGranted',
+          'adminFaceAuthorized', 'authorizedForAdminFace',
+          'alternativeVerificationAllowed', 'faceEnrolled', 'isFaceEnrolled',
+          'enrolledSampleCount', 'enrolledCount', 'faceDescriptors', 'centroid',
+          'enrollmentModel', 'faceEnrolledAtIso',
           'faceProfileUpdatedAtIso', 'createdAtIso', 'updatedAtIso'
         ]) &&
-        incoming().id == staffId &&
-        isStr(incoming().employeeCode, 2, 32) &&
-        isStr(incoming().name, 2, 120) &&
-        isStr(incoming().department, 1, 80) &&
-        isStr(incoming().designation, 1, 80) &&
-        (incoming().active is bool) &&
-        (incoming().biometricConsentGranted is bool) &&
-        (incoming().faceEnrolled is bool) &&
-        isNum(incoming().enrolledSampleCount, 0, 10) &&
-        isStr(incoming().createdAtIso, 8, 64) &&
-        isStr(incoming().updatedAtIso, 8, 64);
+        data.id == staffId &&
+        isOptStr(data, 'staffId', 32) &&
+        isStr(data.employeeCode, 2, 32) &&
+        isStr(data.name, 2, 120) &&
+        isStr(data.department, 1, 80) &&
+        isStr(data.designation, 1, 80) &&
+        (data.active is bool) &&
+        (!('status' in data) || data.status in ['ACTIVE', 'INACTIVE']) &&
+        (data.biometricConsentGranted is bool) &&
+        (!('consentGranted' in data) || data.consentGranted is bool) &&
+        (!('adminFaceAuthorized' in data) || data.adminFaceAuthorized is bool) &&
+        (!('authorizedForAdminFace' in data) || data.authorizedForAdminFace is bool) &&
+        (data.faceEnrolled is bool) &&
+        (!('isFaceEnrolled' in data) || data.isFaceEnrolled is bool) &&
+        isNum(data.enrolledSampleCount, 0, 10) &&
+        (!('enrolledCount' in data) || isNum(data.enrolledCount, 0, 10)) &&
+        isOptList(data, 'faceDescriptors', 10) &&
+        isOptList(data, 'centroid', 128) &&
+        isStr(data.createdAtIso, 8, 64) &&
+        isStr(data.updatedAtIso, 8, 64);
+    }
+
+    // Staff registry (single source of truth: profile, 128-D face descriptors, consent, status & delegated admin auth)
+    match /staff/{staffId} {
+      allow get, list: if isVerifiedUser() && isAttendanceApprover();
+      allow create, update: if isAdmin() &&
+        isValidId(staffId) &&
+        isValidStaffRecord(incoming(), staffId);
       allow delete: if isAdmin() && isValidId(staffId);
     }
 

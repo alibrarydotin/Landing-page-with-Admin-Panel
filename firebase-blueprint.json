@@ -813,11 +813,20 @@
         "baseMonthlySalary": { "type": "number" },
         "active": { "type": "boolean" },
         "biometricConsentGranted": { "type": "boolean" },
+        "consentGranted": { "type": "boolean" },
+        "adminFaceAuthorized": { "type": "boolean" },
+        "authorizedForAdminFace": { "type": "boolean" },
+        "faceEnrolled": { "type": "boolean" },
+        "isFaceEnrolled": { "type": "boolean" },
+        "enrolledSampleCount": { "type": "number" },
+        "enrolledCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "staffId": { "type": "string", "maxLength": 32 },
         "alternativeVerificationAllowed": { "type": "boolean" },
         "createdAtIso": { "type": "string", "maxLength": 40 },
         "updatedAtIso": { "type": "string", "maxLength": 40 }
       },
-      "required": ["id", "employeeCode", "name", "whatsappPhone", "role", "outletName", "active", "biometricConsentGranted", "createdAtIso", "updatedAtIso"]
+      "required": ["id", "employeeCode", "name", "department", "designation", "active", "biometricConsentGranted", "faceEnrolled", "enrolledSampleCount", "createdAtIso", "updatedAtIso"]
     },
     "AttendanceDevice": {
       "title": "AttendanceDevice",
@@ -1092,9 +1101,17 @@
       "schema": { "$ref": "#/entities/MediaUploadLog" },
       "description": "Immutable upload, replacement, deletion, and error audit logs for the Central Media Library."
     },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/AttendanceEmployee" },
+      "description": "Single source of truth for attendance staff profiles, embedded 128-D face descriptors, enrollment status, consent, and delegated admin face authorization."
+    },
+    "/faceProfiles/{profileId}": {
+      "schema": { "type": "object" },
+      "description": "Mirrored 128-D face profile vectors synced alongside /staff for backward compatibility."
+    },
     "/employees/{employeeId}": {
       "schema": { "$ref": "#/entities/AttendanceEmployee" },
-      "description": "Enrolled employees for QR + WhatsApp OTP + Live Face Attendance."
+      "description": "Legacy read-only employees collection kept for historical preservation."
     },
     "/attendanceDevices/{deviceId}": {
       "schema": { "$ref": "#/entities/AttendanceDevice" },

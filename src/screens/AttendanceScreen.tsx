@@ -51,17 +51,12 @@ import {
 } from '../utils/attendanceApi';
 import {
   deleteFaceProfileFromCloud,
+  extractFaceProfilesFromStaff,
   FACE_PROFILES_COLLECTION,
   loadAttendanceFromFirestore,
-  mergeEmployeesNonDestructive,
-  readLocalEmployees,
-  readLocalFaceProfiles,
   saveStaffToCloud,
   STAFF_COLLECTION,
-  subscribeStaffNonDestructive,
-  upsertLocalFaceProfile,
-  writeLocalEmployees,
-  writeLocalFaceProfiles,
+  subscribeAttendanceStaffRealtime,
 } from '../utils/attendancePersistence';
 import { downloadAttendanceCompletePdf } from '../utils/attendancePdf';
 import {
@@ -359,9 +354,10 @@ function AttendanceDashboardInner() {
   }, [clearSensitiveData]);
 
   const warnedCloudPathsRef = useRef<Set<string>>(new Set());
+  const lastHydrateSigRef = useRef<string>('');
 
   const reportCloudPathError = useCallback(
-    (path: string, code: string, message: string, fallbackNote = 'Using local backup so data is not lost.') => {
+    (path: string, code: string, message: string, fallbackNote = 'Please verify connection and Firestore rules.') => {
       const key = `${path}:${code}`;
       if (warnedCloudPathsRef.current.has(key)) return;
       warnedCloudPathsRef.current.add(key);
@@ -370,81 +366,63 @@ function AttendanceDashboardInner() {
     [notify]
   );
 
+  const buildHydrateSignature = useCallback((rows: AttendanceEmployee[]) => {
+    return rows
+      .map(
+        (e) =>
+          `${e.id}:${e.employeeCode}:${e.active ? 1 : 0}:${e.isFaceEnrolled || e.faceEnrolled ? 1 : 0}:${e.enrolledCount ?? e.enrolledSampleCount ?? 0}:${e.consentGranted ?? e.biometricConsentGranted ? 1 : 0}:${e.adminFaceAuthorized || e.authorizedForAdminFace ? 1 : 0}:${e.updatedAtIso || ''}`
+      )
+      .join('|');
+  }, []);
+
+  const syncServerFromFirestore = useCallback(
+    async (rows: AttendanceEmployee[], force = false) => {
+      const sig = buildHydrateSignature(rows);
+      if (!force && sig === lastHydrateSigRef.current) return;
+      lastHydrateSigRef.current = sig;
+      const profiles = extractFaceProfilesFromStaff(rows);
+      const authorizedIds = rows
+        .filter((e) => e.active && (e.adminFaceAuthorized || e.authorizedForAdminFace))
+        .map((e) => e.id);
+      await attendanceFetch('/hydrate', {
+        method: 'POST',
+        body: {
+          employees: rows,
+          faceProfiles: Object.values(profiles),
+          authorizedAdminFaceEmployeeIds: authorizedIds,
+          replaceEmployees: true,
+        },
+      }).catch(() => {
+        // Non-fatal; Firestore remains canonical single source of truth
+      });
+    },
+    [buildHydrateSignature]
+  );
+
   const loadAll = useCallback(async () => {
     try {
-      const localEmployees = readLocalEmployees();
-      const localProfiles = readLocalFaceProfiles();
-
-      // Immediately show persisted local employees if UI list is empty (never flash blank on Vercel cold start)
-      if (localEmployees.length > 0) {
-        setEmployees((prev) =>
-          prev.length > 0
-            ? mergeEmployeesNonDestructive(prev, [], localEmployees, localProfiles)
-            : mergeEmployeesNonDestructive([], [], localEmployees, localProfiles)
-        );
-      }
-
-      const [stRes, dashRes, staffRes, revRes, devRes, cloudRes] = await Promise.all([
+      const [stRes, dashRes, revRes, devRes, cloudRes] = await Promise.all([
         attendanceFetch<AttendanceSystemStatus>('/status'),
         attendanceFetch<{ ok: boolean; stats: AttendanceDashboardStats }>('/dashboard'),
-        attendanceFetch<{ ok: boolean; employees: AttendanceEmployee[]; profileSummaries?: Array<{ staffId: string }> }>('/staff'),
         attendanceFetch<{ ok: boolean; items: AttendanceReviewItem[] }>('/review-queue'),
         attendanceFetch<{ ok: boolean; devices: AttendanceDevice[] }>('/devices'),
         loadAttendanceFromFirestore(),
       ]);
 
-      if ([stRes, dashRes, staffRes, revRes, devRes].some((r) => r.status === 423)) {
+      if ([stRes, dashRes, revRes, devRes].some((r) => r.status === 423)) {
         handleServerLocked();
         return;
       }
 
       if (cloudRes.staffError) {
         reportCloudPathError(cloudRes.staffError.path, cloudRes.staffError.code, cloudRes.staffError.message);
+      } else {
+        // Firestore /staff is the single canonical source of truth (already deduplicated)
+        setEmployees(cloudRes.employees);
+        await syncServerFromFirestore(cloudRes.employees, true);
       }
       if (cloudRes.faceError) {
         reportCloudPathError(cloudRes.faceError.path, cloudRes.faceError.code, cloudRes.faceError.message);
-      }
-
-      const mergedProfiles = { ...localProfiles, ...cloudRes.faceProfiles };
-      if (Object.keys(mergedProfiles).length > 0) {
-        writeLocalFaceProfiles(mergedProfiles);
-      }
-
-      const serverEmployees = staffRes.ok && staffRes.data.ok && Array.isArray(staffRes.data.employees)
-        ? staffRes.data.employees
-        : [];
-      const mergedEmployees = mergeEmployeesNonDestructive(
-        serverEmployees,
-        cloudRes.employees,
-        localEmployees,
-        mergedProfiles
-      );
-
-      // Never wipe out locally known staff if both server & Firestore temporarily return empty
-      if (mergedEmployees.length > 0) {
-        setEmployees(mergedEmployees);
-        writeLocalEmployees(mergedEmployees);
-      }
-
-      // Auto-hydrate cold-started Vercel serverless memory so live webcam /recognize matches enrolled staff
-      const serverIds = new Set(serverEmployees.map((e) => e.id));
-      const serverProfileIds = new Set(
-        Array.isArray(staffRes.data?.profileSummaries)
-          ? staffRes.data.profileSummaries.map((p) => p.staffId)
-          : []
-      );
-      const missingStaff = mergedEmployees.some((e) => !serverIds.has(e.id));
-      const missingProfiles = Object.keys(mergedProfiles).some((id) => !serverProfileIds.has(id));
-      if (staffRes.ok && (missingStaff || missingProfiles) && mergedEmployees.length > 0) {
-        void attendanceFetch('/hydrate', {
-          method: 'POST',
-          body: {
-            employees: mergedEmployees,
-            faceProfiles: Object.values(mergedProfiles),
-          },
-        }).catch(() => {
-          // Non-fatal; client still keeps full Firestore & localStorage copy
-        });
       }
 
       if (stRes.ok && stRes.data.ok) {
@@ -458,21 +436,11 @@ function AttendanceDashboardInner() {
       if (revRes.ok && revRes.data.ok) setReviewQueue(revRes.data.items);
       if (devRes.ok && devRes.data.ok) setPcDevices(devRes.data.devices);
     } catch {
-      // Preserve locally persisted employees even if network/server fails
-      const fallbackEmployees = mergeEmployeesNonDestructive(
-        [],
-        [],
-        readLocalEmployees(),
-        readLocalFaceProfiles()
-      );
-      if (fallbackEmployees.length > 0) {
-        setEmployees(fallbackEmployees);
-      }
-      notify('err', 'Could not reach attendance server. Preserved local staff & face backup.');
+      notify('err', 'Could not reach attendance server. Firestore staff data remains live.');
     } finally {
       setLoading(false);
     }
-  }, [notify, handleServerLocked, reportCloudPathError]);
+  }, [notify, handleServerLocked, reportCloudPathError, syncServerFromFirestore]);
 
   const loadReports = useCallback(async () => {
     const qs = new URLSearchParams();
@@ -615,25 +583,20 @@ function AttendanceDashboardInner() {
     if (tab === 'audit') void loadAudit();
   }, [securityChecked, isPageLocked, tab, loadReports, loadPayroll, loadAudit]);
 
-  // Live non-destructive Firestore /staff sync (never lets an empty snapshot wipe enrolled staff)
+  // Live real-time Firestore /staff listener (single source of truth shared between AI Studio & Vercel)
   useEffect(() => {
     if (!securityChecked || isPageLocked) return;
-    const unsub = subscribeStaffNonDestructive(
+    const unsub = subscribeAttendanceStaffRealtime(
       (cloudRows) => {
-        if (!cloudRows.length) return;
-        const localProfiles = readLocalFaceProfiles();
-        setEmployees((prev) => {
-          const merged = mergeEmployeesNonDestructive(prev, cloudRows, readLocalEmployees(), localProfiles);
-          writeLocalEmployees(merged);
-          return merged;
-        });
+        setEmployees(cloudRows);
+        void syncServerFromFirestore(cloudRows);
       },
       (errInfo) => {
         reportCloudPathError(errInfo.path, errInfo.code, errInfo.message);
       }
     );
     return () => unsub();
-  }, [securityChecked, isPageLocked, reportCloudPathError]);
+  }, [securityChecked, isPageLocked, reportCloudPathError, syncServerFromFirestore]);
 
   // Load local @vladmandic/face-api weights only once unlocked
   useEffect(() => {
@@ -1124,6 +1087,16 @@ function AttendanceDashboardInner() {
     });
   }, [employees, staffDirSearch, staffDirOutletFilter]);
 
+  const activeEmployeesList = useMemo(
+    () => employees.filter((e) => e.active),
+    [employees]
+  );
+
+  const enrolledActiveCount = useMemo(
+    () => activeEmployeesList.filter((e) => Boolean(e.isFaceEnrolled || e.faceEnrolled)).length,
+    [activeEmployeesList]
+  );
+
   const handleCreateStaff = async () => {
     if (!newStaff.name.trim()) {
       notify('err', 'Please enter the staff member’s full name.');
@@ -1168,9 +1141,17 @@ function AttendanceDashboardInner() {
     }
 
     const createdEmp: AttendanceEmployee = res.ok && res.data.employee
-      ? res.data.employee
+      ? {
+          ...res.data.employee,
+          staffId: res.data.employee.employeeCode.toUpperCase(),
+          status: res.data.employee.active ? 'ACTIVE' : 'INACTIVE',
+          isFaceEnrolled: Boolean(res.data.employee.faceEnrolled),
+          enrolledCount: res.data.employee.enrolledSampleCount || 0,
+          consentGranted: Boolean(res.data.employee.biometricConsentGranted),
+        }
       : {
           id: `emp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          staffId: finalCode.toUpperCase(),
           employeeCode: finalCode.toUpperCase(),
           linkedStaffId: newStaff.linkedStaffId || undefined,
           name: newStaff.name.trim(),
@@ -1183,37 +1164,48 @@ function AttendanceDashboardInner() {
           scheduleId: newStaff.scheduleId || statusData?.schedules[0]?.id || 'shift_morning',
           baseMonthlySalary: Number(newStaff.baseMonthlySalary || 0),
           active: true,
+          status: 'ACTIVE',
           faceEnrolled: false,
+          isFaceEnrolled: false,
           enrolledSampleCount: 0,
+          enrolledCount: 0,
           biometricConsentGranted: false,
+          consentGranted: false,
+          adminFaceAuthorized: false,
+          authorizedForAdminFace: false,
           alternativeVerificationAllowed: Boolean(newStaff.alternativeVerificationAllowed),
           createdAtIso: nowIso,
           updatedAtIso: nowIso,
         };
 
-    // Immediately save to named Firestore DB (/staff) + localStorage fallback so staff never disappear
+    // Write directly to Firestore /staff (single source of truth)
     const cloudSave = await saveStaffToCloud(createdEmp);
-    setEmployees((prev) => {
-      const merged = mergeEmployeesNonDestructive(prev, [createdEmp], readLocalEmployees(), readLocalFaceProfiles());
-      writeLocalEmployees(merged);
-      return merged;
-    });
     setShowAddStaff(false);
 
     if (!cloudSave.ok) {
       notify(
         'err',
-        `Firestore save failed on ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Kept ${createdEmp.name} safely in local storage.`
+        `Firestore save failed on ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Please retry while online.`
       );
-    } else if (!res.ok) {
+      return;
+    }
+
+    setEmployees((prev) => {
+      const filtered = prev.filter(
+        (e) => e.id !== createdEmp.id && e.employeeCode.toUpperCase() !== createdEmp.employeeCode.toUpperCase()
+      );
+      return [...filtered, createdEmp].sort((a, b) => a.name.localeCompare(b.name));
+    });
+
+    if (!res.ok) {
       notify(
         'warn',
-        `Saved ${createdEmp.name} (${createdEmp.employeeCode}) to Firestore /${STAFF_COLLECTION} & local backup (server sync pending: HTTP ${res.status || 'offline'}).`
+        `Saved ${createdEmp.name} (${createdEmp.employeeCode}) directly to Firestore /${STAFF_COLLECTION} (server sync pending: HTTP ${res.status || 'offline'}).`
       );
     } else {
       notify(
         'ok',
-        `Added ${createdEmp.name} (${createdEmp.employeeCode}) at ${finalOutlet} (saved to Firestore & local backup). Record consent to start face enrollment.`
+        `Added ${createdEmp.name} (${createdEmp.employeeCode}) at ${finalOutlet}. Record consent to start face enrollment.`
       );
     }
     void loadAll();
@@ -1239,17 +1231,18 @@ function AttendanceDashboardInner() {
         const updatedEmp: AttendanceEmployee = {
           ...emp,
           active: nextActive,
+          status: nextActive ? 'ACTIVE' : 'INACTIVE',
           updatedAtIso: new Date().toISOString(),
         };
         const cloudSave = await saveStaffToCloud(updatedEmp);
-        setEmployees((prev) => prev.map((item) => (item.id === emp.id ? updatedEmp : item)));
         if (!cloudSave.ok) {
           notify(
             'err',
-            `Firestore update failed on ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Saved locally.`
+            `Firestore update failed on ${cloudSave.collectionPath} (${cloudSave.errorCode || 'error'}: ${cloudSave.errorMessage || 'rejected'}). Please retry while online.`
           );
           return;
         }
+        setEmployees((prev) => prev.map((item) => (item.id === emp.id ? updatedEmp : item)));
         notify('ok', `${emp.name} marked ${nextActive ? 'Active' : 'Inactive'}.`);
         void loadAll();
       })();
@@ -1283,12 +1276,20 @@ function AttendanceDashboardInner() {
     }));
 
     const nowIso = new Date().toISOString();
+    const keepFace = Boolean(consentForm.consentGranted && (target.isFaceEnrolled || target.faceEnrolled));
     const updatedEmp: AttendanceEmployee = {
       ...(res.ok && res.data.employee ? res.data.employee : target),
+      staffId: target.employeeCode.toUpperCase(),
+      status: target.active ? 'ACTIVE' : 'INACTIVE',
       biometricConsentGranted: consentForm.consentGranted,
+      consentGranted: consentForm.consentGranted,
       alternativeVerificationAllowed: consentForm.alternativeProcedureRequested || !consentForm.consentGranted,
-      faceEnrolled: consentForm.consentGranted ? target.faceEnrolled : false,
-      enrolledSampleCount: consentForm.consentGranted ? target.enrolledSampleCount : 0,
+      faceEnrolled: keepFace,
+      isFaceEnrolled: keepFace,
+      enrolledSampleCount: keepFace ? target.enrolledSampleCount : 0,
+      enrolledCount: keepFace ? (target.enrolledCount ?? target.enrolledSampleCount) : 0,
+      faceDescriptors: keepFace ? target.faceDescriptors : undefined,
+      centroid: keepFace ? target.centroid : undefined,
       updatedAtIso: nowIso,
     };
 
@@ -1297,29 +1298,30 @@ function AttendanceDashboardInner() {
     if (!consentForm.consentGranted) {
       const delRes = await deleteFaceProfileFromCloud(target.id);
       if (!delRes.ok) {
-        faceDeleteErr = ` Also failed removing /${FACE_PROFILES_COLLECTION}/${target.id}: ${delRes.errorMessage || delRes.errorCode}.`;
+        faceDeleteErr = ` Also failed clearing /${FACE_PROFILES_COLLECTION}/${target.id}: ${delRes.errorMessage || delRes.errorCode}.`;
       }
     }
 
-    setEmployees((prev) => prev.map((e) => (e.id === target.id ? updatedEmp : e)));
     setConsentTarget(null);
     setAutoEnrollAfterConsent(false);
 
     if (!staffSave.ok) {
       notify(
         'err',
-        `Firestore consent save failed on ${staffSave.collectionPath} (${staffSave.errorCode || 'error'}: ${staffSave.errorMessage || 'rejected'}).${faceDeleteErr} Saved locally.`
+        `Firestore consent save failed on ${staffSave.collectionPath} (${staffSave.errorCode || 'error'}: ${staffSave.errorMessage || 'rejected'}).${faceDeleteErr}`
       );
-    } else {
-      notify(
-        consentForm.consentGranted ? 'ok' : 'warn',
-        consentForm.consentGranted
-          ? shouldOpenEnroll
-            ? `Consent saved! Opening live face scanner for ${target.name}…`
-            : `Biometric consent recorded for ${target.name}.`
-          : `Consent withdrawn for ${target.name}.${res.data.biometricsDeleted ? ' Face templates deleted.' : ''}`
-      );
+      return;
     }
+
+    setEmployees((prev) => prev.map((e) => (e.id === target.id ? updatedEmp : e)));
+    notify(
+      consentForm.consentGranted ? 'ok' : 'warn',
+      consentForm.consentGranted
+        ? shouldOpenEnroll
+          ? `Consent saved! Opening live face scanner for ${target.name}…`
+          : `Biometric consent recorded for ${target.name}.`
+        : `Consent withdrawn for ${target.name}.${res.data.biometricsDeleted ? ' Face templates deleted.' : ''}`
+    );
 
     if (shouldOpenEnroll) {
       setEnrollTarget(updatedEmp);
@@ -1341,25 +1343,30 @@ function AttendanceDashboardInner() {
       setSecurityModalOpen(true);
       return;
     }
+    const nowIso = new Date().toISOString();
     const updatedEmp: AttendanceEmployee = {
       ...target,
       faceEnrolled: false,
+      isFaceEnrolled: false,
       enrolledSampleCount: 0,
-      faceProfileUpdatedAtIso: new Date().toISOString(),
-      updatedAtIso: new Date().toISOString(),
+      enrolledCount: 0,
+      faceDescriptors: [],
+      centroid: [],
+      faceProfileUpdatedAtIso: nowIso,
+      updatedAtIso: nowIso,
     };
     const [delRes, staffSave] = await Promise.all([
       deleteFaceProfileFromCloud(target.id),
       saveStaffToCloud(updatedEmp),
     ]);
-    setEmployees((prev) => prev.map((e) => (e.id === target.id ? updatedEmp : e)));
     setDeleteBioTarget(null);
     if (!delRes.ok || !staffSave.ok) {
       const path = !delRes.ok ? delRes.collectionPath : staffSave.collectionPath;
       const errMsg = !delRes.ok ? delRes.errorMessage : staffSave.errorMessage;
-      notify('err', `Firestore delete failed on ${path}: ${errMsg || 'rejected'}. Removed from local backup.`);
+      notify('err', `Firestore delete failed on ${path}: ${errMsg || 'rejected'}.`);
       return;
     }
+    setEmployees((prev) => prev.map((e) => (e.id === target.id ? updatedEmp : e)));
     notify('warn', `Biometric face embeddings permanently deleted for ${target.name}.`);
     void loadAll();
   };
@@ -1682,14 +1689,14 @@ function AttendanceDashboardInner() {
   return (
     <div className="space-y-6 pb-10">
       {/* Top Banner */}
-      <div className="rounded-3xl bg-gradient-to-br from-[#2C160C] via-[#3B1F14] to-[#561A30] p-6 text-[#FBF6EE] shadow-lg border border-[#D4A359]/20">
+      <div className="rounded-3xl bg-gradient-to-br from-[#2C160C] via-[#3B1F14] to-[#561A30] p-4 sm:p-6 text-[#FBF6EE] shadow-lg border border-[#D4A359]/20">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D4A359]">
-              <ScanFace className="h-4 w-4" />
+              <ScanFace className="h-4 w-4 shrink-0" />
               <span>One More Scoop · AI Face Recognition Attendance</span>
             </div>
-            <h1 className="mt-1.5 text-2xl font-bold tracking-tight">
+            <h1 className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight break-words">
               Automated PC Webcam Attendance Console
             </h1>
             <p className="mt-1 text-xs text-[#FBF6EE]/75">
@@ -1697,21 +1704,21 @@ function AttendanceDashboardInner() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="rounded-2xl bg-black/25 border border-white/10 px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            <div className="rounded-2xl bg-black/25 border border-white/10 px-3 py-2 text-xs flex-1 sm:flex-initial min-w-[140px]">
               <div className="flex items-center gap-1.5 text-[#D4A359] text-[10px] uppercase tracking-wider font-semibold">
-                <Clock className="h-3.5 w-3.5" /> Server Time (IST)
+                <Clock className="h-3.5 w-3.5 shrink-0" /> Server Time (IST)
               </div>
-              <div className="font-mono font-semibold text-white mt-0.5">{serverClockDisplay}</div>
+              <div className="font-mono font-semibold text-white mt-0.5 truncate">{serverClockDisplay}</div>
             </div>
 
-            <div className="rounded-2xl bg-black/25 border border-white/10 px-3.5 py-2 text-xs">
+            <div className="rounded-2xl bg-black/25 border border-white/10 px-3 py-2 text-xs flex-1 sm:flex-initial min-w-[120px]">
               <div className="text-[10px] uppercase tracking-wider text-[#FBF6EE]/65 font-semibold">
                 Camera Feed
               </div>
               <div className="mt-0.5 flex items-center gap-1.5 font-semibold">
                 <span
-                  className={`h-2 w-2 rounded-full ${
+                  className={`h-2 w-2 rounded-full shrink-0 ${
                     cameraActive
                       ? 'bg-emerald-400 animate-pulse'
                       : cameraStatus === 'error'
@@ -1719,7 +1726,7 @@ function AttendanceDashboardInner() {
                       : 'bg-amber-300'
                   }`}
                 />
-                <span>
+                <span className="truncate">
                   {cameraActive
                     ? 'Persistent Live'
                     : permissionState === 'denied'
@@ -1730,11 +1737,11 @@ function AttendanceDashboardInner() {
             </div>
 
             {devices.length > 0 && (
-              <div className="flex items-center gap-1.5 rounded-xl bg-black/30 border border-white/15 p-1">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-black/30 border border-white/15 p-1 w-full sm:w-auto max-w-full">
                 <select
                   value={selectedDeviceId}
                   onChange={(e) => void switchCamera(e.target.value)}
-                  className="max-w-[190px] truncate rounded-lg bg-transparent px-2 py-1.5 text-xs text-white focus:outline-none"
+                  className="min-w-0 flex-1 sm:flex-initial max-w-full sm:max-w-[190px] truncate rounded-lg bg-transparent px-2 py-1.5 text-xs text-white focus:outline-none"
                   aria-label="Select webcam"
                 >
                   {devices.map((d) => (
@@ -1750,7 +1757,7 @@ function AttendanceDashboardInner() {
                     setDefaultCamera(selectedDeviceId);
                     notify('ok', 'Default webcam saved. It will auto-open every future session.');
                   }}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer shrink-0 ${
                     selectedDeviceId && selectedDeviceId === defaultDeviceId
                       ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 cursor-default'
                       : 'bg-white/10 text-[#F2C97D] hover:bg-white/20'
@@ -1773,7 +1780,7 @@ function AttendanceDashboardInner() {
                     void refreshDevices().finally(() => setRefreshingCams(false));
                   }}
                   disabled={refreshingCams}
-                  className="inline-flex items-center justify-center rounded-lg bg-white/10 p-1.5 text-white/85 hover:bg-white/20 transition cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center rounded-lg bg-white/10 p-1.5 text-white/85 hover:bg-white/20 transition cursor-pointer disabled:opacity-50 shrink-0"
                   title="Refresh connected cameras"
                   aria-label="Refresh connected cameras"
                 >
@@ -1785,7 +1792,7 @@ function AttendanceDashboardInner() {
             <button
               type="button"
               onClick={() => (cameraActive ? stopStream() : void ensureStream())}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4A359] px-3.5 py-2.5 text-xs font-bold text-[#2C160C] hover:bg-[#E2B770] transition cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#D4A359] px-3.5 py-2.5 text-xs font-bold text-[#2C160C] hover:bg-[#E2B770] transition cursor-pointer"
             >
               {cameraActive ? <CameraOff className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
               {cameraActive ? 'Turn Off Camera' : 'Start Camera'}
@@ -1794,19 +1801,19 @@ function AttendanceDashboardInner() {
         </div>
 
         {/* Status pills strip */}
-        <div className="mt-4 flex flex-wrap items-center gap-3 text-[11px] text-[#FBF6EE]/85 border-t border-white/10 pt-3">
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px] text-[#FBF6EE]/85 border-t border-white/10 pt-3">
           <span className="inline-flex items-center gap-1.5">
             {modelsReady ? (
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
             ) : (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4A359]" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4A359] shrink-0" />
             )}
             {modelStatusText}
           </span>
-          <span className="text-white/30">•</span>
+          <span className="text-white/30 hidden sm:inline">•</span>
           <span className="inline-flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5 text-[#D4A359]" />
-            {statusData?.enrolledProfileCount ?? 0} Encrypted Face Profile(s)
+            <Lock className="h-3.5 w-3.5 text-[#D4A359] shrink-0" />
+            {enrolledActiveCount} Encrypted Face Profile(s)
           </span>
           <span className="text-white/30">•</span>
           <span className="inline-flex items-center gap-1.5">
@@ -1916,24 +1923,24 @@ function AttendanceDashboardInner() {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {[
           { label: "Today's Present", value: stats?.checkedInToday ?? 0, tone: 'text-emerald-700', bg: 'bg-emerald-50/70 border-emerald-200/70' },
           { label: 'Checked Out', value: stats?.checkedOutToday ?? 0, tone: 'text-[#2C160C]', bg: 'bg-[#FFFDF9] border-[#3E2723]/10' },
           { label: 'Late Arrivals', value: stats?.lateToday ?? 0, tone: 'text-amber-700', bg: 'bg-amber-50/70 border-amber-200/70' },
           { label: 'Today Absent', value: stats?.absentToday ?? 0, tone: 'text-rose-700', bg: 'bg-rose-50/70 border-rose-200/70' },
           { label: 'Review Queue', value: pendingReviews.length, tone: 'text-[#6B1D3B]', bg: 'bg-[#6B1D3B]/5 border-[#6B1D3B]/20' },
-          { label: 'Enrolled Faces', value: `${stats?.enrolledEmployees ?? 0}/${stats?.totalActiveEmployees ?? 0}`, tone: 'text-[#8B5E2E]', bg: 'bg-[#FBF6EE] border-[#C98E40]/30' },
+          { label: 'Enrolled Faces', value: `${enrolledActiveCount} / ${activeEmployeesList.length}`, tone: 'text-[#8B5E2E]', bg: 'bg-[#FBF6EE] border-[#C98E40]/30' },
         ].map((kpi) => (
-          <div key={kpi.label} className={`rounded-2xl border p-4 ${kpi.bg}`}>
-            <p className="text-[11px] font-medium text-[#6D4C41]">{kpi.label}</p>
-            <p className={`mt-1 text-2xl font-bold ${kpi.tone}`}>{kpi.value}</p>
+          <div key={kpi.label} className={`rounded-2xl border p-3 sm:p-4 min-w-0 ${kpi.bg}`}>
+            <p className="text-[11px] font-medium text-[#6D4C41] truncate">{kpi.label}</p>
+            <p className={`mt-1 text-xl sm:text-2xl font-bold tabular-nums ${kpi.tone}`}>{kpi.value}</p>
           </div>
         ))}
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-1.5">
+      <div className="flex overflow-x-auto no-scrollbar whitespace-nowrap items-center gap-1.5 rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-1.5 max-w-full">
         {(
           [
             { key: 'live', label: 'Live Attendance', icon: ScanFace },
@@ -1955,13 +1962,13 @@ function AttendanceDashboardInner() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+            className={`shrink-0 min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
               tab === key
                 ? 'bg-[#2C160C] text-[#FBF6EE] shadow-sm'
                 : 'text-[#4E342E] hover:bg-[#F5ECE0]'
             }`}
           >
-            <Icon className="h-3.5 w-3.5" />
+            <Icon className="h-3.5 w-3.5 shrink-0" />
             {label}
           </button>
         ))}
@@ -2052,7 +2059,7 @@ function AttendanceDashboardInner() {
                   <div className="mt-1.5 flex flex-wrap gap-3 text-[11px] opacity-80">
                     <span>Blinks: {liveBlinkCount}</span>
                     <span>Head Motion: {liveMotionOk ? 'Detected' : 'Waiting'}</span>
-                    <span>Enrolled Staff: {statusData?.enrolledProfileCount ?? 0}</span>
+                    <span>Enrolled Staff: {enrolledActiveCount} / {activeEmployeesList.length}</span>
                   </div>
                 </div>
               </div>
@@ -2504,7 +2511,7 @@ function AttendanceDashboardInner() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#3E2723]/10">
+                  <div className="flex flex-col gap-2 pt-3 border-t border-[#3E2723]/10">
                     {(() => {
                       const needsConsent = Boolean(
                         statusData?.policy.requireBiometricConsent && !emp.biometricConsentGranted
@@ -2538,7 +2545,7 @@ function AttendanceDashboardInner() {
                             }
                             setEnrollTarget(emp);
                           }}
-                          className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                          className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition cursor-pointer ${
                             needsConsent
                               ? 'bg-[#C98E40] text-[#2C160C] hover:bg-[#D4A359]'
                               : 'bg-[#2C160C] text-[#FBF6EE] hover:bg-[#3E2723]'
@@ -2551,81 +2558,85 @@ function AttendanceDashboardInner() {
                               : 'Start automatic 6-pose AI face enrollment'
                           }
                         >
-                          <ScanFace className={`h-3.5 w-3.5 ${needsConsent ? 'text-[#2C160C]' : 'text-[#D4A359]'}`} />
-                          {emp.faceEnrolled
-                            ? 'Re-Enroll Face'
-                            : needsConsent
-                            ? 'CONSENT & ENROLL FACE'
-                            : 'START FACE ENROLLMENT'}
+                          <ScanFace className={`h-3.5 w-3.5 shrink-0 ${needsConsent ? 'text-[#2C160C]' : 'text-[#D4A359]'}`} />
+                          <span className="truncate">
+                            {emp.faceEnrolled
+                              ? 'Re-Enroll Face'
+                              : needsConsent
+                              ? 'CONSENT & ENROLL FACE'
+                              : 'START FACE ENROLLMENT'}
+                          </span>
                         </button>
                       );
                     })()}
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        runWithAdminLock(
-                          `Edit Staff Details (${emp.name})`,
-                          emp.employeeCode,
-                          () => setEditTarget(emp)
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#C98E40]/50 bg-[#FBF6EE] px-2.5 py-2 text-xs font-semibold text-[#6B3E1E] hover:bg-[#F3E7D4] transition cursor-pointer"
-                      title={
-                        adminSecurity?.configured && !adminSecurity.unlocked
-                          ? 'Locked — requires Admin Password (+ Face) to edit'
-                          : 'Edit staff details'
-                      }
-                    >
-                      {adminSecurity?.configured && !adminSecurity.unlocked ? (
-                        <Lock className="h-3 w-3" />
-                      ) : (
-                        <Pencil className="h-3 w-3" />
-                      )}
-                      Edit
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoEnrollAfterConsent(false);
-                        setConsentTarget(emp);
-                        setConsentForm({
-                          consentGranted: emp.biometricConsentGranted,
-                          alternativeProcedureRequested: emp.alternativeVerificationAllowed,
-                          signedByName: emp.name,
-                          notes: '',
-                        });
-                      }}
-                      className="rounded-xl border border-[#3E2723]/20 px-2.5 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#F5ECE0] transition cursor-pointer"
-                    >
-                      Consent
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleActive(emp)}
-                      className="rounded-xl border border-[#3E2723]/20 px-2.5 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#F5ECE0] transition cursor-pointer"
-                    >
-                      {emp.active ? 'Disable' : 'Enable'}
-                    </button>
-
-                    {statusData?.isOwner && emp.faceEnrolled && (
+                    <div className="flex flex-wrap items-center gap-2 w-full">
                       <button
                         type="button"
                         onClick={() =>
                           runWithAdminLock(
-                            `Delete Biometrics (${emp.name})`,
+                            `Edit Staff Details (${emp.name})`,
                             emp.employeeCode,
-                            () => setDeleteBioTarget(emp)
+                            () => setEditTarget(emp)
                           )
                         }
-                        className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-                        title="Delete biometric embeddings (Admin lock protected)"
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#C98E40]/50 bg-[#FBF6EE] px-2.5 py-2 text-xs font-semibold text-[#6B3E1E] hover:bg-[#F3E7D4] transition cursor-pointer"
+                        title={
+                          adminSecurity?.configured && !adminSecurity.unlocked
+                            ? 'Locked — requires Admin Password (+ Face) to edit'
+                            : 'Edit staff details'
+                        }
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {adminSecurity?.configured && !adminSecurity.unlocked ? (
+                          <Lock className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <Pencil className="h-3 w-3 shrink-0" />
+                        )}
+                        Edit
                       </button>
-                    )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAutoEnrollAfterConsent(false);
+                          setConsentTarget(emp);
+                          setConsentForm({
+                            consentGranted: emp.biometricConsentGranted,
+                            alternativeProcedureRequested: emp.alternativeVerificationAllowed,
+                            signedByName: emp.name,
+                            notes: '',
+                          });
+                        }}
+                        className="rounded-xl border border-[#3E2723]/20 px-2.5 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#F5ECE0] transition cursor-pointer"
+                      >
+                        Consent
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleActive(emp)}
+                        className="rounded-xl border border-[#3E2723]/20 px-2.5 py-2 text-xs font-semibold text-[#3E2723] hover:bg-[#F5ECE0] transition cursor-pointer"
+                      >
+                        {emp.active ? 'Disable' : 'Enable'}
+                      </button>
+
+                      {statusData?.isOwner && emp.faceEnrolled && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runWithAdminLock(
+                              `Delete Biometrics (${emp.name})`,
+                              emp.employeeCode,
+                              () => setDeleteBioTarget(emp)
+                            )
+                          }
+                          className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-700 hover:bg-rose-100 transition cursor-pointer ml-auto"
+                          title="Delete biometric embeddings (Admin lock protected)"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
                 );
@@ -4244,11 +4255,9 @@ function AttendanceDashboardInner() {
           onClose={() => setEnrollTarget(null)}
           onCloudWarning={(msg) => notify('err', msg)}
           onEnrolled={(updated) => {
-            setEmployees((prev) => {
-              const merged = mergeEmployeesNonDestructive(prev, [updated], readLocalEmployees(), readLocalFaceProfiles());
-              writeLocalEmployees(merged);
-              return merged;
-            });
+            setEmployees((prev) =>
+              prev.map((e) => (e.id === updated.id ? { ...e, ...updated } : e))
+            );
             void loadAll();
           }}
         />
@@ -4291,16 +4300,6 @@ function AttendanceDashboardInner() {
             });
             if (res.ok && res.data.status) {
               setAdminSecurity(res.data.status);
-              upsertLocalFaceProfile({
-                staffId: 'admin-face-owner',
-                employeeCode: 'ADMIN-LOCK',
-                modelName: FACE_MODEL_NAME,
-                sampleCount: samples.length,
-                samples,
-                centroid: [],
-                enrolledAtIso: new Date().toISOString(),
-                updatedAtIso: new Date().toISOString(),
-              });
               notify('ok', 'Admin Face enrolled! Password + Live Face double lock is now active.');
               return { ok: true };
             }
@@ -4326,11 +4325,9 @@ function AttendanceDashboardInner() {
           onCloudWarning={(msg) => notify('err', msg)}
           onSaved={(updated) => {
             setEditTarget(null);
-            setEmployees((prev) => {
-              const merged = mergeEmployeesNonDestructive(prev, [updated], readLocalEmployees(), readLocalFaceProfiles());
-              writeLocalEmployees(merged);
-              return merged;
-            });
+            setEmployees((prev) =>
+              prev.map((e) => (e.id === updated.id ? { ...e, ...updated } : e))
+            );
             notify('ok', `Updated details for ${updated.name} (${updated.employeeCode}).`);
             void loadAll();
           }}

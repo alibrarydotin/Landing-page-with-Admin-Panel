@@ -2329,30 +2329,54 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
     res.json({ ok: true, employees, profileSummaries });
   });
 
-  // Restore staff & face profiles persisted in Firestore/localStorage when a serverless instance cold-starts empty
+  // Restore staff & face profiles persisted in Firestore when a serverless instance cold-starts empty or re-syncs
   router.post('/hydrate', async (req: Request, res: Response) => {
     const actor = await requireAdmin(req, res);
     if (!actor) return;
 
     const incomingEmployees = Array.isArray(req.body?.employees) ? req.body.employees : [];
     const incomingProfiles = Array.isArray(req.body?.faceProfiles) ? req.body.faceProfiles : [];
+    const replaceEmployees = Boolean(req.body?.replaceEmployees);
+    const incomingDelegatedIds: string[] | null = Array.isArray(req.body?.authorizedAdminFaceEmployeeIds)
+      ? (req.body.authorizedAdminFaceEmployeeIds as unknown[])
+          .map((id) => sanitizeStr(id, 128))
+          .filter((id): id is string => id.length > 0)
+      : null;
+
     let restoredEmployees = 0;
     let restoredProfiles = 0;
+    let prunedEmployees = 0;
+    let storeMutated = false;
+
+    const canonicalIds = new Set<string>();
+    const derivedDelegatedIds = new Set<string>();
 
     for (const raw of incomingEmployees.slice(0, 500)) {
       if (!raw || typeof raw !== 'object') continue;
-      const id = sanitizeStr((raw as Record<string, unknown>).id, 128);
-      const employeeCode = sanitizeStr((raw as Record<string, unknown>).employeeCode, 32).toUpperCase();
-      const name = sanitizeStr((raw as Record<string, unknown>).name, 120);
+      const r = raw as Record<string, unknown>;
+      const id = sanitizeStr(r.id, 128);
+      const employeeCode = sanitizeStr(r.employeeCode || r.staffId, 32).toUpperCase();
+      const name = sanitizeStr(r.name, 120);
       if (!id || !employeeCode || name.length < 2) continue;
 
+      canonicalIds.add(id);
+      if (Boolean(r.adminFaceAuthorized) || Boolean(r.authorizedForAdminFace)) {
+        derivedDelegatedIds.add(id);
+      }
+
       const existing = store.employees[id];
-      const rawUpdated = sanitizeStr((raw as Record<string, unknown>).updatedAtIso, 64) || new Date().toISOString();
+      const rawUpdated = sanitizeStr(r.updatedAtIso, 64) || new Date().toISOString();
       const existingTs = existing ? Date.parse(existing.updatedAtIso || existing.createdAtIso || '') || 0 : -1;
       const incomingTs = Date.parse(rawUpdated) || 0;
-      if (existing && existingTs >= incomingTs) continue;
+      const enrolledFlag = Boolean(r.isFaceEnrolled ?? r.faceEnrolled);
+      const enrolledCount = Math.max(0, Math.min(10, Number(r.enrolledCount ?? r.enrolledSampleCount ?? 0)));
+      const consentFlag = Boolean(r.consentGranted ?? r.biometricConsentGranted);
+      const activeFlag = r.status === 'INACTIVE' ? false : r.status === 'ACTIVE' ? true : r.active !== false;
 
-      const r = raw as Record<string, unknown>;
+      if (existing && existingTs >= incomingTs && existing.faceEnrolled === enrolledFlag && existing.active === activeFlag) {
+        continue;
+      }
+
       store.employees[id] = {
         id,
         employeeCode,
@@ -2366,19 +2390,41 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
         outletName: sanitizeStr(r.outletName, 120) || store.businessSettings.outletName,
         scheduleId: sanitizeStr(r.scheduleId, 64) || store.schedules[0].id,
         baseMonthlySalary: Math.max(0, Number(r.baseMonthlySalary || 0)),
-        active: r.active !== false,
-        faceEnrolled: Boolean(r.faceEnrolled),
-        enrolledSampleCount: Math.max(0, Math.min(10, Number(r.enrolledSampleCount || 0))),
+        active: activeFlag,
+        faceEnrolled: enrolledFlag,
+        enrolledSampleCount: enrolledFlag ? enrolledCount : 0,
         enrollmentModel: r.enrollmentModel ? sanitizeStr(r.enrollmentModel, 120) : undefined,
         faceEnrolledAtIso: r.faceEnrolledAtIso ? sanitizeStr(r.faceEnrolledAtIso, 64) : undefined,
         faceProfileUpdatedAtIso: r.faceProfileUpdatedAtIso ? sanitizeStr(r.faceProfileUpdatedAtIso, 64) : undefined,
         biometricConsentId: r.biometricConsentId ? sanitizeStr(r.biometricConsentId, 128) : undefined,
-        biometricConsentGranted: Boolean(r.biometricConsentGranted),
+        biometricConsentGranted: consentFlag,
         alternativeVerificationAllowed: Boolean(r.alternativeVerificationAllowed),
         createdAtIso: sanitizeStr(r.createdAtIso, 64) || rawUpdated,
         updatedAtIso: rawUpdated,
       };
+      if (!enrolledFlag && store.faceProfiles[id]) {
+        delete store.faceProfiles[id];
+      }
       restoredEmployees++;
+      storeMutated = true;
+    }
+
+    // When replaceEmployees is true, Firestore is the canonical list — remove deleted/duplicate staff from server memory
+    if (replaceEmployees) {
+      for (const existingId of Object.keys(store.employees)) {
+        if (!canonicalIds.has(existingId)) {
+          delete store.employees[existingId];
+          delete store.faceProfiles[existingId];
+          prunedEmployees++;
+          storeMutated = true;
+        }
+      }
+      for (const profId of Object.keys(store.faceProfiles)) {
+        if (!canonicalIds.has(profId)) {
+          delete store.faceProfiles[profId];
+          storeMutated = true;
+        }
+      }
     }
 
     for (const rawProf of incomingProfiles.slice(0, 500)) {
@@ -2444,15 +2490,63 @@ export function createAttendanceRouter(deps: AttendanceRouterDeps): Router {
       emp.faceEnrolledAtIso = emp.faceEnrolledAtIso || enrolledAtIso;
       emp.faceProfileUpdatedAtIso = rawUpdated;
       restoredProfiles++;
+      storeMutated = true;
     }
 
-    if (restoredEmployees > 0 || restoredProfiles > 0) {
+    // Deduplicate store.employees by employeeCode just in case older instances retained duplicates
+    const byCode = new Map<string, string[]>();
+    for (const emp of Object.values(store.employees)) {
+      const code = emp.employeeCode.trim().toUpperCase();
+      const arr = byCode.get(code) || [];
+      arr.push(emp.id);
+      byCode.set(code, arr);
+    }
+    for (const ids of byCode.values()) {
+      if (ids.length <= 1) continue;
+      ids.sort((aId, bId) => {
+        const a = store.employees[aId];
+        const b = store.employees[bId];
+        const aEnrolled = a.faceEnrolled && Boolean(store.faceProfiles[aId]);
+        const bEnrolled = b.faceEnrolled && Boolean(store.faceProfiles[bId]);
+        if (aEnrolled !== bEnrolled) return aEnrolled ? -1 : 1;
+        if ((a.enrolledSampleCount || 0) !== (b.enrolledSampleCount || 0)) {
+          return (b.enrolledSampleCount || 0) - (a.enrolledSampleCount || 0);
+        }
+        return (Date.parse(b.updatedAtIso || '') || 0) - (Date.parse(a.updatedAtIso || '') || 0);
+      });
+      for (let i = 1; i < ids.length; i++) {
+        delete store.employees[ids[i]];
+        delete store.faceProfiles[ids[i]];
+        prunedEmployees++;
+        storeMutated = true;
+      }
+    }
+
+    // Keep delegated Admin Face unlock list synced with Firestore canonical state
+    const nextDelegatedSource = incomingDelegatedIds !== null
+      ? incomingDelegatedIds
+      : replaceEmployees
+        ? Array.from(derivedDelegatedIds)
+        : null;
+    if (nextDelegatedSource !== null) {
+      const validDelegated = Array.from(
+        new Set(nextDelegatedSource.filter((id) => Boolean(store.employees[id])))
+      ).sort();
+      const prevDelegated = Array.from(new Set(store.adminSecurity.authorizedAdminFaceEmployeeIds || [])).sort();
+      if (JSON.stringify(validDelegated) !== JSON.stringify(prevDelegated)) {
+        store.adminSecurity.authorizedAdminFaceEmployeeIds = validDelegated;
+        storeMutated = true;
+      }
+    }
+
+    if (storeMutated) {
       saveStore();
     }
     res.json({
       ok: true,
       restoredEmployees,
       restoredProfiles,
+      prunedEmployees,
       totalEmployees: Object.keys(store.employees).length,
       totalProfiles: Object.keys(store.faceProfiles).length,
     });

@@ -34,8 +34,16 @@ export type LivenessStatus =
 
 export type EnrollmentPose = 'FRONT' | 'LEFT' | 'RIGHT' | 'UP' | 'CENTER_CLOSE';
 
+export interface StoredFaceDescriptorSample {
+  pose: EnrollmentPose;
+  descriptor: number[];
+  brightness: number;
+  sharpness: number;
+}
+
 export interface AttendanceEmployee {
   id: string;
+  staffId?: string; // Canonical alias for employeeCode (e.g., OMS-EMP-001)
   employeeCode: string; // Unique Staff ID, e.g., OMS-EMP-001
   linkedStaffId?: string;
   name: string;
@@ -48,15 +56,23 @@ export interface AttendanceEmployee {
   scheduleId: string;
   baseMonthlySalary: number;
   active: boolean;
-  // Face enrollment metadata (raw 128-D embeddings are NEVER sent to browser)
+  status?: 'ACTIVE' | 'INACTIVE';
+  // Face enrollment metadata & embedded 128-D descriptors (single source of truth in Firestore /staff)
   faceEnrolled: boolean;
+  isFaceEnrolled?: boolean;
   enrolledSampleCount: number;
+  enrolledCount?: number;
+  faceDescriptors?: StoredFaceDescriptorSample[];
+  centroid?: number[];
   enrollmentModel?: string;
   faceEnrolledAtIso?: string;
   faceProfileUpdatedAtIso?: string;
-  // Privacy & consent
+  // Privacy, consent & delegated admin unlock
   biometricConsentId?: string;
   biometricConsentGranted: boolean;
+  consentGranted?: boolean;
+  adminFaceAuthorized?: boolean;
+  authorizedForAdminFace?: boolean;
   alternativeVerificationAllowed: boolean;
   createdAtIso: string;
   updatedAtIso: string;

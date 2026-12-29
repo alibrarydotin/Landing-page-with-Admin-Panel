@@ -516,6 +516,31 @@ function ensureSpace(doc: jsPDF, y: number, needed: number, watermarkDataUrl: st
   return y;
 }
 
+function measureWrappedLines(doc: jsPDF, text: string, maxWidth: number): string[] {
+  const safe = ascii(text);
+  if (!safe) return [];
+  const result = doc.splitTextToSize(safe, maxWidth) as string[];
+  return Array.isArray(result) ? result : [String(result)];
+}
+
+/**
+ * Draws pre-split lines at explicit baseline spacing (mm) and returns the next baseline Y.
+ */
+function drawWrappedLines(
+  doc: jsPDF,
+  lines: string[],
+  x: number,
+  startY: number,
+  lineHeight: number
+): number {
+  let cursor = startY;
+  for (let i = 0; i < lines.length; i += 1) {
+    doc.text(lines[i], x, cursor);
+    cursor += lineHeight;
+  }
+  return cursor;
+}
+
 function drawSectionHeading(
   doc: jsPDF,
   y: number,
@@ -523,7 +548,12 @@ function drawSectionHeading(
   title: string,
   watermarkDataUrl: string
 ): number {
-  const nextY = ensureSpace(doc, y, 17, watermarkDataUrl);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(12.6);
+  const titleLines = measureWrappedLines(doc, title, 182);
+  const titleBlockH = Math.max(1, titleLines.length) * 5.0;
+  const nextY = ensureSpace(doc, y, 11 + titleBlockH, watermarkDataUrl);
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6.9);
   doc.setTextColor(...BRAND.berry);
@@ -532,17 +562,18 @@ function drawSectionHeading(
   doc.setFont('times', 'bold');
   doc.setFontSize(12.6);
   doc.setTextColor(...BRAND.espresso);
-  doc.text(ascii(title), 14, nextY + 5.2);
+  const afterTitle = drawWrappedLines(doc, titleLines, 14, nextY + 5.2, 5.0);
+  const ruleY = afterTitle + 2.0 - 5.0; // 2.0mm below last title baseline
 
   doc.setDrawColor(...BRAND.gold);
   doc.setLineWidth(0.55);
-  doc.line(14, nextY + 7.2, 46, nextY + 7.2);
+  doc.line(14, ruleY, 46, ruleY);
   doc.setDrawColor(...BRAND.border);
   doc.setLineWidth(0.25);
-  doc.line(46, nextY + 7.2, 196, nextY + 7.2);
-  drawDiamond(doc, 14.8, nextY + 7.2, 0.9, BRAND.gold);
+  doc.line(46, ruleY, 196, ruleY);
+  drawDiamond(doc, 14.8, ruleY, 0.9, BRAND.gold);
 
-  return nextY + 10.6;
+  return ruleY + 3.4;
 }
 
 function drawDrawnCheckbox(doc: jsPDF, x: number, y: number, size = 3.2) {
@@ -639,8 +670,10 @@ export async function downloadCateringEstimatePdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.8);
   doc.setTextColor(228, 212, 194);
-  doc.text(ascii(contactBits), 43, 34.0, { maxWidth: 94 });
-  doc.text(ascii(meta.address), 43, 37.9, { maxWidth: 94 });
+  const heroContactLines = measureWrappedLines(doc, contactBits, 94).slice(0, 1);
+  const afterHeroContact = drawWrappedLines(doc, heroContactLines, 43, 33.8, 3.0);
+  const heroAddressLines = measureWrappedLines(doc, meta.address, 94).slice(0, 2);
+  drawWrappedLines(doc, heroAddressLines, 43, Math.max(36.9, afterHeroContact + 0.1), 2.8);
 
   // Right Verification & Barcode Card inside Hero (exact symmetric spacing inside inner frame)
   doc.setFillColor(...BRAND.white);
@@ -732,70 +765,144 @@ export async function downloadCateringEstimatePdf(
 
   y += 23.5;
 
-  // Dual Host & Event Detail Cards
+  // Dual Host & Event Detail Cards (fully dynamic multi-line text flow + auto-expanding equal heights)
   const cardW = 89;
-  const cardH = 26;
-  // Left Host Card
+  const cardPadX = 4;
+  const cardInnerW = cardW - cardPadX * 2;
+  const cardHeaderH = 6.2;
+  const cardFirstTitleOffset = 11.4; // Baseline of card heading below card top
+  const titleLineH = 4.6;
+  const titleBottomGap = 0.8; // Extra gap after heading before body fields
+  const bodyLineH = 3.45; // Crisp line height for 7.6pt Helvetica
+  const fieldGap = 1.15; // Vertical breathing room (~5px visual gap) between fields
+  const cardBottomPad = 4.8; // Generous bottom inner padding before rounded border (~13.5px)
+
+  // Pre-measure Left Host Card lines
+  doc.setFont('times', 'bold');
+  doc.setFontSize(10.5);
+  const hostTitleLines = measureWrappedLines(doc, inquiry.contactName || 'Valued Guest', cardInnerW);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  const hostPhoneLines = measureWrappedLines(
+    doc,
+    `Mobile / WhatsApp: ${inquiry.contactPhone || 'Pending'}`,
+    cardInnerW
+  );
+  const hostEmailLines = measureWrappedLines(
+    doc,
+    inquiry.customerEmail ? `Email: ${inquiry.customerEmail}` : 'Email: Not provided',
+    cardInnerW
+  );
+  const hostIssuedLines = measureWrappedLines(doc, `Issued On: ${nowStr}`, cardInnerW);
+
+  const leftBodyHeight =
+    hostPhoneLines.length * bodyLineH +
+    fieldGap +
+    hostEmailLines.length * bodyLineH +
+    fieldGap +
+    hostIssuedLines.length * bodyLineH;
+  const leftCardH =
+    cardFirstTitleOffset +
+    Math.max(1, hostTitleLines.length) * titleLineH +
+    titleBottomGap +
+    leftBodyHeight -
+    bodyLineH +
+    cardBottomPad;
+
+  // Pre-measure Right Event Occasion & Venue Brief Card lines
+  doc.setFont('times', 'bold');
+  doc.setFontSize(10.5);
+  const eventTitleLines = measureWrappedLines(
+    doc,
+    inquiry.eventType || 'Private Celebration',
+    cardInnerW
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  const eventVenueLines = measureWrappedLines(
+    doc,
+    `Venue: ${inquiry.venue || 'To Be Confirmed'}`,
+    cardInnerW
+  );
+  const eventStyleLines = measureWrappedLines(
+    doc,
+    `Service Style: ${inquiry.servingStyle || 'Live Counter Service'} | ${inquiry.venueType || 'Banquet'}`,
+    cardInnerW
+  );
+  const eventDietaryLines = measureWrappedLines(
+    doc,
+    `Dietary: ${(inquiry.dietaryPrefs || ['100% Pure Veg']).join(' | ')}`,
+    cardInnerW
+  );
+
+  const rightBodyHeight =
+    eventVenueLines.length * bodyLineH +
+    fieldGap +
+    eventStyleLines.length * bodyLineH +
+    fieldGap +
+    eventDietaryLines.length * bodyLineH;
+  const rightCardH =
+    cardFirstTitleOffset +
+    Math.max(1, eventTitleLines.length) * titleLineH +
+    titleBottomGap +
+    rightBodyHeight -
+    bodyLineH +
+    cardBottomPad;
+
+  // Auto-expand both side-by-side cards to match whichever has taller wrapped content
+  const cardH = Math.max(27, leftCardH, rightCardH);
+  y = ensureSpace(doc, y, cardH + 4, watermarkDataUrl);
+
+  // Left Host Card Frame
   doc.setFillColor(...BRAND.white);
   doc.setDrawColor(...BRAND.border);
   doc.setLineWidth(0.3);
   doc.roundedRect(14, y, cardW, cardH, 1.8, 1.8, 'FD');
   doc.setFillColor(...BRAND.goldSoft);
-  doc.rect(14.1, y + 0.1, cardW - 0.2, 6.2, 'F');
+  doc.rect(14.1, y + 0.1, cardW - 0.2, cardHeaderH, 'F');
   drawDiamond(doc, 18, y + 3.2, 0.85, BRAND.gold);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6.5);
   doc.setTextColor(...BRAND.espresso);
   doc.text('HOST / CLIENT DETAILS', 21, y + 4.3);
 
+  let leftCursor = y + cardFirstTitleOffset;
   doc.setFont('times', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(...BRAND.ink);
-  doc.text(ascii(inquiry.contactName || 'Valued Guest'), 18, y + 11.5);
+  leftCursor = drawWrappedLines(doc, hostTitleLines, 14 + cardPadX, leftCursor, titleLineH) + titleBottomGap;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.6);
   doc.setTextColor(...BRAND.muted);
-  doc.text(ascii(`Mobile / WhatsApp: ${inquiry.contactPhone || 'Pending'}`), 18, y + 16.2);
-  doc.text(
-    ascii(inquiry.customerEmail ? `Email: ${inquiry.customerEmail}` : 'Email: Not provided'),
-    18,
-    y + 20.1
-  );
-  doc.text(ascii(`Issued On: ${nowStr}`), 18, y + 23.8);
+  leftCursor = drawWrappedLines(doc, hostPhoneLines, 14 + cardPadX, leftCursor, bodyLineH) + fieldGap;
+  leftCursor = drawWrappedLines(doc, hostEmailLines, 14 + cardPadX, leftCursor, bodyLineH) + fieldGap;
+  drawWrappedLines(doc, hostIssuedLines, 14 + cardPadX, leftCursor, bodyLineH);
 
-  // Right Event Card
+  // Right Event Card Frame
   const rx = 14 + cardW + 4;
   doc.setFillColor(...BRAND.white);
   doc.setDrawColor(...BRAND.border);
+  doc.setLineWidth(0.3);
   doc.roundedRect(rx, y, cardW, cardH, 1.8, 1.8, 'FD');
   doc.setFillColor(...BRAND.goldSoft);
-  doc.rect(rx + 0.1, y + 0.1, cardW - 0.2, 6.2, 'F');
+  doc.rect(rx + 0.1, y + 0.1, cardW - 0.2, cardHeaderH, 'F');
   drawDiamond(doc, rx + 4, y + 3.2, 0.85, BRAND.gold);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6.5);
   doc.setTextColor(...BRAND.espresso);
   doc.text('EVENT OCCASION & VENUE BRIEF', rx + 7, y + 4.3);
 
+  let rightCursor = y + cardFirstTitleOffset;
   doc.setFont('times', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(...BRAND.ink);
-  doc.text(ascii(inquiry.eventType || 'Private Celebration'), rx + 4, y + 11.5);
+  rightCursor = drawWrappedLines(doc, eventTitleLines, rx + cardPadX, rightCursor, titleLineH) + titleBottomGap;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.6);
   doc.setTextColor(...BRAND.muted);
-  doc.text(ascii(`Venue: ${inquiry.venue || 'To Be Confirmed'}`), rx + 4, y + 16.2, { maxWidth: cardW - 8 });
-  doc.text(
-    ascii(`Service Style: ${inquiry.servingStyle || 'Live Counter Service'} | ${inquiry.venueType || 'Banquet'}`),
-    rx + 4,
-    y + 20.4,
-    { maxWidth: cardW - 8 }
-  );
-  doc.text(
-    ascii(`Dietary: ${(inquiry.dietaryPrefs || ['100% Pure Veg']).join(' | ')}`),
-    rx + 4,
-    y + 23.9,
-    { maxWidth: cardW - 8 }
-  );
+  rightCursor = drawWrappedLines(doc, eventVenueLines, rx + cardPadX, rightCursor, bodyLineH) + fieldGap;
+  rightCursor = drawWrappedLines(doc, eventStyleLines, rx + cardPadX, rightCursor, bodyLineH) + fieldGap;
+  drawWrappedLines(doc, eventDietaryLines, rx + cardPadX, rightCursor, bodyLineH);
 
   y += cardH + 6.5;
 
@@ -839,11 +946,19 @@ export async function downloadCateringEstimatePdf(
       body: specialistRows,
       theme: 'grid',
       margin: { left: 14, right: 14, top: 20, bottom: 22 },
-      styles: { fontSize: 8.1, cellPadding: 2.6, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      styles: {
+        fontSize: 8.1,
+        cellPadding: 2.6,
+        textColor: BRAND.ink,
+        lineColor: BRAND.border,
+        lineWidth: 0.2,
+        overflow: 'linebreak',
+      },
       headStyles: { fillColor: BRAND.espresso, textColor: BRAND.goldLight, fontStyle: 'bold', fontSize: 7.8 },
       alternateRowStyles: { fillColor: BRAND.cream },
       columnStyles: {
         0: { cellWidth: 50, fontStyle: 'bold', textColor: BRAND.espresso },
+        1: { cellWidth: 98 },
         2: { cellWidth: 34, halign: 'right', fontStyle: 'bold' },
       },
       didParseCell: (d) => {
@@ -887,12 +1002,20 @@ export async function downloadCateringEstimatePdf(
       body: foodRows,
       theme: 'striped',
       margin: { left: 14, right: 14, top: 20, bottom: 22 },
-      styles: { fontSize: 7.9, cellPadding: 2.3, textColor: BRAND.ink, lineColor: BRAND.border, lineWidth: 0.2 },
+      styles: {
+        fontSize: 7.9,
+        cellPadding: 2.3,
+        textColor: BRAND.ink,
+        lineColor: BRAND.border,
+        lineWidth: 0.2,
+        overflow: 'linebreak',
+      },
       headStyles: { fillColor: BRAND.espresso, textColor: BRAND.goldLight, fontStyle: 'bold', fontSize: 7.6 },
       alternateRowStyles: { fillColor: BRAND.cream },
       columnStyles: {
         0: { cellWidth: 10, halign: 'center', textColor: BRAND.muted },
         1: { cellWidth: 30, fontStyle: 'bold', textColor: BRAND.espresso },
+        2: { cellWidth: 85 },
         3: { cellWidth: 30, textColor: BRAND.muted },
         4: { cellWidth: 27, halign: 'right', fontStyle: 'bold' },
       },
@@ -1041,64 +1164,83 @@ export async function downloadCateringEstimatePdf(
   });
   y = (doc.lastAutoTable?.finalY ?? y) + 6;
 
-  // Terms Box + Circular Verification Seal + Signatures
-  y = ensureSpace(doc, y, 52, watermarkDataUrl);
-  doc.setFillColor(...BRAND.cream);
-  doc.setDrawColor(...BRAND.border);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(14, y, 146, 23, 2, 2, 'FD');
+  // Terms Box + Circular Verification Seal + Signatures (dynamic height for wrapped notes/terms)
+  const termsTextW = 138;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
-  doc.setTextColor(...BRAND.espresso);
-  doc.text(
-    ascii(
-      inquiry.policyAccepted
-        ? `DIGITAL ACKNOWLEDGMENT  |  ${inquiry.policyTitleSnapshot || 'Package Lock & Equipment Care Policy'}`
-        : 'CLIENT VERIFICATION & TERMS NOTE'
-    ),
-    18,
-    y + 5.5
+  const termsTitleLines = measureWrappedLines(
+    doc,
+    inquiry.policyAccepted
+      ? `DIGITAL ACKNOWLEDGMENT  |  ${inquiry.policyTitleSnapshot || 'Package Lock & Equipment Care Policy'}`
+      : 'CLIENT VERIFICATION & TERMS NOTE',
+    termsTextW
   );
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.1);
-  doc.setTextColor(...BRAND.muted);
-  doc.text(
-    ascii(
-      inquiry.notes
-        ? `Brief: ${inquiry.notes}`
-        : 'Retain this official document for complete verification of your selected Bhojan menu, live stations, specialists & agreed quotation.'
-    ),
-    18,
-    y + 10.5,
-    { maxWidth: 138 }
+  const termsBodyLines = measureWrappedLines(
+    doc,
+    inquiry.notes
+      ? `Brief: ${inquiry.notes}`
+      : 'Retain this official document for complete verification of your selected Bhojan menu, live stations, specialists & agreed quotation.',
+    termsTextW
   );
+  const policyText =
+    inquiry.policyAccepted && inquiry.policyAcceptedAtIso
+      ? `Policy accepted digitally on ${new Date(inquiry.policyAcceptedAtIso).toLocaleString('en-IN')}`
+      : isDraft
+        ? 'Valid for 7 days from date of issue. Final availability locks upon token advance.'
+        : 'Subject to final guest headcount confirmation 48 hours prior to the event.';
+  doc.setFont('helvetica', inquiry.policyAccepted && inquiry.policyAcceptedAtIso ? 'bold' : 'italic');
+  doc.setFontSize(inquiry.policyAccepted && inquiry.policyAcceptedAtIso ? 6.8 : 6.6);
+  const policyLines = measureWrappedLines(doc, policyText, termsTextW);
+
+  const termsTitleLineH = 3.2;
+  const termsBodyLineH = 3.25;
+  const termsPolicyLineH = 3.0;
+  const termsBoxH = Math.max(
+    23,
+    5.5 +
+      termsTitleLines.length * termsTitleLineH +
+      1.6 +
+      termsBodyLines.length * termsBodyLineH +
+      2.0 +
+      Math.max(0, policyLines.length - 1) * termsPolicyLineH +
+      4.5
+  );
+
+  y = ensureSpace(doc, y, termsBoxH + 29, watermarkDataUrl);
+  doc.setFillColor(...BRAND.cream);
+  doc.setDrawColor(...BRAND.border);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(14, y, 146, termsBoxH, 2, 2, 'FD');
+
+  let termsCursor = y + 5.5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(...BRAND.espresso);
+  termsCursor = drawWrappedLines(doc, termsTitleLines, 18, termsCursor, termsTitleLineH) + 1.6;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.1);
+  doc.setTextColor(...BRAND.muted);
+  termsCursor = drawWrappedLines(doc, termsBodyLines, 18, termsCursor, termsBodyLineH) + 2.0;
+
   if (inquiry.policyAccepted && inquiry.policyAcceptedAtIso) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
     doc.setTextColor(...BRAND.green);
-    doc.text(
-      ascii(`Policy accepted digitally on ${new Date(inquiry.policyAcceptedAtIso).toLocaleString('en-IN')}`),
-      18,
-      y + 19.2
-    );
   } else {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(6.6);
     doc.setTextColor(...BRAND.muted);
-    doc.text(
-      isDraft
-        ? 'Valid for 7 days from date of issue. Final availability locks upon token advance.'
-        : 'Subject to final guest headcount confirmation 48 hours prior to the event.',
-      18,
-      y + 19.2
-    );
   }
+  drawWrappedLines(doc, policyLines, 18, termsCursor, termsPolicyLineH);
 
-  // Right Official Circular Stamp Seal
+  // Right Official Circular Stamp Seal (vertically centered beside expanded terms box)
   drawLuxuryStamp(
     doc,
     181,
-    y + 11.5,
+    y + termsBoxH / 2,
     isDraft ? 'ONE MORE SCOOP' : 'VERIFIED DESK',
     isDraft ? 'ESTIMATE' : 'LOCKED',
     isDraft ? 'PRE-BOOKING' : 'OFFICIAL COPY',
@@ -1106,7 +1248,7 @@ export async function downloadCateringEstimatePdf(
   );
 
   // Dual Signature Block
-  const sigY = y + 40;
+  const sigY = y + termsBoxH + 17;
   doc.setDrawColor(...BRAND.gold);
   doc.setLineWidth(0.35);
   doc.line(18, sigY, 82, sigY);
@@ -1270,23 +1412,29 @@ export async function downloadCateringMaterialPrepPdf(
   });
   y += 22.5;
 
-  // Crew / Tradition Strip
+  // Crew / Tradition Strip (auto-expanding height for long tradition/dietary/crew text)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  const crewStripLines = measureWrappedLines(
+    doc,
+    `Tradition: ${inquiry.religionTradition || 'Standard'}   |   Dietary: ${(inquiry.dietaryPrefs || ['100% Pure Veg']).join(', ')}   |   Crew: ${inquiry.assignedTeamName || 'Auto-Assign'}${inquiry.assignedTeamStrength ? ` (${inquiry.assignedTeamStrength} Staff)` : ''}`,
+    174
+  );
+  const crewStripLineH = 3.4;
+  const crewStripH = Math.max(10.5, 5.2 + Math.max(0, crewStripLines.length - 1) * crewStripLineH + 4.4);
   doc.setFillColor(...BRAND.goldSoft);
   doc.setDrawColor(...BRAND.gold);
   doc.setLineWidth(0.28);
-  doc.roundedRect(14, y, 182, 10.5, 1.4, 1.4, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
+  doc.roundedRect(14, y, 182, crewStripH, 1.4, 1.4, 'FD');
   doc.setTextColor(...BRAND.espresso);
-  doc.text(
-    ascii(
-      `Tradition: ${inquiry.religionTradition || 'Standard'}   |   Dietary: ${(inquiry.dietaryPrefs || ['100% Pure Veg']).join(', ')}   |   Crew: ${inquiry.assignedTeamName || 'Auto-Assign'}${inquiry.assignedTeamStrength ? ` (${inquiry.assignedTeamStrength} Staff)` : ''}`
-    ),
+  drawWrappedLines(
+    doc,
+    crewStripLines,
     18,
-    y + 6.4,
-    { maxWidth: 174 }
+    y + (crewStripLines.length === 1 ? 6.4 : 5.4),
+    crewStripLineH
   );
-  y += 16;
+  y += crewStripH + 5.5;
 
   const kg = (val: number) => `${(Math.round(val * 10) / 10).toFixed(1)} kg`;
   const ltr = (val: number) => `${(Math.round(val * 10) / 10).toFixed(1)} L`;
@@ -1502,23 +1650,25 @@ export async function downloadCateringMaterialPrepPdf(
     y = (doc.lastAutoTable?.finalY ?? y) + 6.5;
   }
 
-  // Note + 4-Column Sign-Off & Stamp
-  y = ensureSpace(doc, y, 36, watermarkDataUrl);
+  // Note + 4-Column Sign-Off & Stamp (auto-expanding note box)
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(7);
+  const prepNoteLines = measureWrappedLines(
+    doc,
+    'Note: Quantities above are operational catering averages incl. a 10% safety buffer (Veg & Non-Veg segregated). Head Chef should fine-tune for season, guest mix & exact serving duration.',
+    174
+  );
+  const prepNoteLineH = 3.2;
+  const prepNoteBoxH = Math.max(11.5, 5.0 + Math.max(0, prepNoteLines.length - 1) * prepNoteLineH + 4.4);
+  y = ensureSpace(doc, y, prepNoteBoxH + 24.5, watermarkDataUrl);
   doc.setFillColor(...BRAND.cream);
   doc.setDrawColor(...BRAND.border);
   doc.setLineWidth(0.25);
-  doc.roundedRect(14, y, 182, 11.5, 1.5, 1.5, 'FD');
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(7);
+  doc.roundedRect(14, y, 182, prepNoteBoxH, 1.5, 1.5, 'FD');
   doc.setTextColor(...BRAND.muted);
-  doc.text(
-    'Note: Quantities above are operational catering averages incl. a 10% safety buffer (Veg & Non-Veg segregated). Head Chef should fine-tune for season, guest mix & exact serving duration.',
-    18,
-    y + 5,
-    { maxWidth: 174 }
-  );
+  drawWrappedLines(doc, prepNoteLines, 18, y + 4.8, prepNoteLineH);
 
-  const sigY = y + 27;
+  const sigY = y + prepNoteBoxH + 15.5;
   doc.setDrawColor(...BRAND.gold);
   doc.setLineWidth(0.32);
   const cols = [
