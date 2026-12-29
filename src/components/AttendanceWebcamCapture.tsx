@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -68,7 +68,7 @@ export function AttendanceWebcamCapture({
   overlayLabel,
   overlayTone = 'idle',
   autoStart = true,
-  aspectClass = 'w-full max-w-md mx-auto aspect-[3/4] sm:aspect-[4/3] max-h-[62dvh]',
+  aspectClass = 'w-full max-w-sm lg:max-w-lg mx-auto aspect-[3/4] lg:aspect-[4/3] max-h-[54dvh] lg:max-h-[62dvh]',
   className = '',
   showControls = false,
   showScanGuide = true,
@@ -81,6 +81,7 @@ export function AttendanceWebcamCapture({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const autoStartAttemptedRef = useRef(false);
+  const [faceLightOn, setFaceLightOn] = useState(false);
   const {
     stream,
     status,
@@ -220,21 +221,33 @@ export function AttendanceWebcamCapture({
 
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl bg-black border border-[#3E2723]/30 ${aspectClass} ${className}`}
+      className={`relative overflow-hidden rounded-2xl bg-neutral-950 shadow-lg transition-all duration-300 ${
+        faceLightOn && isActive
+          ? 'border-2 border-white ring-8 ring-white/95 shadow-[0_0_48px_rgba(255,255,255,0.9)]'
+          : 'border border-[#3E2723]/30'
+      } ${aspectClass} ${className}`}
     >
       <video
         ref={videoRef}
         autoPlay
         muted
         playsInline
-        className={`w-full h-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''} transition-opacity duration-200 ${
-          isActive ? 'opacity-100' : 'opacity-0'
-        }`}
+        className={`w-full h-full object-contain ${isFrontCamera ? 'scale-x-[-1]' : ''} ${
+          faceLightOn && isActive ? 'brightness-110 contrast-[1.03]' : ''
+        } transition-opacity duration-200 ${isActive ? 'opacity-100' : 'opacity-0'}`}
       />
+
+      {/* Soft White Screen-Light Rim Boost for Low-Light Environments */}
+      {faceLightOn && isActive && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-2xl shadow-[inset_0_0_52px_18px_rgba(255,255,255,0.72)] z-[1]"
+        />
+      )}
 
       {/* Studio-Grade Biometric Viewfinder (Calm, Minimal, Zero Clutter) */}
       {isActive && showScanGuide && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden z-[2]">
           {/* Subtle outer viewfinder frame corners */}
           <div className="absolute inset-3 sm:inset-4 rounded-xl" aria-hidden="true">
             <span className="absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-[1.5px] border-t-[1.5px] border-white/40" />
@@ -245,23 +258,25 @@ export function AttendanceWebcamCapture({
 
           {/* Precision Still Oval Cutout with Soft Matte Vignette */}
           <div
-            className="relative w-[58%] max-w-[210px] aspect-[3/4] max-h-[78%] rounded-[50%]"
+            className="relative w-[54%] max-w-[185px] aspect-[3/4] max-h-[80%] rounded-[50%]"
             style={{
-              boxShadow: '0 0 0 9999px rgba(10, 7, 5, 0.56)',
+              boxShadow: faceLightOn
+                ? '0 0 0 9999px rgba(255, 255, 255, 0.34)'
+                : '0 0 0 9999px rgba(10, 7, 5, 0.56)',
             }}
           >
             {/* Soft breathing ambient outer halo (NO rotation!) */}
             <div
               className={`${scanning && !hasProgress ? 'oms-oval-breathe ' : ''}absolute -inset-[5px] rounded-[50%] transition-colors duration-300`}
               style={{
-                border: `1px solid ${
+                border: `1.5px solid ${
                   overlayTone === 'ok'
-                    ? 'rgba(52, 211, 153, 0.5)'
+                    ? 'rgba(16, 185, 129, 0.7)'
                     : overlayTone === 'error'
-                    ? 'rgba(248, 113, 113, 0.48)'
+                    ? 'rgba(248, 113, 113, 0.55)'
                     : overlayTone === 'warn'
-                    ? 'rgba(251, 191, 36, 0.42)'
-                    : 'rgba(255, 255, 255, 0.25)'
+                    ? 'rgba(245, 158, 11, 0.65)'
+                    : 'rgba(245, 196, 105, 0.55)'
                 }`,
               }}
             />
@@ -379,40 +394,44 @@ export function AttendanceWebcamCapture({
             </div>
 
             {/* Compact Floating Top-Right Camera Control Pill */}
-            <div className="pointer-events-auto shrink-0 inline-flex items-center gap-1 rounded-full bg-[#120C09]/80 p-1 text-[10px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+            <div className="pointer-events-auto shrink-0 inline-flex items-center gap-1 rounded-full bg-[#120C09]/80 p-1 text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
               {hasMultipleCameras && (
                 <button
                   type="button"
                   onClick={() => void toggleFacingMode()}
-                  className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 px-2 py-1 text-[10px] font-semibold text-white transition cursor-pointer"
+                  className="min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-semibold text-white transition cursor-pointer"
                   aria-label="Switch front or rear camera"
                   title="Switch front or rear camera"
                 >
-                  <SwitchCamera className="h-3 w-3 shrink-0 text-[#F5C469]" />
+                  <SwitchCamera className="h-3.5 w-3.5 shrink-0 text-[#F5C469]" />
                   <span>{isFrontCamera ? 'Front' : 'Rear'}</span>
                 </button>
               )}
-              <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] text-[#FBF6EE]/85"
-                title={
-                  overlayTone === 'warn'
-                    ? 'Face bright light & hold steady'
-                    : 'Good lighting · 1–2 ft away'
-                }
+              <button
+                type="button"
+                onClick={() => setFaceLightOn((prev) => !prev)}
+                aria-pressed={faceLightOn}
+                aria-label="Toggle screen brightness boost for face lighting"
+                title={faceLightOn ? 'Turn off Face Light boost' : 'Turn on Face Light screen boost'}
+                className={`min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                  faceLightOn
+                    ? 'bg-amber-300 text-[#2C160C] shadow-[0_0_16px_rgba(252,211,77,0.85)]'
+                    : 'bg-white/10 hover:bg-white/20 text-[#FBF6EE]'
+                }`}
               >
                 <Sun
-                  className={`h-3 w-3 shrink-0 ${
-                    overlayTone === 'ok'
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    faceLightOn
+                      ? 'text-[#2C160C]'
+                      : overlayTone === 'ok'
                       ? 'text-emerald-400'
                       : overlayTone === 'warn'
                       ? 'text-amber-300'
                       : 'text-[#F5C469]'
                   }`}
                 />
-                <span className="hidden sm:inline">
-                  {overlayTone === 'warn' ? 'Face light' : '1–2 ft'}
-                </span>
-              </span>
+                <span>{faceLightOn ? 'Light ON' : 'Light'}</span>
+              </button>
             </div>
           </div>
 
@@ -442,7 +461,7 @@ export function AttendanceWebcamCapture({
       {/* 68-Point Landmark Mesh & Face Bounding Box Canvas */}
       <canvas
         ref={canvasRef}
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        className="pointer-events-none absolute inset-0 h-full w-full object-contain z-[3]"
       />
 
       {/* Emerald Confirmation Flash Pulse on Capture / Match */}

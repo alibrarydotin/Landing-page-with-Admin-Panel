@@ -319,8 +319,8 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
 
       const request = async (): Promise<MediaStream> => {
         const videoConstraints: MediaTrackConstraints = targetDevice
-          ? { deviceId: { exact: targetDevice }, width: { ideal: 720 }, height: { ideal: 960 } }
-          : { facingMode: targetFacing, width: { ideal: 720 }, height: { ideal: 960 } };
+          ? { deviceId: { exact: targetDevice }, width: { ideal: 640 }, height: { ideal: 480 } }
+          : { facingMode: { ideal: targetFacing }, width: { ideal: 640 }, height: { ideal: 480 } };
         try {
           return await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
         } catch (err) {
@@ -333,11 +333,11 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
               err.name === 'ConstraintNotSatisfiedError')
           ) {
             return await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: targetFacing },
+              video: { facingMode: { ideal: targetFacing } },
               audio: false,
             }).catch(() =>
               navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 960 } },
+                video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } },
                 audio: false,
               }).catch(() => navigator.mediaDevices.getUserMedia({ video: true, audio: false }))
             );

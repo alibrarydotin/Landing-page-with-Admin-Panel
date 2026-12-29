@@ -134,7 +134,9 @@ export function LayoutShell({
   const [logoError, setLogoError] = useState(false);
   const [outletMenuOpen, setOutletMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileHeaderMenuOpen, setMobileHeaderMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const mobileHeaderMenuRef = useRef<HTMLDivElement | null>(null);
 
   const adminDisplayName = userProfile?.displayName || 'Prabhat Kumar Jaiswal';
   const adminInitials = adminDisplayName
@@ -148,6 +150,9 @@ export function LayoutShell({
     function handleOutside(e: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setOutletMenuOpen(false);
+      }
+      if (mobileHeaderMenuRef.current && !mobileHeaderMenuRef.current.contains(e.target as Node)) {
+        setMobileHeaderMenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleOutside);
@@ -548,7 +553,7 @@ export function LayoutShell({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
         <header className="bg-light-surface-container-lowest border-b border-light-outline-variant/60 px-3 sm:px-4 lg:px-6 oms-safe-top sticky top-0 z-30">
-          <div className="py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="py-2 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 sm:flex-initial">
             <button
               type="button"
@@ -561,9 +566,16 @@ export function LayoutShell({
               </span>
             </button>
             <h1 className="font-headline text-lg sm:text-2xl leading-snug text-light-on-surface truncate min-w-0">
-              {activeModule === 'custom-page' && activeCustomPage
-                ? activeCustomPage.title
-                : MODULE_TITLES[activeModule]}
+              {activeModule === 'custom-page' && activeCustomPage ? (
+                activeCustomPage.title
+              ) : activeModule === 'attendance' ? (
+                <>
+                  <span className="sm:hidden">AI Face Attendance</span>
+                  <span className="hidden sm:inline">{MODULE_TITLES[activeModule]}</span>
+                </>
+              ) : (
+                MODULE_TITLES[activeModule]
+              )}
             </h1>
             {isStoreOwner && activeRole !== 'Store Owner' && (
               <button
@@ -576,7 +588,128 @@ export function LayoutShell({
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-1.5 sm:gap-2.5 w-full xl:w-auto min-w-0">
+          {/* Mobile (<640px) Compact Expandable Quick Actions Menu */}
+          <div className="relative sm:hidden shrink-0" ref={mobileHeaderMenuRef}>
+            <button
+              type="button"
+              onClick={() => setMobileHeaderMenuOpen((v) => !v)}
+              aria-expanded={mobileHeaderMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Open quick actions menu"
+              className="relative inline-flex items-center justify-center w-9 h-9 rounded-full bg-light-surface-container-low border border-light-outline-variant/60 text-light-primary hover:bg-light-surface-container transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                more_vert
+              </span>
+              {pendingDirectivesForMe.length > 0 && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-light-secondary ring-2 ring-light-surface-container-lowest" />
+              )}
+            </button>
+
+            {mobileHeaderMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-60 rounded-2xl bg-light-surface-container-lowest border border-light-outline-variant/70 shadow-xl py-1.5 z-50"
+              >
+                {allowedModulesForActiveRole.includes('storefront-preview') && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileHeaderMenuOpen(false);
+                        openStorefrontSection('home');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
+                        web
+                      </span>
+                      <span>Landing Page</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileHeaderMenuOpen(false);
+                        openStorefrontSection('account');
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
+                    >
+                      {storefrontAccount?.avatarUrl ? (
+                        <img
+                          src={storefrontAccount.avatarUrl}
+                          alt={storefrontAccount.name}
+                          className="w-5 h-5 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
+                          account_circle
+                        </span>
+                      )}
+                      <span>
+                        {storefrontAccount
+                          ? `${storefrontAccount.name.split(' ')[0]}'s Profile`
+                          : 'User Profile'}
+                      </span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileHeaderMenuOpen(false);
+                    setQuickChatChannel(
+                      pendingDirectivesForMe.length > 0 ? 'owner-directives' : 'all-team'
+                    );
+                    setQuickChatOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
+                      {pendingDirectivesForMe.length > 0 ? 'notifications_active' : 'forum'}
+                    </span>
+                    <span>Team Chat</span>
+                  </span>
+                  {pendingDirectivesForMe.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-light-secondary text-white font-mono text-[10px] font-bold">
+                      {pendingDirectivesForMe.length}
+                    </span>
+                  )}
+                </button>
+                <div className="my-1 border-t border-light-outline-variant/40" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileHeaderMenuOpen(false);
+                    setIsCampaignModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-bold text-light-primary hover:bg-light-surface-container-low cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    campaign
+                  </span>
+                  <span>+ New Campaign</span>
+                </button>
+                {activeModule === 'attendance' && (
+                  <>
+                    <div className="my-1 border-t border-light-outline-variant/40" />
+                    <div className="px-3.5 py-2 flex items-center gap-2 text-[11px] text-light-on-surface-variant">
+                      <span className="material-symbols-outlined text-[16px] text-light-primary shrink-0" aria-hidden="true">
+                        {isOutletLocked ? 'lock' : 'storefront'}
+                      </span>
+                      <span className="truncate font-medium">{currentOutletLabel}</span>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className={`${activeModule === 'attendance' ? 'hidden sm:flex' : 'flex'} flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-1.5 sm:gap-2.5 w-full xl:w-auto min-w-0`}>
             {/* Interactive Outlet Selector (Branch-Locked for Non-Owner Staff) */}
             {isOutletLocked ? (
               <div
@@ -693,8 +826,8 @@ export function LayoutShell({
               </div>
             )}
 
-            {/* Single Compact Horizontal Scrollable Action Strip on Mobile (<640px) */}
-            <div className="flex overflow-x-auto no-scrollbar sm:overflow-visible sm:flex-wrap items-center gap-2 sm:gap-2 w-full sm:w-auto pb-0.5 sm:pb-0">
+            {/* Desktop/Tablet Action Strip (collapsed into mobile menu on <640px) */}
+            <div className="hidden sm:flex sm:overflow-visible sm:flex-wrap items-center gap-2 w-auto">
               {/* Quick Access: Live Landing Page & User Account Profile */}
               {allowedModulesForActiveRole.includes('storefront-preview') && (
                 <>

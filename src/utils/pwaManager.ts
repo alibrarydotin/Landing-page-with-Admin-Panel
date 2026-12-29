@@ -21,15 +21,27 @@ export function subscribePWAUpdate(listener: UpdateListener): () => void {
 }
 
 export function applyServiceWorkerUpdate(): void {
-  if (currentWaitingWorker) {
-    currentWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  const waiting = currentWaitingWorker || swRegistration?.waiting || null;
+  if (waiting) {
+    currentWaitingWorker = null;
+    notifyListeners();
+    try {
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+    } catch {
+      // Fallback below handles immediate reload
+    }
+    window.setTimeout(() => {
+      if (!refreshing) {
+        refreshing = true;
+        window.location.reload();
+      }
+    }, 600);
     return;
   }
-  if (swRegistration?.waiting) {
-    swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
-    return;
+  if (!refreshing) {
+    refreshing = true;
+    window.location.reload();
   }
-  window.location.reload();
 }
 
 export function registerServiceWorker(): void {

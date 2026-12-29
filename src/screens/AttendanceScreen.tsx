@@ -1687,9 +1687,9 @@ function AttendanceDashboardInner() {
   }
 
   return (
-    <div className="flex flex-col gap-3 sm:gap-5 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] min-w-0 w-full">
-      {/* Top Banner (Compact on Mobile so Live Camera stays above the fold) */}
-      <div className="order-1 rounded-2xl sm:rounded-3xl bg-gradient-to-br from-[#2C160C] via-[#3B1F14] to-[#561A30] p-3 sm:p-6 text-[#FBF6EE] shadow-lg border border-[#D4A359]/20 min-w-0 overflow-hidden">
+    <div className="flex flex-col gap-2.5 sm:gap-5 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] min-w-0 w-full">
+      {/* Top Banner (Below Live Camera on mobile Live tab so camera + status card fit on one screen) */}
+      <div className={`${tab === 'live' ? 'order-3 sm:order-1' : 'order-1'} rounded-2xl sm:rounded-3xl bg-gradient-to-br from-[#2C160C] via-[#3B1F14] to-[#561A30] p-3 sm:p-6 text-[#FBF6EE] shadow-lg border border-[#D4A359]/20 min-w-0 overflow-hidden`}>
         <div className="flex flex-col gap-2.5 sm:gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.16em] text-[#D4A359]">
@@ -1940,7 +1940,7 @@ function AttendanceDashboardInner() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="order-2 sm:order-3 flex overflow-x-auto no-scrollbar whitespace-nowrap items-center gap-1.5 rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-1.5 max-w-full min-w-0">
+      <div className="order-1 sm:order-3 flex overflow-x-auto no-scrollbar whitespace-nowrap items-center gap-1 sm:gap-1.5 rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-1 sm:p-1.5 max-w-full min-w-0">
         {(
           [
             { key: 'live', label: 'Live Attendance', icon: ScanFace },
@@ -1962,7 +1962,7 @@ function AttendanceDashboardInner() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`shrink-0 min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+            className={`shrink-0 min-h-[34px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold transition cursor-pointer ${
               tab === key
                 ? 'bg-[#2C160C] text-[#FBF6EE] shadow-sm'
                 : 'text-[#4E342E] hover:bg-[#F5ECE0]'
@@ -1975,7 +1975,7 @@ function AttendanceDashboardInner() {
       </div>
 
       {loading && (
-        <div className="order-3 sm:order-4 flex items-center justify-center py-12 text-sm text-[#6D4C41]">
+        <div className="order-2 sm:order-4 flex items-center justify-center py-12 text-sm text-[#6D4C41]">
           <Loader2 className="h-5 w-5 animate-spin mr-2 text-[#C98E40]" />
           Loading attendance console…
         </div>
@@ -1983,20 +1983,20 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 1: LIVE ATTENDANCE ---------------- */}
       {!loading && tab === 'live' && (
-        <div className="order-3 sm:order-4 grid gap-4 sm:gap-6 lg:grid-cols-12 min-w-0 w-full">
-          <div className="lg:col-span-7 space-y-3 sm:space-y-4 min-w-0 w-full">
-            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-3.5 sm:p-5 shadow-sm space-y-3 sm:space-y-4 w-full min-w-0 overflow-hidden">
-              <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2.5 min-w-0">
+        <div className="order-2 sm:order-4 grid gap-3 sm:gap-6 lg:grid-cols-12 min-w-0 w-full">
+          <div className="lg:col-span-7 space-y-2.5 sm:space-y-4 min-w-0 w-full">
+            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-2.5 sm:p-5 shadow-sm space-y-2 sm:space-y-4 w-full min-w-0 overflow-hidden">
+              <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-sm sm:text-base font-bold text-[#2C160C] break-words">Live AI Recognition Camera</h2>
-                  <p className="text-[11px] sm:text-xs text-[#6D4C41] break-words">
+                  <h2 className="text-sm sm:text-base font-bold text-[#2C160C] truncate">Live AI Recognition Camera</h2>
+                  <p className="hidden sm:block text-xs text-[#6D4C41] break-words">
                     Auto-detects, verifies liveness, matches encrypted 128-D embeddings on server, and logs Check-In / Check-Out.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAttendanceModeOn((v) => !v)}
-                  className={`shrink-0 rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                  className={`shrink-0 rounded-xl px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                     attendanceModeOn
                       ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                       : 'bg-[#EFE5D8] text-[#3E2723] hover:bg-[#E4D5C2]'
@@ -2013,7 +2013,7 @@ function AttendanceDashboardInner() {
                 overlayLabel={overlayLabel}
                 overlayTone={overlayTone}
                 autoStart={attendanceModeOn}
-                aspectClass="w-full max-w-md mx-auto aspect-[3/4] sm:aspect-[4/3] max-h-[62dvh]"
+                aspectClass="w-full max-w-sm lg:max-w-lg mx-auto aspect-[3/4] lg:aspect-[4/3] max-h-[54dvh] lg:max-h-[62dvh]"
                 scanning={attendanceModeOn && cameraActive && modelsReady}
                 flashTick={liveFlashTick}
                 guidePose={
@@ -2030,7 +2030,7 @@ function AttendanceDashboardInner() {
 
               {/* Live status bar */}
               <div
-                className={`w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-2xl border px-3.5 sm:px-4 py-3 text-xs flex items-start gap-2.5 ${
+                className={`w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-2xl border px-3 sm:px-4 py-2 sm:py-3 text-xs flex items-start gap-2 sm:gap-2.5 ${
                   overlayTone === 'ok'
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
                     : overlayTone === 'error'
@@ -2056,7 +2056,7 @@ function AttendanceDashboardInner() {
                       Challenge: {challengePrompt}
                     </p>
                   )}
-                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] opacity-80">
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] opacity-80">
                     <span className="whitespace-nowrap">Blinks: {liveBlinkCount}</span>
                     <span className="whitespace-nowrap">Head Motion: {liveMotionOk ? 'Detected' : 'Waiting'}</span>
                     <span className="whitespace-nowrap">Enrolled Staff: {enrolledActiveCount} / {activeEmployeesList.length}</span>
