@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Maximize2 } from 'lucide-react';
 import {
@@ -15,13 +15,13 @@ interface DreamyCloudMomentsCarouselProps {
 }
 
 const STARDUST_DOTS = [
-  { top: '12%', left: '14%', size: 4, delay: 0 },
-  { top: '22%', left: '84%', size: 5, delay: 0.7 },
-  { top: '38%', left: '8%', size: 3.5, delay: 1.4 },
-  { top: '52%', left: '91%', size: 4, delay: 2.1 },
-  { top: '70%', left: '16%', size: 3, delay: 0.4 },
-  { top: '66%', left: '82%', size: 4.5, delay: 1.8 },
-  { top: '16%', left: '52%', size: 3, delay: 2.5 },
+  { top: '10%', left: '10%', size: 4, delay: 0 },
+  { top: '18%', left: '88%', size: 4.5, delay: 0.7 },
+  { top: '38%', left: '4%', size: 3.5, delay: 1.4 },
+  { top: '48%', left: '94%', size: 4, delay: 2.1 },
+  { top: '76%', left: '6%', size: 3, delay: 0.4 },
+  { top: '72%', left: '92%', size: 4, delay: 1.8 },
+  { top: '6%', left: '50%', size: 3.5, delay: 2.5 },
 ];
 
 export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProps> = ({
@@ -34,13 +34,16 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [paused, setPaused] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
 
   const safePhotos = useMemo(
     () =>
-      photos.filter((p) => Boolean(p && p.url)).map((p) => ({
-        ...p,
-        resolvedUrl: resolveSafeInviteImageUrl(p.url),
-      })),
+      photos
+        .filter((p) => Boolean(p && p.url))
+        .map((p) => ({
+          ...p,
+          resolvedUrl: resolveSafeInviteImageUrl(p.url),
+        })),
     [photos]
   );
 
@@ -68,65 +71,87 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
     setActiveIndex(idx);
   };
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    setPaused(true);
+    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const startX = touchStartXRef.current;
+    const endX = e.changedTouches[0]?.clientX ?? null;
+    touchStartXRef.current = null;
+    if (startX !== null && endX !== null && safePhotos.length > 1) {
+      const dx = endX - startX;
+      if (Math.abs(dx) > 40) {
+        if (dx < 0) {
+          setDirection(1);
+          setActiveIndex((prev) => (prev + 1) % safePhotos.length);
+        } else {
+          setDirection(-1);
+          setActiveIndex((prev) => (prev - 1 + safePhotos.length) % safePhotos.length);
+        }
+      }
+    }
+    window.setTimeout(() => setPaused(false), 1200);
+  };
+
   return (
     <section
-      className="px-4 sm:px-6 py-7 sm:py-9 relative overflow-hidden"
-      aria-label="Cherished Moments — Dreamy Cloud Showcase"
+      className="px-4 sm:px-6 py-8 sm:py-10 relative overflow-hidden"
+      aria-label="Cherished Moments — Royal Mughal Arch Showcase"
     >
-      <div className="max-w-[340px] sm:max-w-sm mx-auto flex flex-col items-center gap-4">
-        {/* Compact Couture Eyebrow & Title */}
+      <div className="w-full max-w-[340px] sm:max-w-[380px] mx-auto flex flex-col items-center gap-5">
+        {/* Couture Eyebrow & Serif Heading */}
         <div className="text-center space-y-1">
-          <div className="flex items-center justify-center gap-2">
+          <div className="flex items-center justify-center gap-2.5">
             <span
               aria-hidden="true"
-              className="h-px w-7"
-              style={{ background: `linear-gradient(to right, transparent, ${theme.accent})` }}
+              className="h-px w-8"
+              style={{
+                background: `linear-gradient(to right, transparent, ${theme.accent})`,
+              }}
             />
             <p
-              className="text-[10px] font-semibold uppercase tracking-[0.26em]"
+              className="text-[10px] font-semibold uppercase tracking-[0.28em]"
               style={{ color: theme.coverBg }}
             >
               Cherished Moments
             </p>
             <span
               aria-hidden="true"
-              className="h-px w-7"
-              style={{ background: `linear-gradient(to left, transparent, ${theme.accent})` }}
+              className="h-px w-8"
+              style={{
+                background: `linear-gradient(to left, transparent, ${theme.accent})`,
+              }}
             />
           </div>
           <h3
-            className="text-xl sm:text-2xl font-bold leading-snug"
+            className="text-2xl sm:text-[28px] font-bold leading-snug"
             style={{
               fontFamily: '"Playfair Display", Georgia, serif',
               color: theme.ink,
             }}
           >
-            Dreamy Cloud Showcase
+            Our Favourite Frames
           </h3>
         </div>
 
-        {/* Ethereal Organic Cloud-Mask 3D Cine Stage */}
+        {/* Royal Mughal Arch Portrait Stage */}
         <div
-          className="relative w-full py-5 px-2 select-none"
+          className="relative w-full py-2 select-none"
           onMouseEnter={() => setPaused(true)}
           onMouseLeave={() => setPaused(false)}
-          onTouchStart={() => setPaused(true)}
-          onTouchEnd={() => {
-            window.setTimeout(() => setPaused(false), 1200);
-          }}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
           style={{ perspective: '1100px' }}
         >
-          {/* Ambient warm ivory + gold aura behind cloud silhouette */}
+          {/* Soft Non-Intrusive Golden Radial Halo Behind Arch */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 rounded-full blur-2xl opacity-75"
-            style={{
-              background:
-                'radial-gradient(ellipse at 50% 54%, rgba(223,185,115,0.34) 0%, rgba(255,248,236,0.72) 48%, transparent 76%)',
-            }}
+            className="pointer-events-none absolute -inset-4 rounded-t-[180px] rounded-b-[36px] blur-2xl bg-[#D8B26E]/15"
           />
 
-          {/* Floating Golden Stardust Sparkles */}
+          {/* Subtle Floating Golden Stardust Particles */}
           {STARDUST_DOTS.map((dot, idx) => (
             <motion.span
               key={idx}
@@ -136,7 +161,7 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
                   ? undefined
                   : {
                       y: [0, -7, 0],
-                      opacity: [0.25, 0.92, 0.25],
+                      opacity: [0.22, 0.88, 0.22],
                       scale: [0.85, 1.25, 0.85],
                     }
               }
@@ -157,69 +182,70 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
                 width: `${dot.size}px`,
                 height: `${dot.size}px`,
                 background:
-                  'radial-gradient(circle, #FFF8DC 0%, #DFB973 65%, transparent 100%)',
-                boxShadow: '0 0 8px rgba(223,185,115,0.85)',
+                  'radial-gradient(circle, #FFF8DC 0%, #D8B26E 65%, transparent 100%)',
+                boxShadow: '0 0 8px rgba(216,178,110,0.8)',
               }}
             />
           ))}
 
-          {/* Drifting Rear Ivory Cloud Mist Lobe Left */}
-          <motion.div
+          {/* Small Decorative Crown Diamond Finial at Arch Apex */}
+          <div
             aria-hidden="true"
-            animate={prefersReduced ? undefined : { x: [-6, 8, -6], y: [0, -4, 0] }}
-            transition={
-              prefersReduced
-                ? undefined
-                : { duration: 9, repeat: Infinity, ease: 'easeInOut' }
-            }
-            className="pointer-events-none absolute -left-4 top-6 w-28 h-28 rounded-full blur-xl opacity-80 z-0"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(255,252,245,0.95) 0%, rgba(244,232,208,0.55) 55%, transparent 78%)',
-            }}
-          />
-          {/* Drifting Rear Ivory Cloud Mist Lobe Right */}
-          <motion.div
-            aria-hidden="true"
-            animate={prefersReduced ? undefined : { x: [6, -8, 6], y: [0, 4, 0] }}
-            transition={
-              prefersReduced
-                ? undefined
-                : { duration: 10.5, repeat: Infinity, ease: 'easeInOut' }
-            }
-            className="pointer-events-none absolute -right-4 top-10 w-32 h-32 rounded-full blur-xl opacity-80 z-0"
-            style={{
-              background:
-                'radial-gradient(circle, rgba(255,252,245,0.95) 0%, rgba(235,214,173,0.48) 55%, transparent 78%)',
-            }}
-          />
+            className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5"
+          >
+            <span className="h-px w-6 bg-gradient-to-r from-transparent to-[#D8B26E]" />
+            <span className="w-2.5 h-2.5 rotate-45 bg-[#FAF3E8] border border-[#D8B26E] shadow-xs" />
+            <span className="h-px w-6 bg-gradient-to-l from-transparent to-[#D8B26E]" />
+          </div>
 
-          {/* Main Organic Cloud-Mask Frame Button (Tap -> Full-Res Lightbox) */}
+          {/* Symmetrical Royal Mughal Arch Frame (Tap -> Full-Res Lightbox) */}
           <button
             type="button"
             onClick={() => onSelectPhoto(activeIndex)}
             aria-label={`View ${current.caption || coupleTitle} full-screen`}
-            className="group relative z-10 block w-full aspect-[4/5] mx-auto cursor-pointer focus:outline-none focus-visible:ring-2"
+            className="group relative z-10 block w-full max-w-[340px] sm:max-w-[380px] aspect-[4/5] mx-auto rounded-t-[160px] rounded-b-3xl overflow-hidden border border-[#D8B26E]/70 ring-1 ring-[#D8B26E]/30 ring-offset-4 ring-offset-[#FAF3E8] shadow-[0_24px_52px_-20px_rgba(30,6,13,0.38)] cursor-pointer focus:outline-none focus-visible:ring-2"
             style={{
-              borderRadius: '48% 52% 45% 55% / 38% 36% 64% 62%',
-              boxShadow:
-                '0 22px 48px -18px rgba(43,9,18,0.34), 0 0 0 1.5px rgba(223,185,115,0.55), 0 0 28px rgba(255,248,232,0.9)',
-              backgroundColor: theme.coverBgDeep,
-              overflow: 'hidden',
+              backgroundColor: '#1E060D',
               transformStyle: 'preserve-3d',
             }}
           >
-            {/* Inner Gold Hairline Cloud Rim */}
+            {/* Delicate Inner Champagne-Gold Hairline Arch Frame */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-[6px] z-20 transition-opacity duration-500"
-              style={{
-                borderRadius: '47% 53% 44% 56% / 37% 35% 65% 63%',
-                border: '1px solid rgba(243,223,180,0.48)',
-              }}
+              className="pointer-events-none absolute inset-[7px] z-20 rounded-t-[153px] rounded-b-[18px] border border-[#F3DFB4]/35"
             />
 
-            {/* 3D Cine Auto-Dissolve Photo Slide */}
+            {/* Subtle Bottom-Left & Bottom-Right Corner Floral Filigree Accents */}
+            <svg
+              viewBox="0 0 28 28"
+              fill="none"
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-2 left-2 z-20 w-6 h-6 text-[#E8CE96]/80"
+            >
+              <path
+                d="M2 26 V12 C2 7 5 4 9 4 M2 26 H16 C21 26 24 23 24 19"
+                stroke="currentColor"
+                strokeWidth="1"
+                strokeLinecap="round"
+              />
+              <circle cx="5.5" cy="22.5" r="1.4" fill="currentColor" />
+            </svg>
+            <svg
+              viewBox="0 0 28 28"
+              fill="none"
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-2 right-2 z-20 w-6 h-6 -scale-x-100 text-[#E8CE96]/80"
+            >
+              <path
+                d="M2 26 V12 C2 7 5 4 9 4 M2 26 H16 C21 26 24 23 24 19"
+                stroke="currentColor"
+                strokeWidth="1"
+                strokeLinecap="round"
+              />
+              <circle cx="5.5" cy="22.5" r="1.4" fill="currentColor" />
+            </svg>
+
+            {/* 3D Crossfade + Subtle Ken Burns Zoom Slides */}
             <AnimatePresence initial={false} mode="sync">
               <motion.div
                 key={current.id}
@@ -228,8 +254,8 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
                     ? { opacity: 0 }
                     : {
                         opacity: 0,
-                        rotateY: direction >= 0 ? 18 : -18,
-                        z: -65,
+                        rotateY: direction >= 0 ? 14 : -14,
+                        z: -50,
                         scale: 1.0,
                       }
                 }
@@ -240,7 +266,7 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
                         opacity: 1,
                         rotateY: 0,
                         z: 0,
-                        scale: 1.07,
+                        scale: 1.06,
                       }
                 }
                 exit={
@@ -248,15 +274,15 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
                     ? { opacity: 0 }
                     : {
                         opacity: 0,
-                        rotateY: direction >= 0 ? -16 : 16,
-                        z: -50,
-                        scale: 1.09,
+                        rotateY: direction >= 0 ? -12 : 12,
+                        z: -40,
+                        scale: 1.08,
                       }
                 }
                 transition={{
-                  opacity: { duration: 0.9, ease: [0.22, 1, 0.36, 1] },
-                  rotateY: { duration: 1.05, ease: [0.22, 1, 0.36, 1] },
-                  z: { duration: 1.05, ease: [0.22, 1, 0.36, 1] },
+                  opacity: { duration: 0.85, ease: [0.22, 1, 0.36, 1] },
+                  rotateY: { duration: 1.0, ease: [0.22, 1, 0.36, 1] },
+                  z: { duration: 1.0, ease: [0.22, 1, 0.36, 1] },
                   scale: { duration: 4.5, ease: 'linear' },
                 }}
                 className="absolute inset-0 w-full h-full"
@@ -274,43 +300,26 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
               </motion.div>
             </AnimatePresence>
 
-            {/* Ethereal Bottom Cloud Mist Fade Inside Frame */}
+            {/* High-Contrast Velvet Bottom-to-Top Gradient Scrim Inside Flat Base */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] z-10"
-              style={{
-                background:
-                  'linear-gradient(to top, rgba(251,245,236,0.98) 0%, rgba(251,245,236,0.72) 34%, rgba(251,245,236,0.18) 68%, transparent 100%)',
-              }}
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] z-10 bg-gradient-to-t from-[#1E060D]/85 via-[#1E060D]/30 to-transparent"
             />
 
-            {/* Soft Top Edge Pearl Mist */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-[16%] z-10"
-              style={{
-                background:
-                  'linear-gradient(to bottom, rgba(255,252,245,0.42) 0%, transparent 100%)',
-              }}
-            />
-
-            {/* Expand Lightbox Cue on Hover */}
+            {/* Subtle Top Expand Cue */}
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute top-4 right-5 z-20 w-7 h-7 rounded-full bg-black/32 backdrop-blur-xs border border-[#F3DFB4]/50 text-[#FFF8EC] flex items-center justify-center opacity-70 group-hover:opacity-100 transition-opacity"
+              className="pointer-events-none absolute top-9 right-10 z-20 w-7 h-7 rounded-full bg-[#1E060D]/45 backdrop-blur-xs border border-[#F3DFB4]/50 text-[#FAF3E8] flex items-center justify-center opacity-75 group-hover:opacity-100 transition-opacity"
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </span>
 
-            {/* Soft Caption Inside Lower Cloud Mist */}
+            {/* Crisp Unclipped Caption Above Centered Pearl Pagination Space */}
             {current.caption && (
-              <div className="pointer-events-none absolute inset-x-6 bottom-8 z-20 text-center">
+              <div className="pointer-events-none absolute inset-x-0 bottom-10 z-20">
                 <p
-                  className="text-xs italic font-medium leading-snug line-clamp-2"
-                  style={{
-                    color: theme.ink,
-                    fontFamily: '"Playfair Display", Georgia, serif',
-                  }}
+                  className="text-sm italic text-[#FAF3E8] text-center px-6 leading-snug line-clamp-2 drop-shadow-[0_2px_6px_rgba(0,0,0,0.55)]"
+                  style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
                 >
                   {current.caption}
                 </p>
@@ -318,44 +327,10 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
             )}
           </button>
 
-          {/* Foreground Overlapping Cloud Mist Puffs Along Bottom Edge */}
-          <motion.div
-            aria-hidden="true"
-            animate={prefersReduced ? undefined : { x: [-5, 5, -5] }}
-            transition={
-              prefersReduced
-                ? undefined
-                : { duration: 8, repeat: Infinity, ease: 'easeInOut' }
-            }
-            className="pointer-events-none absolute -bottom-1 left-2 right-2 h-16 z-20 flex items-end justify-center"
-          >
-            <span
-              className="w-24 h-12 rounded-full blur-md -mr-6"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(255,252,247,0.92) 0%, rgba(246,235,214,0.6) 60%, transparent 100%)',
-              }}
-            />
-            <span
-              className="w-36 h-14 rounded-full blur-md"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(255,253,249,0.96) 0%, rgba(242,226,196,0.52) 64%, transparent 100%)',
-              }}
-            />
-            <span
-              className="w-24 h-12 rounded-full blur-md -ml-6"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(255,252,247,0.92) 0%, rgba(246,235,214,0.6) 60%, transparent 100%)',
-              }}
-            />
-          </motion.div>
-
-          {/* Tiny Glowing Pearl Indicator Dots Tucked Into Lower Cloud Mist */}
+          {/* Centered Pearl Pagination Dots Resting Cleanly Inside Arch Base */}
           {safePhotos.length > 1 && (
             <div
-              className="relative z-30 -mt-5 flex items-center justify-center gap-2"
+              className="relative z-30 -mt-7 flex items-center justify-center gap-2"
               role="tablist"
               aria-label="Couple moments slides"
             >
@@ -371,13 +346,13 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
                     onClick={() => handleSelectDot(idx)}
                     className="rounded-full transition-all duration-300 cursor-pointer"
                     style={{
-                      width: active ? '18px' : '7px',
+                      width: active ? '20px' : '7px',
                       height: '7px',
-                      backgroundColor: active ? '#FFF9EB' : 'rgba(197,154,75,0.48)',
-                      border: `1px solid ${active ? '#DFB973' : 'rgba(255,248,232,0.75)'}`,
+                      backgroundColor: active ? '#FAF3E8' : 'rgba(250,243,232,0.42)',
+                      border: `1px solid ${active ? '#D8B26E' : 'rgba(250,243,232,0.65)'}`,
                       boxShadow: active
-                        ? '0 0 10px rgba(223,185,115,0.95), 0 0 4px rgba(255,255,255,0.95)'
-                        : '0 1px 4px rgba(43,9,18,0.18)',
+                        ? '0 0 10px rgba(216,178,110,0.9), 0 0 4px rgba(255,255,255,0.85)'
+                        : '0 1px 4px rgba(0,0,0,0.35)',
                     }}
                   />
                 );
@@ -386,8 +361,11 @@ export const DreamyCloudMomentsCarousel: React.FC<DreamyCloudMomentsCarouselProp
           )}
         </div>
 
-        <p className="text-[10px] tracking-[0.2em] uppercase" style={{ color: theme.inkMuted }}>
-          Tap cloud frame to view full-res · {paused ? 'Paused' : 'Auto-play 4.5s'}
+        <p
+          className="text-[10px] tracking-[0.2em] uppercase pt-2"
+          style={{ color: theme.inkMuted }}
+        >
+          Tap arch frame to view full-res · {paused ? 'Paused' : 'Auto-play 4.5s'}
         </p>
       </div>
     </section>
