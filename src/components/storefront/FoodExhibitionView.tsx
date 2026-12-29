@@ -26,9 +26,11 @@ import {
   StoreSettings,
 } from '../../types/oms';
 import { BulkPrefillState, CustomerProfile, STORE_LOCATION } from '../../types/storefront';
+import { auth } from '../../firebase';
 import {
   createExhibitionPass,
   encodeExhibitionQrPayload,
+  rememberMyPassId,
 } from '../../services/exhibitionPassService';
 import { ExhibitionQrCode } from '../exhibition/ExhibitionQrCode';
 import { OptimizedImage } from '../OptimizedImage';
@@ -166,8 +168,9 @@ export function FoodExhibitionView({
     setSubmittingPass(true);
     setPassSyncWarning(null);
 
+    let createdPass: ExhibitionPassDoc | null = null;
     try {
-      const createdPass = await createExhibitionPass({
+      createdPass = await createExhibitionPass({
         editionTitle: config.editionTitle,
         venueName: config.venueName,
         eventDate: config.eventDate,
@@ -196,6 +199,9 @@ export function FoodExhibitionView({
         fullName: fullName.trim(),
         phone: phone.trim(),
         email: email.trim() || undefined,
+        userId: auth.currentUser?.uid || undefined,
+        linkedPassId: createdPass?.passId,
+        qrDataUrl: createdPass?.qrDataUrl,
         brandOrHouse:
           modalMode === 'Taste Presenter Application'
             ? brandOrHouse.trim() || 'Independent Culinary Creator'
@@ -206,6 +212,8 @@ export function FoodExhibitionView({
         preferredSlot,
         notes: notes.trim() || undefined,
       });
+      if (created?.id) rememberMyPassId(created.id);
+      if (createdPass?.passId) rememberMyPassId(createdPass.passId);
       setConfirmedReg(created);
       setBrandOrHouse('');
       setDishToPresent('');
@@ -833,7 +841,7 @@ export function FoodExhibitionView({
                     Pass ID: {confirmedPass?.passId || confirmedReg.id}
                   </p>
                   <h4 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
-                    {confirmedReg.kind} Ready
+                    Pass &amp; QR Generated!
                   </h4>
                   <p className="text-xs sm:text-sm text-[#52443D] mt-1.5 leading-relaxed">
                     Show this QR code at the gate. When scanned by our team, a live{' '}
@@ -842,24 +850,37 @@ export function FoodExhibitionView({
                   </p>
                 </div>
 
-                {confirmedPass && (
-                  <div className="rounded-2xl bg-[#FAF6F0] border border-[#D7C2B9] p-4 flex flex-col items-center gap-2.5">
-                    <ExhibitionQrCode
-                      value={encodeExhibitionQrPayload(confirmedPass)}
-                      size={168}
-                      alt={`QR Pass ${confirmedPass.passId}`}
-                    />
-                    <p className="font-mono text-sm font-bold text-[#411902] tracking-wider">
-                      {confirmedPass.passId}
-                    </p>
-                    <p className="text-xs text-[#52443D]">
-                      {confirmedPass.fullName} · {confirmedPass.guestCount} guest(s) ·{' '}
-                      {confirmedPass.entryMode === 'paid'
-                        ? `Paid ₹${confirmedPass.ticketPriceInr}`
-                        : 'Free / Nisulk'}
-                    </p>
-                  </div>
-                )}
+                {(() => {
+                  const qrPassId = confirmedPass?.passId || confirmedReg.linkedPassId || confirmedReg.id;
+                  const qrName = confirmedPass?.fullName || confirmedReg.fullName;
+                  const qrPhone = confirmedPass?.phone || confirmedReg.phone;
+                  const qrGuests = confirmedPass?.guestCount || confirmedReg.guestCount;
+                  const qrImg = confirmedPass?.qrDataUrl || confirmedReg.qrDataUrl;
+                  return (
+                    <div className="rounded-2xl bg-[#FAF6F0] border border-[#D7C2B9] p-4 flex flex-col items-center gap-2.5">
+                      <ExhibitionQrCode
+                        value={encodeExhibitionQrPayload({
+                          passId: qrPassId,
+                          fullName: qrName,
+                          phone: qrPhone,
+                          guestCount: qrGuests,
+                        })}
+                        qrDataUrl={qrImg}
+                        size={172}
+                        alt={`QR Pass ${qrPassId}`}
+                      />
+                      <p className="font-mono text-sm font-bold text-[#411902] tracking-wider">
+                        {qrPassId}
+                      </p>
+                      <p className="text-xs text-[#52443D]">
+                        {qrName} · {qrGuests} guest(s) ·{' '}
+                        {confirmedPass?.entryMode === 'paid'
+                          ? `Paid ₹${confirmedPass.ticketPriceInr}`
+                          : 'Free / Nisulk'}
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 {passSyncWarning && (
                   <p className="text-[11px] text-[#92400E] bg-[#FFF8E1] border border-[#FFE082] rounded-xl px-3 py-2">
@@ -877,7 +898,7 @@ export function FoodExhibitionView({
                       }}
                       className="px-5 py-2.5 rounded-full bg-[#411902] text-white text-xs font-semibold hover:bg-[#5C2E14] transition-colors cursor-pointer"
                     >
-                      Open My Exhibition Passes
+                      View in My Profile
                     </button>
                   )}
                   {whatsappDigits && (

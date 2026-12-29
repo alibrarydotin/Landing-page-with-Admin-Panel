@@ -624,6 +624,10 @@ export interface ExhibitionRegistration {
   notes?: string;
   status: 'Pending' | 'Confirmed' | 'Checked In';
   createdAt: string;
+  confirmedAt?: string;
+  userId?: string;
+  linkedPassId?: string;
+  qrDataUrl?: string;
 }
 
 export type ExhibitionEntryMode = 'free' | 'paid';
@@ -642,6 +646,11 @@ export interface ExhibitionPassDoc {
   eventDate: string;
   eventTiming: string;
   userId?: string;
+  uid?: string;
+  registrationId?: string;
+  status?: 'pending' | 'confirmed' | 'checked_in' | 'Pending' | 'Confirmed' | 'Checked In';
+  confirmedAt?: string;
+  qrDataUrl?: string;
   fullName: string;
   phone: string;
   phoneNormalized: string;

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  BadgeCheck,
   Cake,
   Camera,
   CheckCircle2,
@@ -55,6 +56,8 @@ import {
 } from '../../types/oms';
 import {
   encodeExhibitionQrPayload,
+  isPassStatusCheckedIn,
+  isPassStatusConfirmed,
   isPassVerifiedFlagActive,
   readStoredMyPassIds,
   subscribeUserExhibitionPasses,
@@ -319,15 +322,35 @@ export function AccountModal({
     return () => window.removeEventListener('oms:exhibition-pass-saved', onSaved);
   }, []);
 
-  // Real-time Firestore listener for user's Exhibition Passes (live OTP + 24h Verified Flag)
+  // Real-time Firestore listener for user's Exhibition Passes (UID + normalized phone + email across both collections)
   useEffect(() => {
-    if (!open && !firebaseUser?.uid && localPassIds.length === 0) return;
+    const resolvedPhone = userProfile?.phone || profile.phone || '';
+    const resolvedEmail = firebaseUser?.email || userProfile?.email || profile.email || '';
+    if (!open && !firebaseUser?.uid && !resolvedPhone && !resolvedEmail && localPassIds.length === 0) {
+      return;
+    }
     const unsub = subscribeUserExhibitionPasses(
-      { uid: firebaseUser?.uid, passIds: localPassIds },
+      {
+        uid: firebaseUser?.uid,
+        phone: resolvedPhone,
+        email: resolvedEmail,
+        passIds: localPassIds,
+        isStaff: isAuthorizedAdmin,
+      },
       setMyExhibitionPasses
     );
     return () => unsub();
-  }, [open, firebaseUser?.uid, localPassIds]);
+  }, [
+    open,
+    firebaseUser?.uid,
+    firebaseUser?.email,
+    userProfile?.phone,
+    userProfile?.email,
+    profile.phone,
+    profile.email,
+    localPassIds,
+    isAuthorizedAdmin,
+  ]);
 
   // Refresh 24h verified badge expiry check every 30s while modal is open
   useEffect(() => {
@@ -1178,6 +1201,9 @@ export function AccountModal({
                 myExhibitionPasses.map((pass) => {
                   const flagActive = isPassVerifiedFlagActive(pass, liveFlagTickMs);
                   const otpLive = pass.scanStatus === 'otp_requested' && Boolean(pass.activeOtp);
+                  const organizerConfirmed =
+                    isPassStatusConfirmed(pass.status) || isPassStatusCheckedIn(pass.status);
+                  const checkedIn = isPassStatusCheckedIn(pass.status) || pass.scanStatus === 'verified';
                   return (
                     <article
                       key={pass.passId}
@@ -1193,21 +1219,33 @@ export function AccountModal({
                           </p>
                         </div>
                         <span
-                          className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold whitespace-nowrap ${
-                            flagActive
+                          className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold whitespace-nowrap inline-flex items-center gap-1 ${
+                            flagActive || checkedIn
                               ? 'bg-[#1E6B43] text-white'
                               : otpLive
                                 ? 'bg-[#F59E0B] text-[#1D140E]'
-                                : 'bg-white/15 text-[#F5D8A8]'
+                                : organizerConfirmed
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-white/15 text-[#F5D8A8]'
                           }`}
                         >
-                          {flagActive
-                            ? 'Verified Entry'
-                            : otpLive
-                              ? 'OTP Ready — Read to Admin'
-                              : pass.entryMode === 'paid'
-                                ? `Paid Pass · ₹${pass.ticketPriceInr}`
-                                : 'Free / Nisulk Pass'}
+                          {flagActive || checkedIn ? (
+                            <>
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>Verified Entry</span>
+                            </>
+                          ) : otpLive ? (
+                            <span>OTP Ready — Read to Admin</span>
+                          ) : organizerConfirmed ? (
+                            <>
+                              <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>Confirmed by Organizer</span>
+                            </>
+                          ) : pass.entryMode === 'paid' ? (
+                            <span>Paid Pass · ₹{pass.ticketPriceInr}</span>
+                          ) : (
+                            <span>Free / Nisulk Pass</span>
+                          )}
                         </span>
                       </div>
 
@@ -1219,10 +1257,30 @@ export function AccountModal({
                           />
                         )}
 
+                        {organizerConfirmed && (
+                          <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                              <BadgeCheck className="w-4 h-4 shrink-0 text-emerald-600" />
+                              <span>Confirmed by Organizer</span>
+                            </span>
+                            {pass.confirmedAt && (
+                              <span className="font-mono text-[10.5px] text-emerald-700/90">
+                                {new Date(pass.confirmedAt).toLocaleString('en-IN', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
                         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
                           <div className="flex flex-col items-center gap-2 shrink-0">
                             <ExhibitionQrCode
                               value={encodeExhibitionQrPayload(pass)}
+                              qrDataUrl={pass.qrDataUrl}
                               size={156}
                               alt={`QR Code for ${pass.passId}`}
                             />

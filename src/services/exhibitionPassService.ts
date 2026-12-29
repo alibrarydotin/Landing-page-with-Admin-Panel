@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import {
   collection,
   doc,
@@ -23,10 +24,13 @@ import {
   ExhibitionEntryMode,
   ExhibitionPassDoc,
   ExhibitionPassEntryLog,
+  ExhibitionRegistration,
+  FoodExhibitionConfig,
 } from '../types/oms';
 
 export const EXHIBITION_PASSES_COLLECTION = 'exhibitionPasses';
 export const LS_MY_EXHIBITION_PASS_IDS = 'oms_my_exhibition_pass_ids_v1';
+export const LS_MY_EXHIBITION_PASS_CACHE = 'oms_my_exhibition_pass_cache_v1';
 export const VERIFIED_FLAG_DURATION_MS = 24 * 60 * 60 * 1000;
 
 const PASS_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -61,8 +65,18 @@ export function generateUnique6DigitOtp(existingActiveOtps: Set<string>): string
   return fallback;
 }
 
-export function normalizePhone10(phone: string): string {
-  return (phone || '').replace(/[^\d]/g, '').slice(-10);
+export function normalizePhone10(phone?: string | null): string {
+  return (phone || '').replace(/[^\d]/g, '').replace(/^0+/, '').slice(-10);
+}
+
+export function isPassStatusConfirmed(status?: string | null): boolean {
+  const normalized = String(status || '').trim().toLowerCase().replace(/\s+/g, '_');
+  return normalized === 'confirmed';
+}
+
+export function isPassStatusCheckedIn(status?: string | null): boolean {
+  const normalized = String(status || '').trim().toLowerCase().replace(/\s+/g, '_');
+  return normalized === 'checked_in';
 }
 
 export function isPassVerifiedFlagActive(
@@ -103,7 +117,10 @@ export function readStoredMyPassIds(): string[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === 'string' && /^OMS-EXH-[A-Z0-9]{6}$/.test(x))
+      ? parsed.filter(
+          (x): x is string =>
+            typeof x === 'string' && /^(OMS-EXH-[A-Z0-9]{6}|EXH-[A-Z0-9]+)$/.test(x)
+        )
       : [];
   } catch {
     return [];
@@ -113,7 +130,7 @@ export function readStoredMyPassIds(): string[] {
 export function rememberMyPassId(passId: string): void {
   try {
     const clean = passId.trim().toUpperCase();
-    if (!/^OMS-EXH-[A-Z0-9]{6}$/.test(clean)) return;
+    if (!/^(OMS-EXH-[A-Z0-9]{6}|EXH-[A-Z0-9]+)$/.test(clean)) return;
     const prev = readStoredMyPassIds().filter((id) => id !== clean);
     const next = [clean, ...prev].slice(0, 30);
     localStorage.setItem(LS_MY_EXHIBITION_PASS_IDS, JSON.stringify(next));
@@ -125,19 +142,64 @@ export function rememberMyPassId(passId: string): void {
   }
 }
 
+export function readCachedMyPasses(): ExhibitionPassDoc[] {
+  try {
+    const raw = localStorage.getItem(LS_MY_EXHIBITION_PASS_CACHE);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as ExhibitionPassDoc[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function cacheMyPassLocally(pass: ExhibitionPassDoc): void {
+  try {
+    const prev = readCachedMyPasses().filter((p) => p.passId !== pass.passId);
+    const next = [pass, ...prev].slice(0, 20);
+    localStorage.setItem(LS_MY_EXHIBITION_PASS_CACHE, JSON.stringify(next));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('oms:exhibition-pass-saved', { detail: pass.passId }));
+    }
+  } catch {
+    // Ignore storage quota issues gracefully
+  }
+}
+
 export function extractPassIdFromScanText(raw: string): string | null {
   const text = (raw || '').trim().toUpperCase();
   const match = text.match(/OMS-EXH-[A-Z0-9]{6}/);
   return match ? match[0] : null;
 }
 
-export function encodeExhibitionQrPayload(pass: Pick<ExhibitionPassDoc, 'passId' | 'fullName' | 'guestCount'>): string {
+export function encodeExhibitionQrPayload(
+  pass: Pick<ExhibitionPassDoc, 'passId' | 'fullName' | 'phone' | 'guestCount'>
+): string {
   return JSON.stringify({
-    type: 'OMS_EXHIBITION_PASS',
     passId: pass.passId,
     name: pass.fullName,
+    phone: pass.phone,
     guests: pass.guestCount,
+    type: 'OMS_EXHIBITION_PASS',
   });
+}
+
+export async function generateExhibitionQrDataUrl(
+  pass: Pick<ExhibitionPassDoc, 'passId' | 'fullName' | 'phone' | 'guestCount'>
+): Promise<string> {
+  try {
+    return await QRCode.toDataURL(encodeExhibitionQrPayload(pass), {
+      width: 260,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#261105',
+        light: '#FFFDF9',
+      },
+    });
+  } catch {
+    return '';
+  }
 }
 
 function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPassDoc {
@@ -157,9 +219,26 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
     eventDate: String(data.eventDate || ''),
     eventTiming: String(data.eventTiming || ''),
     userId: typeof data.userId === 'string' && data.userId ? data.userId : undefined,
+    uid: typeof data.uid === 'string' && data.uid ? data.uid : undefined,
+    registrationId:
+      typeof data.registrationId === 'string' && data.registrationId
+        ? data.registrationId
+        : undefined,
+    status:
+      typeof data.status === 'string' && data.status
+        ? (data.status as ExhibitionPassDoc['status'])
+        : undefined,
+    confirmedAt:
+      typeof data.confirmedAt === 'string' && data.confirmedAt
+        ? data.confirmedAt
+        : typeof data.confirmedAtIso === 'string' && data.confirmedAtIso
+          ? data.confirmedAtIso
+          : undefined,
+    qrDataUrl:
+      typeof data.qrDataUrl === 'string' && data.qrDataUrl ? data.qrDataUrl : undefined,
     fullName: String(data.fullName || ''),
     phone: String(data.phone || ''),
-    phoneNormalized: String(data.phoneNormalized || ''),
+    phoneNormalized: String(data.phoneNormalized || normalizePhone10(String(data.phone || ''))),
     email: typeof data.email === 'string' && data.email ? data.email : undefined,
     city: String(data.city || 'Renukoot'),
     guestCount: Math.max(1, Number(data.guestCount) || 1),
@@ -190,6 +269,85 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
   };
 }
 
+function mapRegistrationToPassDoc(
+  reg: ExhibitionRegistration,
+  config?: Partial<FoodExhibitionConfig> | null
+): ExhibitionPassDoc {
+  const passId = (reg.linkedPassId || reg.id).trim().toUpperCase();
+  const checkedIn = isPassStatusCheckedIn(reg.status);
+  const confirmed = isPassStatusConfirmed(reg.status);
+  return {
+    passId,
+    registrationId: reg.id,
+    editionTitle: config?.editionTitle || 'The Grand Artisanal Food Exhibition',
+    venueName: config?.venueName || 'Renukoot',
+    eventDate: config?.eventDate || '',
+    eventTiming: config?.eventTiming || '',
+    ...(reg.userId ? { userId: reg.userId } : {}),
+    status: checkedIn ? 'checked_in' : confirmed ? 'confirmed' : 'pending',
+    ...(reg.confirmedAt ? { confirmedAt: reg.confirmedAt } : {}),
+    ...(reg.qrDataUrl ? { qrDataUrl: reg.qrDataUrl } : {}),
+    fullName: reg.fullName || '',
+    phone: reg.phone || '',
+    phoneNormalized: normalizePhone10(reg.phone),
+    ...(reg.email ? { email: reg.email } : {}),
+    city: 'Renukoot',
+    guestCount: Math.max(1, Number(reg.guestCount) || 1),
+    visitorType: reg.kind || 'VIP Visitor Pass',
+    preferredSlot: reg.preferredSlot || '06:00 PM – 08:00 PM',
+    entryMode: config?.entryMode === 'paid' ? 'paid' : 'free',
+    ticketPriceInr:
+      config?.entryMode === 'paid' ? Math.max(0, Number(config?.ticketPriceInr) || 0) : 0,
+    paymentConfirmed: confirmed || checkedIn || config?.entryMode !== 'paid',
+    ...(reg.notes ? { notes: reg.notes } : {}),
+    scanStatus: checkedIn ? 'verified' : 'registered',
+    entries: [],
+    verifiedFlagActive: false,
+    createdAtIso: reg.createdAt || new Date().toISOString(),
+    updatedAtIso: reg.confirmedAt || reg.createdAt || new Date().toISOString(),
+  };
+}
+
+function mergePassRecords(
+  primary: ExhibitionPassDoc,
+  secondary: ExhibitionPassDoc
+): ExhibitionPassDoc {
+  const statusRank = (s?: string) =>
+    isPassStatusCheckedIn(s) ? 3 : isPassStatusConfirmed(s) ? 2 : 1;
+  const pickStatus =
+    statusRank(primary.status) >= statusRank(secondary.status)
+      ? primary.status || secondary.status
+      : secondary.status || primary.status;
+
+  return {
+    ...secondary,
+    ...primary,
+    userId: primary.userId || secondary.userId,
+    uid: primary.uid || secondary.uid,
+    registrationId: primary.registrationId || secondary.registrationId,
+    status: pickStatus,
+    confirmedAt: primary.confirmedAt || secondary.confirmedAt,
+    qrDataUrl: primary.qrDataUrl || secondary.qrDataUrl,
+    email: primary.email || secondary.email,
+    phone: primary.phone || secondary.phone,
+    phoneNormalized:
+      primary.phoneNormalized ||
+      secondary.phoneNormalized ||
+      normalizePhone10(primary.phone || secondary.phone),
+    entries:
+      primary.entries && primary.entries.length > 0 ? primary.entries : secondary.entries || [],
+    verifiedFlagActive: primary.verifiedFlagActive || secondary.verifiedFlagActive,
+    verifiedExpiresAt: primary.verifiedExpiresAt || secondary.verifiedExpiresAt,
+    activeOtp: primary.activeOtp || secondary.activeOtp,
+    scanStatus:
+      primary.scanStatus === 'verified' || secondary.scanStatus === 'verified'
+        ? 'verified'
+        : primary.scanStatus === 'otp_requested' || secondary.scanStatus === 'otp_requested'
+          ? 'otp_requested'
+          : 'registered',
+  };
+}
+
 export interface CreateExhibitionPassInput {
   editionTitle: string;
   venueName: string;
@@ -215,6 +373,18 @@ export async function createExhibitionPass(
   const passId = generateExhibitionPassId();
   const nowIso = new Date().toISOString();
   const uid = auth.currentUser?.uid;
+  const fullName = input.fullName.trim();
+  const phone = input.phone.trim();
+  const phoneNormalized = normalizePhone10(phone);
+  const guestCount = Math.max(1, Math.min(20, Math.round(input.guestCount) || 1));
+
+  const qrDataUrl = await generateExhibitionQrDataUrl({
+    passId,
+    fullName,
+    phone,
+    guestCount,
+  });
+
   const passDoc: ExhibitionPassDoc = {
     passId,
     editionTitle: input.editionTitle.trim() || 'The Grand Artisanal Food Exhibition',
@@ -222,12 +392,14 @@ export async function createExhibitionPass(
     eventDate: input.eventDate.trim(),
     eventTiming: input.eventTiming.trim(),
     ...(uid ? { userId: uid } : {}),
-    fullName: input.fullName.trim(),
-    phone: input.phone.trim(),
-    phoneNormalized: normalizePhone10(input.phone),
+    status: 'pending',
+    ...(qrDataUrl ? { qrDataUrl } : {}),
+    fullName,
+    phone,
+    phoneNormalized,
     ...(input.email?.trim() ? { email: input.email.trim() } : {}),
     city: input.city.trim() || 'Renukoot',
-    guestCount: Math.max(1, Math.min(20, Math.round(input.guestCount) || 1)),
+    guestCount,
     visitorType: input.visitorType.trim() || 'VIP Visitor',
     preferredSlot: input.preferredSlot.trim() || '06:00 PM – 08:00 PM',
     entryMode: input.entryMode,
@@ -242,6 +414,10 @@ export async function createExhibitionPass(
     updatedAtIso: nowIso,
   };
 
+  // Always cache locally & remember passId immediately so QR displays in Profile even offline
+  rememberMyPassId(passId);
+  cacheMyPassLocally(passDoc);
+
   try {
     const ref = doc(db, EXHIBITION_PASSES_COLLECTION, passId);
     await setDoc(ref, {
@@ -249,13 +425,61 @@ export async function createExhibitionPass(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    rememberMyPassId(passId);
     return passDoc;
   } catch (error) {
     logFirestoreError(error, OperationType.CREATE, `${EXHIBITION_PASSES_COLLECTION}/${passId}`);
-    // Save local pass ID so user sees their generated QR immediately even if rules pending publish
-    rememberMyPassId(passId);
-    throw error;
+    return passDoc;
+  }
+}
+
+export async function syncExhibitionPassConfirmationToCloud(params: {
+  registration: ExhibitionRegistration;
+  status: 'Confirmed' | 'Checked In' | 'Pending';
+  confirmedAtIso?: string;
+}): Promise<void> {
+  const targetStatus =
+    params.status === 'Checked In'
+      ? 'checked_in'
+      : params.status === 'Confirmed'
+        ? 'confirmed'
+        : 'pending';
+  const nowIso = params.confirmedAtIso || new Date().toISOString();
+  const phone10 = normalizePhone10(params.registration.phone);
+  const candidateIds = new Set<string>();
+
+  if (
+    params.registration.linkedPassId &&
+    /^OMS-EXH-[A-Z0-9]{6}$/i.test(params.registration.linkedPassId)
+  ) {
+    candidateIds.add(params.registration.linkedPassId.toUpperCase());
+  }
+
+  try {
+    if (candidateIds.size === 0 && phone10.length === 10) {
+      const q = query(
+        collection(db, EXHIBITION_PASSES_COLLECTION),
+        where('phoneNormalized', '==', phone10),
+        limit(20)
+      );
+      const snap = await getDocs(q);
+      snap.forEach((docSnap) => candidateIds.add(docSnap.id));
+    }
+
+    await Promise.all(
+      Array.from(candidateIds).map(async (passId) => {
+        const ref = doc(db, EXHIBITION_PASSES_COLLECTION, passId);
+        await updateDoc(ref, {
+          status: targetStatus,
+          ...(targetStatus === 'confirmed'
+            ? { confirmedAt: serverTimestamp(), confirmedAtIso: nowIso }
+            : {}),
+          updatedAtIso: nowIso,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      })
+    );
+  } catch {
+    // Non-fatal: workspaceModules/catering already carries authoritative registration status
   }
 }
 
@@ -276,21 +500,104 @@ export async function fetchExhibitionPassById(
 }
 
 export function subscribeUserExhibitionPasses(
-  opts: { uid?: string | null; passIds?: string[] },
+  opts: {
+    uid?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    passIds?: string[];
+    isStaff?: boolean;
+  },
   onChange: (passes: ExhibitionPassDoc[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  const byId = new Map<string, ExhibitionPassDoc>();
+  const cloudById = new Map<string, ExhibitionPassDoc>();
+  const cateringById = new Map<string, ExhibitionPassDoc>();
+  const localById = new Map<string, ExhibitionPassDoc>();
+  const linkedDocUnsubs = new Map<string, () => void>();
   const unsubs: Array<() => void> = [];
 
+  const uid = opts.uid?.trim() || '';
+  const phone10 = normalizePhone10(opts.phone);
+  const emailLower = (opts.email || '').trim().toLowerCase();
+  const explicitIds = new Set(
+    (opts.passIds || []).map((id) => id.trim().toUpperCase()).filter(Boolean)
+  );
+
+  const matchesUser = (pass: ExhibitionPassDoc): boolean => {
+    const pId = (pass.passId || '').trim().toUpperCase();
+    const regId = (pass.registrationId || '').trim().toUpperCase();
+    if (explicitIds.has(pId) || (regId && explicitIds.has(regId))) return true;
+    if (uid && (pass.userId === uid || pass.uid === uid)) return true;
+    if (phone10.length === 10) {
+      const passPhone10 = normalizePhone10(pass.phone || pass.phoneNormalized);
+      if (passPhone10.length === 10 && passPhone10 === phone10) return true;
+    }
+    if (emailLower && pass.email && pass.email.trim().toLowerCase() === emailLower) {
+      return true;
+    }
+    return false;
+  };
+
   const emit = () => {
-    const list = Array.from(byId.values()).sort((a, b) =>
+    const merged = new Map<string, ExhibitionPassDoc>();
+
+    // Seed with local cached passes that match this user or browser
+    localById.forEach((p, id) => {
+      if (matchesUser(p) || explicitIds.has(id.toUpperCase())) {
+        merged.set(id, p);
+      }
+    });
+
+    // Merge catering module registrations (authoritative status for Admin Mark Confirmed & legacy EXH-* passes)
+    cateringById.forEach((p, id) => {
+      const existing = merged.get(id);
+      merged.set(id, existing ? mergePassRecords(p, existing) : p);
+    });
+
+    // Merge dedicated exhibitionPasses docs (authoritative for live OTP, entries, 24h Verified Flag)
+    cloudById.forEach((p, id) => {
+      const existing = merged.get(id);
+      merged.set(id, existing ? mergePassRecords(p, existing) : p);
+    });
+
+    const list = Array.from(merged.values()).sort((a, b) =>
       b.createdAtIso.localeCompare(a.createdAtIso)
     );
     onChange(list);
   };
 
-  const uid = opts.uid?.trim() || '';
+  const ensurePassDocListener = (passId: string) => {
+    const clean = passId.trim().toUpperCase();
+    if (!/^OMS-EXH-[A-Z0-9]{6}$/.test(clean) || linkedDocUnsubs.has(clean)) return;
+    const ref = doc(db, EXHIBITION_PASSES_COLLECTION, clean);
+    const unsub = onSnapshot(
+      ref,
+      (snap) => {
+        if (snap.exists()) {
+          cloudById.set(snap.id, mapDocToPass(snap.id, snap.data() as Record<string, unknown>));
+        } else {
+          cloudById.delete(clean);
+        }
+        emit();
+      },
+      () => {
+        // Non-fatal if doc doesn't exist yet or rules pending
+      }
+    );
+    linkedDocUnsubs.set(clean, unsub);
+  };
+
+  // 1. Seed local cached passes immediately for instant frame-1 QR display
+  for (const cached of readCachedMyPasses()) {
+    if (matchesUser(cached) || explicitIds.has(cached.passId.toUpperCase())) {
+      localById.set(cached.passId, cached);
+    }
+  }
+  if (localById.size > 0) {
+    emit();
+  }
+
+  // 2. Listen to dedicated exhibitionPasses collection by userId
   if (uid) {
     const q = query(
       collection(db, EXHIBITION_PASSES_COLLECTION),
@@ -301,10 +608,11 @@ export function subscribeUserExhibitionPasses(
       onSnapshot(
         q,
         (snap) => {
-          const seenFromQuery = new Set<string>();
           snap.forEach((docSnap) => {
-            seenFromQuery.add(docSnap.id);
-            byId.set(docSnap.id, mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>));
+            cloudById.set(
+              docSnap.id,
+              mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>)
+            );
           });
           emit();
         },
@@ -316,38 +624,104 @@ export function subscribeUserExhibitionPasses(
     );
   }
 
-  const uniquePassIds = Array.from(
-    new Set((opts.passIds || []).map((id) => id.trim().toUpperCase()))
-  )
-    .filter((id) => /^OMS-EXH-[A-Z0-9]{6}$/.test(id))
-    .slice(0, 20);
-
-  for (const passId of uniquePassIds) {
-    const ref = doc(db, EXHIBITION_PASSES_COLLECTION, passId);
+  // 3. For Staff/Admins, also query exhibitionPasses by normalized 10-digit phone & email
+  if (opts.isStaff && phone10.length === 10) {
+    const qPhone = query(
+      collection(db, EXHIBITION_PASSES_COLLECTION),
+      where('phoneNormalized', '==', phone10),
+      limit(30)
+    );
     unsubs.push(
       onSnapshot(
-        ref,
+        qPhone,
         (snap) => {
-          if (snap.exists()) {
-            byId.set(snap.id, mapDocToPass(snap.id, snap.data() as Record<string, unknown>));
-          } else {
-            byId.delete(passId);
-          }
+          snap.forEach((docSnap) => {
+            cloudById.set(
+              docSnap.id,
+              mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>)
+            );
+          });
           emit();
         },
-        (err) => {
-          logFirestoreError(err, OperationType.GET, `${EXHIBITION_PASSES_COLLECTION}/${passId}`);
-        }
+        () => {}
+      )
+    );
+  }
+  if (opts.isStaff && emailLower) {
+    const qEmail = query(
+      collection(db, EXHIBITION_PASSES_COLLECTION),
+      where('email', '==', opts.email!.trim()),
+      limit(30)
+    );
+    unsubs.push(
+      onSnapshot(
+        qEmail,
+        (snap) => {
+          snap.forEach((docSnap) => {
+            cloudById.set(
+              docSnap.id,
+              mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>)
+            );
+          });
+          emit();
+        },
+        () => {}
       )
     );
   }
 
-  if (unsubs.length === 0) {
+  // 4. Listen directly to known explicit OMS-EXH-* pass IDs
+  const uniquePassIds = Array.from(explicitIds)
+    .filter((id) => /^OMS-EXH-[A-Z0-9]{6}$/.test(id))
+    .slice(0, 20);
+  for (const passId of uniquePassIds) {
+    ensurePassDocListener(passId);
+  }
+
+  // 5. Real-time sync from workspaceModules/catering (captures Admin Mark Confirmed & EXH-* passes!)
+  const cateringRef = doc(db, 'workspaceModules', 'catering');
+  unsubs.push(
+    onSnapshot(
+      cateringRef,
+      (snap) => {
+        cateringById.clear();
+        if (snap.exists()) {
+          const data = snap.data() as {
+            payload?: {
+              foodExhibitionConfig?: Partial<FoodExhibitionConfig>;
+              exhibitionRegistrations?: ExhibitionRegistration[];
+            };
+          };
+          const regs = Array.isArray(data?.payload?.exhibitionRegistrations)
+            ? data.payload!.exhibitionRegistrations!
+            : [];
+          const cfg = data?.payload?.foodExhibitionConfig || null;
+          for (const reg of regs) {
+            const mapped = mapRegistrationToPassDoc(reg, cfg);
+            if (matchesUser(mapped)) {
+              cateringById.set(mapped.passId, mapped);
+              if (reg.linkedPassId) {
+                ensurePassDocListener(reg.linkedPassId);
+              }
+            }
+          }
+        }
+        emit();
+      },
+      () => {
+        // Non-fatal offline fallback
+      }
+    )
+  );
+
+  if (!uid && uniquePassIds.length === 0 && phone10.length !== 10 && !emailLower && localById.size === 0) {
     onChange([]);
   }
 
   return () => {
     for (const u of unsubs) u();
+    linkedDocUnsubs.forEach((u) => u());
+    linkedDocUnsubs.clear();
   };
 }
 

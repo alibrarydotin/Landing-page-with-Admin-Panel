@@ -1,11 +1,14 @@
 import React, { useRef, useState } from 'react';
 import {
+  BadgeCheck,
   Building2,
   ChefHat,
+  Clock,
   ExternalLink,
   ImagePlus,
   Plus,
   QrCode,
+  ShieldCheck,
   Sparkles,
   Ticket,
   Trash2,
@@ -1915,17 +1918,14 @@ export function FoodExhibitionAdminScreen() {
           ) : (
             <div className="divide-y divide-light-outline-variant/40">
               {exhibitionRegistrations.map((reg) => {
-                const nextStatus: ExhibitionRegistration['status'] =
-                  reg.status === 'Pending'
-                    ? 'Confirmed'
-                    : reg.status === 'Confirmed'
-                      ? 'Checked In'
-                      : 'Confirmed';
+                const rawStatus = String(reg.status || '').trim().toLowerCase();
+                const isCheckedIn = rawStatus === 'checked in' || rawStatus === 'checked_in';
+                const isConfirmed = rawStatus === 'confirmed';
                 const digits = (reg.phone || '').replace(/[^\d]/g, '');
                 return (
                   <div
                     key={reg.id}
-                    className="p-gutter-lg flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-light-surface-bright transition-colors"
+                    className="p-4 sm:p-gutter-lg flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 hover:bg-light-surface-bright transition-colors"
                   >
                     <div className="min-w-0 flex-1 flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1935,35 +1935,66 @@ export function FoodExhibitionAdminScreen() {
                         <span className="text-xs font-semibold text-light-secondary">
                           · {reg.kind}
                         </span>
-                        <span className="text-xs font-semibold text-success">
+                        <span
+                          className={`text-xs font-semibold ${
+                            isCheckedIn
+                              ? 'text-sky-700'
+                              : isConfirmed
+                                ? 'text-emerald-700'
+                                : 'text-amber-700'
+                          }`}
+                        >
                           · {reg.status}
                         </span>
                         <OrderDateTimeBadge value={reg.createdAt} recordId={reg.id} />
                       </div>
-                      <p className="font-title text-title-md text-light-on-surface">
+                      <p className="font-title text-title-md text-light-on-surface break-words">
                         {reg.fullName}{' '}
                         <span className="font-mono text-xs font-normal text-light-on-surface-variant">
                           ({reg.phone} · {reg.guestCount} guests · {reg.preferredSlot})
                         </span>
                       </p>
                       {reg.brandOrHouse && (
-                        <p className="text-xs text-light-primary font-medium">
+                        <p className="text-xs text-light-primary font-medium break-words">
                           House: {reg.brandOrHouse} — Dish: {reg.dishToPresent}
                         </p>
                       )}
                       {reg.notes && (
-                        <p className="text-xs text-light-on-surface-variant">{reg.notes}</p>
+                        <p className="text-xs text-light-on-surface-variant break-words">{reg.notes}</p>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => updateExhibitionRegistrationStatus(reg.id, nextStatus)}
-                        className="px-3.5 py-1.5 rounded-full bg-light-primary text-light-on-primary text-xs font-semibold hover:bg-light-primary-container cursor-pointer"
-                      >
-                        Mark {nextStatus}
-                      </button>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 md:shrink-0">
+                      {isCheckedIn ? (
+                        <span
+                          className="bg-sky-50 text-sky-700 border border-sky-200 text-xs font-semibold px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap"
+                          title="Visitor pass is already confirmed and checked in at the gate"
+                        >
+                          <ShieldCheck className="w-4 h-4 shrink-0 text-sky-600" />
+                          Confirmed · Checked In
+                        </span>
+                      ) : isConfirmed ? (
+                        <span
+                          className="bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-semibold px-3.5 py-1.5 rounded-full inline-flex items-center gap-1.5 whitespace-nowrap"
+                          title={
+                            reg.confirmedAt
+                              ? `Confirmed on ${new Date(reg.confirmedAt).toLocaleString('en-IN')}`
+                              : 'Pass confirmed'
+                          }
+                        >
+                          <BadgeCheck className="w-4 h-4 shrink-0 text-emerald-600" />
+                          Confirmed
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => updateExhibitionRegistrationStatus(reg.id, 'Confirmed')}
+                          className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-sm inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                        >
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          Mark Confirmed
+                        </button>
+                      )}
                       {digits.length >= 10 && (
                         <a
                           href={`https://wa.me/${digits.length === 10 ? `91${digits}` : digits}?text=${encodeURIComponent(
@@ -1971,7 +2002,7 @@ export function FoodExhibitionAdminScreen() {
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3.5 py-1.5 rounded-full bg-success text-on-success text-xs font-semibold hover:opacity-95"
+                          className="px-3.5 py-1.5 rounded-full bg-success text-on-success text-xs font-semibold hover:opacity-95 whitespace-nowrap"
                         >
                           WhatsApp Pass
                         </a>
@@ -1980,7 +2011,7 @@ export function FoodExhibitionAdminScreen() {
                         type="button"
                         onClick={() => deleteExhibitionRegistration(reg.id)}
                         aria-label={`Delete ${reg.id}`}
-                        className="p-1.5 rounded-full text-light-error hover:bg-light-error-container/50 cursor-pointer"
+                        className="p-1.5 rounded-full text-light-error hover:bg-light-error-container/50 cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

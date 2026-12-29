@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 
 interface ExhibitionQrCodeProps {
   value: string;
+  qrDataUrl?: string;
   size?: number;
   className?: string;
   alt?: string;
@@ -10,16 +11,21 @@ interface ExhibitionQrCodeProps {
 
 export function ExhibitionQrCode({
   value,
+  qrDataUrl,
   size = 200,
   className = '',
   alt = 'Exhibition Entry QR Code',
 }: ExhibitionQrCodeProps) {
-  const [dataUrl, setDataUrl] = useState<string>('');
+  const [generatedUrl, setGeneratedUrl] = useState<string>('');
 
   useEffect(() => {
+    if (qrDataUrl) {
+      setGeneratedUrl(qrDataUrl);
+      return;
+    }
     let active = true;
     QRCode.toDataURL(value, {
-      width: size * 2,
+      width: Math.max(260, size * 2),
       margin: 2,
       errorCorrectionLevel: 'M',
       color: {
@@ -28,17 +34,19 @@ export function ExhibitionQrCode({
       },
     })
       .then((url) => {
-        if (active) setDataUrl(url);
+        if (active) setGeneratedUrl(url);
       })
       .catch(() => {
-        if (active) setDataUrl('');
+        if (active) setGeneratedUrl('');
       });
     return () => {
       active = false;
     };
-  }, [value, size]);
+  }, [value, qrDataUrl, size]);
 
-  if (!dataUrl) {
+  const resolvedUrl = qrDataUrl || generatedUrl;
+
+  if (!resolvedUrl) {
     return (
       <div
         className={`flex items-center justify-center rounded-xl bg-[#FAF3E8] border border-[#D7C2B9] text-xs text-[#6E5C53] ${className}`}
@@ -51,7 +59,7 @@ export function ExhibitionQrCode({
 
   return (
     <img
-      src={dataUrl}
+      src={resolvedUrl}
       alt={alt}
       width={size}
       height={size}

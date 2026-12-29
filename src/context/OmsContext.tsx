@@ -115,6 +115,7 @@ import {
   INITIAL_FOOD_EXHIBITION_CONFIG,
   INITIAL_MASTER_CHEFS,
 } from '../data/foodExhibitionSeed';
+import { syncExhibitionPassConfirmationToCloud } from '../services/exhibitionPassService';
 import {
   INITIAL_CAKE_EXAMPLES,
   INITIAL_CAKE_MATERIALS,
@@ -4253,12 +4254,32 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     id: string,
     status: ExhibitionRegistration['status']
   ) => {
+    const nowIso = new Date().toISOString();
+    let updatedTarget: ExhibitionRegistration | null = null;
     setData((prev) => ({
       ...prev,
-      exhibitionRegistrations: prev.exhibitionRegistrations.map((r) =>
-        r.id === id ? { ...r, status } : r
-      ),
+      exhibitionRegistrations: prev.exhibitionRegistrations.map((r) => {
+        if (r.id !== id) return r;
+        const isConfirming = status === 'Confirmed';
+        const next: ExhibitionRegistration = {
+          ...r,
+          status,
+          ...(isConfirming ? { confirmedAt: r.confirmedAt || nowIso } : {}),
+        };
+        updatedTarget = next;
+        return next;
+      }),
     }));
+    window.setTimeout(() => void syncDirtyRef.current(), 15);
+    window.setTimeout(() => {
+      if (updatedTarget) {
+        void syncExhibitionPassConfirmationToCloud({
+          registration: updatedTarget,
+          status,
+          confirmedAtIso: nowIso,
+        });
+      }
+    }, 20);
     showToast(`Updated registration ${id} → ${status}`);
   };
 
