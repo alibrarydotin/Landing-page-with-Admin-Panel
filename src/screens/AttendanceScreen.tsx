@@ -1687,19 +1687,19 @@ function AttendanceDashboardInner() {
   }
 
   return (
-    <div className="space-y-6 pb-10">
-      {/* Top Banner */}
-      <div className="rounded-3xl bg-gradient-to-br from-[#2C160C] via-[#3B1F14] to-[#561A30] p-4 sm:p-6 text-[#FBF6EE] shadow-lg border border-[#D4A359]/20">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div className="flex flex-col gap-3 sm:gap-5 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] min-w-0 w-full">
+      {/* Top Banner (Compact on Mobile so Live Camera stays above the fold) */}
+      <div className="order-1 rounded-2xl sm:rounded-3xl bg-gradient-to-br from-[#2C160C] via-[#3B1F14] to-[#561A30] p-3 sm:p-6 text-[#FBF6EE] shadow-lg border border-[#D4A359]/20 min-w-0 overflow-hidden">
+        <div className="flex flex-col gap-2.5 sm:gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D4A359]">
-              <ScanFace className="h-4 w-4 shrink-0" />
-              <span>One More Scoop · AI Face Recognition Attendance</span>
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.16em] text-[#D4A359]">
+              <ScanFace className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <span className="break-words">One More Scoop · AI Face Attendance</span>
             </div>
-            <h1 className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight break-words">
-              Automated PC Webcam Attendance Console
+            <h1 className="mt-1 text-lg sm:text-2xl leading-snug font-bold tracking-tight break-words">
+              AI Face Recognition Attendance
             </h1>
-            <p className="mt-1 text-xs text-[#FBF6EE]/75">
+            <p className="mt-0.5 text-[11px] sm:text-xs text-[#FBF6EE]/75 hidden sm:block">
               Zero WhatsApp OTP · Zero QR codes · Zero staff phones · Server-side 128-D embedding verification ({FACE_MODEL_LICENSE})
             </p>
           </div>
@@ -1801,7 +1801,7 @@ function AttendanceDashboardInner() {
         </div>
 
         {/* Status pills strip */}
-        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px] text-[#FBF6EE]/85 border-t border-white/10 pt-3">
+        <div className="mt-2.5 sm:mt-4 flex flex-wrap items-center gap-x-2.5 sm:gap-x-3 gap-y-1.5 text-[10px] sm:text-[11px] text-[#FBF6EE]/85 border-t border-white/10 pt-2 sm:pt-3">
           <span className="inline-flex items-center gap-1.5">
             {modelsReady ? (
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
@@ -1887,10 +1887,10 @@ function AttendanceDashboardInner() {
 
       {/* Emergency Override Banner (Owner Turned Sub-Admin Face Lock OFF) */}
       {adminSecurity?.emergencyBypassEnabled && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/70 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-xs">
-          <div className="flex items-center gap-2.5">
+        <div className="order-1 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/70 bg-amber-50 px-4 py-3 text-xs text-amber-950 shadow-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
             <ShieldOff className="h-4 w-4 text-amber-700 shrink-0" />
-            <span>
+            <span className="break-words min-w-0">
               <strong>Emergency Override Active:</strong> Sub-Admin Face Lock is temporarily{' '}
               <span className="font-bold underline">INACTIVE</span> (by{' '}
               {adminSecurity.emergencyBypassByEmail || 'Owner'}). Other staff can mark attendance smoothly. Re-activate Face Lock from{' '}
@@ -1903,7 +1903,7 @@ function AttendanceDashboardInner() {
       {/* Inline Toast */}
       {toast && (
         <div
-          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium shadow-sm ${
+          className={`order-1 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-medium shadow-sm ${
             toast.tone === 'ok'
               ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
               : toast.tone === 'warn'
@@ -1922,8 +1922,8 @@ function AttendanceDashboardInner() {
         </div>
       )}
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      {/* KPI Cards (Placed below Live Camera on mobile <640px so camera is immediately above the fold) */}
+      <div className="order-4 sm:order-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 min-w-0">
         {[
           { label: "Today's Present", value: stats?.checkedInToday ?? 0, tone: 'text-emerald-700', bg: 'bg-emerald-50/70 border-emerald-200/70' },
           { label: 'Checked Out', value: stats?.checkedOutToday ?? 0, tone: 'text-[#2C160C]', bg: 'bg-[#FFFDF9] border-[#3E2723]/10' },
@@ -1940,7 +1940,7 @@ function AttendanceDashboardInner() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex overflow-x-auto no-scrollbar whitespace-nowrap items-center gap-1.5 rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-1.5 max-w-full">
+      <div className="order-2 sm:order-3 flex overflow-x-auto no-scrollbar whitespace-nowrap items-center gap-1.5 rounded-2xl bg-[#FFFDF9] border border-[#3E2723]/10 p-1.5 max-w-full min-w-0">
         {(
           [
             { key: 'live', label: 'Live Attendance', icon: ScanFace },
@@ -1975,7 +1975,7 @@ function AttendanceDashboardInner() {
       </div>
 
       {loading && (
-        <div className="flex items-center justify-center py-12 text-sm text-[#6D4C41]">
+        <div className="order-3 sm:order-4 flex items-center justify-center py-12 text-sm text-[#6D4C41]">
           <Loader2 className="h-5 w-5 animate-spin mr-2 text-[#C98E40]" />
           Loading attendance console…
         </div>
@@ -1983,20 +1983,20 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 1: LIVE ATTENDANCE ---------------- */}
       {!loading && tab === 'live' && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-7 space-y-4">
-            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-[#2C160C]">Live AI Recognition Camera</h2>
-                  <p className="text-xs text-[#6D4C41]">
+        <div className="order-3 sm:order-4 grid gap-4 sm:gap-6 lg:grid-cols-12 min-w-0 w-full">
+          <div className="lg:col-span-7 space-y-3 sm:space-y-4 min-w-0 w-full">
+            <div className="rounded-3xl bg-[#FFFDF9] border border-[#3E2723]/10 p-3.5 sm:p-5 shadow-sm space-y-3 sm:space-y-4 w-full min-w-0 overflow-hidden">
+              <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2.5 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-sm sm:text-base font-bold text-[#2C160C] break-words">Live AI Recognition Camera</h2>
+                  <p className="text-[11px] sm:text-xs text-[#6D4C41] break-words">
                     Auto-detects, verifies liveness, matches encrypted 128-D embeddings on server, and logs Check-In / Check-Out.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAttendanceModeOn((v) => !v)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                  className={`shrink-0 rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                     attendanceModeOn
                       ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                       : 'bg-[#EFE5D8] text-[#3E2723] hover:bg-[#E4D5C2]'
@@ -2013,7 +2013,7 @@ function AttendanceDashboardInner() {
                 overlayLabel={overlayLabel}
                 overlayTone={overlayTone}
                 autoStart={attendanceModeOn}
-                aspectClass="aspect-[4/3]"
+                aspectClass="w-full max-w-md mx-auto aspect-[3/4] sm:aspect-[4/3] max-h-[62dvh]"
                 scanning={attendanceModeOn && cameraActive && modelsReady}
                 flashTick={liveFlashTick}
                 guidePose={
@@ -2030,7 +2030,7 @@ function AttendanceDashboardInner() {
 
               {/* Live status bar */}
               <div
-                className={`rounded-2xl border px-4 py-3 text-xs flex items-start gap-2.5 ${
+                className={`w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-2xl border px-3.5 sm:px-4 py-3 text-xs flex items-start gap-2.5 ${
                   overlayTone === 'ok'
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
                     : overlayTone === 'error'
@@ -2049,23 +2049,23 @@ function AttendanceDashboardInner() {
                 ) : (
                   <ScanFace className="h-4 w-4 shrink-0 mt-0.5 text-[#8B5E2E]" />
                 )}
-                <div className="flex-1">
-                  <p className="font-semibold">{recognitionBanner}</p>
+                <div className="flex-1 min-w-0 break-words whitespace-normal">
+                  <p className="font-semibold break-words whitespace-normal leading-snug">{recognitionBanner}</p>
                   {challengePrompt && (
-                    <p className="mt-1 text-[11px] font-bold text-[#6B1D3B]">
+                    <p className="mt-1 text-[11px] font-bold text-[#6B1D3B] break-words whitespace-normal">
                       Challenge: {challengePrompt}
                     </p>
                   )}
-                  <div className="mt-1.5 flex flex-wrap gap-3 text-[11px] opacity-80">
-                    <span>Blinks: {liveBlinkCount}</span>
-                    <span>Head Motion: {liveMotionOk ? 'Detected' : 'Waiting'}</span>
-                    <span>Enrolled Staff: {enrolledActiveCount} / {activeEmployeesList.length}</span>
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] opacity-80">
+                    <span className="whitespace-nowrap">Blinks: {liveBlinkCount}</span>
+                    <span className="whitespace-nowrap">Head Motion: {liveMotionOk ? 'Detected' : 'Waiting'}</span>
+                    <span className="whitespace-nowrap">Enrolled Staff: {enrolledActiveCount} / {activeEmployeesList.length}</span>
                   </div>
                 </div>
               </div>
 
               {/* Honest Anti-Spoofing Disclosure */}
-              <div className="rounded-xl bg-[#FBF6EE] border border-[#C98E40]/25 px-3.5 py-2.5 text-[11px] text-[#6D4C41]">
+              <div className="w-full min-w-0 overflow-hidden break-words whitespace-normal rounded-xl bg-[#FBF6EE] border border-[#C98E40]/25 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#6D4C41]">
                 <strong className="text-[#2C160C]">Security Transparency:</strong> Standard webcam blink &amp;
                 head-movement checks deter casual photo replay, but do not equal certified hardware 3D passive
                 anti-spoofing. Uncertain matches, similar-looking staff, or flagged glare automatically route to{' '}
@@ -2336,7 +2336,7 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 2: STAFF & FACE REGISTRATION ---------------- */}
       {!loading && tab === 'staff' && (
-        <div className="space-y-4">
+        <div className="order-3 sm:order-4 space-y-4 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[#2C160C]">Staff Directory &amp; Face Enrollment</h2>
@@ -2648,7 +2648,7 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 3: MANUAL VERIFICATION QUEUE ---------------- */}
       {!loading && tab === 'review' && (
-        <div className="grid gap-6 lg:grid-cols-12">
+        <div className="order-3 sm:order-4 grid gap-6 lg:grid-cols-12 min-w-0">
           <div className="lg:col-span-7 space-y-4">
             <div>
               <h2 className="text-base font-bold text-[#2C160C]">
@@ -2837,7 +2837,7 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 4: REPORTS, PERFORMANCE, PAYROLL & PDF/EXCEL EXPORT ---------------- */}
       {!loading && tab === 'reports' && (
-        <div className="space-y-5">
+        <div className="order-3 sm:order-4 space-y-5 min-w-0">
           <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-wrap items-end gap-3 text-xs">
               <div>
@@ -3215,7 +3215,7 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 5: REGISTERED PC ---------------- */}
       {!loading && tab === 'device' && (
-        <div className="space-y-4">
+        <div className="order-3 sm:order-4 space-y-4 min-w-0">
           <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 space-y-4">
             <div>
               <h2 className="text-base font-bold text-[#2C160C]">Authorized Attendance Admin PC</h2>
@@ -3305,7 +3305,7 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 6: BIOMETRIC SETTINGS & SHIFTS ---------------- */}
       {!loading && tab === 'settings' && policyDraft && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="order-3 sm:order-4 grid gap-6 lg:grid-cols-2 min-w-0">
           <div className="rounded-3xl border border-[#3E2723]/10 bg-[#FFFDF9] p-5 space-y-4">
             <h2 className="text-base font-bold text-[#2C160C]">Recognition &amp; Liveness Policy</h2>
             <p className="text-[11px] text-[#6D4C41]">
@@ -3488,7 +3488,7 @@ function AttendanceDashboardInner() {
 
       {/* ---------------- TAB 7: AUDIT LOGS & SECURITY ALERTS ---------------- */}
       {!loading && tab === 'audit' && (
-        <div className="space-y-6">
+        <div className="order-3 sm:order-4 space-y-6 min-w-0">
           {/* Intrusion & Failed Admin Access Evidence Panel */}
           <div className="rounded-3xl border border-rose-200 bg-[#FFFDF9] p-5 space-y-3 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">

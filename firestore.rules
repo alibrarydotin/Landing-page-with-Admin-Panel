@@ -2340,5 +2340,65 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isSignedIn();
     }
+
+    // ---------------------------------------------------------
+    // Exhibition QR Passes & Scan-Triggered OTP Gate Verification
+    // ---------------------------------------------------------
+    match /exhibitionPasses/{passId} {
+      allow get: if isValidId(passId);
+      allow list: if isStaff() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(passId) &&
+        passId.matches('^OMS-EXH-[A-Z0-9]{6}$') &&
+        incoming().passId == passId &&
+        isStr(incoming().fullName, 1, 120) &&
+        isStr(incoming().phone, 6, 30) &&
+        isNum(incoming().guestCount, 1, 20) &&
+        incoming().entryMode in ['free', 'paid'] &&
+        incoming().scanStatus == 'registered' &&
+        incoming().verifiedFlagActive == false &&
+        incoming().entries is list &&
+        incoming().entries.size() == 0;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(passId) &&
+        isStaff() &&
+        incoming().passId == existing().passId &&
+        incoming().createdAtIso == existing().createdAtIso &&
+        incoming().scanStatus in ['registered', 'otp_requested', 'verified'];
+
+      allow delete: if isAdmin() && isValidId(passId);
+    }
+
+    // ---------------------------------------------------------
+    // Interactive Digital Wedding & Event Invitations + Guest RSVPs
+    // ---------------------------------------------------------
+    match /weddingInvites/{slug} {
+      allow get: if isValidId(slug) && (
+        resource.data.published == true ||
+        resource.data.status == 'published' ||
+        isStaff()
+      );
+      allow list: if isStaff();
+
+      allow create, update: if isVerifiedUser() &&
+        isStaff() &&
+        isValidId(slug) &&
+        isStr(incoming().slug, 1, 120) &&
+        isStr(incoming().coupleTitle, 1, 140);
+
+      allow delete: if isAdmin() && isValidId(slug);
+
+      match /rsvps/{rsvpId} {
+        allow create: if isValidId(slug) &&
+          isValidId(rsvpId) &&
+          isStr(incoming().guestName, 1, 120) &&
+          isNum(incoming().guestCount, 1, 20) &&
+          incoming().attending in ['yes', 'maybe', 'no'];
+
+        allow get, list: if isVerifiedUser() && isStaff();
+        allow delete: if isAdmin() && isValidId(rsvpId);
+      }
+    }
   }
 }

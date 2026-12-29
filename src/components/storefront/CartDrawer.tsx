@@ -43,6 +43,7 @@ import { resolvePickupSlots } from '../../utils/storefrontLists';
 import {
   cleanBaseAddress,
   formatDeliveryAddress,
+  normalizeServiceAreaLabel,
   validatePromoForCart,
 } from '../../utils/storefrontStorage';
 import { StoreClosedNoticeCard } from './StoreClosedNoticeCard';
@@ -170,18 +171,20 @@ export function CartDrawer({
   }, [menuItems, decorItems, giftItems]);
 
   const pickupSlotOptions = useMemo(() => resolvePickupSlots(settings), [settings?.pickupSlots]);
-  const localityOptions = useMemo(
-    () =>
-      Array.isArray(serviceAreas) && serviceAreas.length > 0 ? serviceAreas : [...LOCAL_AREAS],
-    [serviceAreas]
-  );
+  const localityOptions = useMemo(() => {
+    const raw =
+      Array.isArray(serviceAreas) && serviceAreas.length > 0 ? serviceAreas : [...LOCAL_AREAS];
+    return Array.from(new Set(raw.map((a) => normalizeServiceAreaLabel(a))));
+  }, [serviceAreas]);
 
   const [fulfillment, setFulfillment] = useState<'delivery' | 'pickup'>('delivery');
   const [pickupSlot, setPickupSlot] = useState(() => pickupSlotOptions[0] || 'Ready in 20 mins');
   const [promoInput, setPromoInput] = useState(promoCode);
   const [customerName, setCustomerName] = useState(profile.name || '');
   const [customerPhone, setCustomerPhone] = useState(profile.phone || '');
-  const [locality, setLocality] = useState(profile.locality || localityOptions[0]);
+  const [locality, setLocality] = useState(
+    normalizeServiceAreaLabel(profile.locality || localityOptions[0])
+  );
   const [address, setAddress] = useState(() =>
     cleanBaseAddress(profile.address || '', profile.locality || localityOptions[0])
   );
@@ -201,7 +204,7 @@ export function CartDrawer({
     if (profile.address && !address) {
       setAddress(cleanBaseAddress(profile.address, profile.locality || locality));
     }
-    if (profile.locality) setLocality(profile.locality);
+    if (profile.locality) setLocality(normalizeServiceAreaLabel(profile.locality));
   }, [profile, customerName, customerPhone, address, locality]);
 
   useEffect(() => {

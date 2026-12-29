@@ -9,6 +9,8 @@ import {
   Maximize2,
   RefreshCw,
   ScanFace,
+  Sun,
+  SwitchCamera,
 } from 'lucide-react';
 import { useCamera } from '../context/CameraContext';
 import type { EnrollmentPose } from '../types/attendance';
@@ -44,12 +46,13 @@ function drawPolyline(
   vw: number,
   start: number,
   end: number,
-  closed = false
+  closed = false,
+  mirror = true
 ) {
   if (pts.length < end) return;
   ctx.beginPath();
   for (let i = start; i < end; i++) {
-    const mx = vw - pts[i].x;
+    const mx = mirror ? vw - pts[i].x : pts[i].x;
     const my = pts[i].y;
     if (i === start) ctx.moveTo(mx, my);
     else ctx.lineTo(mx, my);
@@ -65,7 +68,7 @@ export function AttendanceWebcamCapture({
   overlayLabel,
   overlayTone = 'idle',
   autoStart = true,
-  aspectClass = 'aspect-[4/3]',
+  aspectClass = 'w-full max-w-md mx-auto aspect-[3/4] sm:aspect-[4/3] max-h-[62dvh]',
   className = '',
   showControls = false,
   showScanGuide = true,
@@ -83,11 +86,16 @@ export function AttendanceWebcamCapture({
     status,
     permissionState,
     errorMessage,
+    devices,
+    facingMode,
     isActive,
     ensureStream,
+    toggleFacingMode,
     stopStream,
     attachToVideo,
   } = useCamera();
+  const isFrontCamera = facingMode !== 'environment';
+  const hasMultipleCameras = devices.length > 1;
 
   // Only auto-start when the browser already reports persistent 'granted' permission
   // so opening Face Attendance never spams repeated "Allow Camera" popups.
@@ -152,11 +160,11 @@ export function AttendanceWebcamCapture({
       ctx.lineWidth = 0.9;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      drawPolyline(ctx, overlayLandmarks, vw, JAW_RANGE[0], JAW_RANGE[1]);
-      drawPolyline(ctx, overlayLandmarks, vw, LEFT_EYE_RANGE[0], LEFT_EYE_RANGE[1], true);
-      drawPolyline(ctx, overlayLandmarks, vw, RIGHT_EYE_RANGE[0], RIGHT_EYE_RANGE[1], true);
-      drawPolyline(ctx, overlayLandmarks, vw, NOSE_RANGE[0], NOSE_RANGE[1]);
-      drawPolyline(ctx, overlayLandmarks, vw, LIPS_RANGE[0], LIPS_RANGE[1], true);
+      drawPolyline(ctx, overlayLandmarks, vw, JAW_RANGE[0], JAW_RANGE[1], false, isFrontCamera);
+      drawPolyline(ctx, overlayLandmarks, vw, LEFT_EYE_RANGE[0], LEFT_EYE_RANGE[1], true, isFrontCamera);
+      drawPolyline(ctx, overlayLandmarks, vw, RIGHT_EYE_RANGE[0], RIGHT_EYE_RANGE[1], true, isFrontCamera);
+      drawPolyline(ctx, overlayLandmarks, vw, NOSE_RANGE[0], NOSE_RANGE[1], false, isFrontCamera);
+      drawPolyline(ctx, overlayLandmarks, vw, LIPS_RANGE[0], LIPS_RANGE[1], true, isFrontCamera);
 
       ctx.fillStyle =
         overlayTone === 'ok'
@@ -167,7 +175,7 @@ export function AttendanceWebcamCapture({
           ? 'rgba(253, 230, 138, 0.8)'
           : 'rgba(255, 255, 255, 0.72)';
       for (let i = 0; i < overlayLandmarks.length; i += 2) {
-        const mx = vw - overlayLandmarks[i].x;
+        const mx = isFrontCamera ? vw - overlayLandmarks[i].x : overlayLandmarks[i].x;
         const my = overlayLandmarks[i].y;
         ctx.beginPath();
         ctx.arc(mx, my, 1.35, 0, Math.PI * 2);
@@ -179,7 +187,7 @@ export function AttendanceWebcamCapture({
     // Only draw rectangular bounding box when the oval scan guide is disabled
     if (showScanGuide || !overlayBox) return;
 
-    const mx = vw - (overlayBox.x + overlayBox.width);
+    const mx = isFrontCamera ? vw - (overlayBox.x + overlayBox.width) : overlayBox.x;
     const my = overlayBox.y;
     const mw = overlayBox.width;
     const mh = overlayBox.height;
@@ -202,7 +210,7 @@ export function AttendanceWebcamCapture({
     ctx.lineTo(mx + mw, my + mh);
     ctx.lineTo(mx + mw, my + mh - corner);
     ctx.stroke();
-  }, [overlayBox, overlayLandmarks, overlayTone, showScanGuide]);
+  }, [overlayBox, overlayLandmarks, overlayTone, showScanGuide, isFrontCamera]);
 
   // SVG progress oval ring geometry (matches rx=118, ry=158 in 240x320 viewBox)
   const hasProgress = typeof progressPct === 'number' && progressPct >= 0;
@@ -212,14 +220,14 @@ export function AttendanceWebcamCapture({
 
   return (
     <div
-      className={`relative overflow-hidden rounded-2xl bg-[#1F120C] border border-[#3E2723]/30 ${aspectClass} ${className}`}
+      className={`relative overflow-hidden rounded-2xl bg-black border border-[#3E2723]/30 ${aspectClass} ${className}`}
     >
       <video
         ref={videoRef}
         autoPlay
         muted
         playsInline
-        className={`h-full w-full object-cover scale-x-[-1] transition-opacity duration-200 ${
+        className={`w-full h-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''} transition-opacity duration-200 ${
           isActive ? 'opacity-100' : 'opacity-0'
         }`}
       />
@@ -228,7 +236,7 @@ export function AttendanceWebcamCapture({
       {isActive && showScanGuide && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           {/* Subtle outer viewfinder frame corners */}
-          <div className="absolute inset-4 rounded-xl" aria-hidden="true">
+          <div className="absolute inset-3 sm:inset-4 rounded-xl" aria-hidden="true">
             <span className="absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-[1.5px] border-t-[1.5px] border-white/40" />
             <span className="absolute right-0 top-0 h-4 w-4 rounded-tr-md border-r-[1.5px] border-t-[1.5px] border-white/40" />
             <span className="absolute left-0 bottom-0 h-4 w-4 rounded-bl-md border-l-[1.5px] border-b-[1.5px] border-white/40" />
@@ -237,7 +245,7 @@ export function AttendanceWebcamCapture({
 
           {/* Precision Still Oval Cutout with Soft Matte Vignette */}
           <div
-            className="relative h-[78%] max-h-[340px] aspect-[3/4] rounded-[50%]"
+            className="relative w-[58%] max-w-[210px] aspect-[3/4] max-h-[78%] rounded-[50%]"
             style={{
               boxShadow: '0 0 0 9999px rgba(10, 7, 5, 0.56)',
             }}
@@ -334,38 +342,79 @@ export function AttendanceWebcamCapture({
             )}
           </div>
 
-          {/* Dynamic-Island Style Floating Status Pill (Always clean at top — never covers face!) */}
-          {overlayLabel ? (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 rounded-full bg-[#120C09]/80 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+          {/* Top Overlay Row: Status Pill + Floating Top-Right Camera Control Pill */}
+          <div className="absolute inset-x-2.5 top-2.5 flex items-start justify-between gap-2 z-10">
+            <div className="min-w-0 flex-1 flex items-center">
+              {overlayLabel ? (
+                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/80 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      overlayTone === 'ok'
+                        ? 'bg-emerald-400 shadow-[0_0_8px_#34D399]'
+                        : overlayTone === 'error'
+                        ? 'bg-rose-400 shadow-[0_0_8px_#FB7185]'
+                        : overlayTone === 'warn'
+                        ? 'bg-amber-400 shadow-[0_0_8px_#FBBF24]'
+                        : 'bg-white/80 animate-pulse'
+                    }`}
+                  />
+                  <span className="truncate">{overlayLabel}</span>
+                </div>
+              ) : guidePose === 'FRONT' && scanning ? (
+                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/80 px-3 py-1.5 text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+                  <ScanFace className="h-3.5 w-3.5 shrink-0 text-[#F5C469]" />
+                  <span className="truncate">Keep Face Centered</span>
+                </div>
+              ) : guidePose === 'CENTER_CLOSE' ? (
+                <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 shadow-lg ring-1 ring-emerald-400/35 backdrop-blur-md animate-pulse">
+                  <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Move Slightly Closer</span>
+                </div>
+              ) : guidePose === 'UP' ? (
+                <div className="oms-nudge-up inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3 py-1.5 text-[11px] font-semibold text-[#F5C469] shadow-lg ring-1 ring-[#F5C469]/35 backdrop-blur-md">
+                  <ArrowUp className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Tilt Slightly Up</span>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Compact Floating Top-Right Camera Control Pill */}
+            <div className="pointer-events-auto shrink-0 inline-flex items-center gap-1 rounded-full bg-[#120C09]/80 p-1 text-[10px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
+              {hasMultipleCameras && (
+                <button
+                  type="button"
+                  onClick={() => void toggleFacingMode()}
+                  className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 px-2 py-1 text-[10px] font-semibold text-white transition cursor-pointer"
+                  aria-label="Switch front or rear camera"
+                  title="Switch front or rear camera"
+                >
+                  <SwitchCamera className="h-3 w-3 shrink-0 text-[#F5C469]" />
+                  <span>{isFrontCamera ? 'Front' : 'Rear'}</span>
+                </button>
+              )}
               <span
-                className={`h-2 w-2 rounded-full ${
-                  overlayTone === 'ok'
-                    ? 'bg-emerald-400 shadow-[0_0_8px_#34D399]'
-                    : overlayTone === 'error'
-                    ? 'bg-rose-400 shadow-[0_0_8px_#FB7185]'
-                    : overlayTone === 'warn'
-                    ? 'bg-amber-400 shadow-[0_0_8px_#FBBF24]'
-                    : 'bg-white/80 animate-pulse'
-                }`}
-              />
-              <span>{overlayLabel}</span>
+                className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] text-[#FBF6EE]/85"
+                title={
+                  overlayTone === 'warn'
+                    ? 'Face bright light & hold steady'
+                    : 'Good lighting · 1–2 ft away'
+                }
+              >
+                <Sun
+                  className={`h-3 w-3 shrink-0 ${
+                    overlayTone === 'ok'
+                      ? 'text-emerald-400'
+                      : overlayTone === 'warn'
+                      ? 'text-amber-300'
+                      : 'text-[#F5C469]'
+                  }`}
+                />
+                <span className="hidden sm:inline">
+                  {overlayTone === 'warn' ? 'Face light' : '1–2 ft'}
+                </span>
+              </span>
             </div>
-          ) : guidePose === 'FRONT' && scanning ? (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-[#120C09]/80 px-3.5 py-1.5 text-[11px] font-semibold text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
-              <ScanFace className="h-3.5 w-3.5 text-[#F5C469]" />
-              <span>Keep Face Centered</span>
-            </div>
-          ) : guidePose === 'CENTER_CLOSE' ? (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3.5 py-1.5 text-[11px] font-semibold text-emerald-300 shadow-lg ring-1 ring-emerald-400/35 backdrop-blur-md animate-pulse">
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span>Move Slightly Closer</span>
-            </div>
-          ) : guidePose === 'UP' ? (
-            <div className="oms-nudge-up absolute top-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-[#120C09]/85 px-3.5 py-1.5 text-[11px] font-semibold text-[#F5C469] shadow-lg ring-1 ring-[#F5C469]/35 backdrop-blur-md">
-              <ArrowUp className="h-3.5 w-3.5" />
-              <span>Tilt Slightly Up</span>
-            </div>
-          ) : null}
+          </div>
 
           {/* Side Directional Cues (Enrollment Only — sleek dark glass) */}
           {guidePose === 'LEFT' && (

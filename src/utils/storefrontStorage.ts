@@ -89,12 +89,21 @@ export function writeStoredPromo(code: string): void {
   }
 }
 
+export function normalizeServiceAreaLabel(area: string): string {
+  const trimmed = (area || '').trim();
+  if (!trimmed) return 'Renukoot';
+  if (/^hindalco\s+colony(?:\s*,\s*renukoot)?$/i.test(trimmed)) {
+    return 'Renukoot';
+  }
+  return trimmed;
+}
+
 export const DEFAULT_CUSTOMER_PROFILE: CustomerProfile = {
   name: '',
   phone: '',
   email: '',
   address: '',
-  locality: 'Hindalco Colony',
+  locality: 'Renukoot',
   birthday: '',
   scoopPoints: 180,
 };

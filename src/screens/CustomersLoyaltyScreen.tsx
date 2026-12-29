@@ -58,7 +58,7 @@ export function CustomersLoyaltyScreen() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [locality, setLocality] = useState('Hindalco Colony, Renukoot');
+  const [locality, setLocality] = useState('Renukoot');
   const [birthday, setBirthday] = useState('');
   const [whatsappOptIn, setWhatsappOptIn] = useState(true);
   const [tier, setTier] = useState<Customer['tier']>('Regular');
@@ -117,7 +117,7 @@ export function CustomersLoyaltyScreen() {
     setName('');
     setPhone('+91 ');
     setEmail('');
-    setLocality('Hindalco Colony, Renukoot');
+    setLocality('Renukoot');
     setBirthday('');
     setWhatsappOptIn(true);
     setTier('Regular');

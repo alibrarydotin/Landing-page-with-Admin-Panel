@@ -10,6 +10,7 @@ import {
   EyeOff,
   Heart,
   Home,
+  KeyRound,
   Lock,
   LogOut,
   Mail,
@@ -17,11 +18,13 @@ import {
   MapPin,
   Package,
   Phone,
+  QrCode,
   Receipt,
   Save,
   ShieldCheck,
   Sparkles,
   Store,
+  Ticket,
   Trash2,
   User,
   UserCheck,
@@ -41,6 +44,7 @@ import {
   CateringPricingConfig,
   Customer,
   CustomerEnquiryDoc,
+  ExhibitionPassDoc,
   LockedCakeDesign,
   MenuItem,
   Outlet,
@@ -49,6 +53,14 @@ import {
   RetiredPageNotice,
   StoreSettings,
 } from '../../types/oms';
+import {
+  encodeExhibitionQrPayload,
+  isPassVerifiedFlagActive,
+  readStoredMyPassIds,
+  subscribeUserExhibitionPasses,
+} from '../../services/exhibitionPassService';
+import { ExhibitionQrCode } from '../exhibition/ExhibitionQrCode';
+import { VerifiedEntryFlagBadge } from '../exhibition/VerifiedEntryFlagBadge';
 import {
   downloadCakeSpecA4Pdf,
   downloadCustomerOrderBillA4Pdf,
@@ -59,7 +71,7 @@ import {
   resolveOrderItemCakeSpec,
 } from '../../utils/customerCakeStorage';
 import { formatRemainingCountdown } from '../../services/recycleBinService';
-import { cleanBaseAddress } from '../../utils/storefrontStorage';
+import { cleanBaseAddress, normalizeServiceAreaLabel } from '../../utils/storefrontStorage';
 import {
   CustomerProfile,
   LOCAL_AREAS,
@@ -107,7 +119,17 @@ interface AccountModalProps {
   nowMs?: number;
   onOpenRetiredPage?: (slug: string) => void;
   onLoadSavedCake?: (design: LockedCakeDesign) => void;
+  initialTab?: AccountTabId;
 }
+
+export type AccountTabId =
+  | 'profile'
+  | 'orders'
+  | 'cakes'
+  | 'enquiries'
+  | 'exhibition-passes'
+  | 'favorites'
+  | 'auth';
 
 const INPUT_BASE_CLS =
   'w-full h-11 rounded-[12px] border border-[#D7C2B9] bg-[#FAF6F0]/65 text-sm font-medium text-[#1D1B17] placeholder:text-[#9E8D84] focus:outline-none focus:bg-white focus:border-[#411902] focus:ring-2 focus:ring-[#411902]/10 transition-colors';
@@ -138,6 +160,7 @@ export function AccountModal({
   nowMs = Date.now(),
   onOpenRetiredPage,
   onLoadSavedCake,
+  initialTab,
 }: AccountModalProps) {
   const {
     authProfileLoading,
@@ -160,10 +183,17 @@ export function AccountModal({
     signOutAdmin,
   } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'orders' | 'cakes' | 'enquiries' | 'favorites' | 'auth'>(() =>
-    isPublic && (!firebaseUser || !isEmailVerified || isAuthorizedAdmin) ? 'auth' : 'profile'
+  const [activeTab, setActiveTab] = useState<AccountTabId>(() =>
+    initialTab
+      ? initialTab
+      : isPublic && (!firebaseUser || !isEmailVerified || isAuthorizedAdmin)
+        ? 'auth'
+        : 'profile'
   );
   const [savedCakes, setSavedCakes] = useState<LockedCakeDesign[]>(() => readSavedCustomerCakeDesigns());
+  const [myExhibitionPasses, setMyExhibitionPasses] = useState<ExhibitionPassDoc[]>([]);
+  const [localPassIds, setLocalPassIds] = useState<string[]>(() => readStoredMyPassIds());
+  const [liveFlagTickMs, setLiveFlagTickMs] = useState(() => Date.now());
   const [confirmDeleteCakeId, setConfirmDeleteCakeId] = useState<string | null>(null);
   const [zoomCake, setZoomCake] = useState<LockedCakeDesign | null>(null);
   const [downloadingOrderId, setDownloadingOrderId] = useState<string | null>(null);
@@ -174,6 +204,11 @@ export function AccountModal({
   const [quoteResponseNote, setQuoteResponseNote] = useState<Record<string, string>>({});
   const [authSubTab, setAuthSubTab] = useState<'signin' | 'signup' | 'reset'>('signin');
   const pendingAdminRedirectRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const zoomCakeRef = useRef(zoomCake);
+  onCloseRef.current = onClose;
+  zoomCakeRef.current = zoomCake;
 
   const myCateringBookings = useMemo(() => {
     let savedRefs: string[] = [];
@@ -213,7 +248,9 @@ export function AccountModal({
   const [name, setName] = useState(profile.name);
   const [phone, setPhone] = useState(profile.phone);
   const [email, setEmail] = useState(profile.email);
-  const [locality, setLocality] = useState(profile.locality || LOCAL_AREAS[0]);
+  const [locality, setLocality] = useState(
+    normalizeServiceAreaLabel(profile.locality || LOCAL_AREAS[0])
+  );
   const [address, setAddress] = useState(profile.address);
   const [birthday, setBirthday] = useState(profile.birthday || '');
   const [profileSaved, setProfileSaved] = useState(false);
@@ -236,32 +273,68 @@ export function AccountModal({
     setName(profile.name);
     setPhone(profile.phone);
     setEmail(profile.email);
-    setLocality(profile.locality || LOCAL_AREAS[0]);
+    setLocality(normalizeServiceAreaLabel(profile.locality || LOCAL_AREAS[0]));
     setAddress(cleanBaseAddress(profile.address || '', profile.locality || LOCAL_AREAS[0]));
     setBirthday(profile.birthday || '');
   }, [profile]);
 
+  // Only initialize activeTab when the modal transitions from closed -> open.
+  // Never reset activeTab on parent re-renders, auth ticks, profile/orders updates, or touch events.
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setSavedCakes(readSavedCustomerCakeDesigns());
+      setLocalPassIds(readStoredMyPassIds());
+      setConfirmDeleteCakeId(null);
+      if (initialTab) {
+        setActiveTab(initialTab);
+      } else if (isPublic && (!firebaseUser || !isEmailVerified || isAuthorizedAdmin)) {
+        setActiveTab('auth');
+      } else if (!isPublic) {
+        setActiveTab('profile');
+      }
+    }
+    wasOpenRef.current = open;
+  }, [open, initialTab, isPublic, firebaseUser, isEmailVerified, isAuthorizedAdmin]);
+
+  // Separate Escape key listener using refs so tab state is never touched
   useEffect(() => {
     if (!open) return;
-    setSavedCakes(readSavedCustomerCakeDesigns());
-    setConfirmDeleteCakeId(null);
-    if (isPublic && (!firebaseUser || !isEmailVerified || isAuthorizedAdmin)) {
-      setActiveTab('auth');
-    } else if (!isPublic) {
-      setActiveTab('profile');
-    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (zoomCake) {
+        if (zoomCakeRef.current) {
           setZoomCake(null);
         } else {
-          onClose();
+          onCloseRef.current();
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, isPublic, firebaseUser, isEmailVerified, isAuthorizedAdmin, onClose, zoomCake]);
+  }, [open]);
+
+  // Listen for newly generated exhibition passes saved locally in this browser
+  useEffect(() => {
+    const onSaved = () => setLocalPassIds(readStoredMyPassIds());
+    window.addEventListener('oms:exhibition-pass-saved', onSaved);
+    return () => window.removeEventListener('oms:exhibition-pass-saved', onSaved);
+  }, []);
+
+  // Real-time Firestore listener for user's Exhibition Passes (live OTP + 24h Verified Flag)
+  useEffect(() => {
+    if (!open && !firebaseUser?.uid && localPassIds.length === 0) return;
+    const unsub = subscribeUserExhibitionPasses(
+      { uid: firebaseUser?.uid, passIds: localPassIds },
+      setMyExhibitionPasses
+    );
+    return () => unsub();
+  }, [open, firebaseUser?.uid, localPassIds]);
+
+  // Refresh 24h verified badge expiry check every 30s while modal is open
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setInterval(() => setLiveFlagTickMs(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -446,6 +519,8 @@ export function AccountModal({
       <div
         className="bg-[#FFFDF9] border border-[#D7C2B9]/90 rounded-[28px] max-w-[720px] w-full max-h-[92vh] overflow-hidden shadow-[0_32px_80px_-24px_rgba(20,10,5,0.65)] flex flex-col"
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
       >
         {/* UNIFIED VELVET-ESPRESSO SCOOP CLUB MEMBER FOLIO HEADER */}
         <div className="relative overflow-hidden bg-gradient-to-br from-[#2B170E] via-[#21110A] to-[#160B06] text-[#FFFDF9] px-6 sm:px-7 pt-6 pb-5 shrink-0">
@@ -544,6 +619,17 @@ export function AccountModal({
                 {photoError && (
                   <p className="text-[11px] font-medium text-[#FEB693] mt-1">{photoError}</p>
                 )}
+                {(() => {
+                  const activeVerifiedPass = myExhibitionPasses.find((p) =>
+                    isPassVerifiedFlagActive(p, liveFlagTickMs)
+                  );
+                  if (!activeVerifiedPass) return null;
+                  return (
+                    <div className="mt-2">
+                      <VerifiedEntryFlagBadge pass={activeVerifiedPass} compact />
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -600,6 +686,11 @@ export function AccountModal({
               { id: 'orders', label: 'Recent Orders', count: orders.length },
               { id: 'cakes', label: 'Saved Cakes', count: savedCakes.length },
               {
+                id: 'exhibition-passes',
+                label: 'My Exhibition Passes',
+                count: myExhibitionPasses.length,
+              },
+              {
                 id: 'enquiries',
                 label: 'Event Quotes & Receipts',
                 count:
@@ -620,7 +711,10 @@ export function AccountModal({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveTab(tab.id);
+                }}
                 className={`relative px-3.5 py-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                   active
                     ? 'text-[#411902]'
@@ -1053,6 +1147,164 @@ export function AccountModal({
                     </div>
                   </div>
                 ))
+              )}
+            </div>
+          )}
+
+          {activeTab === 'exhibition-passes' && (
+            <div className="flex flex-col gap-4">
+              {myExhibitionPasses.length === 0 ? (
+                <div className="py-10 text-center flex flex-col items-center gap-3 rounded-2xl bg-[#FFFDF9] border border-dashed border-[#D7C2B9] px-6">
+                  <Ticket className="w-8 h-8 text-[#A5374F]" />
+                  <p className="font-display text-lg font-bold text-[#1D1B17]">
+                    No Exhibition Passes Yet
+                  </p>
+                  <p className="text-xs text-[#52443D] max-w-sm leading-relaxed">
+                    Register for the live Food &amp; Lifestyle Exhibition to receive your instant QR
+                    visitor pass, live gate OTP verification, and 24-hour Authentic Entry badge.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onNavigate('food-exhibition');
+                    }}
+                    className="px-5 py-2.5 rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Reserve Exhibition QR Pass →
+                  </button>
+                </div>
+              ) : (
+                myExhibitionPasses.map((pass) => {
+                  const flagActive = isPassVerifiedFlagActive(pass, liveFlagTickMs);
+                  const otpLive = pass.scanStatus === 'otp_requested' && Boolean(pass.activeOtp);
+                  return (
+                    <article
+                      key={pass.passId}
+                      className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9] overflow-hidden shadow-xs"
+                    >
+                      <div className="px-4 py-3 bg-[#1B1511] text-white flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[10.5px] uppercase tracking-[0.16em] text-[#E6B980] truncate">
+                            {pass.editionTitle}
+                          </p>
+                          <p className="font-mono text-sm font-bold tracking-wider">
+                            {pass.passId}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold whitespace-nowrap ${
+                            flagActive
+                              ? 'bg-[#1E6B43] text-white'
+                              : otpLive
+                                ? 'bg-[#F59E0B] text-[#1D140E]'
+                                : 'bg-white/15 text-[#F5D8A8]'
+                          }`}
+                        >
+                          {flagActive
+                            ? 'Verified Entry'
+                            : otpLive
+                              ? 'OTP Ready — Read to Admin'
+                              : pass.entryMode === 'paid'
+                                ? `Paid Pass · ₹${pass.ticketPriceInr}`
+                                : 'Free / Nisulk Pass'}
+                        </span>
+                      </div>
+
+                      <div className="p-4 sm:p-5 flex flex-col gap-4">
+                        {flagActive && (
+                          <VerifiedEntryFlagBadge
+                            pass={pass}
+                            onExpired={() => setLiveFlagTickMs(Date.now())}
+                          />
+                        )}
+
+                        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
+                          <div className="flex flex-col items-center gap-2 shrink-0">
+                            <ExhibitionQrCode
+                              value={encodeExhibitionQrPayload(pass)}
+                              size={156}
+                              alt={`QR Code for ${pass.passId}`}
+                            />
+                            <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-[#411902]">
+                              <QrCode className="w-3.5 h-3.5 text-[#A5374F]" />
+                              <span>{pass.passId}</span>
+                            </span>
+                          </div>
+
+                          <div className="flex-1 w-full min-w-0 flex flex-col gap-3">
+                            {/* LIVE SCAN-TRIGGERED 6-DIGIT NUMERIC OTP */}
+                            {otpLive ? (
+                              <div className="rounded-xl bg-[#FFF8E1] border-2 border-[#D97706] p-3.5 text-center shadow-xs">
+                                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#92400E] flex items-center justify-center gap-1.5">
+                                  <KeyRound className="w-3.5 h-3.5" />
+                                  <span>Live Gate Verification OTP</span>
+                                </p>
+                                <p className="font-mono text-3xl sm:text-4xl font-extrabold tracking-[0.28em] text-[#411902] mt-1.5 tabular-nums select-all">
+                                  {pass.activeOtp}
+                                </p>
+                                <p className="text-[11px] text-[#78350F] mt-1">
+                                  Share this unique 6-digit code with our gate desk right now.
+                                </p>
+                              </div>
+                            ) : (
+                              <div className="rounded-xl bg-[#FAF6F0] border border-[#E6D7C8] px-3.5 py-2.5 text-xs text-[#52443D]">
+                                Show this QR code at the exhibition gate. Once scanned by our team,
+                                your live <strong>6-digit numeric OTP</strong> will appear right
+                                here automatically.
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                              <div>
+                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                  Visitor
+                                </p>
+                                <p className="font-semibold text-[#1D1B17] truncate">
+                                  {pass.fullName}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                  Guests / Type
+                                </p>
+                                <p className="font-semibold text-[#1D1B17] truncate">
+                                  {pass.guestCount} · {pass.visitorType}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                  Date &amp; Slot
+                                </p>
+                                <p className="font-mono text-[11.5px] text-[#1D1B17]">
+                                  {pass.eventDate} · {pass.preferredSlot}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                  Venue
+                                </p>
+                                <p className="text-[#1D1B17] truncate">{pass.venueName}</p>
+                              </div>
+                            </div>
+
+                            {pass.entries.length > 0 && (
+                              <div className="pt-2 border-t border-[#EFE2D8] text-[11px] text-[#1E6B43] font-medium">
+                                Last Gate Check-In:{' '}
+                                <span className="font-mono font-bold">
+                                  {new Date(
+                                    pass.entries[pass.entries.length - 1].scannedAt
+                                  ).toLocaleString('en-IN')}
+                                </span>{' '}
+                                · {pass.entries[pass.entries.length - 1].outlet}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })
               )}
             </div>
           )}

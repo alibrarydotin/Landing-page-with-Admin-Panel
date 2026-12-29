@@ -8,6 +8,8 @@ export interface CameraDeviceInfo {
   label: string;
 }
 
+export type CameraFacingMode = 'user' | 'environment';
+
 interface CameraContextValue {
   stream: MediaStream | null;
   status: CameraStatus;
@@ -17,9 +19,11 @@ interface CameraContextValue {
   selectedDeviceId: string;
   defaultDeviceId: string;
   defaultDeviceLabel: string;
+  facingMode: CameraFacingMode;
   isActive: boolean;
-  ensureStream: (preferredDeviceId?: string) => Promise<MediaStream | null>;
+  ensureStream: (preferredDeviceId?: string, overrideFacingMode?: CameraFacingMode) => Promise<MediaStream | null>;
   switchCamera: (deviceId: string) => Promise<MediaStream | null>;
+  toggleFacingMode: () => Promise<MediaStream | null>;
   setDefaultCamera: (deviceId: string) => Promise<void>;
   clearDefaultCamera: () => void;
   stopStream: () => void;
@@ -128,6 +132,7 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(singletonDeviceId || stored.id || '');
   const [defaultDeviceId, setDefaultDeviceId] = useState<string>(stored.id);
   const [defaultDeviceLabel, setDefaultDeviceLabel] = useState<string>(stored.label);
+  const [facingMode, setFacingMode] = useState<CameraFacingMode>('user');
   const mountedRef = useRef(true);
 
   const stopStream = useCallback(() => {
@@ -256,12 +261,18 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const ensureStream = useCallback(
-    async (preferredDeviceId?: string): Promise<MediaStream | null> => {
+    async (
+      preferredDeviceId?: string,
+      overrideFacingMode?: CameraFacingMode
+    ): Promise<MediaStream | null> => {
       const saved = readStoredDefault();
-      const targetDevice = preferredDeviceId || saved.id || '';
+      const targetFacing: CameraFacingMode = overrideFacingMode || facingMode || 'user';
+      // When explicitly toggling front/rear camera, do not pin the old saved deviceId.
+      const targetDevice = overrideFacingMode ? '' : preferredDeviceId || saved.id || '';
 
       // Reuse existing live stream immediately — zero repeated permission prompts!
       if (
+        !overrideFacingMode &&
         isStreamLive(singletonStream) &&
         (!preferredDeviceId || singletonDeviceId === preferredDeviceId)
       ) {
@@ -302,18 +313,18 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
         setErrorMessage('');
       }
 
-      if (targetDevice && singletonStream && singletonDeviceId !== targetDevice) {
+      if (overrideFacingMode || (targetDevice && singletonStream && singletonDeviceId !== targetDevice)) {
         stopSingletonTracks();
       }
 
       const request = async (): Promise<MediaStream> => {
         const videoConstraints: MediaTrackConstraints = targetDevice
-          ? { deviceId: { exact: targetDevice }, width: { ideal: 640 }, height: { ideal: 480 } }
-          : { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } };
+          ? { deviceId: { exact: targetDevice }, width: { ideal: 720 }, height: { ideal: 960 } }
+          : { facingMode: targetFacing, width: { ideal: 720 }, height: { ideal: 960 } };
         try {
           return await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
         } catch (err) {
-          // Graceful fallback if saved default camera was unplugged or rejected constraints
+          // Graceful fallback if saved default camera was unplugged or rejected resolution constraints
           if (
             err instanceof Error &&
             (err.name === 'OverconstrainedError' ||
@@ -322,9 +333,14 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
               err.name === 'ConstraintNotSatisfiedError')
           ) {
             return await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+              video: { facingMode: targetFacing },
               audio: false,
-            }).catch(() => navigator.mediaDevices.getUserMedia({ video: true, audio: false }));
+            }).catch(() =>
+              navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 960 } },
+                audio: false,
+              }).catch(() => navigator.mediaDevices.getUserMedia({ video: true, audio: false }))
+            );
           }
           throw err;
         }
@@ -335,7 +351,14 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
         const nextStream = await inFlightStreamPromise;
         singletonStream = nextStream;
         const activeTrack = nextStream.getVideoTracks()[0];
-        const actualDeviceId = activeTrack?.getSettings?.().deviceId || targetDevice || '';
+        const trackSettings = activeTrack?.getSettings?.();
+        const actualDeviceId = trackSettings?.deviceId || targetDevice || '';
+        const actualFacing =
+          trackSettings?.facingMode === 'environment'
+            ? 'environment'
+            : trackSettings?.facingMode === 'user'
+            ? 'user'
+            : targetFacing;
         singletonDeviceId = actualDeviceId || null;
         attachTrackEndedListener(nextStream);
         if (mountedRef.current) {
@@ -343,6 +366,7 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
           setStatus('active');
           setPermissionState('granted');
           setErrorMessage('');
+          setFacingMode(actualFacing);
           if (actualDeviceId) setSelectedDeviceId(actualDeviceId);
         }
         void refreshDevices();
@@ -359,7 +383,7 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
         inFlightStreamPromise = null;
       }
     },
-    [attachTrackEndedListener, refreshDevices]
+    [attachTrackEndedListener, facingMode, refreshDevices]
   );
 
   const switchCamera = useCallback(
@@ -373,6 +397,12 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
     },
     [ensureStream]
   );
+
+  const toggleFacingMode = useCallback(async (): Promise<MediaStream | null> => {
+    const nextMode: CameraFacingMode = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(nextMode);
+    return ensureStream(undefined, nextMode);
+  }, [ensureStream, facingMode]);
 
   const setDefaultCamera = useCallback(
     async (deviceId: string) => {
@@ -445,9 +475,11 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
       selectedDeviceId,
       defaultDeviceId,
       defaultDeviceLabel,
+      facingMode,
       isActive: status === 'active' && isStreamLive(stream),
       ensureStream,
       switchCamera,
+      toggleFacingMode,
       setDefaultCamera,
       clearDefaultCamera,
       stopStream,
@@ -464,8 +496,10 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
       selectedDeviceId,
       defaultDeviceId,
       defaultDeviceLabel,
+      facingMode,
       ensureStream,
       switchCamera,
+      toggleFacingMode,
       setDefaultCamera,
       clearDefaultCamera,
       stopStream,

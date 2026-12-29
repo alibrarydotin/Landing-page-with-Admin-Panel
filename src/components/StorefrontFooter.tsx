@@ -130,7 +130,7 @@ export function StorefrontFooter({
   const storyHeading = (theme.footerStoryHeading || 'OUR DESSERT HOUSE').trim();
   const serviceAreasText = (
     theme.footerServiceAreasText ||
-    'Serving Renukoot · Hindalco Colony · Pipri · Anpara · Shaktinagar · Obra & Singrauli'
+    'Serving Renukoot · Pipri · Anpara · Shaktinagar · Obra & Singrauli'
   ).trim();
   const rightCopyrightNote = (
     theme.footerCopyrightRightText || 'Freshly Churned Daily · 100% Pure Vegetarian'

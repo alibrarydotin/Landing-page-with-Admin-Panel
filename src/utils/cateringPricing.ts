@@ -510,7 +510,7 @@ export const DEFAULT_CATERING_INFRA_CATALOG: CateringInfraOption[] = [
 ];
 
 export const DEFAULT_SERVICE_AREAS: string[] = [
-  'Hindalco Colony',
+  'Renukoot',
   'Pipri',
   'Anpara',
   'Shaktinagar',

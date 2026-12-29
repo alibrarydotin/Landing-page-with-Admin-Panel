@@ -123,7 +123,7 @@ export const INITIAL_THEME: LandingThemeSettings = {
   footerTopWhatsappLabel: 'Order on WhatsApp',
   footerTopMapLabel: 'Find Store on Map',
   footerServiceAreasText:
-    'Serving Renukoot · Hindalco Colony · Pipri · Anpara · Shaktinagar · Obra & Singrauli',
+    'Serving Renukoot · Pipri · Anpara · Shaktinagar · Obra & Singrauli',
   footerCopyrightRightText: 'Freshly Churned Daily · 100% Pure Vegetarian',
   footerShowTopCtas: true,
   footerShowFssaiBadge: true,

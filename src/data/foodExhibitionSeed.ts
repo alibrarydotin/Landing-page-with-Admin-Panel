@@ -25,7 +25,7 @@ export const INITIAL_FOOD_EXHIBITION_CONFIG: FoodExhibitionConfig = {
   eventDate: '28 DEC, 2026',
   eventTiming: '05:00 PM – 10:30 PM',
   venueName: 'Hindalco Grand Lawn & Pavilion, Renukoot',
-  entryPolicy: 'Complimentary VIP Tasting Pass · Prior Registration',
+  entryPolicy: 'Free / Nisulk Entry with QR Pass · Prior Registration',
   heroImage: IMG_EXHIBITION_HERO,
   cateringHeroImage: IMG_CATERING_BANQUET,
   vipPassLimit: 250,
@@ -33,6 +33,12 @@ export const INITIAL_FOOD_EXHIBITION_CONFIG: FoodExhibitionConfig = {
   showPartnerBrands: true,
   showMasterChefs: true,
   showEventOrganisers: true,
+  whatsNewHighlights:
+    'Live nitrogen gelato theatre, 12+ tasting pavilions, bespoke wedding cake display, and celebrity chef demo every hour.',
+  entryMode: 'free',
+  ticketPriceInr: 199,
+  paymentInstructions:
+    'Pay at gate counter via UPI / Cash or transfer via UPI before arrival and keep your transaction reference handy.',
 };
 
 export const INITIAL_EXHIBITION_PRESENTERS: ExhibitionPresenter[] = [
@@ -246,7 +252,7 @@ export const INITIAL_EVENT_ORGANISERS: EventOrganiserProfile[] = [
     specialty: 'Milestone Birthdays, Anniversaries, Corporate Offsites & Decor Choreography',
     eventsManaged: 165,
     phone: '+91 96166 66733',
-    city: 'Hindalco Colony · Singrauli · Obra',
+    city: 'Renukoot · Singrauli · Obra',
     highlights:
       'Point-to-point family celebration management, live theme coordination, kids & VIP seating flow, and seamless dessert reveal timing.',
     photoUrl: '/src/assets/images/event_party_decor_kit_1797146816747.jpg',

@@ -527,7 +527,8 @@ export type BulkEventsTab =
   | 'teams'
   | 'decor'
   | 'gifts'
-  | 'events';
+  | 'events'
+  | 'e-invites';
 
 interface OmsContextValue {
   activeModule: ModuleId;
@@ -1044,13 +1045,17 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
           try {
             const cloudPayload = await offloadMediaAssetsForCloud(payload, firebaseUser.uid);
-            await setDoc(doc(db, 'workspaceModules', key), {
-              moduleKey: key,
-              payload: cloudPayload,
-              revision,
-              updatedBy: firebaseUser.uid,
-              updatedAt: serverTimestamp(),
-            });
+            await setDoc(
+              doc(db, 'workspaceModules', key),
+              {
+                moduleKey: key,
+                payload: cloudPayload,
+                revision,
+                updatedBy: firebaseUser.uid,
+                updatedAt: serverTimestamp(),
+              },
+              key === 'catering' ? { merge: true } : undefined
+            );
           } catch (err) {
             if (isQuotaExceededError(err)) {
               if (!quotaPausedRef.current) {

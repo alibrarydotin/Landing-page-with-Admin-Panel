@@ -129,7 +129,7 @@ export interface BulkPrefillState {
 }
 
 export const LOCAL_AREAS = [
-  'Hindalco Colony',
+  'Renukoot',
   'Pipri',
   'Anpara',
   'Shaktinagar',

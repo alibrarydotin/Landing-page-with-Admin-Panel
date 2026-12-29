@@ -18,6 +18,7 @@ import {
   CateringPartnerBrand,
   EventOrganiserProfile,
   ExhibitionCategory,
+  ExhibitionPassDoc,
   ExhibitionPresenter,
   ExhibitionRegistration,
   FoodExhibitionConfig,
@@ -25,6 +26,11 @@ import {
   StoreSettings,
 } from '../../types/oms';
 import { BulkPrefillState, CustomerProfile, STORE_LOCATION } from '../../types/storefront';
+import {
+  createExhibitionPass,
+  encodeExhibitionQrPayload,
+} from '../../services/exhibitionPassService';
+import { ExhibitionQrCode } from '../exhibition/ExhibitionQrCode';
 import { OptimizedImage } from '../OptimizedImage';
 
 interface FoodExhibitionViewProps {
@@ -41,6 +47,7 @@ interface FoodExhibitionViewProps {
     reg: Omit<ExhibitionRegistration, 'id' | 'createdAt' | 'status'>
   ) => ExhibitionRegistration;
   onBookCateringWithPrefill: (prefill: BulkPrefillState) => void;
+  onOpenMyPasses?: () => void;
 }
 
 const PAVILION_CATEGORIES: Array<'All Pavilions' | ExhibitionCategory> = [
@@ -63,6 +70,7 @@ export function FoodExhibitionView({
   onVotePresenter,
   onRegisterExhibition,
   onBookCateringWithPrefill,
+  onOpenMyPasses,
 }: FoodExhibitionViewProps) {
   const [selectedCategory, setSelectedCategory] = useState<'All Pavilions' | ExhibitionCategory>(
     'All Pavilions'
@@ -77,12 +85,19 @@ export function FoodExhibitionView({
   const [fullName, setFullName] = useState(profile.name || '');
   const [phone, setPhone] = useState(profile.phone || '');
   const [email, setEmail] = useState(profile.email || '');
+  const [city, setCity] = useState(profile.locality || 'Renukoot');
+  const [visitorType, setVisitorType] = useState('VIP Visitor');
   const [guestCount, setGuestCount] = useState('2');
   const [preferredSlot, setPreferredSlot] = useState('06:00 PM – 08:00 PM');
   const [brandOrHouse, setBrandOrHouse] = useState('');
   const [dishToPresent, setDishToPresent] = useState('');
+  const [paymentConfirmed, setPaymentConfirmed] = useState(true);
+  const [paymentReference, setPaymentReference] = useState('');
   const [notes, setNotes] = useState('');
+  const [submittingPass, setSubmittingPass] = useState(false);
+  const [passSyncWarning, setPassSyncWarning] = useState<string | null>(null);
   const [confirmedReg, setConfirmedReg] = useState<ExhibitionRegistration | null>(null);
+  const [confirmedPass, setConfirmedPass] = useState<ExhibitionPassDoc | null>(null);
 
   const approvedPresenters = useMemo(
     () => presenters.filter((p) => p.approved),
@@ -118,14 +133,21 @@ export function FoodExhibitionView({
     settings.theme.footerWhatsappNumber || STORE_LOCATION.phone
   ).replace(/[^\d]/g, '');
 
+  const isPaidEntry = config.entryMode === 'paid' && Number(config.ticketPriceInr || 0) > 0;
+  const ticketPrice = isPaidEntry ? Math.max(0, Number(config.ticketPriceInr) || 0) : 0;
+
   const openModal = (
     mode: 'VIP Visitor Pass' | 'Taste Presenter Application',
     slotPrefill?: string
   ) => {
     setConfirmedReg(null);
+    setConfirmedPass(null);
+    setPassSyncWarning(null);
     setFullName((prev) => prev || profile.name || '');
     setPhone((prev) => prev || profile.phone || '');
     setEmail((prev) => prev || profile.email || '');
+    setCity((prev) => prev || profile.locality || 'Renukoot');
+    setPaymentConfirmed(!isPaidEntry);
     if (slotPrefill) setPreferredSlot(slotPrefill);
     setModalMode(mode);
   };
@@ -136,28 +158,61 @@ export function FoodExhibitionView({
     onVotePresenter(id);
   };
 
-  const handleSubmitModal = (e: React.FormEvent) => {
+  const handleSubmitModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!modalMode || !fullName.trim() || !phone.trim()) return;
-    const created = onRegisterExhibition({
-      kind: modalMode,
-      fullName: fullName.trim(),
-      phone: phone.trim(),
-      email: email.trim() || undefined,
-      brandOrHouse:
-        modalMode === 'Taste Presenter Application'
-          ? brandOrHouse.trim() || 'Independent Culinary Creator'
-          : undefined,
-      dishToPresent:
-        modalMode === 'Taste Presenter Application' ? dishToPresent.trim() : undefined,
-      guestCount: Math.max(1, Math.min(20, Number(guestCount) || 2)),
-      preferredSlot,
-      notes: notes.trim() || undefined,
-    });
-    setConfirmedReg(created);
-    setBrandOrHouse('');
-    setDishToPresent('');
-    setNotes('');
+    if (!modalMode || !fullName.trim() || !phone.trim() || submittingPass) return;
+
+    const safeGuestCount = Math.max(1, Math.min(20, Number(guestCount) || 2));
+    setSubmittingPass(true);
+    setPassSyncWarning(null);
+
+    try {
+      const createdPass = await createExhibitionPass({
+        editionTitle: config.editionTitle,
+        venueName: config.venueName,
+        eventDate: config.eventDate,
+        eventTiming: config.eventTiming,
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        email: email.trim() || undefined,
+        city: city.trim() || 'Renukoot',
+        guestCount: safeGuestCount,
+        visitorType: modalMode === 'Taste Presenter Application' ? 'Industry Partner' : visitorType,
+        preferredSlot,
+        entryMode: isPaidEntry ? 'paid' : 'free',
+        ticketPriceInr: ticketPrice,
+        paymentConfirmed: isPaidEntry ? paymentConfirmed : true,
+        paymentReference: paymentReference.trim() || undefined,
+        notes: notes.trim() || undefined,
+      });
+      setConfirmedPass(createdPass);
+    } catch {
+      setPassSyncWarning(
+        'Pass saved locally for preview. Once Firestore rules for /exhibitionPasses are published, it will sync live across devices for gate OTP verification.'
+      );
+    } finally {
+      const created = onRegisterExhibition({
+        kind: modalMode,
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        email: email.trim() || undefined,
+        brandOrHouse:
+          modalMode === 'Taste Presenter Application'
+            ? brandOrHouse.trim() || 'Independent Culinary Creator'
+            : undefined,
+        dishToPresent:
+          modalMode === 'Taste Presenter Application' ? dishToPresent.trim() : undefined,
+        guestCount: safeGuestCount,
+        preferredSlot,
+        notes: notes.trim() || undefined,
+      });
+      setConfirmedReg(created);
+      setBrandOrHouse('');
+      setDishToPresent('');
+      setPaymentReference('');
+      setNotes('');
+      setSubmittingPass(false);
+    }
   };
 
   return (
@@ -251,7 +306,9 @@ export function FoodExhibitionView({
             <div className="flex items-center gap-2.5 text-white/90">
               <Users className="w-4 h-4 text-[#E6B980] shrink-0" />
               <div>
-                <p className="text-white/55 uppercase tracking-wider text-[10px]">VIP Pass Quota</p>
+                <p className="text-white/55 uppercase tracking-wider text-[10px]">
+                  {isPaidEntry ? `Paid Pass (₹${ticketPrice})` : 'Free / Nisulk Pass'}
+                </p>
                 <p className="font-mono font-semibold tabular-nums">
                   {remainingPasses} of {config.vipPassLimit} seats open
                 </p>
@@ -260,6 +317,33 @@ export function FoodExhibitionView({
           </div>
         </div>
       </section>
+
+      {config.whatsNewHighlights?.trim() && (
+        <section className="bg-[#FFF8EE] border-b border-[#D7C2B9]/60 py-5">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3 max-w-4xl">
+              <Sparkles className="w-4 h-4 text-[#A5374F] shrink-0 mt-0.5" />
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#A5374F]">
+                  What&apos;s New &amp; Highlights
+                </p>
+                <p className="text-sm text-[#411902] leading-relaxed mt-0.5">
+                  {config.whatsNewHighlights}
+                </p>
+              </div>
+            </div>
+            {onOpenMyPasses && (
+              <button
+                type="button"
+                onClick={onOpenMyPasses}
+                className="px-4 py-2 rounded-full border border-[#411902] text-[#411902] text-xs font-bold hover:bg-[#411902] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+              >
+                View My QR Passes
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* 2. MULTI-PRESENTER LIVE TASTE PAVILIONS */}
       <section className="py-16 lg:py-20 border-b border-[#D7C2B9]/60">
@@ -740,28 +824,66 @@ export function FoodExhibitionView({
             </div>
 
             {confirmedReg ? (
-              <div className="p-6 flex flex-col items-center text-center gap-4">
-                <div className="w-14 h-14 rounded-full bg-[#D3F4E0] text-[#1E6B43] flex items-center justify-center">
-                  <CheckCircle2 className="w-7 h-7" />
+              <div className="p-6 flex flex-col items-center text-center gap-4 overflow-y-auto">
+                <div className="w-12 h-12 rounded-full bg-[#D3F4E0] text-[#1E6B43] flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <div>
                   <p className="font-mono text-xs font-bold text-[#A5374F]">
-                    Pass Reference: {confirmedReg.id}
+                    Pass ID: {confirmedPass?.passId || confirmedReg.id}
                   </p>
                   <h4 className="font-display text-2xl font-bold text-[#1D1B17] mt-1">
-                    {confirmedReg.kind} Received
+                    {confirmedReg.kind} Ready
                   </h4>
-                  <p className="text-sm text-[#52443D] mt-2 leading-relaxed">
-                    Thank you, <strong>{confirmedReg.fullName}</strong>. Your registration for{' '}
-                    <strong>{config.eventDate}</strong> ({confirmedReg.preferredSlot}) has been
-                    logged with our Exhibition Desk.
+                  <p className="text-xs sm:text-sm text-[#52443D] mt-1.5 leading-relaxed">
+                    Show this QR code at the gate. When scanned by our team, a live{' '}
+                    <strong>6-digit OTP</strong> appears below your QR inside{' '}
+                    <strong>My Account → My Exhibition Passes</strong>.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+
+                {confirmedPass && (
+                  <div className="rounded-2xl bg-[#FAF6F0] border border-[#D7C2B9] p-4 flex flex-col items-center gap-2.5">
+                    <ExhibitionQrCode
+                      value={encodeExhibitionQrPayload(confirmedPass)}
+                      size={168}
+                      alt={`QR Pass ${confirmedPass.passId}`}
+                    />
+                    <p className="font-mono text-sm font-bold text-[#411902] tracking-wider">
+                      {confirmedPass.passId}
+                    </p>
+                    <p className="text-xs text-[#52443D]">
+                      {confirmedPass.fullName} · {confirmedPass.guestCount} guest(s) ·{' '}
+                      {confirmedPass.entryMode === 'paid'
+                        ? `Paid ₹${confirmedPass.ticketPriceInr}`
+                        : 'Free / Nisulk'}
+                    </p>
+                  </div>
+                )}
+
+                {passSyncWarning && (
+                  <p className="text-[11px] text-[#92400E] bg-[#FFF8E1] border border-[#FFE082] rounded-xl px-3 py-2">
+                    {passSyncWarning}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  {onOpenMyPasses && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalMode(null);
+                        onOpenMyPasses();
+                      }}
+                      className="px-5 py-2.5 rounded-full bg-[#411902] text-white text-xs font-semibold hover:bg-[#5C2E14] transition-colors cursor-pointer"
+                    >
+                      Open My Exhibition Passes
+                    </button>
+                  )}
                   {whatsappDigits && (
                     <a
                       href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
-                        `Hello One More Scoop! Confirming my ${confirmedReg.kind} (${confirmedReg.id}) for ${config.editionTitle}. Name: ${confirmedReg.fullName}, Guests: ${confirmedReg.guestCount}.`
+                        `Hello One More Scoop! Confirming my ${confirmedReg.kind} (${confirmedPass?.passId || confirmedReg.id}) for ${config.editionTitle}. Name: ${confirmedReg.fullName}, Guests: ${confirmedReg.guestCount}.`
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -775,13 +897,13 @@ export function FoodExhibitionView({
                     onClick={() => setModalMode(null)}
                     className="px-5 py-2.5 rounded-full border border-[#D7C2B9] text-[#411902] text-xs font-semibold hover:bg-[#F9F3EB] transition-colors cursor-pointer"
                   >
-                    Back to Exhibition
+                    Done
                   </button>
                 </div>
               </div>
             ) : (
               <form
-                onSubmit={handleSubmitModal}
+                onSubmit={(e) => void handleSubmitModal(e)}
                 className="p-6 flex flex-col gap-4 overflow-y-auto"
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -842,6 +964,69 @@ export function FoodExhibitionView({
                     />
                   </div>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#411902] mb-1">
+                      City / Area
+                    </label>
+                    <input
+                      type="text"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="Renukoot"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#411902] mb-1">
+                      Visitor Type
+                    </label>
+                    <select
+                      value={visitorType}
+                      onChange={(e) => setVisitorType(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    >
+                      <option value="VIP Visitor">VIP Visitor</option>
+                      <option value="Family & Friends">Family &amp; Friends</option>
+                      <option value="Food Blogger / Press">Food Blogger / Press</option>
+                      <option value="Culinary Student">Culinary Student</option>
+                      <option value="Industry Partner">Industry Partner</option>
+                    </select>
+                  </div>
+                </div>
+
+                {isPaidEntry && (
+                  <div className="rounded-xl bg-[#FFF8EE] border border-[#E6B980] p-3.5 flex flex-col gap-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#411902]">
+                        Paid Entry Pass · ₹{ticketPrice} / pass
+                      </span>
+                      <span className="font-mono font-bold text-[#A5374F]">
+                        Est. ₹{ticketPrice * Math.max(1, Number(guestCount) || 1)}
+                      </span>
+                    </div>
+                    {config.paymentInstructions && (
+                      <p className="text-[#52443D] leading-relaxed">{config.paymentInstructions}</p>
+                    )}
+                    <input
+                      type="text"
+                      value={paymentReference}
+                      onChange={(e) => setPaymentReference(e.target.value)}
+                      placeholder="UPI Transaction Ref (optional, or pay at gate)"
+                      className="w-full px-3 py-2 rounded-lg border border-[#D7C2B9] bg-white font-mono text-xs"
+                    />
+                    <label className="inline-flex items-center gap-2 font-medium text-[#411902] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={paymentConfirmed}
+                        onChange={(e) => setPaymentConfirmed(e.target.checked)}
+                        className="w-4 h-4 accent-[#1E6B43]"
+                      />
+                      <span>I confirm I have paid / will pay ₹{ticketPrice * Math.max(1, Number(guestCount) || 1)} at gate</span>
+                    </label>
+                  </div>
+                )}
 
                 {modalMode === 'Taste Presenter Application' && (
                   <>
@@ -912,11 +1097,16 @@ export function FoodExhibitionView({
                   </button>
                   <button
                     type="submit"
-                    className="px-6 py-2.5 rounded-full bg-[#411902] text-white text-xs font-bold hover:bg-[#5C2E14] transition-colors cursor-pointer"
+                    disabled={submittingPass}
+                    className="px-6 py-2.5 rounded-full bg-[#411902] text-white text-xs font-bold hover:bg-[#5C2E14] transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {modalMode === 'Taste Presenter Application'
-                      ? 'Submit Presenter Application'
-                      : 'Confirm VIP Pass'}
+                    {submittingPass
+                      ? 'Generating QR Pass...'
+                      : modalMode === 'Taste Presenter Application'
+                        ? 'Submit Presenter Application'
+                        : isPaidEntry
+                          ? `Generate QR Pass (₹${ticketPrice * Math.max(1, Number(guestCount) || 1)})`
+                          : 'Generate Free QR Pass'}
                   </button>
                 </div>
               </form>

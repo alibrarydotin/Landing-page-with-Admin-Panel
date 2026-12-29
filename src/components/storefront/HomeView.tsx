@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseYouTubeVideo } from '../../utils/youtube';
+import defaultScoopImg from '../../assets/images/product_dark_truffle_scoop_1797087065268.jpg';
+import defaultBanquetImg from '../../assets/images/catering_royal_banquet_1797269102431.jpg';
+import defaultDecorArchImg from '../../assets/images/decor_luxury_arch_backdrop_1797497188673.jpg';
+import defaultExhibitionHeroImg from '../../assets/images/exhibition_gala_hero_1797269100860.jpg';
+import defaultStudentGiftImg from '../../assets/images/gift_student_educational_hamper_1797497190541.jpg';
 import {
   ArrowRight,
   Award,
@@ -31,6 +36,7 @@ import {
   CakeDesignExample,
   CustomerReview,
   EventDecorItem,
+  FoodExhibitionConfig,
   GiftCatalogItem,
   LovedCombo,
   LovedProductRank,
@@ -94,6 +100,7 @@ interface HomeViewProps {
   onSelectVenueHall?: (venue: VenueProfileDoc, space?: VenueProfileDoc['spaces'][number]) => void;
   onViewCredential: (cred: TrustCredential) => void;
   onOpenBrochures?: () => void;
+  exhibitionConfig?: FoodExhibitionConfig;
 }
 
 export function HomeView({
@@ -127,6 +134,7 @@ export function HomeView({
   onSelectVenueHall,
   onViewCredential,
   onOpenBrochures,
+  exhibitionConfig,
 }: HomeViewProps) {
   const [activeEventIdx, setActiveEventIdx] = useState(0);
   const [activeTierIdx, setActiveTierIdx] = useState(0);
@@ -416,6 +424,209 @@ export function HomeView({
         </section>
       )}
 
+      {/* EDITORIAL BRAND INTRODUCTION: WHO WE ARE & WHAT WE CRAFT */}
+      <section
+        id="what-we-craft"
+        className="py-12 sm:py-16 bg-[#FFFDF9] border-b border-[#D7C2B9]/55"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-8">
+          <div className="max-w-3xl flex flex-col gap-2.5">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-[0.2em]"
+              style={{ color: theme.secondaryColor }}
+            >
+              Who We Are &amp; What We Do · Renukoot Flagship
+            </p>
+            <h2
+              className="font-display text-2xl sm:text-4xl font-bold text-[#1D1B17] leading-[1.16]"
+              style={{ ...headingStyle, textWrap: 'balance' }}
+            >
+              Welcome to One More Scoop — What We Craft
+            </h2>
+            <p className="text-sm sm:text-[15.5px] text-[#52443D] leading-relaxed max-w-2xl">
+              Renukoot&apos;s home for small-batch artisanal gelato, speciality café plates, bespoke
+              eggless designer cakes, royal wedding &amp; event management, luxury gifting, and
+              curated live food exhibitions — all crafted fresh under one roof with 100% pure veg
+              quality.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-5">
+            {(
+              [
+                {
+                  id: 'menu' as StorefrontRoute,
+                  step: '01',
+                  title: 'Artisanal Gelato, Café & Bakery',
+                  desc: 'Small-batch scoops, cold coffees, sizzling waffles, pastas & fresh bakes.',
+                  cta: 'Browse Menu',
+                  img:
+                    availableItems.find((m) => m.popular && m.image)?.image ||
+                    availableItems.find((m) => m.image)?.image ||
+                    defaultScoopImg,
+                  liveLabel: '',
+                },
+                {
+                  id: 'cake-studio' as StorefrontRoute,
+                  step: '02',
+                  title: 'Custom Designer Cake Studio',
+                  desc: 'Upload any reference design, pick tiers & lock your bespoke #OMS cake.',
+                  cta: 'Design Cake',
+                  img:
+                    cakeExamples.find((c) => c.active && c.imageUrl)?.imageUrl ||
+                    defaultScoopImg,
+                  liveLabel: '',
+                },
+                {
+                  id: 'catering' as StorefrontRoute,
+                  step: '03',
+                  title: 'Royal Weddings, Catering & Events',
+                  desc: 'Illuminated gelato carts, banquet styling & full event management.',
+                  cta: 'Plan Event',
+                  img:
+                    exhibitionConfig?.cateringHeroImage ||
+                    publishedEvents[0]?.image ||
+                    defaultBanquetImg,
+                  liveLabel: '',
+                  secondaryRoute: 'catalogue-hub' as StorefrontRoute,
+                  secondaryLabel: 'All Services',
+                },
+                {
+                  id: 'gifts-decor' as StorefrontRoute,
+                  step: '04',
+                  title: 'Party Decor & Luxury Gift Hampers',
+                  desc: 'Balloon arches, LED backdrops, birthday gifts & student study hampers.',
+                  cta: 'Shop Gifts & Decor',
+                  img:
+                    decorItems.find((d) => d.available && d.image)?.image ||
+                    giftItems.find((g) => g.available && g.image)?.image ||
+                    defaultDecorArchImg,
+                  liveLabel: '',
+                },
+                {
+                  id: 'food-exhibition' as StorefrontRoute,
+                  step: '05',
+                  title: 'Live Food & Lifestyle Exhibitions',
+                  desc: 'Master chef demos, tasting pavilions & digital QR visitor passes.',
+                  cta: 'Get QR Pass',
+                  img:
+                    exhibitionConfig?.heroImage ||
+                    defaultExhibitionHeroImg,
+                  liveLabel: exhibitionConfig?.eventDate
+                    ? `Live · ${exhibitionConfig.eventDate}`
+                    : '',
+                },
+              ] as Array<{
+                id: StorefrontRoute;
+                step: string;
+                title: string;
+                desc: string;
+                cta: string;
+                img: string;
+                liveLabel: string;
+                secondaryRoute?: StorefrontRoute;
+                secondaryLabel?: string;
+              }>
+            ).map((svc) => (
+              <article
+                key={svc.id}
+                className="group rounded-2xl bg-[#FAF6F0] border border-[#DFCEBE] overflow-hidden flex flex-col justify-between h-full hover:-translate-y-0.5 hover:shadow-md transition-all"
+              >
+                <div>
+                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#EFE5D8]">
+                    <img
+                      src={svc.img}
+                      alt={svc.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent"
+                    />
+                    <span className="absolute top-2.5 left-2.5 font-mono text-[10px] font-bold text-white bg-[#1D140E]/75 backdrop-blur-xs px-2 py-0.5 rounded-md tabular-nums">
+                      {svc.step}
+                    </span>
+                    {svc.liveLabel && (
+                      <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#1D140E] bg-[#F5D8A8] px-2 py-0.5 rounded-md">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#1E6B43] animate-pulse" />
+                        <span>{svc.liveLabel}</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-4 flex flex-col gap-1.5">
+                    <h3
+                      className="font-display text-[17px] font-bold text-[#1D1B17] leading-snug"
+                      style={headingStyle}
+                    >
+                      {svc.title}
+                    </h3>
+                    <p className="text-xs text-[#52443D] leading-relaxed">{svc.desc}</p>
+                  </div>
+                </div>
+                <div className="px-4 pb-4 pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#E6D7C8]/70">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(svc.id)}
+                    className="inline-flex items-center gap-1 text-xs font-bold whitespace-nowrap cursor-pointer hover:underline"
+                    style={{ color: theme.primaryColor }}
+                  >
+                    <span>{svc.cta}</span>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                  {svc.secondaryRoute && svc.secondaryLabel && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(svc.secondaryRoute!)}
+                      className="text-[11px] font-semibold text-[#6E5C53] hover:text-[#1D1B17] whitespace-nowrap cursor-pointer"
+                    >
+                      {svc.secondaryLabel}
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+
+          {/* Live Interactive Digital Wedding Invitation Demo Banner */}
+          <div className="rounded-2xl overflow-hidden border border-[#DFBA77]/70 bg-gradient-to-r from-[#2A0B14] via-[#4D1424] to-[#6B1A30] text-[#FFF9F0] p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-md">
+            <div className="space-y-1.5 max-w-2xl">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#DFBA77]">
+                New · Digital Wedding Studio
+              </p>
+              <h3
+                className="font-display text-xl sm:text-2xl font-bold leading-snug"
+                style={{ ...headingStyle, color: '#FFF9F0' }}
+              >
+                Preview Our Live Interactive Royal Wedding Card
+              </h3>
+              <p className="text-xs sm:text-sm text-[#F3DFB4]/90 leading-relaxed">
+                Experience the tap-to-open embossed hardcover cover, pull-tassel date reveal,
+                ceremony dress-code swatches, Google Maps, and instant guest RSVP.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <a
+                href="#/invite/aarav-ananya-royal-wedding"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F3DFB4] to-[#DFBA77] text-[#2A0B14] text-xs font-bold uppercase tracking-[0.12em] hover:opacity-95 transition-opacity whitespace-nowrap"
+              >
+                <span>Open Live Demo</span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+              </a>
+              <button
+                type="button"
+                onClick={() => onNavigate('catering')}
+                className="px-4 py-2.5 rounded-full border border-[#DFBA77]/60 text-[#F3DFB4] text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Request Custom Invite
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* SECTION 1: 5-CATEGORY QUICK GRID */}
       <section className="py-14 sm:py-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-8">
@@ -658,7 +869,7 @@ export function HomeView({
                       src={
                         decorItems.find((d) => d.available && d.featured)?.image ||
                         decorItems.find((d) => d.available)?.image ||
-                        '/src/assets/images/decor_luxury_arch_backdrop_1797497188673.jpg'
+                        defaultDecorArchImg
                       }
                       alt="Party Decorations Gallery"
                       referrerPolicy="no-referrer"
@@ -704,7 +915,7 @@ export function HomeView({
                       src={
                         giftItems.find((g) => g.available && g.isEducationalSpecial)?.image ||
                         giftItems.find((g) => g.available)?.image ||
-                        '/src/assets/images/gift_student_educational_hamper_1797497190541.jpg'
+                        defaultStudentGiftImg
                       }
                       alt="Birthday Age-Group and Student Educational Gifts"
                       referrerPolicy="no-referrer"

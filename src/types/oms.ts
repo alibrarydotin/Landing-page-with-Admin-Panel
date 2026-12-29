@@ -534,6 +534,10 @@ export interface FoodExhibitionConfig {
   showPartnerBrands: boolean;
   showMasterChefs: boolean;
   showEventOrganisers: boolean;
+  whatsNewHighlights?: string;
+  entryMode?: 'free' | 'paid';
+  ticketPriceInr?: number;
+  paymentInstructions?: string;
 }
 
 export interface ExhibitionPresenter {
@@ -620,6 +624,45 @@ export interface ExhibitionRegistration {
   notes?: string;
   status: 'Pending' | 'Confirmed' | 'Checked In';
   createdAt: string;
+}
+
+export type ExhibitionEntryMode = 'free' | 'paid';
+export type ExhibitionPassScanStatus = 'registered' | 'otp_requested' | 'verified';
+
+export interface ExhibitionPassEntryLog {
+  scannedAt: string;
+  verifiedBy: string;
+  outlet: string;
+}
+
+export interface ExhibitionPassDoc {
+  passId: string;
+  editionTitle: string;
+  venueName: string;
+  eventDate: string;
+  eventTiming: string;
+  userId?: string;
+  fullName: string;
+  phone: string;
+  phoneNormalized: string;
+  email?: string;
+  city: string;
+  guestCount: number;
+  visitorType: string;
+  preferredSlot: string;
+  entryMode: ExhibitionEntryMode;
+  ticketPriceInr: number;
+  paymentConfirmed: boolean;
+  paymentReference?: string;
+  notes?: string;
+  scanStatus: ExhibitionPassScanStatus;
+  activeOtp?: string;
+  otpGeneratedAtMs?: number;
+  entries: ExhibitionPassEntryLog[];
+  verifiedFlagActive: boolean;
+  verifiedExpiresAt?: number;
+  createdAtIso: string;
+  updatedAtIso: string;
 }
 
 export interface OrganizedEvent {

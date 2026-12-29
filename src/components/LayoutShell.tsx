@@ -560,7 +560,7 @@ export function LayoutShell({
                 menu
               </span>
             </button>
-            <h1 className="font-headline text-base sm:text-lg lg:text-headline-md text-light-on-surface truncate min-w-0">
+            <h1 className="font-headline text-lg sm:text-2xl leading-snug text-light-on-surface truncate min-w-0">
               {activeModule === 'custom-page' && activeCustomPage
                 ? activeCustomPage.title
                 : MODULE_TITLES[activeModule]}
@@ -576,7 +576,7 @@ export function LayoutShell({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5 w-full xl:w-auto">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-1.5 sm:gap-2.5 w-full xl:w-auto min-w-0">
             {/* Interactive Outlet Selector (Branch-Locked for Non-Owner Staff) */}
             {isOutletLocked ? (
               <div
@@ -693,90 +693,93 @@ export function LayoutShell({
               </div>
             )}
 
-            {/* Quick Access: Live Landing Page & User Account Profile */}
-            {allowedModulesForActiveRole.includes('storefront-preview') && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => openStorefrontSection('home')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-gutter-xs rounded-full border font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeModule === 'storefront-preview' && storefrontSection !== 'account'
-                      ? 'bg-light-secondary text-light-on-secondary border-light-secondary shadow-sm'
-                      : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                    web
-                  </span>
-                  <span>Landing Page</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openStorefrontSection('account')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-gutter-xs rounded-full border font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeModule === 'storefront-preview' && storefrontSection === 'account'
-                      ? 'bg-light-primary text-light-on-primary border-light-primary shadow-sm'
-                      : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
-                  }`}
-                >
-                  {storefrontAccount?.avatarUrl ? (
-                    <img
-                      src={storefrontAccount.avatarUrl}
-                      alt={storefrontAccount.name}
-                      className="w-5 h-5 rounded-full object-cover border border-white/60 shrink-0"
-                    />
-                  ) : (
+            {/* Single Compact Horizontal Scrollable Action Strip on Mobile (<640px) */}
+            <div className="flex overflow-x-auto no-scrollbar sm:overflow-visible sm:flex-wrap items-center gap-2 sm:gap-2 w-full sm:w-auto pb-0.5 sm:pb-0">
+              {/* Quick Access: Live Landing Page & User Account Profile */}
+              {allowedModulesForActiveRole.includes('storefront-preview') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openStorefrontSection('home')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-gutter-xs rounded-full border font-label text-xs sm:text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activeModule === 'storefront-preview' && storefrontSection !== 'account'
+                        ? 'bg-light-secondary text-light-on-secondary border-light-secondary shadow-sm'
+                        : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
+                    }`}
+                  >
                     <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                      account_circle
+                      web
                     </span>
-                  )}
-                  <span>
-                    {storefrontAccount
-                      ? `${storefrontAccount.name.split(' ')[0]}'s Profile`
-                      : 'User Profile'}
-                  </span>
-                </button>
-              </div>
-            )}
+                    <span>Landing Page</span>
+                  </button>
 
-            {/* Global Team Chat, Voice Mail & Instructions Quick Button (Active on ALL Pages) */}
-            <button
-              type="button"
-              onClick={() => {
-                setQuickChatChannel(
-                  pendingDirectivesForMe.length > 0 ? 'owner-directives' : 'all-team'
-                );
-                setQuickChatOpen(true);
-              }}
-              className={`relative inline-flex items-center gap-1.5 px-3 py-gutter-xs rounded-full border font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                pendingDirectivesForMe.length > 0
-                  ? 'bg-light-secondary text-light-on-secondary border-light-secondary shadow-sm'
-                  : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
-              }`}
-            >
-              <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
-                {pendingDirectivesForMe.length > 0 ? 'notifications_active' : 'forum'}
-              </span>
-              <span>Team Chat</span>
-              {pendingDirectivesForMe.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-white text-light-secondary font-mono text-[11px] font-bold tabular-nums">
-                  {pendingDirectivesForMe.length}
-                </span>
+                  <button
+                    type="button"
+                    onClick={() => openStorefrontSection('account')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-gutter-xs rounded-full border font-label text-xs sm:text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activeModule === 'storefront-preview' && storefrontSection === 'account'
+                        ? 'bg-light-primary text-light-on-primary border-light-primary shadow-sm'
+                        : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
+                    }`}
+                  >
+                    {storefrontAccount?.avatarUrl ? (
+                      <img
+                        src={storefrontAccount.avatarUrl}
+                        alt={storefrontAccount.name}
+                        className="w-5 h-5 rounded-full object-cover border border-white/60 shrink-0"
+                      />
+                    ) : (
+                      <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                        account_circle
+                      </span>
+                    )}
+                    <span>
+                      {storefrontAccount
+                        ? `${storefrontAccount.name.split(' ')[0]}'s Profile`
+                        : 'User Profile'}
+                    </span>
+                  </button>
+                </>
               )}
-            </button>
 
-            {/* Primary CTA */}
-            <button
-              type="button"
-              onClick={() => setIsCampaignModalOpen(true)}
-              className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md shadow-sm hover:bg-light-primary-container transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                campaign
-              </span>
-              <span>New Campaign</span>
-            </button>
+              {/* Global Team Chat, Voice Mail & Instructions Quick Button (Active on ALL Pages) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickChatChannel(
+                    pendingDirectivesForMe.length > 0 ? 'owner-directives' : 'all-team'
+                  );
+                  setQuickChatOpen(true);
+                }}
+                className={`relative inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-gutter-xs rounded-full border font-label text-xs sm:text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  pendingDirectivesForMe.length > 0
+                    ? 'bg-light-secondary text-light-on-secondary border-light-secondary shadow-sm'
+                    : 'bg-light-surface-container-low border-light-outline-variant/60 text-light-on-surface hover:bg-light-surface-container'
+                }`}
+              >
+                <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+                  {pendingDirectivesForMe.length > 0 ? 'notifications_active' : 'forum'}
+                </span>
+                <span>Team Chat</span>
+                {pendingDirectivesForMe.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-white text-light-secondary font-mono text-[11px] font-bold tabular-nums">
+                    {pendingDirectivesForMe.length}
+                  </span>
+                )}
+              </button>
+
+              {/* Primary CTA */}
+              <button
+                type="button"
+                onClick={() => setIsCampaignModalOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-gutter-sm px-3 sm:px-gutter-lg py-1.5 sm:py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-xs sm:text-label-md shadow-sm hover:bg-light-primary-container transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                  campaign
+                </span>
+                <span>New Campaign</span>
+              </button>
+            </div>
           </div>
           </div>
         </header>
@@ -848,7 +851,10 @@ export function LayoutShell({
         )}
 
         {/* Main Screen Viewport */}
-        <main className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 lg:p-6 flex flex-col gap-gutter-xl">
+        <main
+          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+          className="flex-1 min-w-0 overflow-x-clip p-3 sm:p-4 lg:p-6 flex flex-col gap-gutter-xl"
+        >
           <ModuleErrorBoundary
             key={activeModule}
             moduleLabel={

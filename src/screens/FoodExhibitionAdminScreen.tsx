@@ -5,6 +5,7 @@ import {
   ExternalLink,
   ImagePlus,
   Plus,
+  QrCode,
   Sparkles,
   Ticket,
   Trash2,
@@ -12,6 +13,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
+import { ExhibitionGateScannerTab } from '../components/exhibition/ExhibitionGateScannerTab';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useOms } from '../context/OmsContext';
 import {
@@ -30,6 +32,7 @@ import {
 
 type AdminTab =
   | 'overview'
+  | 'gate-scanner'
   | 'presenters'
   | 'partners'
   | 'chefs'
@@ -88,6 +91,7 @@ export function FoodExhibitionAdminScreen() {
     openStorefrontSection,
     setActiveModule,
     showToast,
+    activeOutlet,
   } = useOms();
 
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -557,6 +561,7 @@ export function FoodExhibitionAdminScreen() {
         {(
           [
             { id: 'overview', label: 'Exhibition & Banner Setup', icon: Sparkles },
+            { id: 'gate-scanner', label: 'Gate QR Scanner & Entry Verification', icon: QrCode },
             { id: 'presenters', label: `Taste Presenters (${exhibitionPresenters.length})`, icon: UtensilsCrossed },
             { id: 'partners', label: `Partner Brands & Logos (${cateringPartnerBrands.length})`, icon: Building2 },
             { id: 'chefs', label: `Master Chefs (${masterChefs.length})`, icon: ChefHat },
@@ -668,6 +673,112 @@ export function FoodExhibitionAdminScreen() {
               onChange={(e) => setConfigDraft((p) => ({ ...p, subtitle: e.target.value }))}
               className="w-full px-3.5 py-2.5 rounded-lg border border-light-outline-variant bg-light-surface-bright text-body-md"
             />
+          </div>
+
+          {/* What's New / Highlights & Free vs Paid Pass Controls */}
+          <div className="rounded-xl bg-[#FAF6F0] border border-[#D7C2B9]/80 p-4 flex flex-col gap-4">
+            <div>
+              <p className="font-label text-label-md text-light-on-surface">
+                Pass Pricing &amp; &ldquo;What&apos;s New&rdquo; Highlights
+              </p>
+              <p className="text-xs text-light-on-surface-variant">
+                Controls whether visitors register for a Free / Nisulk QR pass or a Paid ticket pass.
+              </p>
+            </div>
+
+            <div>
+              <label className="block font-label text-label-sm mb-1">
+                What&apos;s New / Exhibition Highlights
+              </label>
+              <textarea
+                rows={2}
+                value={configDraft.whatsNewHighlights ?? ''}
+                onChange={(e) =>
+                  setConfigDraft((p) => ({ ...p, whatsNewHighlights: e.target.value }))
+                }
+                placeholder="Live nitrogen gelato theatre, 12+ tasting pavilions, bespoke wedding cake display..."
+                className="w-full px-3.5 py-2.5 rounded-lg border border-light-outline-variant bg-white text-body-md"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
+              <div>
+                <label className="block font-label text-label-sm mb-1">Entry Mode</label>
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-white border border-light-outline-variant">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfigDraft((p) => ({
+                        ...p,
+                        entryMode: 'free',
+                        entryPolicy: 'Free / Nisulk Entry with QR Pass · Prior Registration',
+                      }))
+                    }
+                    className={`py-2 px-2 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                      (configDraft.entryMode ?? 'free') === 'free'
+                        ? 'bg-[#1E6B43] text-white'
+                        : 'text-light-on-surface-variant hover:bg-light-surface-container-low'
+                    }`}
+                  >
+                    Free / Nisulk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfigDraft((p) => ({
+                        ...p,
+                        entryMode: 'paid',
+                        entryPolicy: `Paid Entry (₹${p.ticketPriceInr ?? 199}/pass) · QR Pass Required`,
+                      }))
+                    }
+                    className={`py-2 px-2 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                      configDraft.entryMode === 'paid'
+                        ? 'bg-[#A5374F] text-white'
+                        : 'text-light-on-surface-variant hover:bg-light-surface-container-low'
+                    }`}
+                  >
+                    Paid Pass
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1">Ticket Price (INR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50000}
+                  disabled={(configDraft.entryMode ?? 'free') === 'free'}
+                  value={configDraft.ticketPriceInr ?? 199}
+                  onChange={(e) => {
+                    const price = Math.max(0, Number(e.target.value) || 0);
+                    setConfigDraft((p) => ({
+                      ...p,
+                      ticketPriceInr: price,
+                      ...(p.entryMode === 'paid'
+                        ? { entryPolicy: `Paid Entry (₹${price}/pass) · QR Pass Required` }
+                        : {}),
+                    }));
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-light-outline-variant bg-white font-mono text-body-md disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="block font-label text-label-sm mb-1">
+                  Payment Instructions (if Paid)
+                </label>
+                <input
+                  type="text"
+                  value={configDraft.paymentInstructions ?? ''}
+                  onChange={(e) =>
+                    setConfigDraft((p) => ({ ...p, paymentInstructions: e.target.value }))
+                  }
+                  placeholder="Pay at gate via UPI / Cash..."
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-light-outline-variant bg-white text-body-sm"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Banner Uploads with Lossless Lightweight Optimizer */}
@@ -805,6 +916,15 @@ export function FoodExhibitionAdminScreen() {
             </button>
           </div>
         </form>
+      )}
+
+      {/* TAB: GATE QR SCANNER & OTP ENTRY VERIFICATION */}
+      {tab === 'gate-scanner' && (
+        <ExhibitionGateScannerTab
+          verifiedBy="Admin Gate Desk"
+          outletName={activeOutlet?.name || 'Renukoot Flagship'}
+          onNotify={(msg) => showToast(msg)}
+        />
       )}
 
       {/* TAB 2: TASTE PRESENTERS */}

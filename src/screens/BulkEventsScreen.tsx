@@ -5,6 +5,7 @@ import { AdminFoodMenuStudio } from '../components/catering/AdminFoodMenuStudio'
 import { AdminOccasionTraditionStudio } from '../components/catering/AdminOccasionTraditionStudio';
 import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { EventFunctionsManager } from '../components/events/EventFunctionsManager';
+import { WeddingInvitesAdminTab } from '../components/invites/WeddingInvitesAdminTab';
 import { OrderDateTimeBadge } from '../components/OrderDateTimeBadge';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -1126,6 +1127,20 @@ export function BulkEventsScreen() {
               photo_library
             </span>
             <span>Recent Events &amp; Feedback ({organizedEvents.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('e-invites')}
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors whitespace-nowrap cursor-pointer ${
+              tab === 'e-invites'
+                ? 'bg-[#6B1A30] text-[#F3DFB4] shadow-sm'
+                : 'text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              mark_email_read
+            </span>
+            <span>Interactive E-Invites</span>
           </button>
         </div>
 
@@ -4178,6 +4193,8 @@ export function BulkEventsScreen() {
           ))}
         </div>
       )}
+
+      {tab === 'e-invites' && <WeddingInvitesAdminTab />}
 
       {/* LOG COMPLETE CATERING BOOKING MODAL */}
       {showInquiryModal && (

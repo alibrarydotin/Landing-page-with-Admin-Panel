@@ -118,7 +118,7 @@ export const INITIAL_OUTLETS: Outlet[] = [
 ];
 
 export const INITIAL_SERVICE_AREAS: ServiceArea[] = [
-  { id: 'area-1', name: 'Hindalco Colony, Renukoot', active: true, deliveryEtaMins: 20 },
+  { id: 'area-1', name: 'Renukoot', active: true, deliveryEtaMins: 20 },
   { id: 'area-2', name: 'Pipri Road, Renukoot', active: true, deliveryEtaMins: 25 },
   { id: 'area-3', name: 'Murdhwa More, Renukoot', active: true, deliveryEtaMins: 25 },
   { id: 'area-4', name: 'Turra Market, Pipri', active: true, deliveryEtaMins: 30 },

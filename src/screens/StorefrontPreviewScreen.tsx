@@ -8,7 +8,7 @@ const PdfCredentialViewerModal = lazy(() =>
 );
 import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
 import { AboutContactView } from '../components/storefront/AboutContactView';
-import { AccountModal } from '../components/storefront/AccountModal';
+import { AccountModal, AccountTabId } from '../components/storefront/AccountModal';
 import { CartDrawer } from '../components/storefront/CartDrawer';
 import { CateringBookingView } from '../components/storefront/CateringBookingView';
 import { DecorGiftsHubView } from '../components/storefront/DecorGiftsHubView';
@@ -278,6 +278,7 @@ export function StorefrontPreviewScreen({
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(() => !isPublic && storefrontSection === 'account');
+  const [accountInitialTab, setAccountInitialTab] = useState<AccountTabId | undefined>(undefined);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(
     () => storedOrders[0]?.id ?? null
   );
@@ -423,7 +424,7 @@ export function StorefrontPreviewScreen({
         name: prev.name || userProfile.displayName || firebaseUser.displayName || '',
         email: prev.email || normalizedProfileEmail || firebaseUser.email || '',
         phone: prev.phone || userProfile.phone || '',
-        locality: prev.locality || userProfile.locality || 'Hindalco Colony',
+        locality: prev.locality || userProfile.locality || 'Renukoot',
         birthday: prev.birthday || userProfile.birthday || '',
         avatarUrl: prev.avatarUrl || userProfile.photoURL || firebaseUser.photoURL || undefined,
       }));
@@ -435,7 +436,7 @@ export function StorefrontPreviewScreen({
             phone: userProfile.phone || 'Not added yet',
             email: normalizedProfileEmail || firebaseUser.email || '',
             birthday: userProfile.birthday || '',
-            locality: userProfile.locality || 'Hindalco Colony',
+            locality: userProfile.locality || 'Renukoot',
             avatarUrl: userProfile.photoURL || firebaseUser.photoURL || undefined,
           },
           { silent: true }
@@ -1202,7 +1203,7 @@ export function StorefrontPreviewScreen({
         name: input.name || 'One More Scoop Guest',
         phone: input.phone,
         email: input.email,
-        locality: input.locality || profile.locality || 'Hindalco Colony',
+        locality: input.locality || profile.locality || 'Renukoot',
         birthday: profile.birthday || '',
         avatarUrl: profile.avatarUrl,
       },
@@ -1316,6 +1317,7 @@ export function StorefrontPreviewScreen({
             decorItems={decorItems}
             giftItems={giftItems}
             services={storefrontServices}
+            exhibitionConfig={foodExhibitionConfig}
             defaultCustomerName={profile.name}
             defaultCustomerPhone={profile.phone}
             favorites={favorites}
@@ -1516,6 +1518,10 @@ export function StorefrontPreviewScreen({
               setBulkPrefill(prefill);
               navigateRoute('catering');
             }}
+            onOpenMyPasses={() => {
+              setAccountInitialTab('exhibition-passes');
+              setAccountOpen(true);
+            }}
           />
         )}
 
@@ -1664,6 +1670,31 @@ export function StorefrontPreviewScreen({
           />
         ) : activeRoute === 'custom-page' && activeCustomPage ? (
           <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8">
+            {activeMasterPage?.slug === 'invitations-stationery' && (
+              <div className="mb-6 rounded-2xl border border-[#DFBA77]/80 bg-gradient-to-r from-[#2A0B14] via-[#4D1424] to-[#6B1A30] text-[#FFF9F0] p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
+                <div className="space-y-1 max-w-2xl">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#DFBA77]">
+                    Interactive Web Invite Showcase
+                  </p>
+                  <h2
+                    className="text-xl sm:text-2xl font-bold leading-snug"
+                    style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
+                  >
+                    Preview Live Interactive Wedding Card
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#F3DFB4]/90 leading-relaxed">
+                    Tap to open the embossed hardcover cover, pull the golden silk tassel to reveal
+                    the date, explore dress-code swatches, and test instant guest RSVP.
+                  </p>
+                </div>
+                <a
+                  href="#/invite/aarav-ananya-royal-wedding"
+                  className="shrink-0 inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F3DFB4] to-[#DFBA77] text-[#2A0B14] text-xs font-bold uppercase tracking-[0.12em] hover:opacity-95 whitespace-nowrap"
+                >
+                  <span>Preview Live Card</span>
+                </a>
+              </div>
+            )}
             <CustomPageRenderer
               page={activeCustomPage}
               isAdminPreview={!isPublic}
@@ -1809,7 +1840,11 @@ export function StorefrontPreviewScreen({
         lockedCakeDesigns={lockedCakeDesigns}
         bulkInquiries={bulkInquiries}
         cateringPricing={cateringPricing}
-        onClose={() => setAccountOpen(false)}
+        initialTab={accountInitialTab}
+        onClose={() => {
+          setAccountOpen(false);
+          setAccountInitialTab(undefined);
+        }}
         onSaveProfile={handleSaveProfile}
         onAccountCreated={handleAccountCreated}
         onToggleFavorite={handleToggleFavorite}

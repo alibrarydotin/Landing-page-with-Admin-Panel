@@ -37,6 +37,9 @@ const AdminLoginScreen = lazy(() =>
 const BrochuresShowcaseScreen = lazy(() =>
   import('./screens/BrochuresShowcaseScreen').then((m) => ({ default: m.BrochuresShowcaseScreen }))
 );
+const WeddingInviteScreen = lazy(() =>
+  import('./screens/WeddingInviteScreen').then((m) => ({ default: m.WeddingInviteScreen }))
+);
 const OverviewScreen = lazy(() =>
   import('./screens/OverviewScreen').then((m) => ({ default: m.OverviewScreen }))
 );
@@ -241,6 +244,28 @@ function isBrochuresLocation(): boolean {
   );
 }
 
+function getInviteSlugFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash.trim();
+  const hashMatch = hash.match(/^#\/?invite\/([^/?#]+)/i);
+  if (hashMatch && hashMatch[1]) {
+    try {
+      return decodeURIComponent(hashMatch[1]);
+    } catch {
+      return hashMatch[1];
+    }
+  }
+  const pathMatch = window.location.pathname.match(/^\/invite\/([^/?#]+)/i);
+  if (pathMatch && pathMatch[1]) {
+    try {
+      return decodeURIComponent(pathMatch[1]);
+    } catch {
+      return pathMatch[1];
+    }
+  }
+  return null;
+}
+
 function UnifiedAppRouter() {
   const { authReady, firebaseUser, isAuthorizedAdmin } = useAuth();
   const { activeModule, settings, isCampaignModalOpen, selectedOrderId } = useOms();
@@ -250,6 +275,9 @@ function UnifiedAppRouter() {
   );
   const [isBrochuresRoute, setIsBrochuresRoute] = useState<boolean>(() =>
     isBrochuresLocation()
+  );
+  const [inviteSlug, setInviteSlug] = useState<string | null>(() =>
+    getInviteSlugFromLocation()
   );
 
   // Sync Admin-configured PWA icon, title & dynamic Blob-URL manifest on every branding change
@@ -308,6 +336,7 @@ function UnifiedAppRouter() {
     }
     setIsAdminRoute(false);
     setIsBrochuresRoute(false);
+    setInviteSlug(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -317,6 +346,7 @@ function UnifiedAppRouter() {
     }
     setIsAdminRoute(false);
     setIsBrochuresRoute(true);
+    setInviteSlug(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -324,6 +354,7 @@ function UnifiedAppRouter() {
     const syncRoute = () => {
       setIsAdminRoute(isAdminHash(window.location.hash));
       setIsBrochuresRoute(isBrochuresLocation());
+      setInviteSlug(getInviteSlugFromLocation());
     };
     const handleStealthKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
@@ -344,6 +375,18 @@ function UnifiedAppRouter() {
       window.removeEventListener('keydown', handleStealthKey);
     };
   }, []);
+
+  // Standalone Interactive Digital Wedding Invitation (#/invite/:slug)
+  if (!isAdminRoute && inviteSlug) {
+    return (
+      <Suspense fallback={<ScreenSuspenseFallback />}>
+        <WeddingInviteScreen
+          slug={inviteSlug}
+          onBackToSite={() => openPublicWebsite()}
+        />
+      </Suspense>
+    );
+  }
 
   // Standalone Public Digital Brochures Library (/brochures)
   if (!isAdminRoute && isBrochuresRoute) {
