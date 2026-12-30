@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useOms } from '../context/OmsContext';
 import {
   BIRTHDAY_CARD_THEMES,
-  buildWhatsAppLink,
   GeneratedBirthdayCard,
   generateLuxuryBirthdayCardAsync,
   generateUniqueBirthdayCard,
@@ -293,11 +292,11 @@ export function MarketingScreen() {
 
       if (canNativeShareFile) {
         try {
-          // Omit `url` alongside `files` so WhatsApp keeps PNG + greeting text in ONE bubble
+          // Strictly pass ONLY { files, text } — omit both `title` and `url` so
+          // Android/iOS WhatsApp attaches the greeting as the PNG's single-bubble caption.
           await navigator.share({
-            title: `${selectedCustomer.name} — Birthday Privilege`,
-            text: hdCard.whatsappText,
             files: [pngFile],
+            text: hdCard.whatsappText,
           });
           logBirthdayWish({
             customerId: selectedCustomer.id,
@@ -348,8 +347,10 @@ export function MarketingScreen() {
         dl.remove();
       }
 
-      const cleanPhone = selectedCustomer.phone;
-      const waUrl = buildWhatsAppLink(cleanPhone, hdCard.whatsappText);
+      const digits = selectedCustomer.phone.replace(/[^\d]/g, '');
+      const cleanPhone = digits.length === 10 ? `91${digits}` : digits;
+      // Open plain wa.me/{phone} WITHOUT ?text= so WhatsApp Web doesn't pre-fill a separate text-only message
+      const waUrl = `https://wa.me/${cleanPhone}`;
       const a = document.createElement('a');
       a.href = waUrl;
       a.target = '_blank';
@@ -369,8 +370,8 @@ export function MarketingScreen() {
       });
 
       const bannerMsg = copiedImageToClipboard
-        ? 'HD Birthday Card PNG copied to clipboard & WhatsApp opened with text — press Ctrl+V (Paste) in the chat to attach the PNG!'
-        : 'HD Birthday Card PNG downloaded & WhatsApp opened with text — attach the PNG in the chat to send!';
+        ? 'HD Birthday Card PNG copied & WhatsApp opened — press Ctrl+V to paste the PNG, then click "Copy Greeting Caption" to paste inside the image caption box!'
+        : 'HD Birthday Card PNG downloaded & WhatsApp opened — attach the PNG, then click "Copy Greeting Caption" to paste inside the image caption box!';
       setShareBannerMessage(bannerMsg);
       showToast(bannerMsg);
     } finally {
@@ -848,9 +849,9 @@ export function MarketingScreen() {
                 {shareBannerMessage && (
                   <div
                     role="status"
-                    className="rounded-[12px] border border-[#1E6B43]/35 bg-[#EAF8F0] px-4 py-3 flex items-start justify-between gap-3 text-[#12462B]"
+                    className="rounded-[12px] border border-[#1E6B43]/35 bg-[#EAF8F0] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[#12462B]"
                   >
-                    <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
                       <span
                         className="material-symbols-outlined text-[20px] text-[#1E6B43] shrink-0 mt-0.5"
                         aria-hidden="true"
@@ -861,16 +862,28 @@ export function MarketingScreen() {
                         {shareBannerMessage}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShareBannerMessage(null)}
-                      aria-label="Dismiss confirmation banner"
-                      className="p-0.5 text-[#12462B]/70 hover:text-[#12462B] shrink-0 cursor-pointer"
-                    >
-                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                        close
-                      </span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyWhatsAppText()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-[#1E6B43] hover:bg-[#175735] text-white font-label text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                          content_copy
+                        </span>
+                        <span>Copy Greeting Caption</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShareBannerMessage(null)}
+                        aria-label="Dismiss confirmation banner"
+                        className="p-1 text-[#12462B]/70 hover:text-[#12462B] shrink-0 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                          close
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 )}
 
