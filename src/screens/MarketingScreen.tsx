@@ -284,15 +284,20 @@ export function MarketingScreen() {
       const filename = `${slugifyGuestName(selectedCustomer.name)}-birthday-card.png`;
       const pngFile = new File([pngBlob], filename, { type: 'image/png' });
 
-      const canNativeShareFile =
+      const isMobileDevice =
         typeof navigator !== 'undefined' &&
+        (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+          navigator.maxTouchPoints > 1);
+
+      const canNativeShareFile =
+        isMobileDevice &&
         typeof navigator.share === 'function' &&
         typeof navigator.canShare === 'function' &&
         navigator.canShare({ files: [pngFile] });
 
       if (canNativeShareFile) {
         try {
-          // Strictly pass ONLY { files, text } — omit both `title` and `url` so
+          // Strictly pass ONLY { files, text } on mobile/touch devices so
           // Android/iOS WhatsApp attaches the greeting as the PNG's single-bubble caption.
           await navigator.share({
             files: [pngFile],
@@ -316,40 +321,31 @@ export function MarketingScreen() {
           if (err instanceof DOMException && err.name === 'AbortError') {
             return;
           }
-          // Fall through to desktop clipboard + WhatsApp link flow
+          // Fall through to desktop download + caption copy flow
         }
       }
 
-      // Desktop fallback: copy PNG directly to clipboard (or download if blocked) + open wa.me
-      let copiedImageToClipboard = false;
-      if (
-        typeof navigator !== 'undefined' &&
-        navigator.clipboard &&
-        typeof navigator.clipboard.write === 'function' &&
-        typeof ClipboardItem !== 'undefined'
-      ) {
-        try {
-          await navigator.clipboard.write([
-            new ClipboardItem({ 'image/png': pngBlob }),
-          ]);
-          copiedImageToClipboard = true;
-        } catch {
-          copiedImageToClipboard = false;
-        }
+      // Desktop PC flow: never call navigator.share or pass ?text= (prevents two-message split).
+      // 1. Copy the formatted birthday greeting caption text to the clipboard
+      let captionCopied = false;
+      try {
+        await navigator.clipboard.writeText(hdCard.whatsappText);
+        captionCopied = true;
+      } catch {
+        captionCopied = false;
       }
 
-      if (!copiedImageToClipboard) {
-        const dl = document.createElement('a');
-        dl.href = hdCard.dataUrl;
-        dl.download = filename;
-        document.body.appendChild(dl);
-        dl.click();
-        dl.remove();
-      }
+      // 2. Auto-download the HD PNG card so it is ready to drag-and-drop into WhatsApp Desktop
+      const dl = document.createElement('a');
+      dl.href = hdCard.dataUrl;
+      dl.download = filename;
+      document.body.appendChild(dl);
+      dl.click();
+      dl.remove();
 
+      // 3. Open plain wa.me/{phone} cleanly without pre-filled ?text=
       const digits = selectedCustomer.phone.replace(/[^\d]/g, '');
       const cleanPhone = digits.length === 10 ? `91${digits}` : digits;
-      // Open plain wa.me/{phone} WITHOUT ?text= so WhatsApp Web doesn't pre-fill a separate text-only message
       const waUrl = `https://wa.me/${cleanPhone}`;
       const a = document.createElement('a');
       a.href = waUrl;
@@ -369,9 +365,9 @@ export function MarketingScreen() {
         deliveryFormat: 'PNG + Text Shared',
       });
 
-      const bannerMsg = copiedImageToClipboard
-        ? 'HD Birthday Card PNG copied & WhatsApp opened — press Ctrl+V to paste the PNG, then click "Copy Greeting Caption" to paste inside the image caption box!'
-        : 'HD Birthday Card PNG downloaded & WhatsApp opened — attach the PNG, then click "Copy Greeting Caption" to paste inside the image caption box!';
+      const bannerMsg = captionCopied
+        ? "1. Drag/attach the downloaded PNG into WhatsApp · 2. Press Ctrl+V in 'Add a caption' so Photo & Text send together in 1 message!"
+        : "1. Drag/attach the downloaded PNG into WhatsApp · 2. Click 'Re-Copy Caption' and paste it in 'Add a caption' so Photo & Text send together in 1 message!";
       setShareBannerMessage(bannerMsg);
       showToast(bannerMsg);
     } finally {
@@ -871,7 +867,7 @@ export function MarketingScreen() {
                         <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
                           content_copy
                         </span>
-                        <span>Copy Greeting Caption</span>
+                        <span>Re-Copy Caption</span>
                       </button>
                       <button
                         type="button"
