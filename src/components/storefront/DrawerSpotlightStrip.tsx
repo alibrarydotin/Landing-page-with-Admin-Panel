@@ -260,7 +260,7 @@ export function DrawerSpotlightStrip({
 
   return (
     <div
-      className="relative h-[68px] w-full rounded-xl overflow-hidden border border-[#D8B26E]/55 shadow-md"
+      className="relative h-[68px] w-full rounded-[12px] overflow-hidden border border-[#D8B26E]/55 shadow-md"
       style={
         activeSlide === 1 && preset
           ? { background: preset.bgGradient, borderColor: preset.borderColor }

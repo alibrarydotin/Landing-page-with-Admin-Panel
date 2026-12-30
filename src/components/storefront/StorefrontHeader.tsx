@@ -554,9 +554,9 @@ export function StorefrontHeader({
               </div>
             </div>
 
-            {/* Sleek Compact Quick-Action Tiles (56px height, zero redundant subtitles) */}
+            {/* Sleek Compact Horizontal Quick-Action Pill-Cards (44px, rounded-[12px] to avoid @theme --radius-xl: 24px capsule) */}
             <div
-              className={`px-3 py-2 border-b border-[#E8D8C8] bg-[#FDF8F2] grid ${
+              className={`px-3.5 py-2.5 border-b border-[#E8D8C8] bg-[#FDF8F2] grid ${
                 onOpenEventBasket ? 'grid-cols-3' : 'grid-cols-2'
               } gap-2`}
             >
@@ -566,12 +566,10 @@ export function StorefrontHeader({
                   setMobileMenuOpen(false);
                   onOpenAccount();
                 }}
-                className="h-[56px] rounded-xl bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] py-1.5 px-2 shadow-xs flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
+                className="h-11 rounded-[12px] px-2 bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] text-[#2C1810] shadow-xs flex items-center justify-center gap-1.5 text-xs font-bold tracking-wide whitespace-nowrap transition-colors cursor-pointer min-w-0"
               >
-                <span className="w-6 h-6 rounded-full bg-[#FBECEF] text-[#9A2E46] flex items-center justify-center shrink-0">
-                  <User className="w-3.5 h-3.5" />
-                </span>
-                <span className="text-[11px] font-bold uppercase tracking-wide text-[#2C1810] leading-none truncate max-w-full">
+                <User className="w-[15px] h-[15px] text-[#9F1239] shrink-0" />
+                <span className="truncate max-w-[68px]">
                   {displayName ? displayName.toUpperCase() : 'ACCOUNT'}
                 </span>
               </button>
@@ -583,16 +581,12 @@ export function StorefrontHeader({
                     setMobileMenuOpen(false);
                     onOpenEventBasket();
                   }}
-                  className="relative h-[56px] rounded-xl bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] py-1.5 px-2 shadow-xs flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
+                  className="h-11 rounded-[12px] px-2 bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] text-[#2C1810] shadow-xs flex items-center justify-center gap-1.5 text-xs font-bold tracking-wide whitespace-nowrap transition-colors cursor-pointer min-w-0"
                 >
-                  <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#F4E6CC] border border-[#D8B26E]/60 text-[#5C3D12] font-mono text-[11px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  <CalendarHeart className="w-[15px] h-[15px] text-[#B45309] shrink-0" />
+                  <span>Plan</span>
+                  <span className="px-1.5 py-0.5 text-[10px] leading-none font-bold rounded-full bg-[#F5E6CE] text-[#78350F] tabular-nums shrink-0">
                     {eventBasketCount}
-                  </span>
-                  <span className="w-6 h-6 rounded-full bg-[#F7EBD5] text-[#8E6221] flex items-center justify-center shrink-0">
-                    <CalendarHeart className="w-3.5 h-3.5" />
-                  </span>
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#2C1810] leading-none">
-                    Plan
                   </span>
                 </button>
               )}
@@ -603,16 +597,12 @@ export function StorefrontHeader({
                   setMobileMenuOpen(false);
                   onOpenCart();
                 }}
-                className="relative h-[56px] rounded-xl bg-gradient-to-br from-[#3B171E] to-[#260D12] text-[#FFF9F0] border border-[#D8B26E]/60 py-1.5 px-2 shadow-sm flex flex-col items-center justify-center gap-1 hover:brightness-105 transition-all cursor-pointer min-w-0"
+                className="h-11 rounded-[12px] px-2 bg-gradient-to-r from-[#3B171E] to-[#260D12] border border-[#D8B26E]/60 text-[#FFF9F0] shadow-sm hover:brightness-105 flex items-center justify-center gap-1.5 text-xs font-bold tracking-wide whitespace-nowrap transition-all cursor-pointer min-w-0"
               >
-                <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-gradient-to-r from-[#F3D79B] to-[#C89B4D] text-[#260D12] font-mono text-[11px] font-bold flex items-center justify-center leading-none shadow-xs tabular-nums">
+                <ShoppingBag className="w-[15px] h-[15px] text-[#F3D79B] shrink-0" />
+                <span>Cart</span>
+                <span className="px-1.5 py-0.5 text-[10px] leading-none font-extrabold rounded-full bg-[#E5C17B] text-[#230B10] tabular-nums shrink-0">
                   {cartCount}
-                </span>
-                <span className="w-6 h-6 rounded-full bg-[#D8B26E]/20 text-[#F3D79B] flex items-center justify-center shrink-0">
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                </span>
-                <span className="text-[11px] font-bold uppercase tracking-wide text-[#FFF9F0] leading-none">
-                  Cart
                 </span>
               </button>
             </div>
