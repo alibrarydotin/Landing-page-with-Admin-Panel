@@ -88,10 +88,78 @@
   --sar: env(safe-area-inset-right, 0px);
 }
 
+html,
 body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-weight: 400;
+}
+
+/* Native Mobile Readability Floor & Anti-Zoom Form Controls (< 640px) */
+@media (max-width: 639px) {
+  .font-thin,
+  .font-extralight,
+  .font-light {
+    font-weight: 400;
+  }
+
+  /* Enforce comfortable 11px minimum floor on microscopic badge/subtitle utilities (skip thermal print portals) */
+  body:not(.printing-thermal-receipt):not(.printing-barcode-sheet) :is(
+    .text-\[7px\],
+    .text-\[8px\],
+    .text-\[8\.5px\],
+    .text-\[9px\],
+    .text-\[9\.5px\],
+    .text-\[10px\],
+    .text-\[10\.5px\]
+  ) {
+    font-size: 11px;
+  }
+
+  /* Prevent Android/iOS keyboard auto-zoom on form fields while preserving oversized OTP/display inputs */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl):not(.text-5xl),
+  textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
+  select:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl) {
+    font-size: 16px;
+  }
+}
+
+/* Installed Android / iOS PWA Standalone Mode Native App Enhancements */
+@media (display-mode: standalone) {
+  html {
+    font-size: 16.5px;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  nav,
+  [role="tab"],
+  [role="tablist"],
+  header a {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  article,
+  .select-text {
+    -webkit-user-select: text;
+    user-select: text;
+  }
 }
 
 /* Crisp Retina rendering strictly for UI brand logos & app icons (never affects PDF/EPUB canvases) */

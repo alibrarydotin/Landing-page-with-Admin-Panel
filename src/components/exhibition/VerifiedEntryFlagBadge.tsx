@@ -36,10 +36,10 @@ export function VerifiedEntryFlagBadge({
 
   if (compact) {
     return (
-      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1E6B43] text-white text-[10.5px] font-semibold shadow-sm max-w-full">
+      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1E6B43] text-white text-[11px] font-semibold shadow-sm max-w-full">
         <Flag className="w-3 h-3 text-[#F5D8A8] shrink-0 animate-pulse" />
         <span className="truncate">Authentic Entry Verified</span>
-        <span className="font-mono text-[10px] text-[#D3F4E0] tabular-nums shrink-0">
+        <span className="font-mono text-[11px] text-[#D3F4E0] tabular-nums shrink-0">
           · {countdown.label}
         </span>
       </div>

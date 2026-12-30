@@ -33,6 +33,7 @@ import {
 } from '../../types/oms';
 import { StorefrontRoute } from '../../types/storefront';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
+import { acquireBodyScrollLock } from '../../utils/readerFullscreen';
 import { resolveCustomPages } from '../../utils/customPages';
 import { getServiceControlByRoute } from '../../utils/serviceControls';
 import { getButtonInlineStyle, getHeaderStyles } from '../../utils/themeEffects';
@@ -152,14 +153,13 @@ export function StorefrontHeader({
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMobileMenuOpen(false);
     };
     window.addEventListener('keydown', handleKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', handleKey);
     };
   }, [mobileMenuOpen]);
@@ -513,7 +513,7 @@ export function StorefrontHeader({
                   >
                     {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
                   </span>
-                  <span className="block text-[10px] font-medium tracking-wide text-[#8A7265] truncate mt-0.5">
+                  <span className="block text-[11px] font-medium tracking-wide text-[#8A7265] truncate mt-0.5">
                     Renukoot · Artisanal Gelato &amp; Celebrations
                   </span>
                 </div>
@@ -657,7 +657,7 @@ export function StorefrontHeader({
 
             {/* Featured Showcase Cards */}
             <div className="pt-3 mt-2 border-t border-[#E6D5C3]/70 space-y-2.5 pb-1">
-              <p className="px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#8A7265]">
+              <p className="px-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#8A7265]">
                 Digital Showcase
               </p>
 
@@ -684,7 +684,7 @@ export function StorefrontHeader({
                     <span className="flex items-center gap-1.5 font-semibold text-sm leading-tight truncate">
                       <span>Browse Full Catalogue</span>
                       {activeNoticeCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#A5374F] bg-[#FFF2F5] px-1.5 py-0.5 rounded-full">
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-mono text-[#A5374F] bg-[#FFF2F5] px-1.5 py-0.5 rounded-full">
                           <Clock className="w-2.5 h-2.5" />
                           {activeNoticeCount}
                         </span>
@@ -779,7 +779,7 @@ export function StorefrontHeader({
                 FSSAI &amp; Awards
               </button>
             </div>
-            <p className="text-[10px] font-medium tracking-[0.14em] uppercase text-[#8A7265] text-center">
+            <p className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#8A7265] text-center">
               Open Daily · Renukoot
             </p>
           </div>

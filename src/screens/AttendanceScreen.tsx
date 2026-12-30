@@ -157,7 +157,12 @@ function AttendanceDashboardInner() {
   const [consents, setConsents] = useState<BiometricConsentRecord[]>([]);
   const [pcDevices, setPcDevices] = useState<AttendanceDevice[]>([]);
   const [offlineQueue, setOfflineQueue] = useState<OfflinePendingItem[]>(() => readOfflineQueue());
+  const offlineQueueRef = useRef<OfflinePendingItem[]>(offlineQueue);
   const [syncingOffline, setSyncingOffline] = useState(false);
+
+  useEffect(() => {
+    offlineQueueRef.current = offlineQueue;
+  }, [offlineQueue]);
 
   // Local AI model state
   const [modelsReady, setModelsReady] = useState(false);
@@ -876,7 +881,8 @@ function AttendanceDashboardInner() {
               status: 'QUEUED',
               resultMessage: 'Pending server sync',
             };
-            const nextQ = [qItem, ...offlineQueue];
+            const nextQ = [qItem, ...offlineQueueRef.current];
+            offlineQueueRef.current = nextQ;
             setOfflineQueue(nextQ);
             writeOfflineQueue(nextQ);
             setRecognitionBanner('Internet offline — scan queued locally as UNCONFIRMED until synced.');
@@ -917,7 +923,6 @@ function AttendanceDashboardInner() {
     loadAll,
     loadReports,
     resetLivenessBuffer,
-    offlineQueue,
   ]);
 
   const handlePauseCamera = useCallback(() => {
@@ -978,6 +983,13 @@ function AttendanceDashboardInner() {
     }
     prevTabRef.current = tab;
   }, [tab, handlePauseCamera]);
+
+  // Ensure camera tracks always stop immediately when AttendanceScreen unmounts
+  useEffect(() => {
+    return () => {
+      stopStream();
+    };
+  }, [stopStream]);
 
   const handleSyncOffline = async () => {
     const pending = offlineQueue.filter((i) => i.status === 'QUEUED');

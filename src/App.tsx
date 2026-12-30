@@ -4,7 +4,7 @@
  */
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { ErrorBoundary, ModuleErrorBoundary } from './components/ErrorBoundary';
 import { ScreenSuspenseFallback } from './components/ScreenSuspenseFallback';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { OmsProvider, useOms } from './context/OmsContext';
@@ -22,6 +22,7 @@ import { sendAnalyticsHeartbeat, trackPageView } from './utils/trafficTracker';
 import { PWAStatusOverlays } from './components/pwa/PWAStatusOverlays';
 import { resolveAppBranding, syncDynamicPwaHeadAndManifest } from './utils/appBranding';
 import { FloatingGateOtpPopup } from './components/exhibition/FloatingGateOtpPopup';
+import { forceUnlockBodyScroll, getFullscreenElement } from './utils/readerFullscreen';
 
 const LayoutShell = lazy(() =>
   import('./components/LayoutShell').then((m) => ({ default: m.LayoutShell }))
@@ -292,6 +293,40 @@ function UnifiedAppRouter() {
     setRuntimeUserIsAdmin(adminActive);
   }, [authReady, firebaseUser?.uid, isAuthorizedAdmin]);
 
+  // Global anti-freeze safety watchdog: ensure body/html scroll and pointer-events
+  // can never stay permanently locked when no modal, drawer, or fullscreen overlay is open.
+  useEffect(() => {
+    const ensurePageInteractive = () => {
+      if (typeof document === 'undefined') return;
+      if (!isAdminRoute && inviteSlug) return;
+      const hasOpenOverlay =
+        Boolean(getFullscreenElement()) ||
+        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+      if (!hasOpenOverlay) {
+        if (
+          document.body.style.overflow === 'hidden' ||
+          document.documentElement.style.overflow === 'hidden' ||
+          document.body.style.pointerEvents === 'none'
+        ) {
+          forceUnlockBodyScroll();
+        }
+      }
+    };
+
+    ensurePageInteractive();
+    const timer = window.setTimeout(ensurePageInteractive, 250);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        ensurePageInteractive();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isAdminRoute, isBrochuresRoute, inviteSlug, activeModule]);
+
   // Zero-Firestore-cost live traffic & hosting-origin telemetry
   useEffect(() => {
     const zone: 'storefront' | 'admin' = isAdminRoute ? 'admin' : 'storefront';
@@ -380,12 +415,14 @@ function UnifiedAppRouter() {
   // Standalone Interactive Digital Wedding Invitation (#/invite/:slug)
   if (!isAdminRoute && inviteSlug) {
     return (
-      <Suspense fallback={<ScreenSuspenseFallback />}>
-        <WeddingInviteScreen
-          slug={inviteSlug}
-          onBackToSite={() => openPublicWebsite()}
-        />
-      </Suspense>
+      <ModuleErrorBoundary moduleLabel="Wedding Invitation">
+        <Suspense fallback={<ScreenSuspenseFallback />}>
+          <WeddingInviteScreen
+            slug={inviteSlug}
+            onBackToSite={() => openPublicWebsite()}
+          />
+        </Suspense>
+      </ModuleErrorBoundary>
     );
   }
 
@@ -397,12 +434,14 @@ function UnifiedAppRouter() {
     return (
       <>
         {firewallConfig.readOnlySafeModeEnabled && <PublicReadOnlyBanner />}
-        <Suspense fallback={<ScreenSuspenseFallback />}>
-          <BrochuresShowcaseScreen
-            onBackToWebsite={() => openPublicWebsite()}
-            onNavigateSection={(route) => openPublicWebsite(route)}
-          />
-        </Suspense>
+        <ModuleErrorBoundary moduleLabel="Digital Library">
+          <Suspense fallback={<ScreenSuspenseFallback />}>
+            <BrochuresShowcaseScreen
+              onBackToWebsite={() => openPublicWebsite()}
+              onNavigateSection={(route) => openPublicWebsite(route)}
+            />
+          </Suspense>
+        </ModuleErrorBoundary>
         <FloatingGateOtpPopup />
       </>
     );
@@ -416,11 +455,13 @@ function UnifiedAppRouter() {
     return (
       <>
         {firewallConfig.readOnlySafeModeEnabled && <PublicReadOnlyBanner />}
-        <StorefrontPreviewScreen
-          mode="public"
-          onEnterAdmin={openAdminRoute}
-          onOpenBrochures={openBrochuresPage}
-        />
+        <ModuleErrorBoundary moduleLabel="Storefront">
+          <StorefrontPreviewScreen
+            mode="public"
+            onEnterAdmin={openAdminRoute}
+            onOpenBrochures={openBrochuresPage}
+          />
+        </ModuleErrorBoundary>
         <FloatingGateOtpPopup />
       </>
     );
@@ -429,9 +470,11 @@ function UnifiedAppRouter() {
   // Private Admin Route (#/oms-console): Strict Firebase Auth + Role Gate
   if (!authReady || !firebaseUser || !isAuthorizedAdmin) {
     return (
-      <Suspense fallback={<ScreenSuspenseFallback />}>
-        <AdminLoginScreen onBackToWebsite={openPublicWebsite} />
-      </Suspense>
+      <ModuleErrorBoundary moduleLabel="Admin Sign-In">
+        <Suspense fallback={<ScreenSuspenseFallback />}>
+          <AdminLoginScreen onBackToWebsite={openPublicWebsite} />
+        </Suspense>
+      </ModuleErrorBoundary>
     );
   }
 

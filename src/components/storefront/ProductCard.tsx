@@ -264,7 +264,7 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
 
       {/* Top-Left Live Reel Badge (leaves Heart button clean in top-right) */}
       <span
-        className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1B0C05]/75 backdrop-blur-md border border-[#D9AE73]/40 text-[9.5px] font-semibold tracking-wider uppercase text-[#FCE6B8] pointer-events-none"
+        className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1B0C05]/75 backdrop-blur-md border border-[#D9AE73]/40 text-[11px] font-semibold tracking-wide uppercase text-[#FCE6B8] pointer-events-none"
         style={{
           transform: showOverlay ? 'translateY(0)' : 'translateY(-120%)',
           opacity: showOverlay ? 1 : 0,
@@ -294,7 +294,7 @@ const InlineYouTubePromoStage = React.memo(function InlineYouTubePromoStage({
             type="button"
             onClick={toggleMute}
             aria-label={isMuted ? 'Unmute promo video' : 'Mute promo video'}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B0C05]/80 hover:bg-[#1B0C05] backdrop-blur-md border border-[#D9AE73]/40 text-[#FCE6B8] text-[10px] font-semibold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B0C05]/80 hover:bg-[#1B0C05] backdrop-blur-md border border-[#D9AE73]/40 text-[#FCE6B8] text-[11px] font-semibold transition-colors cursor-pointer"
           >
             {isMuted ? (
               <>
@@ -501,7 +501,7 @@ export function ProductCard({
                 onWatchPromo(item);
               }}
               aria-label={`Watch promo video for ${item.name}`}
-              className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B0C05]/85 hover:bg-[#411902] backdrop-blur-md border border-[#D9AE73]/45 text-[#FCE6B8] text-[10.5px] font-semibold shadow-sm transition-transform hover:scale-105 cursor-pointer"
+              className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1B0C05]/85 hover:bg-[#411902] backdrop-blur-md border border-[#D9AE73]/45 text-[#FCE6B8] text-[11px] font-semibold shadow-sm transition-transform hover:scale-105 cursor-pointer"
             >
               <Play className="w-3 h-3 fill-current" />
               Watch Ad

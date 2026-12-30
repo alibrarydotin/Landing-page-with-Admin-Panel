@@ -34,12 +34,15 @@ export function FloatingGateOtpPopup() {
     };
   }, []);
 
+  const localPassIdsKey = localPassIds.join(',');
+
   // Global real-time listener on /exhibitionPasses (UID + legacy uid + phone + email + guest localStorage passIds)
   useEffect(() => {
-    if (!authReady && localPassIds.length === 0) return;
+    const stablePassIds = localPassIdsKey ? localPassIdsKey.split(',') : [];
+    if (!authReady && stablePassIds.length === 0) return;
     const resolvedPhone = userProfile?.phone || '';
     const resolvedEmail = firebaseUser?.email || userProfile?.email || '';
-    if (!firebaseUser?.uid && !resolvedPhone && !resolvedEmail && localPassIds.length === 0) {
+    if (!firebaseUser?.uid && !resolvedPhone && !resolvedEmail && stablePassIds.length === 0) {
       setPasses([]);
       return;
     }
@@ -49,7 +52,7 @@ export function FloatingGateOtpPopup() {
         uid: firebaseUser?.uid,
         phone: resolvedPhone,
         email: resolvedEmail,
-        passIds: localPassIds,
+        passIds: stablePassIds,
         isStaff: isAuthorizedAdmin,
       },
       (list) => setPasses(list)
@@ -61,7 +64,7 @@ export function FloatingGateOtpPopup() {
     firebaseUser?.email,
     userProfile?.phone,
     userProfile?.email,
-    localPassIds,
+    localPassIdsKey,
     isAuthorizedAdmin,
   ]);
 
@@ -239,7 +242,7 @@ export function FloatingGateOtpPopup() {
           <div className="p-5 sm:p-6 flex flex-col items-center gap-4 text-center">
             <div className="w-full rounded-2xl bg-[#FAF6F0] border border-[#D7C2B9]/80 px-4 py-3 flex items-center justify-between gap-3 text-left text-xs">
               <div className="min-w-0">
-                <p className="text-[10px] uppercase tracking-wider text-[#85746C] font-semibold">
+                <p className="text-[11px] uppercase tracking-wider text-[#85746C] font-semibold">
                   Visitor Name
                 </p>
                 <p className="font-bold text-sm text-[#2C160C] truncate">
@@ -247,7 +250,7 @@ export function FloatingGateOtpPopup() {
                 </p>
               </div>
               <div className="text-right shrink-0">
-                <p className="text-[10px] uppercase tracking-wider text-[#85746C] font-semibold">
+                <p className="text-[11px] uppercase tracking-wider text-[#85746C] font-semibold">
                   Pass ID
                 </p>
                 <p className="font-mono font-bold text-xs text-[#411902]">

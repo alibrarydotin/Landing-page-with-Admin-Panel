@@ -1673,7 +1673,7 @@ export function StorefrontPreviewScreen({
             {activeMasterPage?.slug === 'invitations-stationery' && (
               <div className="mb-6 rounded-2xl border border-[#DFBA77]/80 bg-gradient-to-r from-[#2A0B14] via-[#4D1424] to-[#6B1A30] text-[#FFF9F0] p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
                 <div className="space-y-1 max-w-2xl">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#DFBA77]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#DFBA77]">
                     Interactive Web Invite Showcase
                   </p>
                   <h2

@@ -16,6 +16,8 @@ import {
 import {
   extractPassIdFromScanText,
   fetchExhibitionPassById,
+  isPassStatusCheckedIn,
+  isPassStatusConfirmed,
   isPassVerifiedFlagActive,
   requestPassOtpAtGate,
   resetPassOtpRequest,
@@ -60,9 +62,11 @@ export function ExhibitionGateScannerTab({
   const [searchTerm, setSearchTerm] = useState('');
   const [manualPassId, setManualPassId] = useState('');
   const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
+  const [directSelectedPass, setDirectSelectedPass] = useState<ExhibitionPassDoc | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [busyAction, setBusyAction] = useState<'lookup' | 'send-otp' | 'verify-otp' | null>(null);
   const [gateMessage, setGateMessage] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const otpInputRef = useRef<HTMLInputElement | null>(null);
 
   // Camera scanner state
   const [cameraActive, setCameraActive] = useState(false);
@@ -82,6 +86,8 @@ export function ExhibitionGateScannerTab({
   const decodeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const zoomLevelRef = useRef<number>(1);
   const hardwareZoomRef = useRef<boolean>(false);
+  const mountedRef = useRef(true);
+  const cameraRequestSeqRef = useRef(0);
 
   zoomLevelRef.current = zoomLevel;
   hardwareZoomRef.current = hardwareZoomSupported;
@@ -101,12 +107,18 @@ export function ExhibitionGateScannerTab({
     return () => unsub();
   }, [usingSharedPasses]);
 
-  const selectedPass = useMemo(
-    () => (selectedPassId ? passes.find((p) => p.passId === selectedPassId) ?? null : null),
-    [passes, selectedPassId]
-  );
+  const selectedPass = useMemo(() => {
+    if (!selectedPassId) return null;
+    return (
+      passes.find((p) => p.passId.trim().toUpperCase() === selectedPassId.trim().toUpperCase()) ??
+      (directSelectedPass?.passId.trim().toUpperCase() === selectedPassId.trim().toUpperCase()
+        ? directSelectedPass
+        : null)
+    );
+  }, [directSelectedPass, passes, selectedPassId]);
 
   const stopCamera = useCallback(() => {
+    cameraRequestSeqRef.current += 1;
     if (scanTimerRef.current !== null) {
       window.clearInterval(scanTimerRef.current);
       scanTimerRef.current = null;
@@ -119,12 +131,20 @@ export function ExhibitionGateScannerTab({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setCameraActive(false);
-    setHardwareZoomSupported(false);
-    setZoomLevel(1);
+    if (mountedRef.current) {
+      setCameraActive(false);
+      setHardwareZoomSupported(false);
+      setZoomLevel(1);
+    }
   }, []);
 
-  useEffect(() => () => stopCamera(), [stopCamera]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopCamera();
+    };
+  }, [stopCamera]);
 
   const applyZoom = useCallback(
     async (nextRaw: number) => {
@@ -146,7 +166,7 @@ export function ExhibitionGateScannerTab({
   );
 
   const handleSelectByRawCode = useCallback(
-    async (raw: string, autoTriggerOtp = false) => {
+    async (raw: string, autoTriggerOtp = true) => {
       const parsedId = extractPassIdFromScanText(raw);
       if (!parsedId) {
         setGateMessage({
@@ -160,37 +180,48 @@ export function ExhibitionGateScannerTab({
       setBusyAction('lookup');
       setGateMessage(null);
       try {
-        const fromList = passes.find((p) => p.passId.toUpperCase() === parsedId);
-        const found = fromList ?? (await fetchExhibitionPassById(parsedId));
+        // Always query Firestore directly (Steps A–D: doc ID -> field queries -> catering mirror -> in-memory)
+        const found = await fetchExhibitionPassById(raw, passes);
         if (!found) {
           setGateMessage({
             kind: 'error',
             text: `No exhibition pass found for "${parsedId}". Check the Pass ID and try again.`,
           });
           setSelectedPassId(null);
+          setDirectSelectedPass(null);
           return;
         }
         setSelectedPassId(found.passId);
+        setDirectSelectedPass(found);
         if (onPassMutated) {
           onPassMutated(found);
         } else {
           setLocalPasses((prev) =>
-            prev.some((p) => p.passId === found.passId) ? prev : [found, ...prev]
+            prev.some((p) => p.passId === found.passId)
+              ? prev.map((p) => (p.passId === found.passId ? found : p))
+              : [found, ...prev]
           );
         }
         if (autoTriggerOtp) {
           setBusyAction('send-otp');
-          const { pass: otpUpdated } = await requestPassOtpAtGate(found.passId);
+          const { pass: otpUpdated } = await requestPassOtpAtGate(raw, passes);
+          setDirectSelectedPass(otpUpdated);
+          setSelectedPassId(otpUpdated.passId);
           if (onPassMutated) {
             onPassMutated(otpUpdated);
           } else {
-            setLocalPasses((prev) => prev.map((p) => (p.passId === otpUpdated.passId ? otpUpdated : p)));
+            setLocalPasses((prev) =>
+              prev.some((p) => p.passId === otpUpdated.passId)
+                ? prev.map((p) => (p.passId === otpUpdated.passId ? otpUpdated : p))
+                : [otpUpdated, ...prev]
+            );
           }
           setGateMessage({
             kind: 'success',
-            text: `QR Verified! Unique 6-digit OTP pushed live to ${found.fullName}'s phone below their QR code. Ask the guest for their 6-Digit OTP.`,
+            text: `QR Verified! Unique 6-digit OTP pushed live to ${otpUpdated.fullName}'s phone. Ask the guest for their 6-Digit OTP.`,
           });
-          onNotify(`QR Verified · OTP sent to ${found.passId}`);
+          onNotify(`QR Verified · OTP sent to ${otpUpdated.passId}`);
+          window.setTimeout(() => otpInputRef.current?.focus(), 80);
         } else {
           setGateMessage({
             kind: 'info',
@@ -220,6 +251,7 @@ export function ExhibitionGateScannerTab({
       setCameraError('Camera is not supported in this browser. Use manual Pass ID lookup below.');
       return;
     }
+    const requestSeq = ++cameraRequestSeqRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -229,6 +261,13 @@ export function ExhibitionGateScannerTab({
         },
         audio: false,
       });
+      if (!mountedRef.current || requestSeq !== cameraRequestSeqRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
       streamRef.current = stream;
       const track = stream.getVideoTracks()[0] ?? null;
       trackRef.current = track;
@@ -305,8 +344,10 @@ export function ExhibitionGateScannerTab({
         );
       }
     } catch {
-      setCameraError('Camera permission denied or unavailable. Enter the Pass ID manually below.');
-      setCameraActive(false);
+      if (mountedRef.current && requestSeq === cameraRequestSeqRef.current) {
+        setCameraError('Camera permission denied or unavailable. Enter the Pass ID manually below.');
+        setCameraActive(false);
+      }
     }
   };
 
@@ -316,7 +357,8 @@ export function ExhibitionGateScannerTab({
     setGateMessage(null);
     setOtpInput('');
     try {
-      const { pass: otpUpdated } = await requestPassOtpAtGate(selectedPass.passId);
+      const { pass: otpUpdated } = await requestPassOtpAtGate(selectedPass.passId, passes);
+      setDirectSelectedPass(otpUpdated);
       if (onPassMutated) {
         onPassMutated(otpUpdated);
       } else {
@@ -327,6 +369,7 @@ export function ExhibitionGateScannerTab({
         text: `Unique 6-digit OTP pushed live to ${selectedPass.fullName}'s phone. Ask the guest to read it out.`,
       });
       onNotify(`6-digit OTP sent to ${selectedPass.passId}`);
+      window.setTimeout(() => otpInputRef.current?.focus(), 80);
     } catch (err) {
       setGateMessage({
         kind: 'error',
@@ -340,13 +383,14 @@ export function ExhibitionGateScannerTab({
   const handleCancelOtp = async () => {
     if (!selectedPass) return;
     try {
-      await resetPassOtpRequest(selectedPass.passId);
+      await resetPassOtpRequest(selectedPass.passId, passes);
       const next: ExhibitionPassDoc = {
         ...selectedPass,
         scanStatus: selectedPass.entries.length > 0 ? 'verified' : 'registered',
         activeOtp: null,
         updatedAtIso: new Date().toISOString(),
       };
+      setDirectSelectedPass(next);
       if (onPassMutated) {
         onPassMutated(next);
       } else {
@@ -371,12 +415,16 @@ export function ExhibitionGateScannerTab({
     setBusyAction('verify-otp');
     setGateMessage(null);
     try {
-      const verifiedPass = await verifyPassOtpAtGate({
-        passId: selectedPass.passId,
-        enteredOtp: otpInput,
-        verifiedBy,
-        outlet: outletName,
-      });
+      const verifiedPass = await verifyPassOtpAtGate(
+        {
+          passId: selectedPass.passId,
+          enteredOtp: otpInput,
+          verifiedBy,
+          outlet: outletName,
+        },
+        passes
+      );
+      setDirectSelectedPass(verifiedPass);
       if (onPassMutated) {
         onPassMutated(verifiedPass);
       } else {
@@ -577,7 +625,7 @@ export function ExhibitionGateScannerTab({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void handleSelectByRawCode(manualPassId, false);
+              void handleSelectByRawCode(manualPassId, true);
             }}
             className="flex gap-2"
           >
@@ -590,10 +638,14 @@ export function ExhibitionGateScannerTab({
             />
             <button
               type="submit"
-              disabled={busyAction === 'lookup' || !manualPassId.trim()}
+              disabled={busyAction !== null || !manualPassId.trim()}
               className="px-4 py-2.5 rounded-lg bg-light-primary text-light-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              {busyAction === 'lookup' ? 'Finding...' : 'Find Pass'}
+              {busyAction === 'lookup'
+                ? 'Finding...'
+                : busyAction === 'send-otp'
+                  ? 'Sending OTP...'
+                  : 'Find Pass'}
             </button>
           </form>
         </div>
@@ -633,28 +685,28 @@ export function ExhibitionGateScannerTab({
 
               <div className="rounded-xl bg-[#FAF6F0] border border-[#D7C2B9] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <p className="text-[#85746C] uppercase text-[10px] font-semibold">Pass ID</p>
+                  <p className="text-[#85746C] uppercase text-[11px] font-semibold">Pass ID</p>
                   <p className="font-mono text-sm font-bold text-[#411902]">{selectedPass.passId}</p>
                 </div>
                 <div>
-                  <p className="text-[#85746C] uppercase text-[10px] font-semibold">Visitor Name</p>
+                  <p className="text-[#85746C] uppercase text-[11px] font-semibold">Visitor Name</p>
                   <p className="text-sm font-bold text-[#1D1B17]">{selectedPass.fullName}</p>
                 </div>
                 <div>
-                  <p className="text-[#85746C] uppercase text-[10px] font-semibold">Phone &amp; City</p>
+                  <p className="text-[#85746C] uppercase text-[11px] font-semibold">Phone &amp; City</p>
                   <p className="font-mono text-[#1D1B17]">
                     {selectedPass.phone} · <span className="font-sans">{selectedPass.city}</span>
                   </p>
                 </div>
                 <div>
-                  <p className="text-[#85746C] uppercase text-[10px] font-semibold">Guests &amp; Type</p>
+                  <p className="text-[#85746C] uppercase text-[11px] font-semibold">Guests &amp; Type</p>
                   <p className="text-[#1D1B17] font-medium">
                     <span className="font-mono font-bold">{selectedPass.guestCount}</span> guest(s) ·{' '}
                     {selectedPass.visitorType}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[#85746C] uppercase text-[10px] font-semibold">Entry Mode</p>
+                  <p className="text-[#85746C] uppercase text-[11px] font-semibold">Entry Mode</p>
                   <p className="font-semibold text-[#1E6B43]">
                     {selectedPass.entryMode === 'paid'
                       ? `Paid (₹${selectedPass.ticketPriceInr}/pass) · ${
@@ -665,7 +717,7 @@ export function ExhibitionGateScannerTab({
                   </p>
                 </div>
                 <div>
-                  <p className="text-[#85746C] uppercase text-[10px] font-semibold">Current Status</p>
+                  <p className="text-[#85746C] uppercase text-[11px] font-semibold">Current Status</p>
                   <p className="font-semibold text-[#411902] capitalize">
                     {selectedPass.scanStatus === 'otp_requested'
                       ? 'OTP Requested (Live on Visitor Phone)'
@@ -754,6 +806,7 @@ export function ExhibitionGateScannerTab({
                       <span>Enter 6-Digit OTP Shown on Visitor&apos;s Phone</span>
                     </label>
                     <input
+                      ref={otpInputRef}
                       type="text"
                       inputMode="numeric"
                       maxLength={6}
@@ -831,10 +884,21 @@ export function ExhibitionGateScannerTab({
             {filteredPasses.map((p) => {
               const flagLive = isPassVerifiedFlagActive(p);
               const isSelected = selectedPassId === p.passId;
+              const confirmed = isPassStatusConfirmed(p.status);
+              const checkedIn = isPassStatusCheckedIn(p.status) || p.entries.length > 0;
               return (
                 <div
                   key={p.passId}
-                  className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => void handleSelectByRawCode(p.passId, true)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      void handleSelectByRawCode(p.passId, true);
+                    }
+                  }}
+                  className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer ${
                     isSelected ? 'bg-[#FFF8F0]' : 'hover:bg-light-surface-bright'
                   }`}
                 >
@@ -855,6 +919,16 @@ export function ExhibitionGateScannerTab({
                           OTP Live on Phone
                         </span>
                       )}
+                      {!flagLive && p.scanStatus !== 'otp_requested' && checkedIn && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 text-[10.5px] font-bold">
+                          Checked In
+                        </span>
+                      )}
+                      {!flagLive && p.scanStatus !== 'otp_requested' && !checkedIn && confirmed && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 text-[10.5px] font-bold">
+                          Confirmed
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-light-on-surface-variant">
                       {p.phone} · {p.city} · {p.visitorType} ·{' '}
@@ -863,15 +937,14 @@ export function ExhibitionGateScannerTab({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedPassId(p.passId);
-                      setManualPassId(p.passId);
-                      setOtpInput('');
-                      setGateMessage(null);
+                    disabled={busyAction !== null}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleSelectByRawCode(p.passId, true);
                     }}
-                    className="px-4 py-2 rounded-full bg-light-primary text-light-on-primary text-xs font-semibold hover:bg-light-primary-container cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                    className="px-4 py-2 rounded-full bg-light-primary text-light-on-primary text-xs font-semibold hover:bg-light-primary-container cursor-pointer disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
                   >
-                    Open in Gate Desk
+                    Send 6-Digit OTP
                   </button>
                 </div>
               );

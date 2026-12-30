@@ -208,22 +208,48 @@ function forgetMyPassLocally(passIds: string[]): void {
 }
 
 export function extractPassIdFromScanText(raw: string): string | null {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return null;
+  let candidate = (raw || '').trim();
+  if (!candidate) return null;
   try {
-    const parsed = JSON.parse(trimmed) as { passId?: unknown };
-    if (typeof parsed?.passId === 'string' && parsed.passId.trim()) {
-      return parsed.passId.trim().toUpperCase();
+    const parsed = JSON.parse(candidate) as {
+      passId?: unknown;
+      id?: unknown;
+      passCode?: unknown;
+      code?: unknown;
+    };
+    const jsonId = parsed?.passId ?? parsed?.id ?? parsed?.passCode ?? parsed?.code;
+    if (typeof jsonId === 'string' && jsonId.trim()) {
+      candidate = jsonId.trim();
     }
   } catch {
     // Plain text QR or manual input
   }
-  const upper = trimmed.toUpperCase();
+  const upper = candidate.toUpperCase();
   const omsMatch = upper.match(/OMS-EXH-[A-Z0-9]{6}/);
   if (omsMatch) return omsMatch[0];
   const exhMatch = upper.match(/EXH-[A-Z0-9]+/);
   if (exhMatch) return exhMatch[0];
   return upper;
+}
+
+function extractRawTrimmedId(raw: string): string {
+  let candidate = (raw || '').trim();
+  if (!candidate) return '';
+  try {
+    const parsed = JSON.parse(candidate) as {
+      passId?: unknown;
+      id?: unknown;
+      passCode?: unknown;
+      code?: unknown;
+    };
+    const jsonId = parsed?.passId ?? parsed?.id ?? parsed?.passCode ?? parsed?.code;
+    if (typeof jsonId === 'string' && jsonId.trim()) {
+      candidate = jsonId.trim();
+    }
+  } catch {
+    // Plain text input
+  }
+  return candidate;
 }
 
 export function encodeExhibitionQrPayload(
@@ -373,9 +399,23 @@ function mapRegistrationToPassDoc(
   reg: ExhibitionRegistration,
   config?: Partial<FoodExhibitionConfig> | null
 ): ExhibitionPassDoc {
-  const passId = (reg.linkedPassId || reg.id).trim().toUpperCase();
+  const regAny = reg as ExhibitionRegistration & {
+    passId?: string;
+    scanStatus?: ExhibitionPassDoc['scanStatus'];
+    activeOtp?: string | null;
+    otpGeneratedAtMs?: number;
+    entries?: ExhibitionPassEntryLog[];
+    verifiedFlagActive?: boolean;
+    verifiedExpiresAt?: number;
+  };
+  const passId = (reg.linkedPassId || regAny.passId || reg.id).trim().toUpperCase();
   const checkedIn = isPassStatusCheckedIn(reg.status);
   const confirmed = isPassStatusConfirmed(reg.status);
+  const scanStatus: ExhibitionPassDoc['scanStatus'] = checkedIn
+    ? 'verified'
+    : regAny.scanStatus === 'otp_requested' || regAny.scanStatus === 'verified'
+      ? regAny.scanStatus
+      : 'registered';
   return {
     passId,
     registrationId: reg.id,
@@ -400,9 +440,19 @@ function mapRegistrationToPassDoc(
       config?.entryMode === 'paid' ? Math.max(0, Number(config?.ticketPriceInr) || 0) : 0,
     paymentConfirmed: confirmed || checkedIn || config?.entryMode !== 'paid',
     ...(reg.notes ? { notes: reg.notes } : {}),
-    scanStatus: checkedIn ? 'verified' : 'registered',
-    entries: [],
-    verifiedFlagActive: false,
+    scanStatus,
+    activeOtp:
+      scanStatus === 'otp_requested' && typeof regAny.activeOtp === 'string' && regAny.activeOtp
+        ? regAny.activeOtp
+        : null,
+    ...(typeof regAny.otpGeneratedAtMs === 'number'
+      ? { otpGeneratedAtMs: regAny.otpGeneratedAtMs }
+      : {}),
+    entries: Array.isArray(regAny.entries) ? regAny.entries : [],
+    verifiedFlagActive: Boolean(regAny.verifiedFlagActive),
+    ...(typeof regAny.verifiedExpiresAt === 'number'
+      ? { verifiedExpiresAt: regAny.verifiedExpiresAt }
+      : {}),
     createdAtIso: reg.createdAt || new Date().toISOString(),
     updatedAtIso: reg.confirmedAt || reg.createdAt || new Date().toISOString(),
   };
@@ -594,55 +644,178 @@ export async function syncExhibitionPassConfirmationToCloud(params: {
   }
 }
 
-async function resolveExhibitionPassDoc(rawInput: string) {
-  const cleanPassId = extractPassIdFromScanText(rawInput) || rawInput.trim().toUpperCase();
-  if (!cleanPassId) return null;
+interface ResolvedPassMatch {
+  source: 'cloud' | 'catering-mirror';
+  cleanPassId: string;
+  ref: ReturnType<typeof doc>;
+  docId: string;
+  data: Record<string, unknown>;
+  mappedPass: ExhibitionPassDoc;
+  cateringRegIndex?: number;
+}
 
-  // 1. Direct document ID lookup (fast path for OMS-EXH-XXXXXX docs)
-  const directRef = doc(db, EXHIBITION_PASSES_COLLECTION, cleanPassId);
-  try {
-    const directSnap = await getDoc(directRef);
-    if (directSnap.exists()) {
-      return {
-        cleanPassId,
-        ref: directRef,
-        docId: directSnap.id,
-        data: directSnap.data() as Record<string, unknown>,
-      };
+async function resolveExhibitionPassDoc(
+  rawInput: string,
+  fallbackPasses?: ExhibitionPassDoc[],
+  allowCateringRecursion = true
+): Promise<ResolvedPassMatch | null> {
+  // Step A: Normalize input (trim, unwrap JSON passId/id/passCode/code, uppercase)
+  const originalTrimmed = extractRawTrimmedId(rawInput);
+  const normalizedId = extractPassIdFromScanText(rawInput) || originalTrimmed.toUpperCase();
+  if (!normalizedId) return null;
+
+  // Step B: Direct document ID lookup (uppercase normalized AND original case)
+  const directCandidates = Array.from(
+    new Set([normalizedId, originalTrimmed].filter((id) => Boolean(id) && !id.includes('/')))
+  );
+  for (const candidateId of directCandidates) {
+    try {
+      const directRef = doc(db, EXHIBITION_PASSES_COLLECTION, candidateId);
+      const directSnap = await getDoc(directRef);
+      if (directSnap.exists()) {
+        const data = directSnap.data() as Record<string, unknown>;
+        return {
+          source: 'cloud',
+          cleanPassId: normalizedId,
+          ref: directSnap.ref,
+          docId: directSnap.id,
+          data,
+          mappedPass: mapDocToPass(directSnap.id, data),
+        };
+      }
+    } catch {
+      // Continue to field query fallbacks
     }
-  } catch {
-    // Fall through to query lookup below
   }
 
-  // 2. Fallback query by passId field (finds docs stored under random auto-IDs)
-  const q = query(
-    collection(db, EXHIBITION_PASSES_COLLECTION),
-    where('passId', '==', cleanPassId),
-    limit(1)
-  );
-  const querySnap = await getDocs(q);
-  if (!querySnap.empty) {
-    const first = querySnap.docs[0];
-    return {
-      cleanPassId,
-      ref: doc(db, EXHIBITION_PASSES_COLLECTION, first.id),
-      docId: first.id,
-      data: first.data() as Record<string, unknown>,
-    };
+  // Step C: Field query fallback on /exhibitionPasses (passId, passCode, code)
+  const fieldQueries: Array<{ field: string; value: string }> = [
+    { field: 'passId', value: normalizedId },
+    ...(originalTrimmed && originalTrimmed !== normalizedId
+      ? [{ field: 'passId', value: originalTrimmed }]
+      : []),
+    { field: 'passCode', value: normalizedId },
+    { field: 'code', value: normalizedId },
+  ];
+  for (const fq of fieldQueries) {
+    try {
+      const q = query(
+        collection(db, EXHIBITION_PASSES_COLLECTION),
+        where(fq.field, '==', fq.value),
+        limit(1)
+      );
+      const querySnap = await getDocs(q);
+      if (!querySnap.empty) {
+        const first = querySnap.docs[0];
+        const data = first.data() as Record<string, unknown>;
+        return {
+          source: 'cloud',
+          cleanPassId: normalizedId,
+          ref: first.ref,
+          docId: first.id,
+          data,
+          mappedPass: mapDocToPass(first.id, data),
+        };
+      }
+    } catch {
+      // Continue to next field / mirror fallback
+    }
+  }
+
+  // Step D1: Legacy mirror lookup inside workspaceModules/catering
+  if (allowCateringRecursion) {
+    try {
+      const cateringRef = doc(db, 'workspaceModules', 'catering');
+      const snap = await getDoc(cateringRef);
+      if (snap.exists()) {
+        const docData = snap.data() as {
+          payload?: {
+            foodExhibitionConfig?: Partial<FoodExhibitionConfig>;
+            exhibitionRegistrations?: ExhibitionRegistration[];
+          };
+        };
+        const regs = Array.isArray(docData?.payload?.exhibitionRegistrations)
+          ? docData.payload!.exhibitionRegistrations!
+          : [];
+        const matchIdx = regs.findIndex((reg) => {
+          const regAny = reg as ExhibitionRegistration & {
+            passId?: string;
+            passCode?: string;
+            code?: string;
+          };
+          return (
+            (reg.linkedPassId || '').trim().toUpperCase() === normalizedId ||
+            (reg.id || '').trim().toUpperCase() === normalizedId ||
+            (regAny.passId || '').trim().toUpperCase() === normalizedId ||
+            (regAny.passCode || '').trim().toUpperCase() === normalizedId ||
+            (regAny.code || '').trim().toUpperCase() === normalizedId
+          );
+        });
+        if (matchIdx >= 0) {
+          const matchedReg = regs[matchIdx];
+          if (
+            matchedReg.linkedPassId &&
+            matchedReg.linkedPassId.trim().toUpperCase() !== normalizedId
+          ) {
+            const linked = await resolveExhibitionPassDoc(
+              matchedReg.linkedPassId,
+              fallbackPasses,
+              false
+            );
+            if (linked) return linked;
+          }
+          const mappedPass = mapRegistrationToPassDoc(
+            matchedReg,
+            docData?.payload?.foodExhibitionConfig || null
+          );
+          return {
+            source: 'catering-mirror',
+            cleanPassId: mappedPass.passId,
+            ref: cateringRef,
+            docId: matchedReg.id,
+            data: matchedReg as unknown as Record<string, unknown>,
+            mappedPass,
+            cateringRegIndex: matchIdx,
+          };
+        }
+      }
+    } catch {
+      // Fall through to in-memory fallback below
+    }
+  }
+
+  // Step D2: Loaded in-memory fallback list (case-insensitive match)
+  if (Array.isArray(fallbackPasses) && fallbackPasses.length > 0) {
+    const localHit = fallbackPasses.find(
+      (p) =>
+        (p.passId || '').trim().toUpperCase() === normalizedId ||
+        (p.registrationId || '').trim().toUpperCase() === normalizedId
+    );
+    if (localHit) {
+      return {
+        source: 'catering-mirror',
+        cleanPassId: localHit.passId,
+        ref: doc(db, EXHIBITION_PASSES_COLLECTION, localHit.passId),
+        docId: localHit.passId,
+        data: localHit as unknown as Record<string, unknown>,
+        mappedPass: localHit,
+      };
+    }
   }
 
   return null;
 }
 
 export async function fetchExhibitionPassById(
-  rawPassId: string
+  rawPassId: string,
+  fallbackPasses?: ExhibitionPassDoc[]
 ): Promise<ExhibitionPassDoc | null> {
   const cleanPassId = extractPassIdFromScanText(rawPassId) || rawPassId.trim().toUpperCase();
   if (!cleanPassId) return null;
   try {
-    const resolved = await resolveExhibitionPassDoc(cleanPassId);
+    const resolved = await resolveExhibitionPassDoc(rawPassId, fallbackPasses);
     if (!resolved) return null;
-    return mapDocToPass(resolved.docId, resolved.data);
+    return resolved.mappedPass;
   } catch (error) {
     logFirestoreError(error, OperationType.GET, `${EXHIBITION_PASSES_COLLECTION}/${cleanPassId}`);
     throw error;
@@ -974,7 +1147,10 @@ export async function deleteExhibitionPassAdmin(passId: string): Promise<boolean
   }
 }
 
-export async function requestPassOtpAtGate(rawPassId: string): Promise<{
+export async function requestPassOtpAtGate(
+  rawPassId: string,
+  fallbackPasses?: ExhibitionPassDoc[]
+): Promise<{
   pass: ExhibitionPassDoc;
   otpSent: true;
 }> {
@@ -983,7 +1159,7 @@ export async function requestPassOtpAtGate(rawPassId: string): Promise<{
     throw new Error('Invalid Pass ID. Scan a valid Exhibition QR Code or enter OMS-EXH-XXXXXX.');
   }
 
-  const resolved = await resolveExhibitionPassDoc(cleanPassId);
+  const resolved = await resolveExhibitionPassDoc(rawPassId, fallbackPasses);
   if (!resolved) {
     throw new Error(`No exhibition pass found for "${cleanPassId}".`);
   }
@@ -1011,47 +1187,102 @@ export async function requestPassOtpAtGate(rawPassId: string): Promise<{
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
-  try {
-    await updateDoc(resolved.ref, {
+  if (resolved.source === 'cloud') {
+    try {
+      await updateDoc(resolved.ref, {
+        scanStatus: 'otp_requested',
+        activeOtp: uniqueOtp,
+        otpGeneratedAtMs: nowMs,
+        otpGeneratedAt: serverTimestamp(),
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
+      throw error;
+    }
+
+    const updated = mapDocToPass(resolved.docId, {
+      ...resolved.data,
       scanStatus: 'otp_requested',
       activeOtp: uniqueOtp,
       otpGeneratedAtMs: nowMs,
-      otpGeneratedAt: serverTimestamp(),
       updatedAtIso: nowIso,
-      updatedAt: serverTimestamp(),
     });
+    return { pass: updated, otpSent: true };
+  }
+
+  // Legacy workspaceModules/catering mirror pass: persist OTP directly on the mirrored registration
+  try {
+    const cateringRef = doc(db, 'workspaceModules', 'catering');
+    const snap = await getDoc(cateringRef);
+    if (snap.exists()) {
+      const docData = snap.data() as {
+        payload?: {
+          exhibitionRegistrations?: Array<ExhibitionRegistration & Record<string, unknown>>;
+        };
+      };
+      const regs = Array.isArray(docData?.payload?.exhibitionRegistrations)
+        ? [...docData.payload!.exhibitionRegistrations!]
+        : [];
+      const targetId = resolved.cleanPassId.trim().toUpperCase();
+      const idx =
+        typeof resolved.cateringRegIndex === 'number' && resolved.cateringRegIndex < regs.length
+          ? resolved.cateringRegIndex
+          : regs.findIndex(
+              (r) =>
+                (r.linkedPassId || '').trim().toUpperCase() === targetId ||
+                (r.id || '').trim().toUpperCase() === targetId
+            );
+      if (idx >= 0) {
+        regs[idx] = {
+          ...regs[idx],
+          scanStatus: 'otp_requested',
+          activeOtp: uniqueOtp,
+          otpGeneratedAtMs: nowMs,
+        };
+        await updateDoc(cateringRef, {
+          'payload.exhibitionRegistrations': regs,
+          updatedBy: auth.currentUser?.uid || 'admin',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
   } catch (error) {
-    logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
+    logFirestoreError(error, OperationType.UPDATE, 'workspaceModules/catering');
     throw error;
   }
 
-  const updated = mapDocToPass(resolved.docId, {
-    ...resolved.data,
+  const updatedMirror: ExhibitionPassDoc = {
+    ...resolved.mappedPass,
     scanStatus: 'otp_requested',
     activeOtp: uniqueOtp,
     otpGeneratedAtMs: nowMs,
     updatedAtIso: nowIso,
-  });
-  return { pass: updated, otpSent: true };
+  };
+  return { pass: updatedMirror, otpSent: true };
 }
 
-export async function verifyPassOtpAtGate(params: {
-  passId: string;
-  enteredOtp: string;
-  verifiedBy: string;
-  outlet: string;
-}): Promise<ExhibitionPassDoc> {
+export async function verifyPassOtpAtGate(
+  params: {
+    passId: string;
+    enteredOtp: string;
+    verifiedBy: string;
+    outlet: string;
+  },
+  fallbackPasses?: ExhibitionPassDoc[]
+): Promise<ExhibitionPassDoc> {
   const cleanPassId = extractPassIdFromScanText(params.passId) || params.passId.trim().toUpperCase();
   const cleanOtp = params.enteredOtp.replace(/[^\d]/g, '').slice(0, 6);
   if (cleanOtp.length !== 6) {
     throw new Error('Enter the 6-digit numeric OTP displayed on the visitor phone.');
   }
 
-  const resolved = await resolveExhibitionPassDoc(cleanPassId);
+  const resolved = await resolveExhibitionPassDoc(params.passId, fallbackPasses);
   if (!resolved) {
     throw new Error(`Pass "${cleanPassId}" not found.`);
   }
-  const current = mapDocToPass(resolved.docId, resolved.data);
+  const current = resolved.mappedPass;
   if (current.scanStatus !== 'otp_requested' || !current.activeOtp) {
     throw new Error('No active OTP request for this pass. Scan the QR code first to generate OTP.');
   }
@@ -1074,22 +1305,67 @@ export async function verifyPassOtpAtGate(params: {
     { timestamp: nowIso, verifiedBy: adminLabel },
   ];
 
-  try {
-    await updateDoc(resolved.ref, {
-      status: 'checked_in',
-      scanStatus: 'verified',
-      activeOtp: null,
-      entries: nextEntries,
-      entryHistory: nextEntryHistory,
-      verifiedFlagActive: true,
-      verifiedExpiresAt,
-      checkedInAt: serverTimestamp(),
-      updatedAtIso: nowIso,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
-    throw error;
+  if (resolved.source === 'cloud') {
+    try {
+      await updateDoc(resolved.ref, {
+        status: 'checked_in',
+        scanStatus: 'verified',
+        activeOtp: null,
+        entries: nextEntries,
+        entryHistory: nextEntryHistory,
+        verifiedFlagActive: true,
+        verifiedExpiresAt,
+        checkedInAt: serverTimestamp(),
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      logFirestoreError(error, OperationType.UPDATE, `${EXHIBITION_PASSES_COLLECTION}/${resolved.docId}`);
+      throw error;
+    }
+  } else {
+    try {
+      const cateringRef = doc(db, 'workspaceModules', 'catering');
+      const snap = await getDoc(cateringRef);
+      if (snap.exists()) {
+        const docData = snap.data() as {
+          payload?: {
+            exhibitionRegistrations?: Array<ExhibitionRegistration & Record<string, unknown>>;
+          };
+        };
+        const regs = Array.isArray(docData?.payload?.exhibitionRegistrations)
+          ? [...docData.payload!.exhibitionRegistrations!]
+          : [];
+        const targetId = resolved.cleanPassId.trim().toUpperCase();
+        const idx =
+          typeof resolved.cateringRegIndex === 'number' && resolved.cateringRegIndex < regs.length
+            ? resolved.cateringRegIndex
+            : regs.findIndex(
+                (r) =>
+                  (r.linkedPassId || '').trim().toUpperCase() === targetId ||
+                  (r.id || '').trim().toUpperCase() === targetId
+              );
+        if (idx >= 0) {
+          regs[idx] = {
+            ...regs[idx],
+            status: 'Checked In',
+            scanStatus: 'verified',
+            activeOtp: null,
+            entries: nextEntries,
+            verifiedFlagActive: true,
+            verifiedExpiresAt,
+          };
+          await updateDoc(cateringRef, {
+            'payload.exhibitionRegistrations': regs,
+            updatedBy: auth.currentUser?.uid || 'admin',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    } catch (error) {
+      logFirestoreError(error, OperationType.UPDATE, 'workspaceModules/catering');
+      throw error;
+    }
   }
 
   return {
@@ -1106,17 +1382,52 @@ export async function verifyPassOtpAtGate(params: {
   };
 }
 
-export async function resetPassOtpRequest(passId: string): Promise<void> {
-  const cleanId = extractPassIdFromScanText(passId) || passId.trim().toUpperCase();
-  const resolved = await resolveExhibitionPassDoc(cleanId);
+export async function resetPassOtpRequest(
+  passId: string,
+  fallbackPasses?: ExhibitionPassDoc[]
+): Promise<void> {
+  const resolved = await resolveExhibitionPassDoc(passId, fallbackPasses);
   if (!resolved) return;
-  const current = mapDocToPass(resolved.docId, resolved.data);
-  await updateDoc(resolved.ref, {
-    scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
-    activeOtp: null,
-    updatedAtIso: new Date().toISOString(),
-    updatedAt: serverTimestamp(),
-  });
+  const current = resolved.mappedPass;
+  if (resolved.source === 'cloud') {
+    await updateDoc(resolved.ref, {
+      scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
+      activeOtp: null,
+      updatedAtIso: new Date().toISOString(),
+      updatedAt: serverTimestamp(),
+    });
+    return;
+  }
+  const cateringRef = doc(db, 'workspaceModules', 'catering');
+  const snap = await getDoc(cateringRef);
+  if (snap.exists()) {
+    const docData = snap.data() as {
+      payload?: {
+        exhibitionRegistrations?: Array<ExhibitionRegistration & Record<string, unknown>>;
+      };
+    };
+    const regs = Array.isArray(docData?.payload?.exhibitionRegistrations)
+      ? [...docData.payload!.exhibitionRegistrations!]
+      : [];
+    const targetId = resolved.cleanPassId.trim().toUpperCase();
+    const idx = regs.findIndex(
+      (r) =>
+        (r.linkedPassId || '').trim().toUpperCase() === targetId ||
+        (r.id || '').trim().toUpperCase() === targetId
+    );
+    if (idx >= 0) {
+      regs[idx] = {
+        ...regs[idx],
+        scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
+        activeOtp: null,
+      };
+      await updateDoc(cateringRef, {
+        'payload.exhibitionRegistrations': regs,
+        updatedBy: auth.currentUser?.uid || 'admin',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
 }
 
 export async function deleteUserExhibitionPass(

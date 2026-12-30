@@ -40,6 +40,7 @@ import {
 import { resetInviteAmbientCssVars } from '../utils/ambientPalette';
 import { useOms } from '../context/OmsContext';
 import { resolveBrandCircleIconCandidates } from '../utils/appBranding';
+import { acquireBodyScrollLock } from '../utils/readerFullscreen';
 import {
   fetchWeddingInviteBySlug,
   submitInviteRsvp,
@@ -550,8 +551,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
   // Lock background document body scroll while full-screen invitation is open
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const syncFs = () => {
       const doc = document as Document & { webkitFullscreenElement?: Element | null };
       setIsNativeFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
@@ -560,7 +560,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
     document.addEventListener('fullscreenchange', syncFs);
     document.addEventListener('webkitfullscreenchange', syncFs as EventListener);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       document.removeEventListener('fullscreenchange', syncFs);
       document.removeEventListener('webkitfullscreenchange', syncFs as EventListener);
     };

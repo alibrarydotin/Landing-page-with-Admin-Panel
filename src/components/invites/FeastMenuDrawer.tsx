@@ -12,6 +12,7 @@ import {
   DEFAULT_APP_ICON_URL,
   DEFAULT_RED_BRAND_LOGO_URL,
 } from '../../utils/appBranding';
+import { acquireBodyScrollLock } from '../../utils/readerFullscreen';
 
 interface FeastMenuDrawerProps {
   open: boolean;
@@ -175,14 +176,13 @@ export const FeastMenuDrawer: React.FC<FeastMenuDrawerProps> = ({
   // Lock background scroll & support Escape key while drawer is open
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [open, onClose]);

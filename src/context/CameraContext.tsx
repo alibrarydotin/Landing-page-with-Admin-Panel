@@ -349,6 +349,17 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
       inFlightStreamPromise = request();
       try {
         const nextStream = await inFlightStreamPromise;
+        if (!mountedRef.current) {
+          nextStream.getTracks().forEach((t) => {
+            try {
+              t.onended = null;
+              t.stop();
+            } catch {
+              // ignore
+            }
+          });
+          return null;
+        }
         singletonStream = nextStream;
         const activeTrack = nextStream.getVideoTracks()[0];
         const trackSettings = activeTrack?.getSettings?.();
@@ -361,14 +372,12 @@ export function CameraProvider({ children }: { children: React.ReactNode }) {
             : targetFacing;
         singletonDeviceId = actualDeviceId || null;
         attachTrackEndedListener(nextStream);
-        if (mountedRef.current) {
-          setStream(nextStream);
-          setStatus('active');
-          setPermissionState('granted');
-          setErrorMessage('');
-          setFacingMode(actualFacing);
-          if (actualDeviceId) setSelectedDeviceId(actualDeviceId);
-        }
+        setStream(nextStream);
+        setStatus('active');
+        setPermissionState('granted');
+        setErrorMessage('');
+        setFacingMode(actualFacing);
+        if (actualDeviceId) setSelectedDeviceId(actualDeviceId);
         void refreshDevices();
         return nextStream;
       } catch (err) {

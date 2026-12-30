@@ -326,11 +326,14 @@ export function AccountModal({
     return () => window.removeEventListener('oms:exhibition-pass-saved', onSaved);
   }, []);
 
+  const localPassIdsKey = localPassIds.join(',');
+
   // Real-time Firestore listener for user's Exhibition Passes (UID + normalized phone + email across both collections)
   useEffect(() => {
     const resolvedPhone = userProfile?.phone || profile.phone || '';
     const resolvedEmail = firebaseUser?.email || userProfile?.email || profile.email || '';
-    if (!open && !firebaseUser?.uid && !resolvedPhone && !resolvedEmail && localPassIds.length === 0) {
+    const stablePassIds = localPassIdsKey ? localPassIdsKey.split(',') : [];
+    if (!open && !firebaseUser?.uid && !resolvedPhone && !resolvedEmail && stablePassIds.length === 0) {
       return;
     }
     const unsub = subscribeUserExhibitionPasses(
@@ -338,7 +341,7 @@ export function AccountModal({
         uid: firebaseUser?.uid,
         phone: resolvedPhone,
         email: resolvedEmail,
-        passIds: localPassIds,
+        passIds: stablePassIds,
         isStaff: isAuthorizedAdmin,
       },
       setMyExhibitionPasses
@@ -352,7 +355,7 @@ export function AccountModal({
     userProfile?.email,
     profile.phone,
     profile.email,
-    localPassIds,
+    localPassIdsKey,
     isAuthorizedAdmin,
   ]);
 
@@ -673,31 +676,31 @@ export function AccountModal({
           {/* Integrated 3-Column Scoop Club Loyalty Ledger Strip */}
           <div className="relative z-10 mt-5 pt-4 border-t border-[#E6B980]/20 grid grid-cols-3 divide-x divide-[#E6B980]/15">
             <div className="pr-2 sm:pr-3 min-w-0">
-              <p className="text-[10px] sm:text-[10.5px] font-medium text-[#D7C2B9] truncate">Scoop Points</p>
+              <p className="text-[11px] font-medium text-[#D7C2B9] truncate">Scoop Points</p>
               <p className="font-mono text-sm sm:text-lg font-bold text-[#F5D8A8] tabular-nums mt-0.5 whitespace-nowrap">
                 {totalPoints.toLocaleString('en-IN')} Pts
               </p>
-              <p className="text-[10.5px] sm:text-[11px] text-[#A7E3BE] font-medium tabular-nums leading-snug">
+              <p className="text-[11px] text-[#A7E3BE] font-medium tabular-nums leading-snug">
                 ₹{redeemableRupees.toLocaleString('en-IN')} rewards ready
               </p>
             </div>
 
             <div className="px-2.5 sm:px-3.5 min-w-0">
-              <p className="text-[10px] sm:text-[10.5px] font-medium text-[#D7C2B9] truncate">Total Visits</p>
+              <p className="text-[11px] font-medium text-[#D7C2B9] truncate">Total Visits</p>
               <p className="font-mono text-sm sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5">
                 {totalVisits}
               </p>
-              <p className="text-[10.5px] sm:text-[11px] text-[#D7C2B9]/80 truncate">
+              <p className="text-[11px] text-[#D7C2B9]/80 truncate">
                 {locality || 'Renukoot'}
               </p>
             </div>
 
             <div className="pl-2.5 sm:pl-3.5 min-w-0">
-              <p className="text-[10px] sm:text-[10.5px] font-medium text-[#D7C2B9] truncate">Lifetime Spend</p>
+              <p className="text-[11px] font-medium text-[#D7C2B9] truncate">Lifetime Spend</p>
               <p className="font-mono text-sm sm:text-lg font-bold text-[#FFFDF9] tabular-nums mt-0.5 whitespace-nowrap">
                 ₹{totalSpend.toLocaleString('en-IN')}
               </p>
-              <p className="text-[10.5px] sm:text-[11px] text-[#E6B980]/90 leading-snug">
+              <p className="text-[11px] text-[#E6B980]/90 leading-snug">
                 {loyaltyRules.redeemPointsPerRupee} pts = ₹1 off
                 {remainderPts > 0 ? ` · ${remainderPts} pt saved` : ''}
               </p>
@@ -1319,7 +1322,7 @@ export function AccountModal({
 
                             <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
                               <div>
-                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                <p className="text-[11px] uppercase font-semibold text-[#85746C]">
                                   Visitor
                                 </p>
                                 <p className="font-semibold text-[#1D1B17] truncate">
@@ -1327,7 +1330,7 @@ export function AccountModal({
                                 </p>
                               </div>
                               <div>
-                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                <p className="text-[11px] uppercase font-semibold text-[#85746C]">
                                   Guests / Type
                                 </p>
                                 <p className="font-semibold text-[#1D1B17] truncate">
@@ -1335,7 +1338,7 @@ export function AccountModal({
                                 </p>
                               </div>
                               <div>
-                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                <p className="text-[11px] uppercase font-semibold text-[#85746C]">
                                   Date &amp; Slot
                                 </p>
                                 <p className="font-mono text-[11.5px] text-[#1D1B17]">
@@ -1343,7 +1346,7 @@ export function AccountModal({
                                 </p>
                               </div>
                               <div>
-                                <p className="text-[10px] uppercase font-semibold text-[#85746C]">
+                                <p className="text-[11px] uppercase font-semibold text-[#85746C]">
                                   Venue
                                 </p>
                                 <p className="text-[#1D1B17] truncate">{pass.venueName}</p>
@@ -1826,12 +1829,12 @@ export function AccountModal({
                             ) : (
                               <div className="w-18 h-18 rounded-xl border border-dashed border-[#D7C2B9] bg-[#FAF4EC] flex flex-col items-center justify-center shrink-0 text-[#85746C]">
                                 <Cake className="w-5 h-5" />
-                                <span className="text-[9px] font-medium mt-0.5">No Photo</span>
+                                <span className="text-[11px] font-medium mt-0.5">No Photo</span>
                               </div>
                             )}
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-[10px] font-bold text-[#A5374F] bg-[#FFF1F3] border border-[#FBCFE8] px-1.5 py-0.5 rounded">
+                                <span className="font-mono text-[11px] font-bold text-[#A5374F] bg-[#FFF1F3] border border-[#FBCFE8] px-1.5 py-0.5 rounded">
                                   {cake.lockCode}
                                 </span>
                                 <span className="font-mono text-xs font-bold text-[#411902] tabular-nums">
@@ -1868,10 +1871,10 @@ export function AccountModal({
                                   style={{ backgroundColor: sw.hex }}
                                 />
                                 <div className="min-w-0">
-                                  <p className="text-[8px] uppercase tracking-wide text-[#85746C] truncate">
+                                  <p className="text-[11px] sm:text-[10px] uppercase tracking-wide text-[#85746C] truncate">
                                     {sw.label}
                                   </p>
-                                  <p className="font-mono text-[9px] font-bold text-[#1D1B17] truncate">
+                                  <p className="font-mono text-[11px] sm:text-[10px] font-bold text-[#1D1B17] truncate">
                                     {sw.hex}
                                   </p>
                                 </div>

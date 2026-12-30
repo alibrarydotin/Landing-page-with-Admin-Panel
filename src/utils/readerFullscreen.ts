@@ -62,17 +62,56 @@ export async function exitDocumentFullscreen(): Promise<void> {
   }
 }
 
+let activeScrollLocks = 0;
+
+function clearScrollLockStyles(): void {
+  if (typeof document === 'undefined') return;
+  document.body.style.overflow = '';
+  document.documentElement.style.overflow = '';
+  document.body.style.pointerEvents = '';
+}
+
+function applyScrollLockStyles(): void {
+  if (typeof document === 'undefined') return;
+  document.body.style.overflow = 'hidden';
+  document.documentElement.style.overflow = 'hidden';
+}
+
 /**
- * Locks background page scroll while a full-viewport reader portal is open
- * and cleanly restores the previous overflow value on unmount.
+ * Acquires one reference-counted body scroll lock and returns an idempotent release function.
+ * Prevents overlapping modals/drawers from saving 'hidden' and deadlocking page scrolling.
  */
-export function useBodyScrollLock(): void {
+export function acquireBodyScrollLock(): () => void {
+  if (typeof document === 'undefined') return () => {};
+  activeScrollLocks += 1;
+  applyScrollLockStyles();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+    if (activeScrollLocks === 0) {
+      clearScrollLockStyles();
+    }
+  };
+}
+
+/**
+ * Forces all tracked scroll locks to reset and guarantees body/html scroll & pointer-events are restored.
+ * Used by the global safety watchdog when no modal or fullscreen overlay remains mounted.
+ */
+export function forceUnlockBodyScroll(): void {
+  activeScrollLocks = 0;
+  clearScrollLockStyles();
+}
+
+/**
+ * Locks background page scroll while a full-viewport reader portal or modal is open
+ * and cleanly releases its reference-counted lock on unmount or when disabled.
+ */
+export function useBodyScrollLock(enabled = true): void {
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, []);
+    if (!enabled || typeof document === 'undefined') return;
+    return acquireBodyScrollLock();
+  }, [enabled]);
 }

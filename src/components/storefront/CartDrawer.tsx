@@ -609,13 +609,13 @@ export function CartDrawer({
                               )
                             </>
                           ) : null}
-                          <span className="block text-[10.5px] text-[#7A685F] mt-0.5">
+                          <span className="block text-[11px] text-[#7A685F] mt-0.5">
                             Rule: {loyaltyRules.redeemPointsPerRupee} pts = ₹1 off · Min{' '}
                             {loyaltyRules.effectiveMinRedeemPoints} pts · Up to{' '}
                             {loyaltyRules.maxBillRedeemPercent}% of bill
                           </span>
                           {!allowance.eligible && allowance.blockedReason && (
-                            <span className="block text-[10.5px] font-medium text-[#92400E] mt-0.5">
+                            <span className="block text-[11px] font-medium text-[#92400E] mt-0.5">
                               {allowance.blockedReason}
                             </span>
                           )}
@@ -731,11 +731,11 @@ export function CartDrawer({
                             setRedeemPointsInput(nextClamped);
                             setRedeemPointsDraft(String(nextClamped));
                           }}
-                          className="w-16 h-7 px-2 rounded-lg border border-[#D7C2B9] bg-[#FFF8F0] font-mono text-xs text-[#1D1B17] text-right tabular-nums"
+                          className="w-16 h-8 sm:h-7 px-2 rounded-lg border border-[#D7C2B9] bg-[#FFF8F0] font-mono text-base sm:text-xs text-[#1D1B17] text-right tabular-nums"
                         />
                       </label>
                       {availablePoints - appliedRedeemPoints > 0 && (
-                        <p className="w-full text-[10.5px] text-[#52443D] tabular-nums">
+                        <p className="w-full text-[11px] text-[#52443D] tabular-nums">
                           Using <span className="font-mono font-semibold">{appliedRedeemPoints} pts</span> (−₹
                           {loyaltyDiscount}) ·{' '}
                           <span className="font-mono font-semibold text-[#411902]">

@@ -15,6 +15,7 @@ import {
   CateringTraditionConfig,
 } from '../../types/oms';
 import { OptimizedImage } from '../OptimizedImage';
+import { acquireBodyScrollLock } from '../../utils/readerFullscreen';
 
 interface OccasionDetailModalProps {
   occasion: CateringOccasionRate | null;
@@ -39,14 +40,13 @@ export function OccasionDetailModal({
 }: OccasionDetailModalProps) {
   useEffect(() => {
     if (!occasion) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [occasion, onClose]);
@@ -418,14 +418,13 @@ export function TraditionDetailModal({
 }: TraditionDetailModalProps) {
   useEffect(() => {
     if (!tradition) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [tradition, onClose]);

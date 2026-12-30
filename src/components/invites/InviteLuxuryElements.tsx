@@ -409,7 +409,7 @@ export const WeddingCountdownClock: React.FC<{
               {u.value}
             </span>
             <span
-              className="text-[9px] uppercase tracking-[0.22em] mt-1 font-semibold"
+              className="text-[11px] sm:text-[10px] uppercase tracking-[0.2em] mt-1 font-semibold"
               style={{ color: inkMuted }}
             >
               {u.label}
@@ -418,7 +418,7 @@ export const WeddingCountdownClock: React.FC<{
           {idx < units.length - 1 && (
             <span
               aria-hidden="true"
-              className="text-sm font-light opacity-50 -mt-3"
+              className="text-sm font-normal opacity-50 -mt-3"
               style={{ color: accent }}
             >
               ·

@@ -2880,15 +2880,6 @@ export function IssuuFlipbookReader({
     return () => window.removeEventListener('mousedown', onClickOutside);
   }, [paletteOpen, shareOpen, mobileMoreOpen]);
 
-  // Body scroll lock while reader modal is open
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
-
   // Debounce heavy PDF.js vector re-render by 180ms when viewport/fullscreen resizes
   useEffect(() => {
     const timer = window.setTimeout(() => {

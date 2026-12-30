@@ -273,7 +273,7 @@ export function LayoutShell({
               <React.Fragment key={item.id}>
                 {showSectionHeader && (
                   <div className={`${idx > 0 ? 'mt-2.5 pt-2 border-t border-light-on-primary/10' : ''} px-gutter-md pb-0.5`}>
-                    <span className="font-label text-[10px] uppercase tracking-[0.16em] text-light-on-primary-container/70">
+                    <span className="font-label text-[11px] uppercase tracking-[0.14em] text-light-on-primary-container/75">
                       {item.section}
                     </span>
                   </div>
@@ -368,7 +368,7 @@ export function LayoutShell({
             (allowedModulesForActiveRole.includes('custom-page') ||
               allowedModulesForActiveRole.includes('page-builder')) && (
               <div className="mt-2 pt-2.5 border-t border-light-on-primary/15 flex flex-col gap-1">
-                <span className="px-gutter-md pb-0.5 block font-label text-[10px] uppercase tracking-[0.16em] text-light-on-primary-container/75">
+                <span className="px-gutter-md pb-0.5 block font-label text-[11px] uppercase tracking-[0.14em] text-light-on-primary-container/75">
                   Custom Studio Pages
                 </span>
                 {sidebarCustomPages.map((pg) => {
@@ -674,7 +674,7 @@ export function LayoutShell({
                     <span>Team Chat</span>
                   </span>
                   {pendingDirectivesForMe.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-light-secondary text-white font-mono text-[10px] font-bold">
+                    <span className="px-1.5 py-0.5 rounded-full bg-light-secondary text-white font-mono text-[11px] font-bold">
                       {pendingDirectivesForMe.length}
                     </span>
                   )}
@@ -723,7 +723,7 @@ export function LayoutShell({
                   lock
                 </span>
                 <span className="truncate max-w-[150px] sm:max-w-none">{currentOutletLabel}</span>
-                <span className="ml-1 px-1.5 py-0.5 rounded bg-light-primary/10 text-light-primary text-[10px] font-semibold uppercase tracking-wide shrink-0">
+                <span className="ml-1 px-1.5 py-0.5 rounded bg-light-primary/10 text-light-primary text-[11px] font-semibold uppercase tracking-wide shrink-0">
                   Locked
                 </span>
               </div>

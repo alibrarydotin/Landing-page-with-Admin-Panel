@@ -293,7 +293,7 @@ export function HomeView({
         </span>
       </div>
       <span
-        className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 ${
+        className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 ${
           flagshipStatus.isOpen
             ? 'bg-[#ECFDF5] text-[#1E6B43]'
             : flagshipStatus.state === 'closed'
@@ -546,11 +546,11 @@ export function HomeView({
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent"
                     />
-                    <span className="absolute top-2.5 left-2.5 font-mono text-[10px] font-bold text-white bg-[#1D140E]/75 backdrop-blur-xs px-2 py-0.5 rounded-md tabular-nums">
+                    <span className="absolute top-2.5 left-2.5 font-mono text-[11px] font-bold text-white bg-[#1D140E]/75 backdrop-blur-xs px-2 py-0.5 rounded-md tabular-nums">
                       {svc.step}
                     </span>
                     {svc.liveLabel && (
-                      <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#1D140E] bg-[#F5D8A8] px-2 py-0.5 rounded-md">
+                      <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 text-[11px] font-bold text-[#1D140E] bg-[#F5D8A8] px-2 py-0.5 rounded-md">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#1E6B43] animate-pulse" />
                         <span>{svc.liveLabel}</span>
                       </span>
@@ -593,7 +593,7 @@ export function HomeView({
           {/* Live Interactive Digital Wedding Invitation Demo Banner */}
           <div className="rounded-2xl overflow-hidden border border-[#DFBA77]/70 bg-gradient-to-r from-[#2A0B14] via-[#4D1424] to-[#6B1A30] text-[#FFF9F0] p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-md">
             <div className="space-y-1.5 max-w-2xl">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#DFBA77]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#DFBA77]">
                 New · Digital Wedding Studio
               </p>
               <h3

@@ -15,6 +15,7 @@ import {
   MasterChefProfile,
 } from '../../types/oms';
 import { OptimizedImage } from '../OptimizedImage';
+import { acquireBodyScrollLock } from '../../utils/readerFullscreen';
 
 export type SpecialistModalSubject =
   | { kind: 'partner'; data: CateringPartnerBrand }
@@ -36,14 +37,13 @@ export function SpecialistProfileModal({
 }: SpecialistProfileModalProps) {
   useEffect(() => {
     if (!subject) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
+      releaseScrollLock();
       window.removeEventListener('keydown', onKey);
     };
   }, [subject, onClose]);
