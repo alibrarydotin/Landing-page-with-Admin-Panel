@@ -938,7 +938,7 @@ export function FoodExhibitionView({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Your name"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                     />
                   </div>
                   <div>
@@ -951,7 +951,7 @@ export function FoodExhibitionView({
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+91 98XXXXXXXX"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                     />
                   </div>
                 </div>
@@ -966,7 +966,7 @@ export function FoodExhibitionView({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                     />
                   </div>
                   <div>
@@ -981,7 +981,7 @@ export function FoodExhibitionView({
                       max={20}
                       value={guestCount}
                       onChange={(e) => setGuestCount(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] font-mono text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                     />
                   </div>
                 </div>
@@ -996,7 +996,7 @@ export function FoodExhibitionView({
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
                       placeholder="Renukoot"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                     />
                   </div>
                   <div>
@@ -1006,7 +1006,7 @@ export function FoodExhibitionView({
                     <select
                       value={visitorType}
                       onChange={(e) => setVisitorType(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                     >
                       <option value="VIP Visitor">VIP Visitor</option>
                       <option value="Family & Friends">Family &amp; Friends</option>
@@ -1035,7 +1035,7 @@ export function FoodExhibitionView({
                       value={paymentReference}
                       onChange={(e) => setPaymentReference(e.target.value)}
                       placeholder="UPI Transaction Ref (optional, or pay at gate)"
-                      className="w-full px-3 py-2 rounded-lg border border-[#D7C2B9] bg-white font-mono text-xs"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white font-mono text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                     />
                     <label className="inline-flex items-center gap-2 font-medium text-[#411902] cursor-pointer">
                       <input
@@ -1061,7 +1061,7 @@ export function FoodExhibitionView({
                         value={brandOrHouse}
                         onChange={(e) => setBrandOrHouse(e.target.value)}
                         placeholder="e.g., Royal Spice Kitchens / Chef Aarav"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                       />
                     </div>
                     <div>
@@ -1074,7 +1074,7 @@ export function FoodExhibitionView({
                         value={dishToPresent}
                         onChange={(e) => setDishToPresent(e.target.value)}
                         placeholder="e.g., Saffron Malai Tartlets / Live Wood-Fired Bruschetta"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                       />
                     </div>
                   </>
@@ -1087,7 +1087,7 @@ export function FoodExhibitionView({
                   <select
                     value={preferredSlot}
                     onChange={(e) => setPreferredSlot(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                   >
                     <option value="05:00 PM – 06:30 PM">05:00 PM – 06:30 PM (Opening Preview)</option>
                     <option value="06:00 PM – 08:00 PM">06:00 PM – 08:00 PM (Prime Tasting)</option>
@@ -1104,7 +1104,7 @@ export function FoodExhibitionView({
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Any dietary preferences, pavilion setup needs, or upcoming event dates..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFFDF9] text-[14px] sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#411902]/40"
                   />
                 </div>
 

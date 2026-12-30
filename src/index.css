@@ -123,18 +123,18 @@ body {
     font-size: 11px;
   }
 
-  /* Prevent Android/iOS keyboard auto-zoom on form fields while preserving oversized OTP/display inputs */
+  /* Sleek, balanced 14px form field typography on mobile without making controls bulky */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl):not(.text-4xl):not(.text-5xl),
   textarea:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl),
   select:not(.text-lg):not(.text-xl):not(.text-2xl):not(.text-3xl) {
-    font-size: 16px;
+    font-size: 14px;
   }
 }
 
 /* Installed Android / iOS PWA Standalone Mode Native App Enhancements */
 @media (display-mode: standalone) {
   html {
-    font-size: 16.5px;
+    font-size: 16px;
   }
 
   * {

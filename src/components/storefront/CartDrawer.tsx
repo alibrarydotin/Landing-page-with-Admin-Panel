@@ -731,7 +731,7 @@ export function CartDrawer({
                             setRedeemPointsInput(nextClamped);
                             setRedeemPointsDraft(String(nextClamped));
                           }}
-                          className="w-16 h-8 sm:h-7 px-2 rounded-lg border border-[#D7C2B9] bg-[#FFF8F0] font-mono text-base sm:text-xs text-[#1D1B17] text-right tabular-nums"
+                          className="w-18 px-2.5 py-1.5 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0] font-mono text-[14px] sm:text-sm font-medium text-[#1D1B17] text-right tabular-nums"
                         />
                       </label>
                       {availablePoints - appliedRedeemPoints > 0 && (
@@ -765,7 +765,7 @@ export function CartDrawer({
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="Your Name *"
                     required
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   />
                   <input
                     type="tel"
@@ -773,7 +773,7 @@ export function CartDrawer({
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="WhatsApp / Phone *"
                     required
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   />
                 </div>
 
@@ -781,7 +781,7 @@ export function CartDrawer({
                   <select
                     value={pickupSlot}
                     onChange={(e) => setPickupSlot(e.target.value)}
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] text-xs text-[#1D1B17] bg-white focus:outline-none focus:border-[#411902]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] text-[14px] sm:text-sm font-medium text-[#1D1B17] bg-white focus:outline-none focus:border-[#411902]"
                   >
                     {pickupSlotOptions.map((slot) => (
                       <option key={slot} value={slot}>
@@ -794,7 +794,7 @@ export function CartDrawer({
                     <select
                       value={locality}
                       onChange={(e) => setLocality(e.target.value)}
-                      className="h-10 px-3 rounded-xl border border-[#D7C2B9] text-xs text-[#1D1B17] bg-white focus:outline-none focus:border-[#411902]"
+                      className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] text-[14px] sm:text-sm font-medium text-[#1D1B17] bg-white focus:outline-none focus:border-[#411902]"
                     >
                       {localityOptions.map((area) => (
                         <option key={area} value={area}>
@@ -808,7 +808,7 @@ export function CartDrawer({
                       onChange={(e) => setAddress(e.target.value)}
                       placeholder="Quarter / House No. & Landmark *"
                       required
-                      className="h-10 px-3 rounded-xl border border-[#D7C2B9] text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                      className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                     />
                   </>
                 )}

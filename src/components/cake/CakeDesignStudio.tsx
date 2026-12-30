@@ -1150,7 +1150,7 @@ export function CakeDesignStudio({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="e.g. Royal Rose Biscoff Birthday Cake"
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-sm text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   />
                 </label>
 
@@ -1159,7 +1159,7 @@ export function CakeDesignStudio({
                   <select
                     value={occasion}
                     onChange={(e) => setOccasion(e.target.value)}
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-sm text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   >
                     {OCCASIONS.map((occ) => (
                       <option key={occ} value={occ}>
@@ -1622,7 +1622,7 @@ export function CakeDesignStudio({
                     <select
                       value={sideTexture}
                       onChange={(e) => setSideTexture(e.target.value as CakeSideTexture)}
-                      className="h-9 px-2.5 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                      className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                     >
                       {SIDE_TEXTURE_OPTIONS.map((opt) => (
                         <option key={opt} value={opt}>
@@ -1637,7 +1637,7 @@ export function CakeDesignStudio({
                     <select
                       value={surfaceFinish}
                       onChange={(e) => setSurfaceFinish(e.target.value as CakeSurfaceFinish)}
-                      className="h-9 px-2.5 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                      className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                     >
                       {SURFACE_FINISH_OPTIONS.map((opt) => (
                         <option key={opt} value={opt}>
@@ -1652,7 +1652,7 @@ export function CakeDesignStudio({
                     <select
                       value={garnishScatter}
                       onChange={(e) => setGarnishScatter(e.target.value as CakeGarnishScatter)}
-                      className="h-9 px-2.5 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                      className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                     >
                       {GARNISH_SCATTER_OPTIONS.map((opt) => (
                         <option key={opt} value={opt}>
@@ -1674,7 +1674,7 @@ export function CakeDesignStudio({
                     value={inscriptionText}
                     onChange={(e) => setInscriptionText(e.target.value)}
                     placeholder="e.g. Happy Birthday Ananya!"
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-sm font-semibold text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   />
                 </label>
 
@@ -1687,7 +1687,7 @@ export function CakeDesignStudio({
                         e.target.value as 'Royal Script' | 'Classic Serif' | 'Modern Clean'
                       )
                     }
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs font-semibold text-[#1D1B17]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   >
                     <option value="Royal Script">Royal Script</option>
                     <option value="Classic Serif">Classic Serif</option>
@@ -1704,7 +1704,7 @@ export function CakeDesignStudio({
                     type="date"
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white font-mono text-xs text-[#1D1B17]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white font-mono text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   />
                 </label>
 
@@ -1713,7 +1713,7 @@ export function CakeDesignStudio({
                   <select
                     value={eventSlot}
                     onChange={(e) => setEventSlot(e.target.value)}
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   >
                     {DELIVERY_SLOTS.map((sl) => (
                       <option key={sl} value={sl}>
@@ -1728,7 +1728,7 @@ export function CakeDesignStudio({
                   <select
                     value={dietaryPreference}
                     onChange={(e) => setDietaryPreference(e.target.value)}
-                    className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-white text-xs text-[#1D1B17]"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-white text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                   >
                     <option value="100% Pure Veg · Eggless">100% Pure Veg · Eggless</option>
                     <option value="Sugar-Conscious Eggless">Sugar-Conscious Eggless</option>
@@ -1744,7 +1744,7 @@ export function CakeDesignStudio({
                   value={chefNotes}
                   onChange={(e) => setChefNotes(e.target.value)}
                   placeholder="Describe floral placement, sweetness preference, candle count, or packaging notes..."
-                  className="p-3 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-xs text-[#1D1B17] focus:outline-none focus:border-[#411902]"
+                  className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-[14px] sm:text-sm font-medium text-[#1D1B17] focus:outline-none focus:border-[#411902]"
                 />
               </label>
             </section>
@@ -1920,7 +1920,7 @@ export function CakeDesignStudio({
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder="Your Name *"
-                  className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-xs text-[#1D1B17] disabled:opacity-65"
+                  className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 text-[14px] sm:text-sm font-medium text-[#1D1B17] disabled:opacity-65 focus:outline-none focus:border-[#411902]"
                 />
                 <input
                   type="tel"
@@ -1928,7 +1928,7 @@ export function CakeDesignStudio({
                   value={guestPhone}
                   onChange={(e) => setGuestPhone(e.target.value)}
                   placeholder="WhatsApp Mobile (10 digits) *"
-                  className="h-10 px-3 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 font-mono text-xs text-[#1D1B17] disabled:opacity-65"
+                  className="px-3.5 py-2.5 rounded-xl border border-[#D7C2B9] bg-[#FFF8F0]/50 font-mono text-[14px] sm:text-sm font-medium text-[#1D1B17] disabled:opacity-65 focus:outline-none focus:border-[#411902]"
                 />
               </div>
 
