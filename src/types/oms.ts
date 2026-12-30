@@ -1137,7 +1137,37 @@ export interface StoreSettings {
   craftPillars?: StorefrontCraftPillar[];
   advertisementVideos?: AdvertisementVideoItem[];
   appBranding?: AppBrandingConfig;
+  occasionalBanner?: OccasionalFestivalBannerConfig;
   theme: LandingThemeSettings;
+}
+
+export type OccasionalFestivalThemeId =
+  | 'new-year'
+  | 'janmashtami'
+  | 'diwali'
+  | 'holi'
+  | 'eid'
+  | 'christmas'
+  | 'valentines'
+  | 'independence-day';
+
+export type OccasionalFestivalTargetRoute =
+  | 'menu'
+  | 'cake-studio'
+  | 'catering'
+  | 'food-exhibition';
+
+export interface OccasionalFestivalBannerConfig {
+  enabled: boolean;
+  themeId: OccasionalFestivalThemeId;
+  title: string;
+  subtitle: string;
+  promoCode?: string;
+  ctaLabel?: string;
+  targetRoute: OccasionalFestivalTargetRoute;
+  /** Optional YYYY-MM-DD expiry date; banner hides automatically after this date */
+  expiryDate?: string;
+  updatedAtIso?: string;
 }
 
 export interface AppBrandingConfig {

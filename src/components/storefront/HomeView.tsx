@@ -66,6 +66,7 @@ import { StoreLocationMap, buildDirectionsUrl } from '../StoreLocationMap';
 import { AdvertisementVideoSection } from './AdvertisementVideoSection';
 import { ComingSoonPreBookPayload, ComingSoonShowcase } from './ComingSoonShowcase';
 import { PartnerVenuesShowcase } from './PartnerVenuesShowcase';
+import { OccasionalFestivalBanner } from './OccasionalFestivalBanner';
 import { ProductCard } from './ProductCard';
 import { HomeAppDownloadSection } from '../pwa/HomeAppDownloadSection';
 
@@ -358,6 +359,11 @@ export function HomeView({
         fontFamily: `"${theme.bodyFont}", Raleway, sans-serif`,
       }}
     >
+      <OccasionalFestivalBanner
+        banner={settings.occasionalBanner}
+        variant="ribbon"
+        onNavigate={onNavigate}
+      />
       {/* ADMIN-CONTROLLED 3-SLIDE CINEMATIC HERO CAROUSEL */}
       {settings.heroBannerActive ? (
         <CinematicHeroCarousel

@@ -110,7 +110,7 @@ body {
     font-weight: 400;
   }
 
-  /* Enforce comfortable 11px minimum floor on microscopic badge/subtitle utilities (skip thermal print portals) */
+  /* Enforce comfortable 11px minimum floor on microscopic badge/subtitle utilities (skip thermal print portals & single-line brand eyebrow) */
   body:not(.printing-thermal-receipt):not(.printing-barcode-sheet) :is(
     .text-\[7px\],
     .text-\[8px\],
@@ -119,7 +119,7 @@ body {
     .text-\[9\.5px\],
     .text-\[10px\],
     .text-\[10\.5px\]
-  ) {
+  ):not([data-brand-eyebrow]) {
     font-size: 11px;
   }
 
@@ -1015,6 +1015,152 @@ textarea:focus-visible {
     rgba(0, 0, 0, 0.07) 2px,
     rgba(255, 255, 255, 0.4) 3px
   );
+}
+
+/* Animated Weather SVG Keyframes (GPU-only transform/opacity) */
+@keyframes omsWxSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes omsWxFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0);
+  }
+}
+
+@keyframes omsWxDrift {
+  0%, 100% {
+    transform: translate3d(-1.5px, 0, 0);
+  }
+  50% {
+    transform: translate3d(1.5px, 0, 0);
+  }
+}
+
+@keyframes omsWxTwinkle {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes omsWxRain {
+  0% {
+    transform: translate3d(0, -2px, 0);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(-3px, 7px, 0);
+    opacity: 0;
+  }
+}
+
+.oms-wx-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: omsWxSpin 14s linear infinite;
+}
+
+.oms-wx-float {
+  animation: omsWxFloat 4.2s ease-in-out infinite;
+}
+
+.oms-wx-drift {
+  animation: omsWxDrift 5s ease-in-out infinite;
+}
+
+.oms-wx-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: omsWxTwinkle 2.4s ease-in-out infinite;
+}
+
+.oms-wx-rain {
+  animation: omsWxRain 1.15s linear infinite;
+}
+
+@keyframes omsFogDrift {
+  0%, 100% {
+    transform: translate3d(-10%, 0, 0);
+    opacity: 0.28;
+  }
+  50% {
+    transform: translate3d(10%, 0, 0);
+    opacity: 0.56;
+  }
+}
+
+@keyframes omsCloudDriftSlow {
+  0%, 100% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  50% {
+    transform: translate3d(6px, -1.5px, 0);
+  }
+}
+
+@keyframes omsFestiveSparkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.75) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(12deg);
+  }
+}
+
+@keyframes omsSnowFall {
+  0% {
+    transform: translate3d(0, -6px, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(6px, 28px, 0);
+    opacity: 0;
+  }
+}
+
+.oms-fog-wave {
+  animation: omsFogDrift 8.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.oms-fog-wave-alt {
+  animation: omsFogDrift 11.5s ease-in-out infinite reverse;
+  will-change: transform, opacity;
+}
+
+.oms-cloud-drift-slow {
+  animation: omsCloudDriftSlow 7s ease-in-out infinite;
+}
+
+.oms-festive-sparkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: omsFestiveSparkle 2.6s ease-in-out infinite;
+}
+
+.oms-snow-fall {
+  animation: omsSnowFall 3.2s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

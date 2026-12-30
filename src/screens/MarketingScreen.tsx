@@ -7,6 +7,7 @@ import {
   generateLuxuryBirthdayCardAsync,
   generateUniqueBirthdayCard,
 } from '../utils/birthdayCardGenerator';
+import { OccasionalFestivalBannerStudio } from '../components/admin/OccasionalFestivalBannerStudio';
 
 function getDaysToNextBirthday(birthday?: string): number | null {
   if (!birthday) return null;
@@ -60,7 +61,9 @@ export function MarketingScreen() {
     showToast,
   } = useOms();
 
-  const [activeTab, setActiveTab] = useState<'birthday-whatsapp' | 'campaigns'>('birthday-whatsapp');
+  const [activeTab, setActiveTab] = useState<
+    'birthday-whatsapp' | 'campaigns' | 'festival-banners'
+  >('birthday-whatsapp');
 
   // Birthday automation form state
   const [autoEnabled, setAutoEnabled] = useState(birthdayConfig.enabled);
@@ -400,9 +403,23 @@ export function MarketingScreen() {
             </span>
             <span>Promo Campaigns ({campaigns.length})</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('festival-banners')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-[9px] font-label text-label-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'festival-banners'
+                ? 'bg-[#2C1005] text-[#FCE6B8] shadow-sm'
+                : 'text-[#5C463B] hover:text-[#2C1005]'
+            }`}
+          >
+            <span className="material-symbols-outlined text-body-lg" aria-hidden="true">
+              celebration
+            </span>
+            <span>Occasional &amp; Festival Banners</span>
+          </button>
         </div>
 
-        {activeTab === 'birthday-whatsapp' ? (
+        {activeTab === 'birthday-whatsapp' && (
           <button
             type="button"
             onClick={handleRunAutoBatch}
@@ -413,7 +430,8 @@ export function MarketingScreen() {
             </span>
             <span>Run Auto-Wish Batch Now</span>
           </button>
-        ) : (
+        )}
+        {activeTab === 'campaigns' && (
           <button
             type="button"
             onClick={() => setIsCampaignModalOpen(true)}
@@ -426,6 +444,9 @@ export function MarketingScreen() {
           </button>
         )}
       </div>
+
+      {/* TAB 3: OCCASIONAL & FESTIVAL BANNER STUDIO */}
+      {activeTab === 'festival-banners' && <OccasionalFestivalBannerStudio />}
 
       {/* TAB 1: AUTO BIRTHDAY WHATSAPP LUXURY ATELIER */}
       {activeTab === 'birthday-whatsapp' && (

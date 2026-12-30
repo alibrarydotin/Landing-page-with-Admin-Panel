@@ -34,6 +34,7 @@ import {
 import { StorefrontRoute } from '../../types/storefront';
 import { resolveSlotLogoInfo } from '../../utils/logoResolver';
 import { acquireBodyScrollLock } from '../../utils/readerFullscreen';
+import { DrawerSpotlightStrip } from './DrawerSpotlightStrip';
 import { resolveCustomPages } from '../../utils/customPages';
 import { getServiceControlByRoute } from '../../utils/serviceControls';
 import { getButtonInlineStyle, getHeaderStyles } from '../../utils/themeEffects';
@@ -492,29 +493,37 @@ export function StorefrontHeader({
         />
 
         {/* Slide-Over Panel */}
-        <div className="relative z-10 w-[min(90vw,356px)] h-full bg-[#FDF9F3] border-l border-[#E6D5C3] shadow-2xl flex flex-col">
-          {/* Refined Drawer Header */}
-          <div className="oms-safe-top border-b border-[#E6D5C3]/80 bg-gradient-to-b from-[#FFF8EE] to-[#FDF9F3] shrink-0">
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <img
-                  src={resolvedMobileSidebarLogo.src}
-                  alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
-                  referrerPolicy="no-referrer"
-                  className={mobileSidebarLogoClass}
-                />
-                <div className="min-w-0">
+        <div className="relative z-10 w-[min(94vw,380px)] h-full bg-[#FDF9F3] border-l border-[#E6D5C3] shadow-2xl flex flex-col">
+          {/* Compact Pinned Royal Velvet Brand Bar */}
+          <div className="relative overflow-hidden bg-gradient-to-br from-[#2B0E14] via-[#3D151D] to-[#230B10] text-[#FAF3E8] px-3.5 sm:px-4 pb-2.5 shrink-0 oms-safe-top">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-10 -right-10 w-36 h-36 rounded-full bg-[#D8B26E]/15 blur-2xl"
+            />
+            <div className="relative z-10 pt-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="w-10 h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#B8893E] via-[#F3D79B] to-[#9E7028] shadow-md shrink-0">
+                  <img
+                    src={resolvedMobileSidebarLogo.src}
+                    alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full rounded-full object-cover bg-[#230B10]"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
                   <span
-                    className="block font-bold text-base leading-tight truncate"
+                    className="block font-serif text-[18px] sm:text-[19px] font-bold tracking-tight text-[#FFF9F0] leading-tight whitespace-nowrap"
                     style={{
-                      color: settings.theme.primaryColor,
-                      fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
+                      fontFamily: `"${settings.theme.displayFont || 'Playfair Display'}", Georgia, serif`,
                     }}
                   >
                     {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
                   </span>
-                  <span className="block text-[11px] font-medium tracking-wide text-[#8A7265] truncate mt-0.5">
-                    Renukoot · Artisanal Gelato &amp; Celebrations
+                  <span
+                    data-brand-eyebrow="true"
+                    className="block text-[9.5px] min-[400px]:text-[10.5px] font-semibold tracking-[0.06em] min-[400px]:tracking-[0.1em] uppercase text-[#E5C687] mt-0.5 whitespace-nowrap"
+                  >
+                    RENUKOOT · GELATO &amp; CELEBRATIONS
                   </span>
                 </div>
               </div>
@@ -522,89 +531,115 @@ export function StorefrontHeader({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation menu"
-                className="w-9 h-9 rounded-full border border-[#E6D5C3] bg-white text-[#3B1D14] flex items-center justify-center shrink-0 hover:bg-[#F5E9DC] transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-[#FAF3E8] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* 3 Quick Action Pills (uniform h-14) */}
-          <div
-            className={`px-3.5 py-3 border-b border-[#E6D5C3]/70 grid ${
-              onOpenEventBasket ? 'grid-cols-3' : 'grid-cols-2'
-            } gap-2 shrink-0 bg-[#FFFDF9]`}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenAccount();
-              }}
-              className="h-14 px-1.5 rounded-xl border border-[#E6D5C3] bg-[#FDF9F3] hover:bg-[#F5E9DC]/70 text-[#2C1810] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
+          {/* Unified Smooth-Scrolling Drawer Body (Spotlight + Quick Actions + Menu + Showcase + Footer) */}
+          <div className="flex-1 overflow-y-auto overscroll-contain">
+            {/* Compact Auto-Rotating Spotlight Strip inside Royal Velvet Cap */}
+            <div className="relative overflow-hidden bg-gradient-to-b from-[#2A0E14] to-[#230B10] px-3.5 sm:px-4 pt-1 pb-3 border-b border-[#D8B26E]/40">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-10 -left-8 w-28 h-28 rounded-full bg-[#A5374F]/20 blur-2xl"
+              />
+              <div className="relative z-10">
+                <DrawerSpotlightStrip
+                  banner={settings.occasionalBanner}
+                  onNavigate={handleNav}
+                />
+              </div>
+            </div>
+
+            {/* Sleek Compact Quick-Action Tiles (56px height, zero redundant subtitles) */}
+            <div
+              className={`px-3 py-2 border-b border-[#E8D8C8] bg-[#FDF8F2] grid ${
+                onOpenEventBasket ? 'grid-cols-3' : 'grid-cols-2'
+              } gap-2`}
             >
-              <User className="w-4 h-4 text-[#A5374F] shrink-0" />
-              <span className="text-[11px] font-semibold leading-none truncate max-w-full">
-                {displayName || 'Account'}
-              </span>
-            </button>
-            {onOpenEventBasket && (
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  onOpenEventBasket();
+                  onOpenAccount();
                 }}
-                className={`h-14 px-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0 ${
-                  eventBasketCount > 0
-                    ? 'border-[#A5374F]/60 bg-[#FFF2F5] text-[#A5374F]'
-                    : 'border-[#E6D5C3] bg-[#FDF9F3] hover:bg-[#F5E9DC]/70 text-[#2C1810]'
-                }`}
+                className="h-[56px] rounded-xl bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] py-1.5 px-2 shadow-xs flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
               >
-                <CalendarPlus className="w-4 h-4 text-[#A5374F] shrink-0" />
-                <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
-                  Plan ({eventBasketCount})
+                <span className="w-6 h-6 rounded-full bg-[#FBECEF] text-[#9A2E46] flex items-center justify-center shrink-0">
+                  <User className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#2C1810] leading-none truncate max-w-full">
+                  {displayName ? displayName.toUpperCase() : 'ACCOUNT'}
                 </span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenCart();
-              }}
-              className="h-14 px-1.5 rounded-xl border border-[#3B1D14] bg-[#3B1D14] hover:bg-[#4D261A] text-white flex flex-col items-center justify-center gap-1 shadow-sm transition-colors cursor-pointer min-w-0"
-            >
-              <ShoppingBag className="w-4 h-4 shrink-0" />
-              <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
-                Cart ({cartCount})
-              </span>
-            </button>
-          </div>
 
-          {/* Scrollable Structured Menu Items + Featured Showcase Cards */}
-          <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-            {NAV_LINKS.filter((l) => l.route !== 'catalogue-hub').map((item) => {
-              const active =
-                activeRoute === item.route ||
-                (item.route === 'contact' && activeRoute === 'about');
-              const meta =
-                MOBILE_DRAWER_META[
-                  item.route as keyof typeof MOBILE_DRAWER_META
-                ] || { subtitle: 'Explore more', icon: Sparkles };
-              const Icon = meta.icon;
-              const svc = getServiceControlByRoute(services, item.route);
-              return (
+              {onOpenEventBasket && (
                 <button
-                  key={item.route}
                   type="button"
-                  onClick={() => handleNav(item.route)}
-                  className={`w-full py-2.5 px-3 rounded-xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer text-left ${
-                    active
-                      ? 'bg-[#3B1D14] text-white shadow-xs'
-                      : 'text-[#2C1810] hover:bg-[#F5E9DC]/70'
-                  }`}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenEventBasket();
+                  }}
+                  className="relative h-[56px] rounded-xl bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] py-1.5 px-2 shadow-xs flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
                 >
+                  <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#F4E6CC] border border-[#D8B26E]/60 text-[#5C3D12] font-mono text-[11px] font-bold flex items-center justify-center leading-none tabular-nums">
+                    {eventBasketCount}
+                  </span>
+                  <span className="w-6 h-6 rounded-full bg-[#F7EBD5] text-[#8E6221] flex items-center justify-center shrink-0">
+                    <CalendarHeart className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-[#2C1810] leading-none">
+                    Plan
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenCart();
+                }}
+                className="relative h-[56px] rounded-xl bg-gradient-to-br from-[#3B171E] to-[#260D12] text-[#FFF9F0] border border-[#D8B26E]/60 py-1.5 px-2 shadow-sm flex flex-col items-center justify-center gap-1 hover:brightness-105 transition-all cursor-pointer min-w-0"
+              >
+                <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-gradient-to-r from-[#F3D79B] to-[#C89B4D] text-[#260D12] font-mono text-[11px] font-bold flex items-center justify-center leading-none shadow-xs tabular-nums">
+                  {cartCount}
+                </span>
+                <span className="w-6 h-6 rounded-full bg-[#D8B26E]/20 text-[#F3D79B] flex items-center justify-center shrink-0">
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[11px] font-bold uppercase tracking-wide text-[#FFF9F0] leading-none">
+                  Cart
+                </span>
+              </button>
+            </div>
+
+            {/* Structured Menu Items + Featured Showcase Cards */}
+            <nav className="px-3 py-2 space-y-0.5">
+              {NAV_LINKS.filter((l) => l.route !== 'catalogue-hub').map((item) => {
+                const active =
+                  activeRoute === item.route ||
+                  (item.route === 'contact' && activeRoute === 'about');
+                const meta =
+                  MOBILE_DRAWER_META[
+                    item.route as keyof typeof MOBILE_DRAWER_META
+                  ] || { subtitle: 'Explore more', icon: Sparkles };
+                const Icon = meta.icon;
+                const svc = getServiceControlByRoute(services, item.route);
+                return (
+                  <button
+                    key={item.route}
+                    type="button"
+                    onClick={() => handleNav(item.route)}
+                    className={`w-full py-2 px-3 rounded-xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer text-left ${
+                      active
+                        ? 'bg-[#3B1D14] text-white shadow-xs'
+                        : 'text-[#2C1810] hover:bg-[#F5E9DC]/70'
+                    }`}
+                  >
                   <span className="flex items-center gap-3 min-w-0 flex-1">
                     <span
                       className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
@@ -739,49 +774,50 @@ export function StorefrontHeader({
             </div>
           </nav>
 
-          {/* Compact Trust & Utility Footer */}
-          <div
-            style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
-            className="px-3.5 pt-3 border-t border-[#E6D5C3]/80 bg-[#FFF8EE] shrink-0 space-y-2"
-          >
-            {isAdminPreview && onBackToThemeSettings && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onBackToThemeSettings();
-                }}
-                className="w-full py-2 rounded-xl bg-[#3B1D14] text-xs font-semibold text-white cursor-pointer"
-              >
-                Theme Settings
-              </button>
-            )}
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleNav('about')}
-                className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
-              >
-                Our Story
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNav('tracking')}
-                className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
-              >
-                Track Order
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNav('certifications')}
-                className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
-              >
-                FSSAI &amp; Awards
-              </button>
+            {/* Compact Trust & Utility Footer */}
+            <div
+              style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
+              className="px-3.5 pt-3 border-t border-[#E6D5C3]/80 bg-[#FFF8EE] space-y-2 mt-2"
+            >
+              {isAdminPreview && onBackToThemeSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onBackToThemeSettings();
+                  }}
+                  className="w-full py-2 rounded-xl bg-[#3B1D14] text-xs font-semibold text-white cursor-pointer"
+                >
+                  Theme Settings
+                </button>
+              )}
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleNav('about')}
+                  className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
+                >
+                  Our Story
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNav('tracking')}
+                  className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
+                >
+                  Track Order
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNav('certifications')}
+                  className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
+                >
+                  FSSAI &amp; Awards
+                </button>
+              </div>
+              <p className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#8A7265] text-center">
+                Open Daily · Renukoot
+              </p>
             </div>
-            <p className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#8A7265] text-center">
-              Open Daily · Renukoot
-            </p>
           </div>
         </div>
       </div>
