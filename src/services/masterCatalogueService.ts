@@ -143,6 +143,23 @@ function getWorkingSnapshot(): MasterCatalogueSnapshot {
   return cachedCatalogueMemory ?? readLocalCache();
 }
 
+const SEED_BASELINE_ISO = '2025-01-01T00:00:00.000Z';
+let canonicalSeedCache: MasterCatalogueSnapshot | null = null;
+
+function getCanonicalSeedSnapshot(): MasterCatalogueSnapshot {
+  if (!canonicalSeedCache) {
+    const seeded = buildInitialSeedEntities('seed_system', SEED_BASELINE_ISO);
+    canonicalSeedCache = {
+      pages: [...seeded.pages].sort(compareBySortOrderThenId),
+      categories: [...seeded.categories].sort(compareBySortOrderThenId),
+      subcategories: [...seeded.subcategories].sort(compareBySortOrderThenId),
+      items: [...seeded.items].sort(compareBySortOrderThenId),
+      source: 'local',
+    };
+  }
+  return canonicalSeedCache;
+}
+
 function filterPublishedSnapshot(snap: MasterCatalogueSnapshot): MasterCatalogueSnapshot {
   return {
     ...snap,
@@ -151,6 +168,125 @@ function filterPublishedSnapshot(snap: MasterCatalogueSnapshot): MasterCatalogue
     subcategories: snap.subcategories.filter((s) => s.active !== false),
     items: snap.items.filter((it) => it.status === 'published'),
   };
+}
+
+/**
+ * Merges cloud/local catalogue documents on top of the canonical 21 A–U seed collections.
+ * Cloud edits (matching id or slug) override the canonical seed seamlessly, while new custom
+ * collections published in Admin appear alongside them. Missing/empty/unpublished Firestore
+ * collections never leave the Storefront with 0 collections.
+ */
+function mergeWithCanonicalSeed(
+  incoming: Partial<MasterCatalogueSnapshot>,
+  options?: { source?: 'firestore' | 'local'; permissionFallback?: boolean; hasMoreItems?: boolean }
+): MasterCatalogueSnapshot {
+  const seed = getCanonicalSeedSnapshot();
+  const rawPages = Array.isArray(incoming.pages) ? incoming.pages : [];
+  const rawCats = Array.isArray(incoming.categories) ? incoming.categories : [];
+  const rawSubs = Array.isArray(incoming.subcategories) ? incoming.subcategories : [];
+  const rawItems = Array.isArray(incoming.items) ? incoming.items : [];
+
+  // Map canonical seed pages first
+  const pagesById = new Map<string, MasterCataloguePageDoc>();
+  const slugToPageId = new Map<string, string>();
+  const seedIdRedirects = new Map<string, string>();
+
+  for (const sp of seed.pages) {
+    pagesById.set(sp.id, { ...sp, showInCatalogueHub: sp.showInCatalogueHub !== false });
+    const slugKey = normalizeKey(sp.slug);
+    if (slugKey) slugToPageId.set(slugKey, sp.id);
+  }
+
+  // Merge incoming cloud/local pages on top (cloud wins by id or slug)
+  for (const p of rawPages) {
+    if (!p || !p.id) continue;
+    const slugKey = normalizeKey(p.slug);
+    const matchedSeedId = slugKey ? slugToPageId.get(slugKey) : undefined;
+    const targetId = pagesById.has(p.id)
+      ? p.id
+      : matchedSeedId && p.id !== matchedSeedId
+        ? matchedSeedId
+        : p.id;
+
+    if (matchedSeedId && p.id !== matchedSeedId) {
+      // Cloud doc uses a custom id for an existing canonical slug — override cleanly without duplicate card
+      seedIdRedirects.set(matchedSeedId, p.id);
+      pagesById.delete(matchedSeedId);
+      pagesById.set(p.id, {
+        ...p,
+        showInCatalogueHub: p.showInCatalogueHub !== false,
+      });
+      if (slugKey) slugToPageId.set(slugKey, p.id);
+    } else {
+      pagesById.set(targetId, {
+        ...p,
+        id: targetId,
+        showInCatalogueHub: p.showInCatalogueHub !== false,
+      });
+      if (slugKey) slugToPageId.set(slugKey, targetId);
+    }
+  }
+
+  const remapPageId = (pid: string) => seedIdRedirects.get(pid) || pid;
+
+  // Categories: start with canonical seed, overlay incoming cloud/local docs
+  const catsById = new Map<string, CatalogueCategoryDoc>();
+  for (const sc of seed.categories) {
+    const pid = remapPageId(sc.pageId);
+    if (pagesById.has(pid)) {
+      catsById.set(sc.id, { ...sc, pageId: pid, active: sc.active !== false });
+    }
+  }
+  for (const c of rawCats) {
+    if (!c || !c.id) continue;
+    const pid = remapPageId(c.pageId);
+    catsById.set(c.id, { ...c, pageId: pid, active: c.active !== false });
+  }
+
+  // Subcategories: start with canonical seed, overlay incoming cloud/local docs
+  const subsById = new Map<string, CatalogueSubcategoryDoc>();
+  for (const ss of seed.subcategories) {
+    const pid = remapPageId(ss.pageId);
+    if (pagesById.has(pid)) {
+      subsById.set(ss.id, { ...ss, pageId: pid, active: ss.active !== false });
+    }
+  }
+  for (const s of rawSubs) {
+    if (!s || !s.id) continue;
+    const pid = remapPageId(s.pageId);
+    subsById.set(s.id, { ...s, pageId: pid, active: s.active !== false });
+  }
+
+  // Items: start with canonical seed, overlay incoming cloud/local docs
+  const itemsById = new Map<string, CatalogueItemDoc>();
+  for (const si of seed.items) {
+    const pid = remapPageId(si.pageId);
+    if (pagesById.has(pid)) {
+      itemsById.set(si.id, { ...si, pageId: pid });
+    }
+  }
+  for (const it of rawItems) {
+    if (!it || !it.id) continue;
+    const pid = remapPageId(it.pageId);
+    itemsById.set(it.id, { ...it, pageId: pid });
+  }
+
+  return {
+    pages: Array.from(pagesById.values()).sort(compareBySortOrderThenId),
+    categories: Array.from(catsById.values()).sort(compareBySortOrderThenId),
+    subcategories: Array.from(subsById.values()).sort(compareBySortOrderThenId),
+    items: Array.from(itemsById.values()).sort(compareBySortOrderThenId),
+    source: options?.source ?? incoming.source ?? 'local',
+    permissionFallback: options?.permissionFallback ?? incoming.permissionFallback,
+    hasMoreItems: options?.hasMoreItems ?? incoming.hasMoreItems,
+  };
+}
+
+export function getInitialCatalogueSnapshot(options?: {
+  publishedOnly?: boolean;
+}): MasterCatalogueSnapshot {
+  const base = cachedCatalogueMemory ?? readLocalCache();
+  return options?.publishedOnly ? filterPublishedSnapshot(base) : base;
 }
 
 export function getCachedMasterCatalogue(): MasterCatalogueSnapshot | null {
@@ -325,23 +461,22 @@ function readLocalCache(): MasterCatalogueSnapshot {
       const parsed = JSON.parse(raw) as MasterCatalogueSnapshot;
       if (Array.isArray(parsed.pages) && parsed.pages.length > 0) {
         const healed = dedupeAndHealLocalSnapshot(parsed);
-        // Persist healed snapshot when duplicates were removed or missing categories were restored
+        const merged = mergeWithCanonicalSeed(healed, { source: 'local' });
         if (
-          healed.pages.length !== parsed.pages.length ||
-          healed.categories.length !== (parsed.categories?.length ?? 0) ||
-          healed.subcategories.length !== (parsed.subcategories?.length ?? 0) ||
-          healed.items.length !== (parsed.items?.length ?? 0)
+          merged.pages.length !== parsed.pages.length ||
+          merged.categories.length !== (parsed.categories?.length ?? 0) ||
+          merged.subcategories.length !== (parsed.subcategories?.length ?? 0) ||
+          merged.items.length !== (parsed.items?.length ?? 0)
         ) {
-          writeLocalCache(healed);
+          writeLocalCache(merged);
         }
-        return healed;
+        return merged;
       }
     }
   } catch {
     // ignore storage errors
   }
-  const seeded = buildInitialSeedEntities('seed_system', new Date().toISOString());
-  const snapshot: MasterCatalogueSnapshot = { ...seeded, source: 'local' };
+  const snapshot = mergeWithCanonicalSeed({}, { source: 'local' });
   writeLocalCache(snapshot);
   return snapshot;
 }
@@ -598,21 +733,26 @@ export async function refreshMasterCatalogue(options?: {
         .map((d) => d.data() as CatalogueItemDoc)
         .sort(compareBySortOrderThenId);
 
-      // Cloud response succeeded authoritatively: empty collections MUST clear stale local/seed docs
-      // instead of resurrecting deleted records.
+      // Merge Firestore records on top of the 21 canonical Master Catalogue collections.
+      // When Firestore is empty, missing `status: 'published'` flags, or partially seeded,
+      // the Storefront still renders all 21 collections seamlessly instead of `All (0)`.
       const nextCursor =
         itemsSnap.docs.length > 0 ? itemsSnap.docs[itemsSnap.docs.length - 1] : null;
       const hasMore = itemsSnap.docs.length === CATALOGUE_ITEMS_PAGE_SIZE;
 
-      const nextState: MasterCatalogueSnapshot = {
-        pages: pagesFromCloud,
-        categories: catsFromCloud,
-        subcategories: subsFromCloud,
-        items: itemsFromCloud,
-        source: 'firestore',
-        permissionFallback: false,
-        hasMoreItems: hasMore,
-      };
+      const nextState: MasterCatalogueSnapshot = mergeWithCanonicalSeed(
+        {
+          pages: pagesFromCloud,
+          categories: catsFromCloud,
+          subcategories: subsFromCloud,
+          items: itemsFromCloud,
+        },
+        {
+          source: pagesFromCloud.length > 0 ? 'firestore' : 'local',
+          permissionFallback: false,
+          hasMoreItems: hasMore,
+        }
+      );
 
       lastCatalogueItemDoc = nextCursor;
       lastCatalogueCursorMode = { scope: scopeNeeded, fallback: scopeFallbackUsed };
@@ -625,19 +765,15 @@ export async function refreshMasterCatalogue(options?: {
       return nextState;
     } catch (error) {
       logFirestoreError(error, OperationType.LIST, 'cataloguePages');
-      if (isPermissionOrSetupError(error) || isQuotaExceededError(error)) {
-        const fallbackState: MasterCatalogueSnapshot = {
-          ...baseState,
-          permissionFallback: true,
-          source: 'local',
-        };
-        if (myGeneration === catalogueFetchGeneration) {
-          cachedCatalogueMemory = fallbackState;
-          updateSharedChannelValue(CATALOGUE_SHARED_CHANNEL, fallbackState);
-        }
-        return fallbackState;
+      const healedFallback = mergeWithCanonicalSeed(baseState, {
+        permissionFallback: isPermissionOrSetupError(error) || isQuotaExceededError(error),
+        source: 'local',
+      });
+      if (myGeneration === catalogueFetchGeneration) {
+        cachedCatalogueMemory = healedFallback;
+        updateSharedChannelValue(CATALOGUE_SHARED_CHANNEL, healedFallback);
       }
-      return baseState;
+      return healedFallback;
     } finally {
       if (myGeneration === catalogueFetchGeneration) {
         inFlightCatalogueFetch = null;

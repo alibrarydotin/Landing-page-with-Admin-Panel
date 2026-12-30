@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronRight,
   Edit3,
   Layers,
   Phone,
@@ -247,26 +248,68 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
       style={bgStyle}
       className={`${effectivePreviewMode ? 'flex flex-col' : 'min-h-[420px] flex flex-col'} rounded-2xl overflow-hidden border border-black/10 transition-colors`}
     >
-      {/* Back to Catalogue Strip */}
+      {/* Clean Breadcrumb & Back Navigation */}
       {onBackToCatalogue && (
         <div
-          className="px-5 md:px-8 py-2.5 border-b flex items-center justify-between gap-3 backdrop-blur-sm"
+          className="px-5 md:px-8 py-3 border-b flex flex-wrap items-center justify-between gap-3 backdrop-blur-sm"
           style={{
             borderColor: `${page.primaryColor}18`,
-            backgroundColor: 'rgba(255,253,249,0.9)',
+            backgroundColor: 'rgba(255,253,249,0.94)',
           }}
         >
+          <nav
+            aria-label="Catalogue breadcrumb"
+            className="flex flex-wrap items-center gap-1.5 text-xs text-[#6E5B4F] min-w-0"
+          >
+            <button
+              type="button"
+              onClick={onBackToCatalogue}
+              className="inline-flex items-center gap-1.5 font-semibold text-[#411902] hover:text-[#A5374F] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>All Collections</span>
+            </button>
+            <ChevronRight className="w-3.5 h-3.5 text-[#C7B2A5] shrink-0" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategoryId('ALL');
+                setSelectedSubcategoryId('ALL');
+                setSelectedCategory('ALL');
+              }}
+              className={`transition-colors cursor-pointer truncate max-w-[200px] sm:max-w-[300px] ${
+                selectedCategoryId !== 'ALL' || selectedCategory !== 'ALL'
+                  ? 'font-medium text-[#6E5B4F] hover:text-[#411902]'
+                  : 'font-semibold text-[#A5374F]'
+              }`}
+            >
+              {page.title}
+            </button>
+            {selectedCategoryId !== 'ALL' && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-[#C7B2A5] shrink-0" aria-hidden="true" />
+                <span className="font-semibold text-[#A5374F] truncate max-w-[180px] sm:max-w-[260px]">
+                  {getCategoryName(selectedCategoryId)}
+                </span>
+              </>
+            )}
+            {selectedCategoryId === 'ALL' && selectedCategory !== 'ALL' && (
+              <>
+                <ChevronRight className="w-3.5 h-3.5 text-[#C7B2A5] shrink-0" aria-hidden="true" />
+                <span className="font-semibold text-[#A5374F] truncate max-w-[180px] sm:max-w-[260px]">
+                  {selectedCategory}
+                </span>
+              </>
+            )}
+          </nav>
+
           <button
             type="button"
             onClick={onBackToCatalogue}
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#411902] hover:text-[#FFF8F0] hover:border-[#411902] text-xs font-semibold text-[#411902] transition-all cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border border-[#D7C2B9] bg-white hover:bg-[#411902] hover:text-[#FFF8F0] hover:border-[#411902] text-xs font-semibold text-[#411902] transition-colors cursor-pointer whitespace-nowrap"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Catalogue</span>
+            <span>Browse All Collections</span>
           </button>
-          <span className="text-[11px] font-medium text-[#6E5B4F] truncate">
-            Catalogue &rsaquo; <strong className="text-[#411902]">{page.title}</strong>
-          </span>
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
@@ -168,6 +168,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const [showCreatePageModal, setShowCreatePageModal] = useState(false);
   const [showHeroStudioModal, setShowHeroStudioModal] = useState(false);
   const [isPageDirty, setIsPageDirty] = useState(false);
+  const [savedRecently, setSavedRecently] = useState(false);
+  const savedTimerRef = useRef<number | null>(null);
+  const lastAutoJumpedQueryRef = useRef<string>('');
   const [showRecycleBin, setShowRecycleBin] = useState(false);
   const [recycleBinEntries, setRecycleBinEntries] = useState<RecycleBinEntryDoc[]>([]);
   const [restoringBinId, setRestoringBinId] = useState<string | null>(null);
@@ -202,6 +205,14 @@ export const PageBuilderStudioScreen: React.FC = () => {
     return subscribeRecycleBin(setRecycleBinEntries);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
+
   const activePage = useMemo(
     () => pages.find((p) => p.id === selectedPageId) ?? pages[0] ?? null,
     [pages, selectedPageId]
@@ -215,24 +226,117 @@ export const PageBuilderStudioScreen: React.FC = () => {
     [categories, activePage]
   );
 
+  useEffect(() => {
+    const q = treeSearch.trim().toLowerCase();
+    if (!q) {
+      lastAutoJumpedQueryRef.current = '';
+      return;
+    }
+    if (pages.length === 0 || q === lastAutoJumpedQueryRef.current) return;
+
+    const sortedPages = [...pages].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+    const matchesForPage = (pg: MasterCataloguePageDoc) => {
+      const pageMatches =
+        pg.title.toLowerCase().includes(q) ||
+        pg.pageCode.toLowerCase().includes(q) ||
+        (pg.subtitle || '').toLowerCase().includes(q) ||
+        (pg.categoryLabel || '').toLowerCase().includes(q) ||
+        (pg.buttonLabel || '').toLowerCase().includes(q);
+      const matchedCategories = categories
+        .filter(
+          (c) =>
+            c.pageId === pg.id &&
+            (c.name.toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q))
+        )
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const matchedSubIds = new Set(
+        subcategories
+          .filter((s) => s.pageId === pg.id && s.name.toLowerCase().includes(q))
+          .map((s) => s.id)
+      );
+      const matchedItems = items
+        .filter(
+          (it) =>
+            it.pageId === pg.id &&
+            (it.title.toLowerCase().includes(q) ||
+              it.skuCode.toLowerCase().includes(q) ||
+              it.shortDescription.toLowerCase().includes(q) ||
+              matchedSubIds.has(it.subcategoryId))
+        )
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const hasMatch = pageMatches || matchedCategories.length > 0 || matchedItems.length > 0;
+      return { pg, pageMatches, matchedCategories, matchedItems, hasMatch };
+    };
+
+    const currentActive = sortedPages.find((p) => p.id === selectedPageId);
+    const activeMatch = currentActive ? matchesForPage(currentActive) : null;
+    const allMatches = sortedPages.map(matchesForPage).filter((m) => m.hasMatch);
+    const chosen =
+      activeMatch && activeMatch.hasMatch
+        ? activeMatch
+        : allMatches.find((m) => m.matchedItems.length > 0 || m.matchedCategories.length > 0) ||
+          allMatches[0];
+
+    if (!chosen) return;
+    lastAutoJumpedQueryRef.current = q;
+
+    const nextCategoryId =
+      chosen.matchedItems.length > 0
+        ? chosen.matchedItems[0].categoryId
+        : chosen.matchedCategories.length > 0
+          ? chosen.matchedCategories[0].id
+          : 'ALL';
+
+    if (chosen.pg.id !== selectedPageId) {
+      setSelectedPageId(chosen.pg.id);
+      setConfirmDeletePage(false);
+      setIsPageDirty(false);
+      setSavedRecently(false);
+    }
+    setSelectedCategoryId(nextCategoryId);
+    setSelectedSubcategoryId('ALL');
+    setCenterMode('items');
+    setShowRecycleBin(false);
+  }, [treeSearch, pages, categories, subcategories, items, selectedPageId]);
+
   const filteredItems = useMemo(() => {
     if (!activePage) return [];
     const q = treeSearch.trim().toLowerCase();
+    const activePageMatches =
+      !!q &&
+      (activePage.title.toLowerCase().includes(q) ||
+        activePage.pageCode.toLowerCase().includes(q) ||
+        (activePage.subtitle || '').toLowerCase().includes(q) ||
+        (activePage.categoryLabel || '').toLowerCase().includes(q) ||
+        (activePage.buttonLabel || '').toLowerCase().includes(q));
     return items
       .filter((it) => {
         if (it.pageId !== activePage.id) return false;
         if (selectedCategoryId !== 'ALL' && it.categoryId !== selectedCategoryId) return false;
         if (selectedSubcategoryId !== 'ALL' && it.subcategoryId !== selectedSubcategoryId)
           return false;
-        if (!q) return true;
+        if (!q || activePageMatches) return true;
+        const cat = categories.find((c) => c.id === it.categoryId);
+        const sub = subcategories.find((s) => s.id === it.subcategoryId);
         return (
           it.title.toLowerCase().includes(q) ||
           it.skuCode.toLowerCase().includes(q) ||
-          it.shortDescription.toLowerCase().includes(q)
+          it.shortDescription.toLowerCase().includes(q) ||
+          (cat?.name || '').toLowerCase().includes(q) ||
+          (cat?.description || '').toLowerCase().includes(q) ||
+          (sub?.name || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) => a.sortOrder - b.sortOrder);
-  }, [activePage, items, selectedCategoryId, selectedSubcategoryId, treeSearch]);
+  }, [
+    activePage,
+    categories,
+    items,
+    selectedCategoryId,
+    selectedSubcategoryId,
+    subcategories,
+    treeSearch,
+  ]);
 
   const adaptedPreviewPage = useMemo(() => {
     if (!activePage) return null;
@@ -434,6 +538,11 @@ export const PageBuilderStudioScreen: React.FC = () => {
     };
     setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     setIsPageDirty(true);
+    setSavedRecently(false);
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
   };
 
   const handleSaveActivePage = async (overrideStatus?: MasterPublishStatus) => {
@@ -452,9 +561,17 @@ export const PageBuilderStudioScreen: React.FC = () => {
     const nextPages = pages.map((p) => (p.id === toSave.id ? toSave : p));
     syncSidebarBridge(nextPages);
     setIsPageDirty(false);
+    setSavedRecently(true);
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = window.setTimeout(() => {
+      setSavedRecently(false);
+      savedTimerRef.current = null;
+    }, 3500);
     showToast(
       res.syncedToCloud
-        ? `Saved "${toSave.title}" to Master Catalogue & Sidebar.`
+        ? `Saved & Published "${toSave.title}" to Master Catalogue & Sidebar.`
         : `Saved "${toSave.title}" locally (publish updated Firestore rules to sync live).`
     );
   };
@@ -820,6 +937,12 @@ export const PageBuilderStudioScreen: React.FC = () => {
               Unsaved changes on "{activePage.title}" — click Save &amp; Publish
             </span>
           )}
+          {!isPageDirty && savedRecently && activePage && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Saved &amp; Published ✓
+            </span>
+          )}
         </div>
 
         {activePage && (
@@ -864,10 +987,23 @@ export const PageBuilderStudioScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => void handleSaveActivePage('published')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#411902] text-white text-xs font-semibold hover:bg-[#5B2606] cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white text-xs font-semibold transition-colors cursor-pointer ${
+                savedRecently && !isPageDirty
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-[#411902] hover:bg-[#5B2606]'
+              }`}
             >
-              <Save className="w-3.5 h-3.5" />
-              Save &amp; Publish
+              {savedRecently && !isPageDirty ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Saved &amp; Published ✓
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  Save &amp; Publish
+                </>
+              )}
             </button>
 
             <button
@@ -924,10 +1060,12 @@ export const PageBuilderStudioScreen: React.FC = () => {
               setSelectedPageId(id);
               setConfirmDeletePage(false);
               setIsPageDirty(false);
+              setSavedRecently(false);
               setShowRecycleBin(false);
             }}
             onSelectCategory={(catId) => {
               setSelectedCategoryId(catId);
+              setCenterMode('items');
               setShowRecycleBin(false);
             }}
             onSelectSubcategory={(subId) => {
@@ -1111,9 +1249,14 @@ export const PageBuilderStudioScreen: React.FC = () => {
                     return (
                       <div
                         key={it.id}
-                        className="rounded-xl border border-light-outline-variant bg-white p-3 hover:border-[#411902]/50 transition flex gap-3"
+                        className="rounded-xl border border-light-outline-variant bg-white p-3 hover:border-[#D8B26E] hover:shadow-md transition-all cursor-pointer flex gap-3"
                       >
-                        <div className="w-24 h-24 rounded-lg overflow-hidden bg-[#FFF8F0] shrink-0 border border-light-outline-variant/60">
+                        <button
+                          type="button"
+                          onClick={() => setEditingItem(it)}
+                          title={`Edit "${it.title}"`}
+                          className="w-24 h-24 rounded-lg overflow-hidden bg-[#FFF8F0] shrink-0 border border-light-outline-variant/60 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#D8B26E]"
+                        >
                           {it.mainImageUrl ? (
                             <img
                               src={it.mainImageUrl}
@@ -1125,7 +1268,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                               No Photo
                             </div>
                           )}
-                        </div>
+                        </button>
 
                         <div className="flex-1 min-w-0">
                           <div className="flex items-start justify-between gap-2">
@@ -1151,9 +1294,13 @@ export const PageBuilderStudioScreen: React.FC = () => {
                                   {it.status}
                                 </span>
                               </div>
-                              <h3 className="font-title text-sm font-bold text-[#1D1B17] truncate">
+                              <button
+                                type="button"
+                                onClick={() => setEditingItem(it)}
+                                className="block max-w-full text-left font-title text-sm font-bold text-[#1D1B17] hover:text-[#411902] hover:underline truncate cursor-pointer"
+                              >
                                 {it.title}
-                              </h3>
+                              </button>
                             </div>
                             <div className="text-right shrink-0">
                               <p className="font-mono font-bold text-sm text-[#411902] tabular-nums">
@@ -1478,9 +1625,13 @@ export const PageBuilderStudioScreen: React.FC = () => {
                           type="checkbox"
                           className="mt-0.5 shrink-0"
                           checked={activePage.showInAdminSidebar}
-                          onChange={(e) =>
-                            handleUpdatePageField({ showInAdminSidebar: e.target.checked })
-                          }
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            handleUpdatePageField({ showInAdminSidebar: checked });
+                            showToast(
+                              `Show in Admin Sidebar ${checked ? 'enabled' : 'disabled'} — click Save & Publish to apply live.`
+                            );
+                          }}
                         />
                       </label>
                       <label className="flex items-start justify-between gap-3 text-xs cursor-pointer p-2 rounded-lg bg-[#FFF8F0]/60 border border-light-outline-variant/60">
@@ -1496,9 +1647,13 @@ export const PageBuilderStudioScreen: React.FC = () => {
                           type="checkbox"
                           className="mt-0.5 shrink-0"
                           checked={activePage.showInCatalogueHub}
-                          onChange={(e) =>
-                            handleUpdatePageField({ showInCatalogueHub: e.target.checked })
-                          }
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            handleUpdatePageField({ showInCatalogueHub: checked });
+                            showToast(
+                              `Show in Website Catalogue ${checked ? 'enabled' : 'disabled'} — click Save & Publish to apply live.`
+                            );
+                          }}
                         />
                       </label>
                       <label className="flex items-start justify-between gap-3 text-xs cursor-pointer p-2 rounded-lg bg-[#FFF8F0]/60 border border-light-outline-variant/60">
@@ -1514,9 +1669,13 @@ export const PageBuilderStudioScreen: React.FC = () => {
                           type="checkbox"
                           className="mt-0.5 shrink-0"
                           checked={activePage.showInStorefrontNav}
-                          onChange={(e) =>
-                            handleUpdatePageField({ showInStorefrontNav: e.target.checked })
-                          }
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            handleUpdatePageField({ showInStorefrontNav: checked });
+                            showToast(
+                              `Feature at Top of Catalogue ${checked ? 'enabled' : 'disabled'} — click Save & Publish to apply live.`
+                            );
+                          }}
                         />
                       </label>
                     </div>

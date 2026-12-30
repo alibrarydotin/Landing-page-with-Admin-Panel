@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarPlus, Check, Minus, Plus, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { CalendarPlus, Check, ChevronRight, Minus, Plus, ShoppingBag, Sparkles, X } from 'lucide-react';
 import {
   formatMasterPricingUnit,
 } from '../../services/masterCatalogueService';
@@ -16,6 +16,7 @@ interface CatalogueItemDetailModalProps {
   categoryName: string;
   subcategoryName: string;
   onClose: () => void;
+  onBackToCatalogue?: () => void;
   onAddToQuickCart?: (payload: {
     item: CatalogueItemDoc;
     qty: number;
@@ -42,6 +43,7 @@ export const CatalogueItemDetailModal: React.FC<CatalogueItemDetailModalProps> =
   categoryName,
   subcategoryName,
   onClose,
+  onBackToCatalogue,
   onAddToQuickCart,
   onAddToEnquiryBasket,
 }) => {
@@ -120,9 +122,31 @@ export const CatalogueItemDetailModal: React.FC<CatalogueItemDetailModalProps> =
       <div className="bg-[#FFFDF9] rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-hidden shadow-2xl border border-[#D7C2B9] flex flex-col">
         <div className="px-5 py-3.5 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#A5374F]">
-              {page?.title || 'Master Service'} • {categoryName} › {subcategoryName}
-            </span>
+            <nav
+              aria-label="Service breadcrumb"
+              className="flex flex-wrap items-center gap-1 text-[11px] font-medium text-[#7D6557] mb-0.5"
+            >
+              {onBackToCatalogue ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onBackToCatalogue();
+                  }}
+                  className="hover:text-[#A5374F] transition-colors cursor-pointer"
+                >
+                  All Collections
+                </button>
+              ) : (
+                <span>All Collections</span>
+              )}
+              <ChevronRight className="w-3 h-3 text-[#C7B2A5] shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[160px]">{page?.title || 'Master Catalogue'}</span>
+              <ChevronRight className="w-3 h-3 text-[#C7B2A5] shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[160px]">{categoryName}</span>
+              <ChevronRight className="w-3 h-3 text-[#C7B2A5] shrink-0" aria-hidden="true" />
+              <span className="font-semibold text-[#A5374F] truncate max-w-[180px]">{subcategoryName}</span>
+            </nav>
             <h2 className="font-headline text-xl font-bold text-[#411902] truncate">
               {item.title}
             </h2>

@@ -10,6 +10,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { PageIconDisplay } from '../PageIconDisplay';
 import {
@@ -85,28 +86,94 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
   const [newSubName, setNewSubName] = useState('');
   const [confirmSeed, setConfirmSeed] = useState(false);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const matchMetaByPageId = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        pageMatches: boolean;
+        matchedCatIds: Set<string>;
+        matchedSubIds: Set<string>;
+        matchedItemCount: number;
+        badgeLabel: string | null;
+      }
+    >();
+
+    if (!normalizedQuery) return map;
+
+    pages.forEach((p) => {
+      const pageMatches =
+        p.title.toLowerCase().includes(normalizedQuery) ||
+        p.pageCode.toLowerCase().includes(normalizedQuery) ||
+        (p.subtitle || '').toLowerCase().includes(normalizedQuery) ||
+        p.categoryLabel.toLowerCase().includes(normalizedQuery) ||
+        (p.buttonLabel || '').toLowerCase().includes(normalizedQuery);
+
+      const matchedCatIds = new Set<string>();
+      categories
+        .filter((c) => c.pageId === p.id)
+        .forEach((c) => {
+          if (
+            c.name.toLowerCase().includes(normalizedQuery) ||
+            (c.description || '').toLowerCase().includes(normalizedQuery)
+          ) {
+            matchedCatIds.add(c.id);
+          }
+        });
+
+      const matchedSubIds = new Set<string>();
+      subcategories
+        .filter((s) => s.pageId === p.id)
+        .forEach((s) => {
+          if (s.name.toLowerCase().includes(normalizedQuery)) {
+            matchedSubIds.add(s.id);
+            matchedCatIds.add(s.categoryId);
+          }
+        });
+
+      const matchedItems = items.filter(
+        (i) =>
+          i.pageId === p.id &&
+          (i.title.toLowerCase().includes(normalizedQuery) ||
+            (i.skuCode || '').toLowerCase().includes(normalizedQuery) ||
+            (i.shortDescription || '').toLowerCase().includes(normalizedQuery))
+      );
+      matchedItems.forEach((it) => {
+        if (it.categoryId) matchedCatIds.add(it.categoryId);
+      });
+
+      if (pageMatches || matchedCatIds.size > 0 || matchedSubIds.size > 0 || matchedItems.length > 0) {
+        let badgeLabel: string | null = null;
+        if (matchedItems.length > 0) {
+          badgeLabel =
+            matchedItems.length === 1
+              ? '1 Service Match'
+              : `${matchedItems.length} Service Matches`;
+        } else if (matchedCatIds.size > 0) {
+          badgeLabel =
+            matchedCatIds.size === 1 ? 'Category Match' : `${matchedCatIds.size} Category Matches`;
+        }
+        map.set(p.id, {
+          pageMatches,
+          matchedCatIds,
+          matchedSubIds,
+          matchedItemCount: matchedItems.length,
+          badgeLabel,
+        });
+      }
+    });
+
+    return map;
+  }, [pages, categories, subcategories, items, normalizedQuery]);
+
   const filteredPages = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return pages.filter((p) => {
       if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
-      if (!q) return true;
-      const pageMatches =
-        p.title.toLowerCase().includes(q) ||
-        p.pageCode.toLowerCase().includes(q) ||
-        p.categoryLabel.toLowerCase().includes(q);
-      if (pageMatches) return true;
-      const hasMatchingCat = categories.some(
-        (c) => c.pageId === p.id && c.name.toLowerCase().includes(q)
-      );
-      const hasMatchingSub = subcategories.some(
-        (s) => s.pageId === p.id && s.name.toLowerCase().includes(q)
-      );
-      const hasMatchingItem = items.some(
-        (i) => i.pageId === p.id && i.title.toLowerCase().includes(q)
-      );
-      return hasMatchingCat || hasMatchingSub || hasMatchingItem;
+      if (!normalizedQuery) return true;
+      return matchMetaByPageId.has(p.id);
     });
-  }, [pages, categories, subcategories, items, searchQuery, statusFilter]);
+  }, [pages, statusFilter, normalizedQuery, matchMetaByPageId]);
 
   const togglePageExpand = (pageId: string) => {
     setExpandedPages((prev) => ({ ...prev, [pageId]: !(prev[pageId] ?? pageId === selectedPageId) }));
@@ -161,16 +228,27 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
           </div>
         </div>
 
-        {/* Search */}
+        {/* Deep 3-Level Search (Pages + Categories + Services) */}
         <div className="relative mb-2">
-          <Search className="w-3.5 h-3.5 text-light-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-light-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search page, category, service..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-light-outline-variant bg-white text-xs text-light-on-surface focus:outline-none focus:ring-2 focus:ring-[#411902]/25"
+            aria-label="Search pages, categories, and services"
+            className="w-full pl-8 pr-8 py-1.5 rounded-lg border border-light-outline-variant bg-white text-xs text-light-on-surface focus:outline-none focus:ring-2 focus:ring-[#D8B26E]/60 focus:border-[#D8B26E]"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchChange('')}
+              aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-full hover:bg-[#F3E5D5] text-[#6E5B4F] hover:text-[#411902] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Status Filter + Recycle Bin */}
@@ -305,7 +383,11 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
 
         {filteredPages.map((pg) => {
           const isSelectedPage = pg.id === selectedPageId;
-          const isExpanded = expandedPages[pg.id] ?? isSelectedPage;
+          const matchMeta = normalizedQuery ? matchMetaByPageId.get(pg.id) : undefined;
+          const hasChildMatch = Boolean(
+            matchMeta && (matchMeta.matchedCatIds.size > 0 || matchMeta.matchedItemCount > 0)
+          );
+          const isExpanded = hasChildMatch ? true : (expandedPages[pg.id] ?? isSelectedPage);
           const pageCats = categories
             .filter((c) => c.pageId === pg.id)
             .sort((a, b) => a.sortOrder - b.sortOrder);
@@ -317,7 +399,9 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
               className={`rounded-lg border transition ${
                 isSelectedPage
                   ? 'border-[#411902] bg-[#FFF8F0]/70'
-                  : 'border-transparent hover:border-light-outline-variant bg-white'
+                  : hasChildMatch
+                    ? 'border-[#D8B26E]/80 bg-[#FFFDF7]'
+                    : 'border-transparent hover:border-light-outline-variant bg-white'
               }`}
             >
               {/* Page Row */}
@@ -369,6 +453,14 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
                 </span>
               </div>
 
+              {matchMeta?.badgeLabel && (
+                <div className="px-2 pb-1.5 -mt-0.5">
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#FDF3DC] border border-[#D8B26E]/70 text-[#6F4C0E] text-[10px] font-semibold">
+                    {matchMeta.badgeLabel}
+                  </span>
+                </div>
+              )}
+
               {/* Nested Categories */}
               {isExpanded && (
                 <div className="pl-6 pr-2 pb-2 space-y-1">
@@ -415,7 +507,10 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
 
                   {pageCats.map((cat) => {
                     const isCatSelected = selectedPageId === pg.id && selectedCategoryId === cat.id;
-                    const isCatExpanded = expandedCats[cat.id] ?? isCatSelected;
+                    const isCatMatched = Boolean(matchMeta?.matchedCatIds.has(cat.id));
+                    const isCatExpanded = isCatMatched
+                      ? true
+                      : (expandedCats[cat.id] ?? isCatSelected);
                     const catSubs = subcategories
                       .filter((s) => s.categoryId === cat.id)
                       .sort((a, b) => a.sortOrder - b.sortOrder);
@@ -424,10 +519,12 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
                     return (
                       <div key={cat.id} className="pl-1 border-l border-[#D7A16B]/50">
                         <div
-                          className={`group flex items-center justify-between gap-1 px-1.5 py-1 rounded text-xs ${
+                          className={`group flex items-center justify-between gap-1 px-1.5 py-1 rounded-md text-xs transition ${
                             isCatSelected
-                              ? 'bg-[#411902] text-white'
-                              : 'hover:bg-white text-[#1D1B17]'
+                              ? 'bg-[#FDF3DC] border border-[#D8B26E] text-[#411902] font-semibold shadow-2xs'
+                              : isCatMatched
+                                ? 'bg-[#FFF9E9] border border-[#D8B26E]/55 text-[#411902]'
+                                : 'border border-transparent hover:bg-white text-[#1D1B17]'
                           }`}
                         >
                           <button

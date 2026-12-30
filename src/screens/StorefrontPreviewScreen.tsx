@@ -34,6 +34,8 @@ import { CatalogueItemDetailModal } from '../components/storefront/CatalogueItem
 import { EventEnquiryBasketDrawer } from '../components/storefront/EventEnquiryBasketDrawer';
 import { RetiredPageSunsetView } from '../components/storefront/RetiredPageSunsetView';
 import {
+  formatMasterPricingUnit,
+  getInitialCatalogueSnapshot,
   loadAllCatalogueItems,
   loadMoreCatalogueItems,
   MasterCatalogueSnapshot,
@@ -285,13 +287,9 @@ export function StorefrontPreviewScreen({
   const [viewingCredential, setViewingCredential] = useState<TrustCredential | null>(null);
   const [localToast, setLocalToast] = useState<string | null>(null);
   const { nowMs } = useServerClock(30_000);
-  const [masterCatalogue, setMasterCatalogue] = useState<MasterCatalogueSnapshot>({
-    pages: [],
-    categories: [],
-    subcategories: [],
-    items: [],
-    source: 'local',
-  });
+  const [masterCatalogue, setMasterCatalogue] = useState<MasterCatalogueSnapshot>(() =>
+    getInitialCatalogueSnapshot({ publishedOnly: true })
+  );
   const [eventBasket, setEventBasket] = useState<EventEnquiryBasketItem[]>(() =>
     readStoredJson<EventEnquiryBasketItem[]>(LS_EVENT_BASKET_KEY, [])
   );
@@ -1621,6 +1619,54 @@ export function StorefrontPreviewScreen({
                 subcategoryName: subName,
               });
             }}
+            onAddCollectionToEventPlan={(pg, starterItem) => {
+              if (starterItem) {
+                const catName =
+                  masterCatalogue.categories.find((c) => c.id === starterItem.categoryId)?.name ||
+                  pg.categoryLabel;
+                const subName =
+                  masterCatalogue.subcategories.find((s) => s.id === starterItem.subcategoryId)
+                    ?.name || 'Signature';
+                handleAddToEventBasket({
+                  basketItemId: `eb_${starterItem.id}_${Date.now().toString(36)}`,
+                  catalogueItemId: starterItem.id,
+                  pageId: pg.id,
+                  pageTitle: pg.title,
+                  categoryName: catName,
+                  subcategoryName: subName,
+                  title: starterItem.title,
+                  image: starterItem.mainImageUrl || pg.bannerImageUrl || '',
+                  basePrice: starterItem.basePrice,
+                  selectedAddons: [],
+                  qty: Math.max(1, starterItem.minQty || 1),
+                  unitPrice: starterItem.basePrice,
+                  pricingType: starterItem.pricingType,
+                  unitLabel: formatMasterPricingUnit(
+                    starterItem.pricingType,
+                    starterItem.unitLabel
+                  ),
+                  functionPreference: 'Wedding / Reception',
+                });
+                return;
+              }
+              handleAddToEventBasket({
+                basketItemId: `eb_col_${pg.id}_${Date.now().toString(36)}`,
+                catalogueItemId: pg.id,
+                pageId: pg.id,
+                pageTitle: pg.title,
+                categoryName: pg.categoryLabel,
+                subcategoryName: 'Collection Consultation',
+                title: `${pg.title} — Custom Package`,
+                image: pg.bannerImageUrl || '',
+                basePrice: 0,
+                selectedAddons: [],
+                qty: 1,
+                unitPrice: 0,
+                pricingType: 'custom_quotation',
+                unitLabel: 'custom quote',
+                functionPreference: 'Wedding / Reception',
+              });
+            }}
           />
         )}
 
@@ -1889,6 +1935,7 @@ export function StorefrontPreviewScreen({
           categoryName={selectedMasterModal.categoryName}
           subcategoryName={selectedMasterModal.subcategoryName}
           onClose={() => setSelectedMasterModal(null)}
+          onBackToCatalogue={() => navigateRoute('catalogue-hub')}
           onAddToQuickCart={({
             item,
             qty,
