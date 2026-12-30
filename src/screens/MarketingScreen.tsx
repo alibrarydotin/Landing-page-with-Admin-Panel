@@ -47,6 +47,26 @@ function getCampaignChannelIcon(channel: string): string {
   return 'campaign';
 }
 
+function dataUrlToPngBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: 'image/png' });
+}
+
+function slugifyGuestName(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'guest'
+  );
+}
+
 export function MarketingScreen() {
   const {
     campaigns,
@@ -101,6 +121,8 @@ export function MarketingScreen() {
   const [includeGuestPhoto, setIncludeGuestPhoto] = useState(true);
   const [isFullscreenPreview, setIsFullscreenPreview] = useState(false);
   const [generatedCard, setGeneratedCard] = useState<GeneratedBirthdayCard | null>(null);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
+  const [shareBannerMessage, setShareBannerMessage] = useState<string | null>(null);
 
   const selectedCustomer = useMemo(
     () => customersWithBirthday.find((c) => c.id === selectedCustomerId) ?? customersWithBirthday[0],
@@ -237,23 +259,123 @@ export function MarketingScreen() {
     }
   };
 
-  const handleSendWhatsApp = () => {
-    if (!generatedCard || !selectedCustomer) return;
-    logBirthdayWish({
-      customerId: selectedCustomer.id,
-      customerName: selectedCustomer.name,
-      phone: selectedCustomer.phone,
-      quote: generatedCard.quote,
-      themeName: generatedCard.theme.name,
-      mode: 'WhatsApp Direct',
-    });
-    const url = buildWhatsAppLink(selectedCustomer.phone, generatedCard.whatsappText);
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.click();
-    handleShuffleMagic();
+  const handleSendWhatsApp = async () => {
+    if (!selectedCustomer || isSendingWhatsApp) return;
+    setIsSendingWhatsApp(true);
+    setShareBannerMessage(null);
+
+    try {
+      // Reuse the exact HD card renderer used by "Download HD PNG"
+      const hdCard = await generateLuxuryBirthdayCardAsync({
+        customerName: selectedCustomer.name,
+        quote: activeQuote,
+        offerCode: offerCode.trim() || 'BDAYSCOOP25',
+        offerText:
+          offerText.trim() ||
+          '25% OFF your Birthday Cake + 1 Complimentary Artisanal Gelato Scoop!',
+        seedOffset: seedCounter + selectedCustomer.name.length,
+        themeId: selectedThemeId,
+        customerAvatarUrl: selectedCustomer.avatarUrl,
+        includeAvatar: includeGuestPhoto,
+      });
+
+      setGeneratedCard(hdCard);
+
+      const pngBlob = dataUrlToPngBlob(hdCard.dataUrl);
+      const filename = `${slugifyGuestName(selectedCustomer.name)}-birthday-card.png`;
+      const pngFile = new File([pngBlob], filename, { type: 'image/png' });
+
+      const canNativeShareFile =
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [pngFile] });
+
+      if (canNativeShareFile) {
+        try {
+          // Omit `url` alongside `files` so WhatsApp keeps PNG + greeting text in ONE bubble
+          await navigator.share({
+            title: `${selectedCustomer.name} — Birthday Privilege`,
+            text: hdCard.whatsappText,
+            files: [pngFile],
+          });
+          logBirthdayWish({
+            customerId: selectedCustomer.id,
+            customerName: selectedCustomer.name,
+            phone: selectedCustomer.phone,
+            quote: hdCard.quote,
+            themeName: hdCard.theme.name,
+            mode: 'WhatsApp Direct',
+            deliveryFormat: 'PNG + Text Shared',
+          });
+          const msg = `HD Birthday Card PNG + greeting shared for ${selectedCustomer.name}!`;
+          setShareBannerMessage(msg);
+          showToast(msg);
+          handleShuffleMagic();
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+          // Fall through to desktop clipboard + WhatsApp link flow
+        }
+      }
+
+      // Desktop fallback: copy PNG directly to clipboard (or download if blocked) + open wa.me
+      let copiedImageToClipboard = false;
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.write === 'function' &&
+        typeof ClipboardItem !== 'undefined'
+      ) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ 'image/png': pngBlob }),
+          ]);
+          copiedImageToClipboard = true;
+        } catch {
+          copiedImageToClipboard = false;
+        }
+      }
+
+      if (!copiedImageToClipboard) {
+        const dl = document.createElement('a');
+        dl.href = hdCard.dataUrl;
+        dl.download = filename;
+        document.body.appendChild(dl);
+        dl.click();
+        dl.remove();
+      }
+
+      const cleanPhone = selectedCustomer.phone;
+      const waUrl = buildWhatsAppLink(cleanPhone, hdCard.whatsappText);
+      const a = document.createElement('a');
+      a.href = waUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+
+      logBirthdayWish({
+        customerId: selectedCustomer.id,
+        customerName: selectedCustomer.name,
+        phone: selectedCustomer.phone,
+        quote: hdCard.quote,
+        themeName: hdCard.theme.name,
+        mode: 'WhatsApp Direct',
+        deliveryFormat: 'PNG + Text Shared',
+      });
+
+      const bannerMsg = copiedImageToClipboard
+        ? 'HD Birthday Card PNG copied to clipboard & WhatsApp opened with text — press Ctrl+V (Paste) in the chat to attach the PNG!'
+        : 'HD Birthday Card PNG downloaded & WhatsApp opened with text — attach the PNG in the chat to send!';
+      setShareBannerMessage(bannerMsg);
+      showToast(bannerMsg);
+    } finally {
+      setIsSendingWhatsApp(false);
+    }
   };
 
   const handleRunAutoBatch = () => {
@@ -689,13 +811,16 @@ export function MarketingScreen() {
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={handleSendWhatsApp}
-                    className="flex-1 min-w-[210px] inline-flex items-center justify-center gap-2 py-3 px-5 rounded-[12px] bg-[#1E6B43] text-white font-label text-label-md hover:bg-[#175735] whitespace-nowrap cursor-pointer"
+                    disabled={isSendingWhatsApp || !selectedCustomer}
+                    onClick={() => void handleSendWhatsApp()}
+                    className="flex-1 min-w-[210px] inline-flex items-center justify-center gap-2 py-3 px-5 rounded-[12px] bg-[#1E6B43] text-white font-label text-label-md hover:bg-[#175735] disabled:opacity-70 disabled:cursor-wait whitespace-nowrap cursor-pointer transition-opacity"
                   >
                     <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                      chat
+                      {isSendingWhatsApp ? 'hourglass_top' : 'chat'}
                     </span>
-                    <span>Send Greeting on WhatsApp</span>
+                    <span>
+                      {isSendingWhatsApp ? 'Preparing HD Card...' : 'Send Greeting on WhatsApp'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -718,6 +843,36 @@ export function MarketingScreen() {
                     <span>Full Preview</span>
                   </button>
                 </div>
+
+                {/* Confirmation Banner after Sharing / Clipboard PNG Copy */}
+                {shareBannerMessage && (
+                  <div
+                    role="status"
+                    className="rounded-[12px] border border-[#1E6B43]/35 bg-[#EAF8F0] px-4 py-3 flex items-start justify-between gap-3 text-[#12462B]"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span
+                        className="material-symbols-outlined text-[20px] text-[#1E6B43] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      >
+                        check_circle
+                      </span>
+                      <p className="font-body text-body-sm font-medium leading-snug">
+                        {shareBannerMessage}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShareBannerMessage(null)}
+                      aria-label="Dismiss confirmation banner"
+                      className="p-0.5 text-[#12462B]/70 hover:text-[#12462B] shrink-0 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        close
+                      </span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Authentic WhatsApp Delivery Preview Bubble */}
                 {generatedCard && selectedCustomer && (
@@ -819,9 +974,22 @@ export function MarketingScreen() {
                                 · {log.phone}
                               </span>
                             </p>
-                            <span className="font-mono text-[11px] text-[#1E6B43] tabular-nums">
-                              {log.mode} · {log.sentAt}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {log.deliveryFormat === 'PNG + Text Shared' && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EAF8F0] border border-[#1E6B43]/30 text-[#1E6B43] font-label text-[11px] font-semibold">
+                                  <span
+                                    className="material-symbols-outlined text-[13px]"
+                                    aria-hidden="true"
+                                  >
+                                    image
+                                  </span>
+                                  <span>PNG + Text Shared</span>
+                                </span>
+                              )}
+                              <span className="font-mono text-[11px] text-[#1E6B43] tabular-nums">
+                                {log.mode} · {log.sentAt}
+                              </span>
+                            </div>
                           </div>
                           <p className="font-body text-body-sm text-light-on-surface-variant italic mt-0.5">
                             &ldquo;{log.quote}&rdquo;
@@ -1132,13 +1300,14 @@ export function MarketingScreen() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleSendWhatsApp}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#1E6B43] text-white font-label text-label-sm hover:bg-[#175735] whitespace-nowrap cursor-pointer"
+                  disabled={isSendingWhatsApp || !selectedCustomer}
+                  onClick={() => void handleSendWhatsApp()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[#1E6B43] text-white font-label text-label-sm hover:bg-[#175735] disabled:opacity-70 disabled:cursor-wait whitespace-nowrap cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-body-md" aria-hidden="true">
-                    chat
+                    {isSendingWhatsApp ? 'hourglass_top' : 'chat'}
                   </span>
-                  <span>Send WhatsApp</span>
+                  <span>{isSendingWhatsApp ? 'Preparing HD Card...' : 'Send WhatsApp'}</span>
                 </button>
                 <button
                   type="button"

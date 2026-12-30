@@ -221,6 +221,7 @@ export interface BirthdayWishLog {
   themeName: string;
   sentAt: string;
   mode: 'WhatsApp Auto' | 'WhatsApp Direct';
+  deliveryFormat?: 'PNG + Text Shared' | 'Text Only';
 }
 
 export interface Campaign {
