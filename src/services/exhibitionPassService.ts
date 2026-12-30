@@ -353,6 +353,7 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
     verifiedFlagActive: Boolean(data.verifiedFlagActive),
     verifiedExpiresAt:
       typeof data.verifiedExpiresAt === 'number' ? data.verifiedExpiresAt : undefined,
+    checkedInAt: toIsoTimestampString(data.checkedInAt),
     createdAtIso:
       toIsoTimestampString(data.createdAtIso) ||
       toIsoTimestampString(data.createdAt) ||
@@ -753,26 +754,52 @@ export function subscribeUserExhibitionPasses(
     emit();
   }
 
-  // 2. Listen to dedicated exhibitionPasses collection by userId
+  // 2. Listen to dedicated exhibitionPasses collection by userId AND legacy uid field
+  const applySnapToCloud = (snap: {
+    docChanges: () => Array<{ type: string; doc: { id: string; data: () => unknown } }>;
+  }) => {
+    for (const change of snap.docChanges()) {
+      const mapped = mapDocToPass(
+        change.doc.id,
+        change.doc.data() as Record<string, unknown>
+      );
+      if (change.type === 'removed') {
+        cloudById.delete(mapped.passId);
+      } else {
+        cloudById.set(mapped.passId, mapped);
+      }
+    }
+    emit();
+  };
+
   if (uid) {
-    const q = query(
+    const qUserId = query(
       collection(db, EXHIBITION_PASSES_COLLECTION),
       where('userId', '==', uid),
       limit(50)
     );
     unsubs.push(
       onSnapshot(
-        q,
-        (snap) => {
-          snap.forEach((docSnap) => {
-            const mapped = mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>);
-            cloudById.set(mapped.passId, mapped);
-          });
-          emit();
-        },
+        qUserId,
+        applySnapToCloud,
         (err) => {
           logFirestoreError(err, OperationType.LIST, EXHIBITION_PASSES_COLLECTION);
           onError?.(err);
+        }
+      )
+    );
+
+    const qLegacyUid = query(
+      collection(db, EXHIBITION_PASSES_COLLECTION),
+      where('uid', '==', uid),
+      limit(50)
+    );
+    unsubs.push(
+      onSnapshot(
+        qLegacyUid,
+        applySnapToCloud,
+        () => {
+          // Graceful fallback if composite/index or rules restrict uid query
         }
       )
     );
@@ -785,21 +812,7 @@ export function subscribeUserExhibitionPasses(
       where('phoneNormalized', '==', phone10),
       limit(30)
     );
-    unsubs.push(
-      onSnapshot(
-        qPhone,
-        (snap) => {
-          snap.forEach((docSnap) => {
-            cloudById.set(
-              docSnap.id,
-              mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>)
-            );
-          });
-          emit();
-        },
-        () => {}
-      )
-    );
+    unsubs.push(onSnapshot(qPhone, applySnapToCloud, () => {}));
   }
   if (opts.isStaff && emailLower) {
     const qEmail = query(
@@ -807,21 +820,7 @@ export function subscribeUserExhibitionPasses(
       where('email', '==', opts.email!.trim()),
       limit(30)
     );
-    unsubs.push(
-      onSnapshot(
-        qEmail,
-        (snap) => {
-          snap.forEach((docSnap) => {
-            cloudById.set(
-              docSnap.id,
-              mapDocToPass(docSnap.id, docSnap.data() as Record<string, unknown>)
-            );
-          });
-          emit();
-        },
-        () => {}
-      )
-    );
+    unsubs.push(onSnapshot(qEmail, applySnapToCloud, () => {}));
   }
 
   // 4. Listen directly to known explicit OMS-EXH-* pass IDs
@@ -1084,6 +1083,7 @@ export async function verifyPassOtpAtGate(params: {
       entryHistory: nextEntryHistory,
       verifiedFlagActive: true,
       verifiedExpiresAt,
+      checkedInAt: serverTimestamp(),
       updatedAtIso: nowIso,
       updatedAt: serverTimestamp(),
     });
@@ -1101,6 +1101,7 @@ export async function verifyPassOtpAtGate(params: {
     entryHistory: nextEntryHistory,
     verifiedFlagActive: true,
     verifiedExpiresAt,
+    checkedInAt: nowIso,
     updatedAtIso: nowIso,
   };
 }

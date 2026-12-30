@@ -6,8 +6,6 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  Eye,
-  EyeOff,
   Headphones,
   Highlighter,
   List,
@@ -252,7 +250,6 @@ export function EpubBookReader({
   const [bottomBarHover, setBottomBarHover] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(getFullscreenElement()));
   const userExitedFsRef = useRef<boolean>(false);
-  const firstTapFsAttemptedRef = useRef<boolean>(false);
   useBodyScrollLock();
 
   // Drawers & Popovers
@@ -905,19 +902,6 @@ export function EpubBookReader({
     }
   };
 
-  const handleFirstTapAutoFullscreen = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (firstTapFsAttemptedRef.current || userExitedFsRef.current || getFullscreenElement()) {
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[aria-label="Close reader"]')) return;
-      firstTapFsAttemptedRef.current = true;
-      void requestElementFullscreen(rootRef.current);
-    },
-    []
-  );
-
   const handleCloseReader = useCallback(() => {
     void exitDocumentFullscreen();
     onClose();
@@ -1134,89 +1118,84 @@ export function EpubBookReader({
       role="dialog"
       aria-modal="true"
       aria-label={`${brochure.title} EPUB Reader`}
-      onPointerDownCapture={handleFirstTapAutoFullscreen}
       onMouseMove={() => {
         if (!headerVisible) setHeaderVisible(true);
       }}
       style={{ backgroundColor: activeTheme.bg, color: textColor }}
       className="fixed inset-0 z-[9999] w-screen h-[100dvh] flex flex-col select-none overflow-hidden bg-neutral-950 transition-colors duration-300"
     >
-      {/* Auto-Hiding Top Header */}
+      {/* Clean Flush Auto-Hiding Top Header — Book Title/Badge left, Close X right */}
       <header
         style={{
-          height: 'calc(3.5rem + env(safe-area-inset-top, 0px) + 12px)',
           backgroundColor: activeTheme.chromeBg,
           borderColor,
           color: textColor,
         }}
-        className={`absolute top-0 inset-x-0 z-40 oms-safe-top px-3 sm:px-5 border-b backdrop-blur-md flex items-center justify-between gap-2 transition-transform duration-300 ${
+        className={`absolute top-0 inset-x-0 z-40 pt-[env(safe-area-inset-top)] border-b backdrop-blur-md transition-transform duration-300 ${
           headerVisible ? 'translate-y-0' : '-translate-y-full'
         }`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="h-12 sm:h-14 px-3 sm:px-5 flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0 flex items-center gap-2.5 flex-1">
+            <BookOpen className="w-4 h-4 shrink-0 opacity-70" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1
+                  className={`font-serif sm:font-sans font-semibold text-sm sm:text-base leading-tight truncate min-w-0 ${
+                    activeTheme.isDark ? 'text-white' : 'text-[#1c1917]'
+                  }`}
+                >
+                  {(brochure.title || '')
+                    .replace(/\.(pdf|epub)$/i, '')
+                    .replace(/_+/g, ' ')
+                    .replace(/\s{2,}/g, ' ')
+                    .trim() || 'Untitled Edition'}
+                </h1>
+                <span
+                  className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider leading-none ${
+                    accessType === 'PAID'
+                      ? activeTheme.isDark
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-400/35'
+                        : 'bg-amber-100 text-amber-800 border border-amber-300/70'
+                      : activeTheme.isDark
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35'
+                        : 'bg-emerald-100 text-emerald-800 border border-emerald-300/70'
+                  }`}
+                >
+                  {accessType === 'FREE'
+                    ? 'FREE'
+                    : brochure.freePreviewRanges?.trim()
+                      ? 'PREVIEW'
+                      : 'PAID'}
+                </span>
+              </div>
+              <p
+                className={`text-[10px] sm:text-[11px] tracking-wider uppercase truncate mt-0.5 ${
+                  activeTheme.isDark ? 'text-neutral-400' : 'text-neutral-500'
+                }`}
+              >
+                {brochure.category || 'Edition'} · {chapterCount}{' '}
+                {chapterCount === 1 ? 'Chapter' : 'Chapters'}
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={handleCloseReader}
             aria-label="Close reader"
+            title="Close reader"
             style={{ borderColor, color: textColor }}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 border text-xs font-medium hover:opacity-80 cursor-pointer shrink-0"
+            className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl flex items-center justify-center border hover:opacity-80 cursor-pointer"
           >
-            <ChevronLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Library</span>
-          </button>
-
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="font-display text-sm sm:text-base leading-tight truncate">
-                {brochure.title}
-              </h1>
-              <span
-                className="hidden sm:inline-flex font-mono text-[9px] uppercase tracking-[0.14em] px-1.5 py-0.5 border shrink-0"
-                style={{ borderColor, color: mutedColor }}
-              >
-                EPUB · {isLandscape ? '2-PAGE' : '1-PAGE'}
-              </span>
-            </div>
-            <p className="text-[11px] truncate" style={{ color: mutedColor }}>
-              {brochure.author ? `${brochure.author} · ` : ''}
-              {currentChapterTitle}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {accessType === 'PAID' && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] bg-amber-500/15 text-amber-700 border border-amber-500/35">
-              <Lock className="w-2.5 h-2.5" />
-              <span className="hidden sm:inline">Premium</span>
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => setBottomBarAutoHide((v) => !v)}
-            title={bottomBarAutoHide ? 'Pin Bottom Bar visible' : 'Auto-hide Bottom Bar'}
-            aria-label={bottomBarAutoHide ? 'Pin Bottom Bar' : 'Auto-hide Bottom Bar'}
-            style={{ borderColor, color: textColor }}
-            className="w-8 h-8 flex items-center justify-center border hover:opacity-80 cursor-pointer"
-          >
-            {bottomBarAutoHide ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-            style={{ borderColor, color: textColor }}
-            className="w-8 h-8 flex items-center justify-center border hover:opacity-80 cursor-pointer"
-          >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            <X className="w-4 h-4" />
           </button>
         </div>
       </header>
 
       {/* Main 3D Paginated Hardcover Stage */}
       <main
-        className="flex-1 relative flex items-center justify-center px-2 sm:px-14 oms-safe-reader-stage min-h-0 overflow-hidden"
+        className="flex-1 relative flex items-center justify-center px-2 sm:px-14 pt-[calc(3rem+env(safe-area-inset-top))] sm:pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(3.5rem+env(safe-area-inset-bottom))] min-h-0 overflow-hidden"
         onTouchStart={(e) => {
           if (e.touches.length === 1) touchStartXRef.current = e.touches[0].clientX;
         }}
@@ -1774,6 +1753,32 @@ export function EpubBookReader({
                   </label>
 
                   <label className="flex items-center justify-between gap-2.5 cursor-pointer select-none">
+                    <div>
+                      <span className="text-[11px] font-medium block leading-tight">
+                        Auto-hide Bottom Bar
+                      </span>
+                      <span className="text-[10px]" style={{ color: mutedColor }}>
+                        Fade toolbar out while reading
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={bottomBarAutoHide}
+                      onClick={() => setBottomBarAutoHide((v) => !v)}
+                      className={`relative w-10 h-5 rounded-full transition-colors cursor-pointer shrink-0 ${
+                        bottomBarAutoHide ? 'bg-amber-600' : 'bg-stone-400/50'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                          bottomBarAutoHide ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2.5 cursor-pointer select-none">
                     <span className="text-[11px] font-medium">Lock Preferences as Default</span>
                     <input
                       type="checkbox"
@@ -1824,26 +1829,16 @@ export function EpubBookReader({
             <Search className="w-4 h-4" />
           </button>
 
-          {/* Mobile Prev/Next inside Bottom Bar for quick one-hand reading */}
+          {/* Single Fullscreen Toggle Button (far right of bottom bar) */}
           <button
             type="button"
-            onClick={goPrev}
-            disabled={atStart && currentChapterIdx === 0}
-            aria-label="Previous page"
+            onClick={() => void toggleFullscreen()}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             style={{ borderColor, color: textColor }}
-            className="sm:hidden w-9 h-9 flex items-center justify-center border disabled:opacity-30 cursor-pointer"
+            className="w-9 h-9 flex items-center justify-center border hover:opacity-85 cursor-pointer shrink-0"
           >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={goNext}
-            disabled={atEnd && currentChapterIdx >= chapterCount - 1}
-            aria-label="Next page"
-            style={{ borderColor, color: textColor }}
-            className="sm:hidden w-9 h-9 flex items-center justify-center border disabled:opacity-30 cursor-pointer"
-          >
-            <ChevronRight className="w-4 h-4" />
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
         </div>
       </footer>

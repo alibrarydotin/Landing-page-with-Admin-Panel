@@ -1,5 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, CalendarPlus, ChevronLeft, ChevronRight, Clock, LayoutGrid, Menu, ShoppingBag, User, X } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  CakeSlice,
+  CalendarHeart,
+  CalendarPlus,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Gift,
+  Home,
+  IceCreamCone,
+  LayoutGrid,
+  Menu,
+  PhoneCall,
+  ShoppingBag,
+  Sparkles,
+  Star,
+  Tag,
+  Ticket,
+  User,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
 import { formatRemainingCountdown } from '../../services/recycleBinService';
 import {
   MasterCataloguePageDoc,
@@ -53,6 +76,23 @@ const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
   { route: 'contact', label: 'Contact' },
   { route: 'catalogue-hub', label: 'Catalogue' },
 ];
+
+const MOBILE_DRAWER_META: Record<
+  Exclude<StorefrontRoute, 'catalogue-hub' | 'custom-page' | 'about' | 'tracking' | 'certifications'>,
+  { subtitle: string; icon: typeof Sparkles }
+> = {
+  home: { subtitle: 'Boutique gelato & seasonal highlights', icon: Home },
+  menu: { subtitle: 'Handcrafted scoops, sundaes & desserts', icon: IceCreamCone },
+  'cake-studio': { subtitle: 'Bespoke celebration cakes & tiers', icon: CakeSlice },
+  'gifts-decor': { subtitle: 'Luxury hampers & festive styling', icon: Gift },
+  'top-picks': { subtitle: 'Signature gelatos & chef favorites', icon: Sparkles },
+  catering: { subtitle: 'Royal weddings & bespoke menus', icon: UtensilsCrossed },
+  'food-exhibition': { subtitle: 'Book passes & live QR entry', icon: Ticket },
+  events: { subtitle: 'Live stalls & private gatherings', icon: CalendarHeart },
+  offers: { subtitle: 'Exclusive deals & scoop bundles', icon: Tag },
+  reviews: { subtitle: 'Verified guest stories & ratings', icon: Star },
+  contact: { subtitle: 'Visit, call & quick concierge', icon: PhoneCall },
+};
 
 export function StorefrontHeader({
   activeRoute,
@@ -452,50 +492,61 @@ export function StorefrontHeader({
         />
 
         {/* Slide-Over Panel */}
-        <div className="relative z-10 w-[min(88vw,340px)] h-full bg-[#FFFDF9] border-l border-[#D7C2B9] shadow-2xl flex flex-col">
-          {/* Drawer Header */}
-          <div className="oms-safe-top border-b border-[#E7D8CD] bg-[#FFF8F0] shrink-0">
-            <div className="px-4 h-16 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <img
-                src={resolvedMobileSidebarLogo.src}
-                alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
-                referrerPolicy="no-referrer"
-                className={mobileSidebarLogoClass}
-              />
-              <span
-                className="font-bold text-base truncate"
-                style={{
-                  color: settings.theme.primaryColor,
-                  fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
-                }}
+        <div className="relative z-10 w-[min(90vw,356px)] h-full bg-[#FDF9F3] border-l border-[#E6D5C3] shadow-2xl flex flex-col">
+          {/* Refined Drawer Header */}
+          <div className="oms-safe-top border-b border-[#E6D5C3]/80 bg-gradient-to-b from-[#FFF8EE] to-[#FDF9F3] shrink-0">
+            <div className="px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={resolvedMobileSidebarLogo.src}
+                  alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
+                  referrerPolicy="no-referrer"
+                  className={mobileSidebarLogoClass}
+                />
+                <div className="min-w-0">
+                  <span
+                    className="block font-bold text-base leading-tight truncate"
+                    style={{
+                      color: settings.theme.primaryColor,
+                      fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
+                    }}
+                  >
+                    {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
+                  </span>
+                  <span className="block text-[10px] font-medium tracking-wide text-[#8A7265] truncate mt-0.5">
+                    Renukoot · Artisanal Gelato &amp; Celebrations
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="w-9 h-9 rounded-full border border-[#E6D5C3] bg-white text-[#3B1D14] flex items-center justify-center shrink-0 hover:bg-[#F5E9DC] transition-colors cursor-pointer"
               >
-                {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-label="Close navigation menu"
-              className="w-9 h-9 rounded-full border border-[#D7C2B9] bg-white text-[#411902] flex items-center justify-center shrink-0 hover:bg-[#F3E5D5] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
-          {/* Quick Actions Summary inside Drawer */}
-          <div className="px-4 py-3 border-b border-[#EFE3D9] grid grid-cols-3 gap-2 shrink-0 bg-white">
+          {/* 3 Quick Action Pills (uniform h-14) */}
+          <div
+            className={`px-3.5 py-3 border-b border-[#E6D5C3]/70 grid ${
+              onOpenEventBasket ? 'grid-cols-3' : 'grid-cols-2'
+            } gap-2 shrink-0 bg-[#FFFDF9]`}
+          >
             <button
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
                 onOpenAccount();
               }}
-              className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl border border-[#E7D8CD] bg-[#FFFDF9] text-[#411902] text-[11px] font-semibold cursor-pointer"
+              className="h-14 px-1.5 rounded-xl border border-[#E6D5C3] bg-[#FDF9F3] hover:bg-[#F5E9DC]/70 text-[#2C1810] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
             >
-              <User className="w-4 h-4 text-[#A5374F]" />
-              <span className="truncate max-w-full">{displayName || 'Account'}</span>
+              <User className="w-4 h-4 text-[#A5374F] shrink-0" />
+              <span className="text-[11px] font-semibold leading-none truncate max-w-full">
+                {displayName || 'Account'}
+              </span>
             </button>
             {onOpenEventBasket && (
               <button
@@ -504,10 +555,16 @@ export function StorefrontHeader({
                   setMobileMenuOpen(false);
                   onOpenEventBasket();
                 }}
-                className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl border border-[#E7D8CD] bg-[#FFFDF9] text-[#411902] text-[11px] font-semibold cursor-pointer"
+                className={`h-14 px-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer min-w-0 ${
+                  eventBasketCount > 0
+                    ? 'border-[#A5374F]/60 bg-[#FFF2F5] text-[#A5374F]'
+                    : 'border-[#E6D5C3] bg-[#FDF9F3] hover:bg-[#F5E9DC]/70 text-[#2C1810]'
+                }`}
               >
-                <CalendarPlus className="w-4 h-4 text-[#A5374F]" />
-                <span>Plan ({eventBasketCount})</span>
+                <CalendarPlus className="w-4 h-4 text-[#A5374F] shrink-0" />
+                <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
+                  Plan ({eventBasketCount})
+                </span>
               </button>
             )}
             <button
@@ -516,56 +573,141 @@ export function StorefrontHeader({
                 setMobileMenuOpen(false);
                 onOpenCart();
               }}
-              className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl border border-[#411902] bg-[#411902] text-[#FFF8F0] text-[11px] font-semibold cursor-pointer"
+              className="h-14 px-1.5 rounded-xl border border-[#3B1D14] bg-[#3B1D14] hover:bg-[#4D261A] text-white flex flex-col items-center justify-center gap-1 shadow-sm transition-colors cursor-pointer min-w-0"
             >
-              <ShoppingBag className="w-4 h-4" />
-              <span>Cart ({cartCount})</span>
+              <ShoppingBag className="w-4 h-4 shrink-0" />
+              <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
+                Cart ({cartCount})
+              </span>
             </button>
           </div>
 
-          {/* Scrollable Links List (single clean scrollbar) */}
+          {/* Scrollable Structured Menu Items + Featured Showcase Cards */}
           <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
             {NAV_LINKS.filter((l) => l.route !== 'catalogue-hub').map((item) => {
               const active =
                 activeRoute === item.route ||
                 (item.route === 'contact' && activeRoute === 'about');
+              const meta =
+                MOBILE_DRAWER_META[
+                  item.route as keyof typeof MOBILE_DRAWER_META
+                ] || { subtitle: 'Explore more', icon: Sparkles };
+              const Icon = meta.icon;
+              const svc = getServiceControlByRoute(services, item.route);
               return (
                 <button
                   key={item.route}
                   type="button"
                   onClick={() => handleNav(item.route)}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between ${
+                  className={`w-full py-2.5 px-3 rounded-xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer text-left ${
                     active
-                      ? 'bg-[#411902] text-[#FFF8F0]'
-                      : 'text-[#2D1F18] hover:bg-[#F9F3EB]'
+                      ? 'bg-[#3B1D14] text-white shadow-xs'
+                      : 'text-[#2C1810] hover:bg-[#F5E9DC]/70'
                   }`}
                 >
-                  <span>{item.label}</span>
-                  {active && <span className="w-1.5 h-1.5 rounded-full bg-[#F5D8A8]" />}
+                  <span className="flex items-center gap-3 min-w-0 flex-1">
+                    <span
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                        active
+                          ? 'bg-white/15 text-[#F5D8A8]'
+                          : 'bg-[#F5E9DC] text-[#5C3A2E]'
+                      }`}
+                    >
+                      <Icon className="w-[18px] h-[18px]" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`font-semibold text-[15px] leading-tight truncate ${
+                            active ? 'text-white' : 'text-[#2C1810]'
+                          }`}
+                        >
+                          {item.label}
+                        </span>
+                        {svc?.status === 'inactive' && (
+                          <span
+                            aria-label="Service paused"
+                            className="w-1.5 h-1.5 rounded-full bg-[#E11D48] shrink-0"
+                          />
+                        )}
+                        {svc?.status === 'coming-soon' && (
+                          <span
+                            aria-label="Coming soon"
+                            className="w-1.5 h-1.5 rounded-full bg-[#D97706] shrink-0"
+                          />
+                        )}
+                      </span>
+                      <span
+                        className={`block text-[11px] leading-snug truncate mt-0.5 ${
+                          active ? 'text-white/75' : 'text-[#8A7265]'
+                        }`}
+                      >
+                        {meta.subtitle}
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRight
+                    className={`w-4 h-4 shrink-0 ${
+                      active ? 'text-[#F5D8A8]' : 'text-[#B59D8F]'
+                    }`}
+                  />
                 </button>
               );
             })}
-            {/* Highlighted Catalogue & Brochures Links */}
-            <div className="pt-2 space-y-2">
+
+            {/* Featured Showcase Cards */}
+            <div className="pt-3 mt-2 border-t border-[#E6D5C3]/70 space-y-2.5 pb-1">
+              <p className="px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#8A7265]">
+                Digital Showcase
+              </p>
+
               <button
                 type="button"
                 onClick={() => handleNav('catalogue-hub')}
-                className={`w-full px-4 py-3 rounded-xl text-sm font-bold transition-all cursor-pointer flex items-center justify-between gap-2 border ${
+                className={`w-full rounded-2xl p-3.5 border transition-all cursor-pointer flex items-center justify-between gap-3 text-left ${
                   activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
-                    ? 'bg-[#411902] text-[#FFF8F0] border-[#411902]'
-                    : 'bg-[#FFF8F0] text-[#411902] border-[#D7A16B] hover:bg-[#F3E5D5]'
+                    ? 'border-[#3B1D14] bg-[#3B1D14] text-white shadow-sm'
+                    : 'border-[#D8B26E]/60 bg-gradient-to-r from-[#FDF6EC] to-[#F7E8D4] hover:from-[#FBF0E0] hover:to-[#F3DFC4] text-[#2C1810]'
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5">
-                  <LayoutGrid className="w-4 h-4 shrink-0" />
-                  Browse Full Catalogue
-                </span>
-                {activeNoticeCount > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#A5374F]">
-                    <Clock className="w-3.5 h-3.5" />
-                    {activeNoticeCount}
+                <span className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
+                        ? 'bg-white/15 text-[#F5D8A8]'
+                        : 'bg-[#3B1D14] text-[#F5D8A8] shadow-xs'
+                    }`}
+                  >
+                    <LayoutGrid className="w-[18px] h-[18px]" />
                   </span>
-                )}
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 font-semibold text-sm leading-tight truncate">
+                      <span>Browse Full Catalogue</span>
+                      {activeNoticeCount > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#A5374F] bg-[#FFF2F5] px-1.5 py-0.5 rounded-full">
+                          <Clock className="w-2.5 h-2.5" />
+                          {activeNoticeCount}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`block text-[11px] leading-snug truncate mt-0.5 ${
+                        activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
+                          ? 'text-white/75'
+                          : 'text-[#8A7265]'
+                      }`}
+                    >
+                      Explore 100+ dishes &amp; setups
+                    </span>
+                  </span>
+                </span>
+                <ArrowRight
+                  className={`w-4 h-4 shrink-0 ${
+                    activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
+                      ? 'text-[#F5D8A8]'
+                      : 'text-[#7C5328]'
+                  }`}
+                />
               </button>
 
               {onOpenBrochures && (
@@ -576,21 +718,31 @@ export function StorefrontHeader({
                     setMobileMenuOpen(false);
                     onOpenBrochures();
                   }}
-                  className="w-full px-4 py-3 rounded-xl text-sm font-bold transition-all cursor-pointer flex items-center justify-between gap-2 border border-[#D7C2B9] bg-white text-[#411902] hover:bg-[#F9F3EB]"
+                  className="w-full rounded-2xl p-3.5 border border-[#D8B26E]/60 bg-gradient-to-r from-[#FDF6EC] to-[#F7E8D4] hover:from-[#FBF0E0] hover:to-[#F3DFC4] text-[#2C1810] transition-all cursor-pointer flex items-center justify-between gap-3 text-left"
                 >
-                  <span className="inline-flex items-center gap-2.5">
-                    <BookOpen className="w-4 h-4 shrink-0" />
-                    Brochures &amp; Catalogs
+                  <span className="flex items-center gap-3 min-w-0">
+                    <span className="w-10 h-10 rounded-xl bg-[#5C3A2E] text-[#FDF6EC] flex items-center justify-center shrink-0 shadow-xs">
+                      <BookOpen className="w-[18px] h-[18px]" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-sm leading-tight truncate">
+                        Brochures &amp; Catalogs
+                      </span>
+                      <span className="block text-[11px] leading-snug text-[#8A7265] truncate mt-0.5">
+                        3D interactive lookbooks
+                      </span>
+                    </span>
                   </span>
+                  <ArrowRight className="w-4 h-4 shrink-0 text-[#7C5328]" />
                 </a>
               )}
             </div>
           </nav>
 
-          {/* Drawer Footer Quick Links */}
+          {/* Compact Trust & Utility Footer */}
           <div
             style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
-            className="px-4 py-3 border-t border-[#E7D8CD] bg-[#FFF8F0] flex flex-wrap gap-2 shrink-0"
+            className="px-3.5 pt-3 border-t border-[#E6D5C3]/80 bg-[#FFF8EE] shrink-0 space-y-2"
           >
             {isAdminPreview && onBackToThemeSettings && (
               <button
@@ -599,32 +751,37 @@ export function StorefrontHeader({
                   setMobileMenuOpen(false);
                   onBackToThemeSettings();
                 }}
-                className="px-3 py-1.5 rounded-full bg-[#411902] text-xs font-semibold text-white cursor-pointer"
+                className="w-full py-2 rounded-xl bg-[#3B1D14] text-xs font-semibold text-white cursor-pointer"
               >
                 Theme Settings
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => handleNav('about')}
-              className="px-3 py-1.5 rounded-full bg-white border border-[#D7C2B9] text-xs font-semibold text-[#411902] cursor-pointer"
-            >
-              Our Story
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNav('tracking')}
-              className="px-3 py-1.5 rounded-full bg-white border border-[#D7C2B9] text-xs font-semibold text-[#411902] cursor-pointer"
-            >
-              Track Order
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNav('certifications')}
-              className="px-3 py-1.5 rounded-full bg-white border border-[#D7C2B9] text-xs font-semibold text-[#411902] cursor-pointer"
-            >
-              FSSAI &amp; Awards
-            </button>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleNav('about')}
+                className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
+              >
+                Our Story
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNav('tracking')}
+                className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
+              >
+                Track Order
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNav('certifications')}
+                className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
+              >
+                FSSAI &amp; Awards
+              </button>
+            </div>
+            <p className="text-[10px] font-medium tracking-[0.14em] uppercase text-[#8A7265] text-center">
+              Open Daily · Renukoot
+            </p>
           </div>
         </div>
       </div>

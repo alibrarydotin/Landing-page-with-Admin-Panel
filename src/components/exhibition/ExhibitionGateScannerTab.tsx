@@ -316,10 +316,15 @@ export function ExhibitionGateScannerTab({
     setGateMessage(null);
     setOtpInput('');
     try {
-      await requestPassOtpAtGate(selectedPass.passId);
+      const { pass: otpUpdated } = await requestPassOtpAtGate(selectedPass.passId);
+      if (onPassMutated) {
+        onPassMutated(otpUpdated);
+      } else {
+        setLocalPasses((prev) => prev.map((p) => (p.passId === otpUpdated.passId ? otpUpdated : p)));
+      }
       setGateMessage({
         kind: 'success',
-        text: `Unique 6-digit OTP pushed live to ${selectedPass.fullName}'s phone below their QR code. Ask the visitor to read it out.`,
+        text: `Unique 6-digit OTP pushed live to ${selectedPass.fullName}'s phone. Ask the guest to read it out.`,
       });
       onNotify(`6-digit OTP sent to ${selectedPass.passId}`);
     } catch (err) {
@@ -332,24 +337,57 @@ export function ExhibitionGateScannerTab({
     }
   };
 
+  const handleCancelOtp = async () => {
+    if (!selectedPass) return;
+    try {
+      await resetPassOtpRequest(selectedPass.passId);
+      const next: ExhibitionPassDoc = {
+        ...selectedPass,
+        scanStatus: selectedPass.entries.length > 0 ? 'verified' : 'registered',
+        activeOtp: null,
+        updatedAtIso: new Date().toISOString(),
+      };
+      if (onPassMutated) {
+        onPassMutated(next);
+      } else {
+        setLocalPasses((prev) => prev.map((p) => (p.passId === next.passId ? next : p)));
+      }
+      setOtpInput('');
+      setGateMessage({
+        kind: 'info',
+        text: `Cancelled active OTP request for ${selectedPass.passId}.`,
+      });
+    } catch (err) {
+      setGateMessage({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to cancel OTP request.',
+      });
+    }
+  };
+
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPass) return;
     setBusyAction('verify-otp');
     setGateMessage(null);
     try {
-      await verifyPassOtpAtGate({
+      const verifiedPass = await verifyPassOtpAtGate({
         passId: selectedPass.passId,
         enteredOtp: otpInput,
         verifiedBy,
         outlet: outletName,
       });
+      if (onPassMutated) {
+        onPassMutated(verifiedPass);
+      } else {
+        setLocalPasses((prev) => prev.map((p) => (p.passId === verifiedPass.passId ? verifiedPass : p)));
+      }
       setOtpInput('');
       setGateMessage({
         kind: 'success',
         text: `Entry Verified! ${selectedPass.fullName} (${selectedPass.guestCount} guest(s)) checked in. Authentic Entry Verified flag is now live for 24 hours.`,
       });
-      onNotify(`Verified entry for ${selectedPass.fullName}`);
+      onNotify(`Entry Verified for ${selectedPass.fullName} (${selectedPass.passId})`);
     } catch (err) {
       setGateMessage({
         kind: 'error',
@@ -651,7 +689,7 @@ export function ExhibitionGateScannerTab({
                     {busyAction === 'send-otp'
                       ? 'Sending OTP...'
                       : selectedPass.scanStatus === 'otp_requested'
-                        ? 'Regenerate & Resend 6-Digit OTP'
+                        ? 'Resend / New OTP'
                         : 'Scan & Send 6-Digit OTP'}
                   </span>
                 </button>
@@ -659,31 +697,58 @@ export function ExhibitionGateScannerTab({
                 {selectedPass.scanStatus === 'otp_requested' && (
                   <button
                     type="button"
-                    onClick={() => void resetPassOtpRequest(selectedPass.passId)}
-                    className="px-4 py-2.5 rounded-full border border-light-outline-variant text-xs font-semibold text-light-on-surface-variant hover:bg-light-surface-container cursor-pointer"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleCancelOtp()}
+                    className="px-4 py-2.5 rounded-full border border-light-outline-variant text-xs font-semibold text-light-on-surface-variant hover:bg-light-surface-container cursor-pointer disabled:opacity-50"
                   >
                     Cancel OTP Request
                   </button>
                 )}
               </div>
 
-              {/* Step 2: Confirm OTP from Visitor's Phone */}
+              {/* Step 2: Unmissable Admin OTP Verification Box */}
               <form
                 onSubmit={(e) => void handleVerifyOtp(e)}
-                className={`rounded-xl border p-4 flex flex-col gap-3 ${
+                className={`rounded-2xl border-2 p-4 sm:p-5 flex flex-col gap-3.5 transition-all ${
                   selectedPass.scanStatus === 'otp_requested'
-                    ? 'border-emerald-300 bg-emerald-50/50 shadow-xs'
+                    ? 'border-emerald-400 bg-emerald-50/70 shadow-sm'
                     : 'border-[#D7C2B9] bg-white'
                 }`}
               >
-                {selectedPass.scanStatus === 'otp_requested' && (
-                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>QR Verified! Ask Guest for their 6-Digit OTP</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-black/10">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#2C160C] flex items-center gap-1.5">
+                      <ShieldCheck
+                        className={`w-4 h-4 shrink-0 ${
+                          selectedPass.scanStatus === 'otp_requested'
+                            ? 'text-emerald-600'
+                            : 'text-[#8B5E2E]'
+                        }`}
+                      />
+                      <span>
+                        {selectedPass.scanStatus === 'otp_requested'
+                          ? 'QR Verified! Ask Guest for their 6-Digit OTP'
+                          : 'Admin OTP Verification Box'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-[#5D4037] mt-0.5 truncate">
+                      Guest: <strong className="text-[#2C160C]">{selectedPass.fullName}</strong> ·{' '}
+                      <span className="font-mono font-bold text-[#411902]">{selectedPass.passId}</span>
+                    </p>
                   </div>
-                )}
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleSendOtp()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#C98E40]/60 bg-white hover:bg-[#FAF6F0] text-[11px] font-bold text-[#411902] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>{busyAction === 'send-otp' ? 'Sending...' : 'Resend / New OTP'}</span>
+                  </button>
+                </div>
+
                 <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <label className="block text-xs font-semibold text-[#411902] mb-1.5 flex items-center gap-1.5">
                       <KeyRound className="w-3.5 h-3.5 text-[#A5374F]" />
                       <span>Enter 6-Digit OTP Shown on Visitor&apos;s Phone</span>
@@ -695,15 +760,16 @@ export function ExhibitionGateScannerTab({
                       value={otpInput}
                       onChange={(e) => setOtpInput(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
                       placeholder="• • • • • •"
-                      className="w-full h-11 px-4 rounded-xl border border-[#D7C2B9] bg-[#FAF6F0] font-mono text-lg tracking-[0.35em] text-center font-bold text-[#411902] focus:outline-none focus:ring-2 focus:ring-[#1E6B43]/30"
+                      className="w-full h-12 px-4 rounded-xl border-2 border-[#D7C2B9] bg-[#FAF6F0] font-mono text-xl sm:text-2xl tracking-[0.35em] text-center font-extrabold text-[#2C160C] focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={busyAction !== null || otpInput.length !== 6}
-                    className="h-11 px-6 rounded-full bg-[#1E6B43] hover:bg-[#14532D] text-white text-xs font-bold cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                    className="h-12 px-6 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer disabled:opacity-45 whitespace-nowrap inline-flex items-center justify-center gap-1.5"
                   >
-                    {busyAction === 'verify-otp' ? 'Verifying...' : 'Verify OTP & Log Entry'}
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{busyAction === 'verify-otp' ? 'Verifying...' : 'Submit & Verify Entry'}</span>
                   </button>
                 </div>
               </form>

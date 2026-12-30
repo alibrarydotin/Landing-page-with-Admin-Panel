@@ -671,6 +671,7 @@ export interface ExhibitionPassDoc {
   entryHistory?: Array<{ timestamp: string; verifiedBy: string }>;
   verifiedFlagActive: boolean;
   verifiedExpiresAt?: number;
+  checkedInAt?: string;
   createdAtIso: string;
   updatedAtIso: string;
 }

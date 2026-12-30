@@ -21,6 +21,7 @@ import { resolveCustomPages } from './utils/customPages';
 import { sendAnalyticsHeartbeat, trackPageView } from './utils/trafficTracker';
 import { PWAStatusOverlays } from './components/pwa/PWAStatusOverlays';
 import { resolveAppBranding, syncDynamicPwaHeadAndManifest } from './utils/appBranding';
+import { FloatingGateOtpPopup } from './components/exhibition/FloatingGateOtpPopup';
 
 const LayoutShell = lazy(() =>
   import('./components/LayoutShell').then((m) => ({ default: m.LayoutShell }))
@@ -402,6 +403,7 @@ function UnifiedAppRouter() {
             onNavigateSection={(route) => openPublicWebsite(route)}
           />
         </Suspense>
+        <FloatingGateOtpPopup />
       </>
     );
   }
@@ -419,6 +421,7 @@ function UnifiedAppRouter() {
           onEnterAdmin={openAdminRoute}
           onOpenBrochures={openBrochuresPage}
         />
+        <FloatingGateOtpPopup />
       </>
     );
   }
