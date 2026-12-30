@@ -3,6 +3,7 @@ import { useOms } from '../context/OmsContext';
 import {
   BIRTHDAY_CARD_THEMES,
   GeneratedBirthdayCard,
+  buildWhatsAppLink,
   generateLuxuryBirthdayCardAsync,
   generateUniqueBirthdayCard,
 } from '../utils/birthdayCardGenerator';
@@ -64,6 +65,37 @@ function slugifyGuestName(name: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'guest'
   );
+}
+
+async function copyTextSafely(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below handles expired gesture activation after async canvas rendering
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('aria-hidden', 'true');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+  }
 }
 
 export function MarketingScreen() {
@@ -250,10 +282,10 @@ export function MarketingScreen() {
 
   const handleCopyWhatsAppText = async () => {
     if (!generatedCard?.whatsappText) return;
-    try {
-      await navigator.clipboard.writeText(generatedCard.whatsappText);
+    const copied = await copyTextSafely(generatedCard.whatsappText);
+    if (copied) {
       showToast('WhatsApp birthday message copied to clipboard');
-    } catch {
+    } else {
       showToast('Unable to copy automatically — select text to copy');
     }
   };
@@ -264,7 +296,7 @@ export function MarketingScreen() {
     setShareBannerMessage(null);
 
     try {
-      // Reuse the exact HD card renderer used by "Download HD PNG"
+      // Step A: Render the exact 1400×940 HD PNG used by "Download HD PNG"
       const hdCard = await generateLuxuryBirthdayCardAsync({
         customerName: selectedCustomer.name,
         quote: activeQuote,
@@ -284,21 +316,24 @@ export function MarketingScreen() {
       const filename = `${slugifyGuestName(selectedCustomer.name)}-birthday-card.png`;
       const pngFile = new File([pngBlob], filename, { type: 'image/png' });
 
-      const isMobileDevice =
+      // Strict mobile UA detection — never use navigator.maxTouchPoints > 1
+      // (which misclassifies Windows touchscreen laptops as phones).
+      const isMobileUA =
         typeof navigator !== 'undefined' &&
-        (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-          navigator.maxTouchPoints > 1);
+        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+          navigator.userAgent
+        );
 
       const canNativeShareFile =
-        isMobileDevice &&
+        isMobileUA &&
         typeof navigator.share === 'function' &&
         typeof navigator.canShare === 'function' &&
         navigator.canShare({ files: [pngFile] });
 
+      // Step B: Mobile Android/iOS native single-bubble share
       if (canNativeShareFile) {
         try {
-          // Strictly pass ONLY { files, text } on mobile/touch devices so
-          // Android/iOS WhatsApp attaches the greeting as the PNG's single-bubble caption.
+          // Strictly pass ONLY { files, text } — no title or url alongside files
           await navigator.share({
             files: [pngFile],
             text: hdCard.whatsappText,
@@ -321,40 +356,31 @@ export function MarketingScreen() {
           if (err instanceof DOMException && err.name === 'AbortError') {
             return;
           }
-          // Fall through to desktop download + caption copy flow
+          // Fall through cleanly to Step C
         }
       }
 
-      // Desktop PC flow: never call navigator.share or pass ?text= (prevents two-message split).
-      // 1. Copy the formatted birthday greeting caption text to the clipboard
-      let captionCopied = false;
-      try {
-        await navigator.clipboard.writeText(hdCard.whatsappText);
-        captionCopied = true;
-      } catch {
-        captionCopied = false;
-      }
-
-      // 2. Auto-download the HD PNG card so it is ready to drag-and-drop into WhatsApp Desktop
+      // Step C: Desktop PC & Universal Fallback
+      // 1. Trigger immediate HD PNG download via Blob Object URL
+      const blobUrl = URL.createObjectURL(pngBlob);
       const dl = document.createElement('a');
-      dl.href = hdCard.dataUrl;
+      dl.href = blobUrl;
       dl.download = filename;
       document.body.appendChild(dl);
       dl.click();
       dl.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
 
-      // 3. Open plain wa.me/{phone} cleanly without pre-filled ?text=
+      // 2. Copy greeting text safely (with textarea + execCommand fallback)
+      const captionCopied = await copyTextSafely(hdCard.whatsappText);
+
+      // 3. Open plain wa.me/{cleanPhone} without ?text= so Windows/Mac WhatsApp won't split messages
       const digits = selectedCustomer.phone.replace(/[^\d]/g, '');
       const cleanPhone = digits.length === 10 ? `91${digits}` : digits;
       const waUrl = `https://wa.me/${cleanPhone}`;
-      const a = document.createElement('a');
-      a.href = waUrl;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      const openedWin = window.open(waUrl, '_blank', 'noopener,noreferrer');
 
+      // 4. Log dispatch in the Birthday Wishes Dispatch Ledger
       logBirthdayWish({
         customerId: selectedCustomer.id,
         customerName: selectedCustomer.name,
@@ -365,11 +391,19 @@ export function MarketingScreen() {
         deliveryFormat: 'PNG + Text Shared',
       });
 
-      const bannerMsg = captionCopied
-        ? "1. Drag/attach the downloaded PNG into WhatsApp · 2. Press Ctrl+V in 'Add a caption' so Photo & Text send together in 1 message!"
-        : "1. Drag/attach the downloaded PNG into WhatsApp · 2. Click 'Re-Copy Caption' and paste it in 'Add a caption' so Photo & Text send together in 1 message!";
+      const baseMsg = captionCopied
+        ? "PNG Downloaded & Greeting Text Copied! Attach the PNG in WhatsApp and press Ctrl+V in 'Add a caption' to send together"
+        : "PNG Downloaded! Click 'Copy Text Again' and press Ctrl+V in WhatsApp's 'Add a caption' to send together";
+      const bannerMsg = openedWin
+        ? baseMsg
+        : `${baseMsg} (If WhatsApp didn't open automatically, use the link below.)`;
       setShareBannerMessage(bannerMsg);
       showToast(bannerMsg);
+    } catch {
+      const fallbackMsg =
+        'Could not finish preparing the HD PNG card — please try again or use Open WhatsApp with Text Only below.';
+      setShareBannerMessage(fallbackMsg);
+      showToast(fallbackMsg);
     } finally {
       setIsSendingWhatsApp(false);
     }
@@ -841,34 +875,24 @@ export function MarketingScreen() {
                   </button>
                 </div>
 
-                {/* Confirmation Banner after Sharing / Clipboard PNG Copy */}
+                {/* Confirmation Banner after Sharing / PNG Download + Caption Copy */}
                 {shareBannerMessage && (
                   <div
                     role="status"
-                    className="rounded-[12px] border border-[#1E6B43]/35 bg-[#EAF8F0] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[#12462B]"
+                    className="rounded-[12px] border border-[#1E6B43]/35 bg-[#EAF8F0] px-4 py-3 flex flex-col gap-2.5 text-[#12462B]"
                   >
-                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                      <span
-                        className="material-symbols-outlined text-[20px] text-[#1E6B43] shrink-0 mt-0.5"
-                        aria-hidden="true"
-                      >
-                        check_circle
-                      </span>
-                      <p className="font-body text-body-sm font-medium leading-snug">
-                        {shareBannerMessage}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyWhatsAppText()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-[#1E6B43] hover:bg-[#175735] text-white font-label text-[11px] font-semibold whitespace-nowrap cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                          content_copy
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <span
+                          className="material-symbols-outlined text-[20px] text-[#1E6B43] shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        >
+                          check_circle
                         </span>
-                        <span>Re-Copy Caption</span>
-                      </button>
+                        <p className="font-body text-body-sm font-medium leading-snug">
+                          {shareBannerMessage}
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() => setShareBannerMessage(null)}
@@ -879,6 +903,31 @@ export function MarketingScreen() {
                           close
                         </span>
                       </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pl-7">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyWhatsAppText()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-[#1E6B43] hover:bg-[#175735] text-white font-label text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                          content_copy
+                        </span>
+                        <span>Copy Text Again</span>
+                      </button>
+                      {selectedCustomer && generatedCard?.whatsappText && (
+                        <a
+                          href={buildWhatsAppLink(selectedCustomer.phone, generatedCard.whatsappText)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] border border-[#1E6B43]/40 bg-white hover:bg-[#F3FBF6] text-[#12462B] font-label text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            open_in_new
+                          </span>
+                          <span>Open WhatsApp with Text Only</span>
+                        </a>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1330,6 +1379,63 @@ export function MarketingScreen() {
                 </button>
               </div>
             </div>
+
+            {/* Confirmation Banner inside Fullscreen Preview Modal */}
+            {shareBannerMessage && (
+              <div
+                role="status"
+                className="rounded-[12px] border border-[#6DD69D]/45 bg-[#123D27] px-4 py-3 flex flex-col gap-2.5 text-[#EAF8F0]"
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <span
+                      className="material-symbols-outlined text-[20px] text-[#6DD69D] shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    >
+                      check_circle
+                    </span>
+                    <p className="font-body text-body-sm font-medium leading-snug">
+                      {shareBannerMessage}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShareBannerMessage(null)}
+                    aria-label="Dismiss confirmation banner"
+                    className="p-1 text-[#EAF8F0]/75 hover:text-white shrink-0 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      close
+                    </span>
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pl-7">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyWhatsAppText()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] bg-[#248251] hover:bg-[#1E6B43] text-white font-label text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                      content_copy
+                    </span>
+                    <span>Copy Text Again</span>
+                  </button>
+                  {generatedCard.whatsappText && (
+                    <a
+                      href={buildWhatsAppLink(selectedCustomer.phone, generatedCard.whatsappText)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[9px] border border-[#6DD69D]/45 bg-white/10 hover:bg-white/20 text-white font-label text-[11px] font-semibold whitespace-nowrap"
+                    >
+                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                        open_in_new
+                      </span>
+                      <span>Open WhatsApp with Text Only</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="rounded-[16px] overflow-hidden shadow-[0_32px_80px_rgba(0,0,0,0.65)] border border-[#E3B45A]/45">
               <img
