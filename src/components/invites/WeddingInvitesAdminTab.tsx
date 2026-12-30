@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import { WeddingInviteScreen } from '../../screens/WeddingInviteScreen';
+import { buildInviteShareCopy, shareWithRichPreview } from '../../utils/shareHelper';
 import {
   BAL_MANUHAR_PRESET_QUOTES,
   DEFAULT_ROYAL_FEAST_MENU,
@@ -61,8 +62,12 @@ function buildShareUrl(slug: string): string {
 
 function buildWhatsAppShareUrl(invite: WeddingInviteDoc): string {
   const url = buildShareUrl(invite.slug);
-  const text = `You are warmly invited to the wedding celebration of ${invite.coupleTitle}!\n${invite.weddingDateDisplay} · ${invite.venueName}\n\nOpen your interactive royal invitation here:\n${url}`;
-  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+  const copy = buildInviteShareCopy({
+    coupleTitle: invite.coupleTitle,
+    weddingDateDisplay: invite.weddingDateDisplay,
+    venueName: invite.venueName,
+  });
+  return `https://wa.me/?text=${encodeURIComponent(`${copy.text}\n${url}`)}`;
 }
 
 function makeEmptyFunction(): WeddingInviteFunction {
@@ -213,6 +218,25 @@ export const WeddingInvitesAdminTab: React.FC = () => {
     } catch {
       setCopiedSlug(null);
     }
+  };
+
+  const handleShareInvite = async (invite: WeddingInviteDoc) => {
+    const url = buildShareUrl(invite.slug);
+    const copy = buildInviteShareCopy({
+      coupleTitle: invite.coupleTitle,
+      weddingDateDisplay: invite.weddingDateDisplay,
+      venueName: invite.venueName,
+    });
+    await shareWithRichPreview(
+      {
+        title: copy.title,
+        text: copy.text,
+        url,
+        imageUrl: invite.coverPhotoUrl || invite.galleryPhotos[0]?.url || undefined,
+        filename: `${invite.slug}-invitation`,
+      },
+      { fallbackToWhatsApp: true }
+    );
   };
 
   const handleSaveInvite = async (e: React.FormEvent) => {
@@ -417,15 +441,15 @@ export const WeddingInvitesAdminTab: React.FC = () => {
                     )}
                   </button>
 
-                  <a
-                    href={buildWhatsAppShareUrl(inv)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#25D366]/15 text-[#146C35] text-[11px] font-semibold hover:bg-[#25D366]/25"
+                  <button
+                    type="button"
+                    onClick={() => void handleShareInvite(inv)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#25D366]/15 text-[#146C35] text-[11px] font-semibold hover:bg-[#25D366]/25 cursor-pointer"
+                    title={buildWhatsAppShareUrl(inv)}
                   >
                     <Share2 className="w-3 h-3" />
-                    <span>WhatsApp</span>
-                  </a>
+                    <span>Share</span>
+                  </button>
 
                   <button
                     type="button"

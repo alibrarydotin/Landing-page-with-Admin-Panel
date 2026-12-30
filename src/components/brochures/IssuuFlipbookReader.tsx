@@ -41,6 +41,12 @@ import {
   isDynamicWatermarkActive,
 } from '../../types/brochure';
 import {
+  buildBrochureShareCopy,
+  resetDocumentSocialMeta,
+  shareWithRichPreview,
+  syncDocumentSocialMeta,
+} from '../../utils/shareHelper';
+import {
   exitDocumentFullscreen,
   getFullscreenElement,
   requestElementFullscreen,
@@ -1319,6 +1325,7 @@ export function IssuuFlipbookReader({
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
   const [shareStartAtPage, setShareStartAtPage] = useState<boolean>(true);
   const [shareCopied, setShareCopied] = useState<boolean>(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
   // AI Hindi & English Audio Book Narrator state
   const [audioBookOpen, setAudioBookOpen] = useState<boolean>(false);
@@ -3212,6 +3219,20 @@ export function IssuuFlipbookReader({
     return shareStartAtPage && primaryPageNumber > 1 ? `${base}/${primaryPageNumber}` : base;
   }, [brochure.id, shareStartAtPage, primaryPageNumber]);
 
+  useEffect(() => {
+    const cleanTitle = brochure.title.replace(/\.(pdf|epub)$/i, '').replace(/_/g, ' ').trim();
+    syncDocumentSocialMeta({
+      title: `${cleanTitle} — One More Scoop`,
+      description:
+        brochure.description?.trim() ||
+        `Explore ${cleanTitle} (${brochure.category}) in the One More Scoop Digital Library.`,
+      imageUrl: brochure.coverThumbnailUrl || undefined,
+    });
+    return () => {
+      resetDocumentSocialMeta();
+    };
+  }, [brochure.title, brochure.description, brochure.category, brochure.coverThumbnailUrl]);
+
   const handleCopyShareLink = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
@@ -3219,6 +3240,28 @@ export function IssuuFlipbookReader({
       window.setTimeout(() => setShareCopied(false), 2000);
     } catch {
       // clipboard blocked
+    }
+  };
+
+  const handleNativeShareBrochure = async () => {
+    const copy = buildBrochureShareCopy({
+      title: brochure.title,
+      category: brochure.category,
+      pageNumber: shareStartAtPage ? primaryPageNumber : undefined,
+    });
+    const result = await shareWithRichPreview(
+      {
+        title: copy.title,
+        text: copy.text,
+        url: shareUrl,
+        imageUrl: brochure.coverThumbnailUrl || undefined,
+        filename: `${brochure.id}-edition`,
+      },
+      { fallbackToWhatsApp: true }
+    );
+    if (result === 'shared' || result === 'copied') {
+      setShareFeedback(result === 'shared' ? 'Shared!' : 'Copied link!');
+      window.setTimeout(() => setShareFeedback(null), 2000);
     }
   };
 
@@ -4626,7 +4669,7 @@ export function IssuuFlipbookReader({
                     {shareCopied ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <label className="flex items-center gap-2 text-xs text-[#f5f2eb]/80 cursor-pointer select-none">
+                <label className="flex items-center gap-2 text-xs text-[#f5f2eb]/80 cursor-pointer select-none mb-3">
                   <input
                     type="checkbox"
                     checked={shareStartAtPage}
@@ -4638,6 +4681,23 @@ export function IssuuFlipbookReader({
                     <strong className="font-mono tabular-nums">{primaryPageNumber}</strong>
                   </span>
                 </label>
+                <button
+                  type="button"
+                  onClick={() => void handleNativeShareBrochure()}
+                  className="w-full h-9 rounded-md bg-[#b50b12] hover:bg-[#99090f] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  {shareFeedback ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{shareFeedback}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share with Preview</span>
+                    </>
+                  )}
+                </button>
               </div>
             )}
           </div>

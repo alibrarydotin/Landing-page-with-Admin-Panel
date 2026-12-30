@@ -13,6 +13,7 @@ import {
   Maximize2,
   Minimize2,
   RotateCcw,
+  Share2,
   Sparkles,
   Users,
   Utensils,
@@ -41,6 +42,12 @@ import { resetInviteAmbientCssVars } from '../utils/ambientPalette';
 import { useOms } from '../context/OmsContext';
 import { resolveBrandCircleIconCandidates } from '../utils/appBranding';
 import { acquireBodyScrollLock } from '../utils/readerFullscreen';
+import {
+  buildInviteShareCopy,
+  resetDocumentSocialMeta,
+  shareWithRichPreview,
+  syncDocumentSocialMeta,
+} from '../utils/shareHelper';
 import {
   fetchWeddingInviteBySlug,
   submitInviteRsvp,
@@ -609,6 +616,8 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
     }
   }, []);
 
+  const [inviteShareState, setInviteShareState] = useState<'idle' | 'shared' | 'copied'>('idle');
+
   const handleToggleFullscreen = useCallback(() => {
     if (isNativeFullscreen) {
       exitNativeFullscreen();
@@ -616,6 +625,33 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
       enterNativeFullscreen();
     }
   }, [isNativeFullscreen, enterNativeFullscreen, exitNativeFullscreen]);
+
+  const handleShareInvite = useCallback(async () => {
+    if (!invite) return;
+    const url =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/#/invite/${invite.slug}`
+        : `https://onemorescoop.in/#/invite/${invite.slug}`;
+    const copy = buildInviteShareCopy({
+      coupleTitle: invite.coupleTitle,
+      weddingDateDisplay: invite.weddingDateDisplay,
+      venueName: invite.venueName,
+    });
+    const result = await shareWithRichPreview(
+      {
+        title: copy.title,
+        text: copy.text,
+        url,
+        imageUrl: invite.coverPhotoUrl || invite.galleryPhotos[0]?.url || undefined,
+        filename: `${invite.slug}-invitation`,
+      },
+      { fallbackToWhatsApp: false }
+    );
+    if (result === 'shared' || result === 'copied') {
+      setInviteShareState(result);
+      window.setTimeout(() => setInviteShareState('idle'), 2000);
+    }
+  }, [invite]);
 
   const handleExitInvite = useCallback(() => {
     exitNativeFullscreen();
@@ -697,6 +733,24 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
       active = false;
     };
   }, [slug, initialInvite]);
+
+  // Sync dynamic Open Graph / Twitter Card metadata for wedding invitation links
+  useEffect(() => {
+    if (!invite || isAdminPreview) return;
+    const description = [invite.weddingDateDisplay, invite.venueName]
+      .filter(Boolean)
+      .join(' · ');
+    syncDocumentSocialMeta({
+      title: `${invite.coupleTitle} — Wedding Invitation`,
+      description:
+        description ||
+        `You are warmly invited to celebrate the wedding of ${invite.coupleTitle} — curated by One More Scoop.`,
+      imageUrl: invite.coverPhotoUrl || invite.galleryPhotos[0]?.url || undefined,
+    });
+    return () => {
+      resetDocumentSocialMeta();
+    };
+  }, [invite, isAdminPreview]);
 
   const gallery = useMemo(() => {
     if (!invite) return [];
@@ -1137,6 +1191,30 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
             ) : (
               <Maximize2 className="w-3.5 h-3.5" />
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleShareInvite()}
+            className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border hover:bg-black/5 transition-colors cursor-pointer"
+            style={{
+              borderColor: `${theme.accent}88`,
+              color: theme.ink,
+            }}
+            title="Share wedding invitation"
+            aria-label="Share wedding invitation"
+          >
+            {inviteShareState !== 'idle' ? (
+              <Check className="w-3 h-3 shrink-0" />
+            ) : (
+              <Share2 className="w-3 h-3 shrink-0" />
+            )}
+            <span>
+              {inviteShareState === 'copied'
+                ? 'Copied'
+                : inviteShareState === 'shared'
+                  ? 'Shared'
+                  : 'Share'}
+            </span>
           </button>
           <button
             type="button"
