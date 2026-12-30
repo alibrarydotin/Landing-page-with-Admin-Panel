@@ -542,6 +542,8 @@
         "defaultInteractionMode": { "type": "string", "enum": ["direct_purchase", "event_enquiry", "both"] },
         "status": { "type": "string", "enum": ["draft", "published", "archived"] },
         "sortOrder": { "type": "number" },
+        "bannerImageUrl": { "type": "string", "maxLength": 250000 },
+        "additionalBannerUrls": { "type": "array", "description": "Optional additional page banner HTTPS URLs (max 12)." },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },

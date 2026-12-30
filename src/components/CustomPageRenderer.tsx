@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
   Edit3,
+  ImagePlus,
   Layers,
   Phone,
   Search,
@@ -33,6 +35,7 @@ interface CustomPageRendererProps {
   isPreviewMode?: boolean;
   isAdminPreview?: boolean;
   onEditPageClick?: () => void;
+  onEditBannerClick?: () => void;
   onBackToCatalogue?: () => void;
   masterPage?: MasterCataloguePageDoc;
   masterCategories?: CatalogueCategoryDoc[];
@@ -51,6 +54,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   isPreviewMode = false,
   isAdminPreview = false,
   onEditPageClick,
+  onEditBannerClick,
   onBackToCatalogue,
   masterPage,
   masterCategories,
@@ -72,8 +76,46 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [eventDate, setEventDate] = useState('');
+  const [guestCountInput, setGuestCountInput] = useState('');
+  const [venueName, setVenueName] = useState('');
   const [customerNotes, setCustomerNotes] = useState('');
+  const [bookingError, setBookingError] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+
+  const heroBannerSlides = useMemo(() => {
+    const masterExtras = Array.isArray(masterPage?.additionalBannerUrls)
+      ? masterPage.additionalBannerUrls
+      : [];
+    const pageExtras = Array.isArray(page.additionalBannerUrls)
+      ? page.additionalBannerUrls
+      : [];
+    const effectiveExtras = masterExtras.length > 0 ? masterExtras : pageExtras;
+    const raw = [
+      masterPage?.bannerImageUrl || page.bannerImageUrl || '',
+      ...effectiveExtras,
+    ]
+      .map((u) => (u || '').trim())
+      .filter(Boolean);
+    return Array.from(new Set(raw));
+  }, [
+    masterPage?.bannerImageUrl,
+    masterPage?.additionalBannerUrls,
+    page.bannerImageUrl,
+    page.additionalBannerUrls,
+  ]);
+
+  useEffect(() => {
+    setActiveSlideIdx(0);
+  }, [page.id, heroBannerSlides.length]);
+
+  useEffect(() => {
+    if (heroBannerSlides.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setActiveSlideIdx((prev) => (prev + 1) % heroBannerSlides.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [heroBannerSlides.length]);
 
   const activeMasterCategories = useMemo(
     () =>
@@ -210,37 +252,64 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookingItem) return;
-    if (!customerName.trim() || !customerPhone.trim()) {
-      showToast('Please enter your name and mobile number.');
+    const trimmedName = customerName.trim();
+    const digitsOnly = customerPhone.replace(/\D/g, '');
+    const normalizedPhone =
+      digitsOnly.length === 12 && digitsOnly.startsWith('91')
+        ? digitsOnly.slice(2)
+        : digitsOnly;
+
+    if (!trimmedName) {
+      setBookingError('Please enter your full name.');
       return;
     }
+    if (normalizedPhone.length !== 10) {
+      setBookingError('Please enter a valid 10-digit mobile / WhatsApp number.');
+      return;
+    }
+    setBookingError(null);
+
     if (effectivePreviewMode) {
-      showToast('Preview mode: switch to live page to submit bookings.');
+      showToast('Preview mode: switch to live website to submit real bookings.');
       setBookingItem(null);
+      setCustomerName('');
+      setCustomerPhone('');
+      setEventDate('');
+      setGuestCountInput('');
+      setVenueName('');
+      setCustomerNotes('');
       return;
     }
 
+    const parsedGuests = Math.max(0, Number.parseInt(guestCountInput.trim(), 10) || 0);
+    const finalGuests = parsedGuests > 0 ? parsedGuests : 100;
+    const finalVenue = venueName.trim() || 'To be finalised with Studio Coordinator';
+    const guestNote = parsedGuests > 0 ? `${parsedGuests} guests` : 'Guest count TBC';
+
     const inquiryId = addBulkInquiry({
-      contactName: customerName.trim(),
-      contactPhone: customerPhone.trim(),
+      contactName: trimmedName,
+      contactPhone: `+91 ${normalizedPhone}`,
       eventType: `${page.title} · ${bookingItem.title}`,
-      guestTier: 'Custom Studio Setup',
+      guestTier: parsedGuests > 0 ? `${parsedGuests} Guests` : 'Custom Studio Setup',
       eventDate: eventDate || new Date().toISOString().slice(0, 10),
       eventTime: '06:00 PM',
       venueType: 'Banquet Hall',
-      venue: 'To be finalised with Studio Coordinator',
+      venue: finalVenue,
       menuMix: [page.buttonLabel, bookingItem.title, bookingItem.qualityGrade],
-      guestCountNumber: 100,
+      guestCountNumber: finalGuests,
       estimatedQuote: bookingItem.price,
       advanceAmount: Math.round(bookingItem.price * 0.25),
-      notes: `${page.buttonLabel} > ${bookingItem.title} (${bookingItem.qualityGrade}) · ₹${bookingItem.price.toLocaleString('en-IN')} ${bookingItem.unitLabel}${customerNotes.trim() ? ` | Note: ${customerNotes.trim()}` : ''}`,
+      notes: `${page.buttonLabel} > ${bookingItem.title} (${bookingItem.qualityGrade}) · ₹${bookingItem.price.toLocaleString('en-IN')} ${bookingItem.unitLabel} · ${guestNote}${venueName.trim() ? ` · Venue: ${venueName.trim()}` : ''}${customerNotes.trim() ? ` | Note: ${customerNotes.trim()}` : ''}`,
     });
     setSubmittedRef(inquiryId);
     setBookingItem(null);
     setCustomerName('');
     setCustomerPhone('');
     setEventDate('');
+    setGuestCountInput('');
+    setVenueName('');
     setCustomerNotes('');
+    setBookingError(null);
   };
 
   return (
@@ -314,7 +383,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
       )}
 
       {/* Optional Brand Header Bar */}
-      {(page.showBrandLogo || page.customHeaderNote || onEditPageClick) && (
+      {(page.showBrandLogo || page.customHeaderNote || onEditPageClick || onEditBannerClick) && (
         <div
           className="px-5 md:px-8 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 backdrop-blur-sm"
           style={{
@@ -361,12 +430,27 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onEditBannerClick && (
+              <button
+                type="button"
+                onClick={onEditBannerClick}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors hover:bg-[#FDF3DC] cursor-pointer"
+                style={{
+                  borderColor: '#D8B26E',
+                  color: '#411902',
+                  backgroundColor: '#FFF8F0',
+                }}
+              >
+                <ImagePlus className="w-3.5 h-3.5 text-[#A5374F]" />
+                Edit Banner
+              </button>
+            )}
             {onEditPageClick && (
               <button
                 type="button"
                 onClick={onEditPageClick}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors hover:opacity-90"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors hover:opacity-90 cursor-pointer"
                 style={{
                   borderColor: `${page.primaryColor}35`,
                   color: page.primaryColor,
@@ -384,37 +468,136 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
       {/* Optional Hero Banner */}
       {page.showBanner ? (
         <div
-          className={`relative px-6 md:px-10 flex items-end overflow-hidden ${bannerHeightClass}`}
+          className={`${onBackToCatalogue ? 'mx-4 sm:mx-6 mt-4' : 'mx-4 sm:mx-6 mt-4'} relative rounded-2xl overflow-hidden min-h-[180px] sm:min-h-[220px] border border-[#D8B26E]/40 border-b-[#D8B26E]/50 shadow-lg group px-6 sm:px-9 flex items-end ${bannerHeightClass}`}
         >
-          {page.bannerImageUrl && (
-            <img
-              src={page.bannerImageUrl}
-              alt={page.title}
-              className="absolute inset-0 w-full h-full object-cover"
+          {heroBannerSlides.length > 0 &&
+            heroBannerSlides.map((slideUrl, sIdx) => {
+              const isCurrent = sIdx === activeSlideIdx % heroBannerSlides.length;
+              return (
+                <img
+                  key={`${slideUrl}-${sIdx}`}
+                  src={slideUrl}
+                  alt={page.title}
+                  className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-in-out animate-[kenBurns_18s_ease-in-out_infinite_alternate] motion-reduce:animate-none will-change-transform ${
+                    isCurrent ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                />
+              );
+            })}
+          {/* Fallback brand gradient when no image */}
+          {heroBannerSlides.length === 0 && (
+            <div
+              className="absolute inset-0"
+              style={{
+                background: `linear-gradient(135deg, ${page.primaryColor} 0%, #160A07 100%)`,
+              }}
             />
           )}
+          {/* Multi-layered directional espresso-velvet vignette directly driven by overlay slider */}
+          {(() => {
+            const rawPct = Number.isFinite(Number(page.bannerOverlayOpacity))
+              ? Number(page.bannerOverlayOpacity)
+              : 42;
+            const factor = Math.max(0.1, Math.min(0.9, rawPct / 100));
+            return (
+              <>
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background: `linear-gradient(90deg, rgba(22,10,7,${Math.min(0.9, factor * 1.15).toFixed(2)}) 0%, rgba(22,10,7,${(factor * 0.52).toFixed(2)}) 48%, rgba(22,10,7,${(factor * 0.08).toFixed(2)}) 100%)`,
+                  }}
+                  aria-hidden="true"
+                />
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background: `linear-gradient(0deg, rgba(22,10,7,${(factor * 0.62).toFixed(2)}) 0%, rgba(22,10,7,0) 58%, rgba(22,10,7,${(factor * 0.14).toFixed(2)}) 100%)`,
+                  }}
+                  aria-hidden="true"
+                />
+              </>
+            );
+          })()}
+          {/* Soft champagne-gold ambient radial glow behind text */}
           <div
-            className="absolute inset-0"
-            style={{
-              background: page.bannerImageUrl
-                ? `linear-gradient(180deg, rgba(20,10,4,${Math.max(0.25, (page.bannerOverlayOpacity || 55) / 100) * 0.72}) 0%, rgba(20,10,4,${Math.min(0.92, (page.bannerOverlayOpacity || 55) / 100)}) 100%)`
-                : `linear-gradient(135deg, ${page.primaryColor} 0%, #1F1209 100%)`,
-            }}
+            className="absolute -left-16 -bottom-12 w-80 h-56 rounded-full bg-[#D8B26E]/15 blur-2xl pointer-events-none"
+            aria-hidden="true"
           />
+          {/* Delicate light-sweep shimmer */}
+          <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+            <div className="oms-banner-shimmer motion-reduce:hidden absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-[#F3D79B]/18 to-transparent" />
+          </div>
+          {/* Delicate hairline bottom gold accent */}
+          <div
+            className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[#D8B26E]/65 to-transparent pointer-events-none"
+            aria-hidden="true"
+          />
+          {onEditBannerClick && (
+            <button
+              type="button"
+              onClick={onEditBannerClick}
+              className="absolute top-3.5 right-4 z-20 inline-flex items-center gap-1.5 bg-black/45 hover:bg-black/65 backdrop-blur-md border border-[#D8B26E]/50 text-[#FAF3E8] px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-md transition-all cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-[#F3D79B]" />
+              Edit Banner
+            </button>
+          )}
+          {heroBannerSlides.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveSlideIdx(
+                    (prev) => (prev - 1 + heroBannerSlides.length) % heroBannerSlides.length
+                  )
+                }
+                aria-label="Previous banner slide"
+                className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-xs border border-[#D8B26E]/45 text-[#FAF3E8] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSlideIdx((prev) => (prev + 1) % heroBannerSlides.length)}
+                aria-label="Next banner slide"
+                className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-xs border border-[#D8B26E]/45 text-[#FAF3E8] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <div className="absolute bottom-3.5 right-5 z-20 flex items-center gap-1.5">
+                {heroBannerSlides.map((_, dotIdx) => {
+                  const active = dotIdx === activeSlideIdx % heroBannerSlides.length;
+                  return (
+                    <button
+                      key={dotIdx}
+                      type="button"
+                      onClick={() => setActiveSlideIdx(dotIdx)}
+                      aria-label={`Show banner ${dotIdx + 1}`}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        active
+                          ? 'w-6 bg-[#F3D79B] shadow'
+                          : 'w-1.5 bg-white/50 hover:bg-white/80'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </>
+          )}
           <div className="relative z-10 max-w-3xl text-white">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200 mb-2">
-              <PageIconDisplay icon={page.icon} sizePx={Math.min(20, page.iconSizePx || 16)} />
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/35 backdrop-blur-xs border border-[#D8B26E]/35 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#F3D79B] drop-shadow-xs mb-2.5">
+              <PageIconDisplay icon={page.icon} sizePx={Math.min(18, page.iconSizePx || 15)} />
               <span>{page.categoryLabel}</span>
             </div>
             <h1
-              className={`${scaleClasses.h1} font-bold tracking-tight text-white leading-tight`}
+              className={`${scaleClasses.h1} font-bold tracking-tight text-white leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.6)]`}
               style={{ fontFamily: `"${page.displayFont}", serif` }}
             >
               {page.title}
             </h1>
             {page.subtitle && (
               <p
-                className={`${scaleClasses.sub} text-white/85 mt-2.5 max-w-2xl leading-relaxed`}
+                className={`${scaleClasses.sub} text-[#FAF3E8]/90 mt-2.5 max-w-2xl leading-relaxed drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]`}
                 style={{ fontFamily: `"${page.bodyFont}", sans-serif` }}
               >
                 {page.subtitle}
@@ -987,35 +1170,51 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
         <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleBookingSubmit}
-            className="w-full max-w-md bg-white text-stone-900 rounded-2xl shadow-2xl border border-stone-200 overflow-hidden"
+            className="w-full max-w-md bg-white text-stone-900 rounded-2xl shadow-2xl border border-stone-200 overflow-hidden max-h-[92vh] flex flex-col"
           >
-            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#411902]" />
-                <h4 className="font-bold text-sm text-[#411902]">
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-[#411902] shrink-0" />
+                <h4 className="font-bold text-sm text-[#411902] truncate">
                   Book: {bookingItem.title}
                 </h4>
               </div>
               <button
                 type="button"
-                onClick={() => setBookingItem(null)}
-                className="p-1 rounded-lg text-stone-500 hover:bg-stone-200"
+                onClick={() => {
+                  setBookingItem(null);
+                  setBookingError(null);
+                }}
+                className="p-1 rounded-lg text-stone-500 hover:bg-stone-200 cursor-pointer shrink-0"
+                aria-label="Close booking form"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-3.5 text-sm">
-              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between">
-                <div>
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+            <div className="p-5 space-y-3.5 text-sm overflow-y-auto flex-1 min-h-0">
+              {effectivePreviewMode && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-medium text-amber-900">
+                  Admin Preview Mode — submitting here will not create a real customer booking.
+                </div>
+              )}
+
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900 truncate">
                     {bookingItem.qualityGrade}
                   </div>
                   <div className="text-xs text-stone-700">{bookingItem.unitLabel}</div>
                 </div>
-                <div className="text-lg font-bold text-[#411902] tabular-nums">
+                <div className="text-lg font-bold text-[#411902] tabular-nums shrink-0">
                   ₹{bookingItem.price.toLocaleString('en-IN')}
                 </div>
               </div>
+
+              {bookingError && (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-medium text-rose-800">
+                  {bookingError}
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">
@@ -1027,7 +1226,10 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                     type="text"
                     required
                     value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
+                    onChange={(e) => {
+                      setCustomerName(e.target.value);
+                      if (bookingError) setBookingError(null);
+                    }}
                     placeholder="e.g., Rajesh Tiwari"
                     className="w-full pl-9 pr-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
                   />
@@ -1037,16 +1239,20 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1">
-                    Phone / WhatsApp *
+                    Phone / WhatsApp * (10 digits)
                   </label>
                   <div className="relative">
                     <Phone className="w-4 h-4 text-stone-400 absolute left-3 top-2.5" />
                     <input
                       type="tel"
                       required
+                      inputMode="tel"
                       value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="+91 98..."
+                      onChange={(e) => {
+                        setCustomerPhone(e.target.value);
+                        if (bookingError) setBookingError(null);
+                      }}
+                      placeholder="10-digit mobile number"
                       className="w-full pl-9 pr-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
                     />
                   </div>
@@ -1057,8 +1263,39 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                   </label>
                   <input
                     type="date"
+                    min={new Date().toISOString().slice(0, 10)}
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Expected Guests (Optional)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    inputMode="numeric"
+                    value={guestCountInput}
+                    onChange={(e) => setGuestCountInput(e.target.value)}
+                    placeholder="e.g., 250"
+                    className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Venue / Area (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={venueName}
+                    onChange={(e) => setVenueName(e.target.value)}
+                    placeholder="e.g., Hotel / Lawn name"
                     className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
                   />
                 </div>
@@ -1069,26 +1306,28 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                   Customization Note (Optional)
                 </label>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={customerNotes}
                   onChange={(e) => setCustomerNotes(e.target.value)}
-                  placeholder="Preferred colour theme, timing, or venue name..."
-                  className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
+                  placeholder="Preferred colour theme, timing, or special requests..."
+                  className="w-full min-h-[82px] resize-y px-3 py-2 rounded-lg border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#411902]"
                 />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setBookingItem(null)}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold text-stone-600 hover:bg-stone-100"
+                  onClick={() => {
+                    setBookingItem(null);
+                    setBookingError(null);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-stone-200 text-xs font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  style={btnStyle}
-                  className="px-5 py-2 text-xs font-bold"
+                  className="px-5 py-2.5 rounded-xl bg-[#411902] hover:bg-[#5B2606] text-[#FFF8F0] text-xs font-bold shadow-sm transition-colors cursor-pointer"
                 >
                   Send Booking Request
                 </button>

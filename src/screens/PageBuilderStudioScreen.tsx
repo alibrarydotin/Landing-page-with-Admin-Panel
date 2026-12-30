@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Archive,
+  Check,
   CheckCircle2,
   Copy,
   Edit3,
@@ -22,6 +23,8 @@ import {
   Trash2,
   Type,
   Upload,
+  UploadCloud,
+  X,
 } from 'lucide-react';
 import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { useAuth } from '../context/AuthContext';
@@ -30,6 +33,7 @@ import { CustomPageRenderer } from '../components/CustomPageRenderer';
 import { PageIconDisplay } from '../components/PageIconDisplay';
 import { CatalogueItemEditor } from '../components/pageBuilder/CatalogueItemEditor';
 import { CatalogueHeroStudioModal } from '../components/pageBuilder/CatalogueHeroStudioModal';
+import { PageBannerStudioModal } from '../components/pageBuilder/PageBannerStudioModal';
 import { CreatePageFormValues, CreatePageModal } from '../components/pageBuilder/CreatePageModal';
 import { HierarchyTreePane } from '../components/pageBuilder/HierarchyTreePane';
 import { RecycleBinView } from '../components/pageBuilder/RecycleBinView';
@@ -167,10 +171,19 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const [confirmDeletePage, setConfirmDeletePage] = useState(false);
   const [showCreatePageModal, setShowCreatePageModal] = useState(false);
   const [showHeroStudioModal, setShowHeroStudioModal] = useState(false);
+  const [showBannerStudioModal, setShowBannerStudioModal] = useState(false);
+  const [isDraggingBanner, setIsDraggingBanner] = useState(false);
+  const [showAddMoreBannerPanel, setShowAddMoreBannerPanel] = useState(false);
+  const [uploadingExtraBanner, setUploadingExtraBanner] = useState(false);
+  const [isDraggingExtraBanner, setIsDraggingExtraBanner] = useState(false);
+  const [confirmRemoveMainBanner, setConfirmRemoveMainBanner] = useState(false);
+  const [confirmRemoveExtraBannerIdx, setConfirmRemoveExtraBannerIdx] = useState<number | null>(null);
+  const [copiedMainBannerUrl, setCopiedMainBannerUrl] = useState(false);
   const [isPageDirty, setIsPageDirty] = useState(false);
   const [savedRecently, setSavedRecently] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
   const lastAutoJumpedQueryRef = useRef<string>('');
+  const consumedFocusRef = useRef(false);
   const [showRecycleBin, setShowRecycleBin] = useState(false);
   const [recycleBinEntries, setRecycleBinEntries] = useState<RecycleBinEntryDoc[]>([]);
   const [restoringBinId, setRestoringBinId] = useState<string | null>(null);
@@ -194,9 +207,39 @@ export const PageBuilderStudioScreen: React.FC = () => {
       setSubcategories(snap.subcategories);
       setItems(snap.items);
       setHasMoreItems(Boolean(snap.hasMoreItems));
-      setSelectedPageId((prev) =>
-        prev && snap.pages.some((p) => p.id === prev) ? prev : snap.pages[0]?.id || ''
-      );
+
+      let focusedPageId = '';
+      if (!consumedFocusRef.current) {
+        try {
+          const raw = window.sessionStorage.getItem('oms_page_builder_focus');
+          if (raw) {
+            const parsed = JSON.parse(raw) as { pageId?: string; tab?: InspectorTab };
+            if (parsed.pageId && snap.pages.some((p) => p.id === parsed.pageId)) {
+              focusedPageId = parsed.pageId;
+              if (
+                parsed.tab === 'general' ||
+                parsed.tab === 'button' ||
+                parsed.tab === 'theme' ||
+                parsed.tab === 'typography'
+              ) {
+                setInspectorTab(parsed.tab);
+              }
+              consumedFocusRef.current = true;
+              window.sessionStorage.removeItem('oms_page_builder_focus');
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+
+      if (focusedPageId) {
+        setSelectedPageId(focusedPageId);
+      } else {
+        setSelectedPageId((prev) =>
+          prev && snap.pages.some((p) => p.id === prev) ? prev : snap.pages[0]?.id || ''
+        );
+      }
     });
     return unsub;
   }, []);
@@ -435,11 +478,21 @@ export const PageBuilderStudioScreen: React.FC = () => {
           if (entry.imageParentKind === 'page_banner' && entry.parentPageId) {
             const targetPage = pages.find((p) => p.id === entry.parentPageId);
             if (targetPage) {
-              await saveCataloguePage({
-                ...targetPage,
-                bannerImageUrl: imageUrl,
-                showBanner: true,
-              });
+              if (entry.payload?.isAdditionalBanner) {
+                const nextExtra = Array.from(
+                  new Set([...(targetPage.additionalBannerUrls || []), imageUrl])
+                ).slice(0, 12);
+                await saveCataloguePage({
+                  ...targetPage,
+                  additionalBannerUrls: nextExtra,
+                });
+              } else {
+                await saveCataloguePage({
+                  ...targetPage,
+                  bannerImageUrl: imageUrl,
+                  showBanner: true,
+                });
+              }
             }
           } else if (
             (entry.imageParentKind === 'item_gallery' || entry.imageParentKind === 'item_main') &&
@@ -1041,9 +1094,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
       </div>
 
       {/* 3-Pane Master Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* LEFT PANE: Hierarchy Tree */}
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-3 flex flex-col lg:h-[calc(100vh-175px)] lg:min-h-[680px]">
           <HierarchyTreePane
             pages={pages}
             categories={categories}
@@ -1059,6 +1112,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
             onSelectPage={(id) => {
               setSelectedPageId(id);
               setConfirmDeletePage(false);
+              setConfirmRemoveMainBanner(false);
+              setConfirmRemoveExtraBannerIdx(null);
+              setShowAddMoreBannerPanel(false);
               setIsPageDirty(false);
               setSavedRecently(false);
               setShowRecycleBin(false);
@@ -1142,7 +1198,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
 
         {/* WHEN RECYCLE BIN IS OPEN: Full-Width Executive Recovery Archive */}
         {showRecycleBin ? (
-          <div className="lg:col-span-9">
+          <div className="lg:col-span-9 lg:min-h-[680px]">
             <RecycleBinView
               entries={recycleBinEntries}
               restoringId={restoringBinId}
@@ -1155,7 +1211,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
         ) : (
         <>
         {/* CENTER PANE: Item Grid OR Live Customer Preview */}
-        <div className="lg:col-span-5 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden lg:min-h-[620px] flex flex-col">
+        <div className="lg:col-span-5 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden lg:h-[calc(100vh-175px)] lg:min-h-[680px] flex flex-col">
           {!activePage ? (
             <div className="p-10 text-center text-sm text-light-on-surface-variant">
               Select or create a Master Catalogue page on the left to start.
@@ -1220,7 +1276,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
               </div>
 
               {/* Items List */}
-              <div className="p-4 space-y-3 overflow-y-auto flex-1 max-h-[720px]">
+              <div className="p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
                 {filteredItems.length === 0 ? (
                   <div className="py-14 text-center border border-dashed border-light-outline-variant rounded-xl">
                     <Sparkles className="w-7 h-7 mx-auto mb-2 text-[#D7A16B]" />
@@ -1465,7 +1521,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
         </div>
 
         {/* RIGHT PANE: Contextual Inspector (Page Settings, Button & 50+ Icons, Theme & Banner, Typography) */}
-        <div className="lg:col-span-4 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden flex flex-col lg:min-h-[620px]">
+        <div className="lg:col-span-4 bg-light-surface-container-lowest border border-light-outline-variant rounded-xl overflow-hidden flex flex-col lg:h-[calc(100vh-175px)] lg:min-h-[680px]">
           {activePage ? (
             <>
               {/* Inspector Tabs */}
@@ -1496,7 +1552,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                 })}
               </div>
 
-              <div className="p-4 overflow-y-auto space-y-4 max-h-[720px] flex-1">
+              <div className="p-4 overflow-y-auto space-y-4 flex-1 min-h-0">
                 {inspectorTab === 'general' && (
                   <div className="space-y-3">
                     {activePageDuplicates.length > 0 && (
@@ -2069,26 +2125,196 @@ export const PageBuilderStudioScreen: React.FC = () => {
                       </div>
                     )}
 
-                    <div className="pt-2 border-t border-light-outline-variant/60 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-xs font-semibold text-[#411902]">Hero Banner</label>
-                        <input
-                          type="checkbox"
-                          checked={activePage.showBanner}
-                          onChange={(e) => handleUpdatePageField({ showBanner: e.target.checked })}
-                        />
+                    <div className="pt-2 border-t border-light-outline-variant/60 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-[#411902]">Hero Banner Studio</label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowBannerStudioModal(true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#D8B26E] bg-[#FFF8F0] hover:bg-[#FDF3DC] text-[10.5px] font-semibold text-[#411902] cursor-pointer"
+                          >
+                            <Sparkles className="w-3 h-3 text-[#A5374F]" />
+                            Full Banner Studio
+                          </button>
+                          <input
+                            type="checkbox"
+                            checked={activePage.showBanner}
+                            onChange={(e) => handleUpdatePageField({ showBanner: e.target.checked })}
+                            title="Show or hide hero banner"
+                          />
+                        </div>
                       </div>
 
-                      <label className="inline-flex items-center justify-center gap-1.5 w-full py-2 rounded-lg border border-[#411902] text-[#411902] text-xs font-semibold cursor-pointer hover:bg-[#FFF8F0]">
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        {uploadingBanner ? 'Uploading...' : 'Upload Custom Hero Banner'}
+                      {/* Mini Live Preview (edge-to-edge uniform banner frame) */}
+                      {activePage.showBanner && (
+                        <div className="relative rounded-xl overflow-hidden aspect-[16/6] w-full border border-[#D8B26E]/40 border-b-[#D8B26E]/50 shadow-sm group">
+                          {activePage.bannerImageUrl && (
+                            <img
+                              src={activePage.bannerImageUrl}
+                              alt={activePage.title}
+                              className="absolute inset-0 w-full h-full object-cover animate-[kenBurns_18s_ease-in-out_infinite_alternate] motion-reduce:animate-none will-change-transform"
+                            />
+                          )}
+                          {!activePage.bannerImageUrl && (
+                            <div
+                              className="absolute inset-0"
+                              style={{
+                                background: `linear-gradient(135deg, ${activePage.primaryColor} 0%, #160A07 100%)`,
+                              }}
+                            />
+                          )}
+                          {(() => {
+                            const rawPct = Number.isFinite(Number(activePage.bannerOverlayOpacity))
+                              ? Number(activePage.bannerOverlayOpacity)
+                              : 42;
+                            const factor = Math.max(0.1, Math.min(0.9, rawPct / 100));
+                            return (
+                              <>
+                                <div
+                                  className="absolute inset-0 pointer-events-none"
+                                  style={{
+                                    background: `linear-gradient(90deg, rgba(22,10,7,${Math.min(0.9, factor * 1.15).toFixed(2)}) 0%, rgba(22,10,7,${(factor * 0.52).toFixed(2)}) 48%, rgba(22,10,7,${(factor * 0.08).toFixed(2)}) 100%)`,
+                                  }}
+                                />
+                                <div
+                                  className="absolute inset-0 pointer-events-none"
+                                  style={{
+                                    background: `linear-gradient(0deg, rgba(22,10,7,${(factor * 0.62).toFixed(2)}) 0%, rgba(22,10,7,0) 58%, rgba(22,10,7,${(factor * 0.14).toFixed(2)}) 100%)`,
+                                  }}
+                                />
+                              </>
+                            );
+                          })()}
+                          <div className="absolute -left-8 -bottom-6 w-40 h-24 rounded-full bg-[#D8B26E]/15 blur-xl pointer-events-none" />
+                          <div className="relative z-10 h-full p-2.5 flex flex-col justify-end text-white">
+                            <span className="text-[9px] font-bold uppercase tracking-[0.16em] text-[#F3D79B] drop-shadow-xs truncate">
+                              {activePage.categoryLabel}
+                            </span>
+                            <span
+                              className="text-xs font-bold truncate drop-shadow-[0_2px_10px_rgba(0,0,0,0.6)]"
+                              style={{ fontFamily: `"${activePage.displayFont}", serif` }}
+                            >
+                              {activePage.title}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Drag & Drop Banner Upload (ImageKit Cloud) */}
+                      <label
+                        onDragEnter={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsDraggingBanner(true);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!isDraggingBanner) setIsDraggingBanner(true);
+                        }}
+                        onDragLeave={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                          setIsDraggingBanner(false);
+                        }}
+                        onDrop={async (e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsDraggingBanner(false);
+                          const file = e.dataTransfer?.files?.[0];
+                          if (!file || !activePage) return;
+                          setUploadingBanner(true);
+                          try {
+                            const url = await uploadCatalogueMediaFile(file, 'pages');
+                            handleUpdatePageField({ bannerImageUrl: url, showBanner: true });
+                            showToast('Banner uploaded to ImageKit Cloud — click Save & Publish.');
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error ? err.message : 'Banner cloud upload failed.'
+                            );
+                          } finally {
+                            setUploadingBanner(false);
+                          }
+                        }}
+                        className={`flex flex-col items-center justify-center gap-1 w-full py-3 px-2 rounded-xl border-2 border-dashed text-center cursor-pointer transition-colors ${
+                          isDraggingBanner
+                            ? 'border-[#A5374F] bg-[#FDF3DC]/60'
+                            : 'border-[#411902]/40 bg-[#FFF8F0]/50 hover:bg-[#FFF8F0]'
+                        }`}
+                      >
+                        <UploadCloud className="w-4 h-4 text-[#A5374F]" />
+                        <span className="text-xs font-semibold text-[#411902]">
+                          {uploadingBanner
+                            ? 'Uploading to ImageKit Cloud...'
+                            : isDraggingBanner
+                              ? 'Drop Banner Photo Here!'
+                              : 'Drag & Drop or Upload Hero Banner'}
+                        </span>
+                        <span className="text-[10px] text-light-on-surface-variant">
+                          Direct to ImageKit Cloud (HTTPS URL saved)
+                        </span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                           onChange={handleBannerUpload}
                           className="hidden"
                         />
                       </label>
+
+                      {/* Banner Height Selector */}
+                      <div>
+                        <span className="block text-[11px] font-semibold text-light-on-surface-variant mb-1">
+                          Banner Height
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(['compact', 'standard', 'tall'] as const).map((h) => {
+                            const active = (activePage.bannerHeight || 'standard') === h;
+                            return (
+                              <button
+                                key={h}
+                                type="button"
+                                onClick={() => handleUpdatePageField({ bannerHeight: h })}
+                                className={`py-1.5 rounded-lg border text-[11px] font-semibold capitalize cursor-pointer ${
+                                  active
+                                    ? 'bg-[#411902] text-white border-[#411902]'
+                                    : 'bg-white text-[#411902] border-light-outline-variant hover:bg-[#FFF8F0]'
+                                }`}
+                              >
+                                {h === 'tall' ? 'Grand' : h}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Overlay Darkness Slider */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-light-on-surface-variant">
+                          <span>Overlay Darkness (lower = brighter)</span>
+                          <span className="font-mono tabular-nums">
+                            {Number.isFinite(Number(activePage.bannerOverlayOpacity))
+                              ? activePage.bannerOverlayOpacity
+                              : 42}
+                            %
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={10}
+                          max={90}
+                          value={
+                            Number.isFinite(Number(activePage.bannerOverlayOpacity))
+                              ? activePage.bannerOverlayOpacity
+                              : 42
+                          }
+                          onChange={(e) =>
+                            handleUpdatePageField({ bannerOverlayOpacity: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#411902] cursor-pointer"
+                        />
+                      </div>
 
                       <ImageUrlInputBar
                         compact
@@ -2104,62 +2330,367 @@ export const PageBuilderStudioScreen: React.FC = () => {
                             bannerImageUrl: url,
                             showBanner: true,
                           });
-                          showToast(`Banner URL applied (${provider}) — click Save Page`);
+                          showToast(`Banner URL applied (${provider}) — click Save & Publish`);
                         }}
                         onError={(msg) => showToast(msg)}
                       />
 
                       {activePage.bannerImageUrl && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await moveToRecycleBin({
-                              entityType: 'image',
-                              entityId: `banner_${activePage.id}_${Date.now().toString(36)}`,
-                              title: `${activePage.title} — Hero Banner`,
-                              subtitle: 'Removed page hero banner image',
-                              categoryLabel: activePage.categoryLabel,
-                              thumbnailUrl: activePage.bannerImageUrl,
-                              parentPageId: activePage.id,
-                              parentPageTitle: activePage.title,
-                              imageParentKind: 'page_banner',
-                              deletedByName: userProfile?.displayName || 'Admin',
-                              payload: {
-                                imageUrl: activePage.bannerImageUrl,
-                                pageId: activePage.id,
-                              },
-                            });
-                            handleUpdatePageField({ bannerImageUrl: '', showBanner: false });
-                            showToast('Banner image moved to Recycle Bin.');
-                          }}
-                          className="w-full py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Remove Banner (to Recycle Bin)
-                        </button>
+                        <div className="rounded-xl border border-[#D8B26E]/60 bg-[#FFF8F0] overflow-hidden">
+                          <div className="relative aspect-[16/6] w-full bg-stone-100">
+                            <img
+                              src={activePage.bannerImageUrl}
+                              alt="Active main banner"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover block"
+                            />
+                            <span
+                              className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[9.5px] font-bold shadow ${
+                                activePage.bannerImageUrl.startsWith('https://')
+                                  ? 'bg-emerald-600/90 text-white'
+                                  : 'bg-[#411902]/85 text-[#FAF3E8]'
+                              }`}
+                            >
+                              {activePage.bannerImageUrl.includes('ik.imagekit.io')
+                                ? 'Main Banner · ImageKit Cloud'
+                                : activePage.bannerImageUrl.startsWith('https://')
+                                  ? 'Main Banner · Cloud HTTPS'
+                                  : 'Main Banner · Local Asset'}
+                            </span>
+                          </div>
+                          <div className="p-2.5 space-y-2">
+                            <p
+                              className="font-mono text-[10.5px] text-[#411902] truncate"
+                              title={activePage.bannerImageUrl}
+                            >
+                              {activePage.bannerImageUrl}
+                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const url = activePage.bannerImageUrl || '';
+                                  if (!url) return;
+                                  try {
+                                    await navigator.clipboard.writeText(url);
+                                  } catch {
+                                    const ta = document.createElement('textarea');
+                                    ta.value = url;
+                                    ta.style.position = 'fixed';
+                                    ta.style.opacity = '0';
+                                    document.body.appendChild(ta);
+                                    ta.select();
+                                    document.execCommand('copy');
+                                    document.body.removeChild(ta);
+                                  }
+                                  setCopiedMainBannerUrl(true);
+                                  showToast('Main banner URL copied ✓');
+                                  window.setTimeout(() => setCopiedMainBannerUrl(false), 1800);
+                                }}
+                                className="flex-1 py-1.5 rounded-lg border border-light-outline-variant bg-white hover:bg-[#FDF3DC] text-[#411902] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                {copiedMainBannerUrl ? (
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                {copiedMainBannerUrl ? 'Copied' : 'Copy URL'}
+                              </button>
+                              {!confirmRemoveMainBanner ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveMainBanner(true)}
+                                  className="flex-1 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Remove Main
+                                </button>
+                              ) : (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRemoveMainBanner(false)}
+                                    className="px-2 py-1.5 rounded-lg border border-light-outline-variant bg-white text-[10.5px] font-semibold text-[#411902] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await moveToRecycleBin({
+                                        entityType: 'image',
+                                        entityId: `banner_${activePage.id}_${Date.now().toString(36)}`,
+                                        title: `${activePage.title} — Main Hero Banner`,
+                                        subtitle: 'Removed page hero banner image',
+                                        categoryLabel: activePage.categoryLabel,
+                                        thumbnailUrl: activePage.bannerImageUrl,
+                                        parentPageId: activePage.id,
+                                        parentPageTitle: activePage.title,
+                                        imageParentKind: 'page_banner',
+                                        deletedByName: userProfile?.displayName || 'Admin',
+                                        payload: {
+                                          imageUrl: activePage.bannerImageUrl,
+                                          pageId: activePage.id,
+                                          isAdditionalBanner: false,
+                                        },
+                                      });
+                                      handleUpdatePageField({ bannerImageUrl: '', showBanner: true });
+                                      setConfirmRemoveMainBanner(false);
+                                      showToast('Main banner moved to Recycle Bin.');
+                                    }}
+                                    className="px-2 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[10.5px] font-semibold cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                       )}
 
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {CUSTOM_PAGE_IMAGE_PRESETS.slice(0, 6).map((preset) => (
+                      {/* Dedicated Additional Banners (+ Add More Banner) Section */}
+                      <div className="pt-3 border-t border-light-outline-variant/60 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-[#411902] block">
+                              Additional Banners ({(activePage.additionalBannerUrls || []).length})
+                            </span>
+                            <span className="text-[10px] text-light-on-surface-variant block">
+                              Extra banners for this page only — delete individually anytime.
+                            </span>
+                          </div>
                           <button
-                            key={preset.url}
                             type="button"
-                            onClick={() =>
-                              handleUpdatePageField({
-                                bannerImageUrl: preset.url,
-                                showBanner: true,
-                              })
-                            }
-                            className="rounded overflow-hidden border border-light-outline-variant h-12 cursor-pointer"
-                            title={preset.label}
+                            onClick={() => setShowAddMoreBannerPanel((prev) => !prev)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 transition-colors ${
+                              showAddMoreBannerPanel
+                                ? 'bg-[#411902] text-white'
+                                : 'bg-[#FFF8F0] border border-[#D8B26E] text-[#411902] hover:bg-[#FDF3DC]'
+                            }`}
                           >
-                            <img
-                              src={preset.url}
-                              alt={preset.label}
-                              className="w-full h-full object-cover"
-                            />
+                            {showAddMoreBannerPanel ? (
+                              <>
+                                <X className="w-3 h-3" /> Close
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3 h-3" /> Add More Banner
+                              </>
+                            )}
                           </button>
-                        ))}
+                        </div>
+
+                        {/* Add More Banner Composer (Upload / Cloud URL / 7 Starter Presets) */}
+                        {showAddMoreBannerPanel && (
+                          <div className="p-3 rounded-xl border border-[#D8B26E] bg-[#FFF8F0]/70 space-y-3">
+                            <label
+                              onDragEnter={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setIsDraggingExtraBanner(true);
+                              }}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (!isDraggingExtraBanner) setIsDraggingExtraBanner(true);
+                              }}
+                              onDragLeave={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                                setIsDraggingExtraBanner(false);
+                              }}
+                              onDrop={async (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setIsDraggingExtraBanner(false);
+                                const file = e.dataTransfer?.files?.[0];
+                                if (!file || !activePage) return;
+                                setUploadingExtraBanner(true);
+                                try {
+                                  const url = await uploadCatalogueMediaFile(file, 'pages');
+                                  const nextExtra = Array.from(
+                                    new Set([...(activePage.additionalBannerUrls || []), url])
+                                  ).slice(0, 12);
+                                  handleUpdatePageField({ additionalBannerUrls: nextExtra });
+                                  showToast('Extra banner uploaded to ImageKit Cloud — click Save & Publish.');
+                                } catch (err) {
+                                  showToast(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Extra banner upload failed.'
+                                  );
+                                } finally {
+                                  setUploadingExtraBanner(false);
+                                }
+                              }}
+                              className={`flex flex-col items-center justify-center gap-1 w-full py-2.5 px-2 rounded-lg border-2 border-dashed text-center cursor-pointer transition-colors ${
+                                isDraggingExtraBanner
+                                  ? 'border-[#A5374F] bg-[#FDF3DC]'
+                                  : 'border-[#411902]/35 bg-white hover:bg-[#FFF8F0]'
+                              }`}
+                            >
+                              <UploadCloud className="w-4 h-4 text-[#A5374F]" />
+                              <span className="text-[11px] font-semibold text-[#411902]">
+                                {uploadingExtraBanner
+                                  ? 'Uploading Extra Banner...'
+                                  : 'Drag & Drop or Upload Extra Banner'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file || !activePage) return;
+                                  setUploadingExtraBanner(true);
+                                  try {
+                                    const url = await uploadCatalogueMediaFile(file, 'pages');
+                                    const nextExtra = Array.from(
+                                      new Set([...(activePage.additionalBannerUrls || []), url])
+                                    ).slice(0, 12);
+                                    handleUpdatePageField({ additionalBannerUrls: nextExtra });
+                                    showToast('Extra banner uploaded — click Save & Publish.');
+                                  } catch (err) {
+                                    showToast(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Extra banner upload failed.'
+                                    );
+                                  } finally {
+                                    setUploadingExtraBanner(false);
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+
+                            <ImageUrlInputBar
+                              compact
+                              placeholder="Or paste extra banner URL..."
+                              initialValue=""
+                              onApply={(url, provider) => {
+                                const nextExtra = Array.from(
+                                  new Set([...(activePage.additionalBannerUrls || []), url])
+                                ).slice(0, 12);
+                                handleUpdatePageField({ additionalBannerUrls: nextExtra });
+                                showToast(`Added extra banner (${provider}) — click Save & Publish.`);
+                              }}
+                              onError={(msg) => showToast(msg)}
+                            />
+                            <p className="text-[10.5px] text-light-on-surface-variant">
+                              Every extra banner you add automatically rotates on this page&apos;s Hero Banner slideshow and can be deleted individually.
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Active Page's Own Additional Banners (Uniform Size, Individual Delete) */}
+                        {(activePage.additionalBannerUrls || []).length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-light-outline-variant bg-white/70 p-3 text-center">
+                            <p className="text-[11px] text-light-on-surface-variant">
+                              No extra banners added for this page yet. Click <strong>Add More Banner</strong> to upload or pick one.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {(activePage.additionalBannerUrls || []).map((extraUrl, idx) => (
+                              <div
+                                key={`${extraUrl}-${idx}`}
+                                className="rounded-xl border border-light-outline-variant bg-white overflow-hidden"
+                              >
+                                <div className="relative aspect-[16/6] w-full bg-stone-100">
+                                  <img
+                                    src={extraUrl}
+                                    alt={`Additional banner ${idx + 1}`}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover block"
+                                  />
+                                  <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#411902]/80 text-[#FAF3E8] text-[9.5px] font-bold">
+                                    Banner #{idx + 2}
+                                  </span>
+                                </div>
+                                <div className="px-2.5 py-2 flex items-center justify-between gap-2 bg-[#FFF8F0]/50 border-t border-light-outline-variant/50">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const currentMain = (activePage.bannerImageUrl || '').trim();
+                                      const remaining = (activePage.additionalBannerUrls || []).filter(
+                                        (_, i) => i !== idx
+                                      );
+                                      const nextExtra =
+                                        currentMain && currentMain !== extraUrl
+                                          ? Array.from(new Set([currentMain, ...remaining])).slice(0, 12)
+                                          : remaining;
+                                      handleUpdatePageField({
+                                        bannerImageUrl: extraUrl,
+                                        additionalBannerUrls: nextExtra,
+                                        showBanner: true,
+                                      });
+                                      setConfirmRemoveExtraBannerIdx(null);
+                                      showToast('Promoted to Main Hero Banner — click Save & Publish.');
+                                    }}
+                                    className="px-2.5 py-1 rounded-md border border-[#D8B26E] bg-white hover:bg-[#FDF3DC] text-[#411902] text-[10.5px] font-semibold cursor-pointer"
+                                  >
+                                    Set as Main
+                                  </button>
+                                  {confirmRemoveExtraBannerIdx === idx ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRemoveExtraBannerIdx(null)}
+                                        className="px-2 py-1 rounded-md border border-light-outline-variant bg-white text-[10px] font-semibold text-[#411902] cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          await moveToRecycleBin({
+                                            entityType: 'image',
+                                            entityId: `extra_banner_${activePage.id}_${Date.now().toString(36)}`,
+                                            title: `${activePage.title} — Banner #${idx + 2}`,
+                                            subtitle: 'Removed additional page banner image',
+                                            categoryLabel: activePage.categoryLabel,
+                                            thumbnailUrl: extraUrl,
+                                            parentPageId: activePage.id,
+                                            parentPageTitle: activePage.title,
+                                            imageParentKind: 'page_banner',
+                                            deletedByName: userProfile?.displayName || 'Admin',
+                                            payload: {
+                                              imageUrl: extraUrl,
+                                              pageId: activePage.id,
+                                              isAdditionalBanner: true,
+                                            },
+                                          });
+                                          const nextExtra = (
+                                            activePage.additionalBannerUrls || []
+                                          ).filter((_, i) => i !== idx);
+                                          handleUpdatePageField({ additionalBannerUrls: nextExtra });
+                                          setConfirmRemoveExtraBannerIdx(null);
+                                          showToast(`Banner #${idx + 2} moved to Recycle Bin.`);
+                                        }}
+                                        className="px-2 py-1 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-semibold cursor-pointer"
+                                      >
+                                        Confirm
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRemoveExtraBannerIdx(idx)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-[10.5px] font-semibold cursor-pointer"
+                                      title="Delete only this banner"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      Delete
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2326,6 +2857,53 @@ export const PageBuilderStudioScreen: React.FC = () => {
           showToast('Catalogue Hero Banner & Color Theme updated live!');
         }}
       />
+
+      {activePage && (
+        <PageBannerStudioModal
+          open={showBannerStudioModal}
+          page={{
+            title: activePage.title,
+            subtitle: activePage.subtitle,
+            categoryLabel: activePage.categoryLabel,
+            customHeaderNote: activePage.customHeaderNote || '',
+            icon: activePage.icon,
+            iconSizePx: activePage.iconSizePx,
+            showBrandLogo: activePage.showBrandLogo,
+            showBanner: activePage.showBanner,
+            bannerImageUrl: activePage.bannerImageUrl,
+            additionalBannerUrls: activePage.additionalBannerUrls || [],
+            bannerHeight: activePage.bannerHeight || 'standard',
+            bannerOverlayOpacity: Number.isFinite(Number(activePage.bannerOverlayOpacity))
+              ? Number(activePage.bannerOverlayOpacity)
+              : 55,
+            primaryColor: activePage.primaryColor,
+            bgColor: activePage.bgColor,
+            displayFont: activePage.displayFont,
+            bodyFont: activePage.bodyFont,
+          }}
+          onClose={() => setShowBannerStudioModal(false)}
+          onSave={async (patch) => {
+            const toSave = {
+              ...activePage,
+              ...patch,
+              updatedAtIso: new Date().toISOString(),
+            };
+            const res = await saveCataloguePage(toSave);
+            const nextPages = pages.map((p) => (p.id === toSave.id ? toSave : p));
+            setPages(nextPages);
+            syncSidebarBridge(nextPages);
+            setIsPageDirty(false);
+            setSavedRecently(true);
+            setShowBannerStudioModal(false);
+            showToast(
+              res.syncedToCloud
+                ? `Banner saved & published for "${toSave.title}" ✓`
+                : `Banner saved locally for "${toSave.title}" (check Firestore rules to sync live).`
+            );
+          }}
+          onNotify={(msg) => showToast(msg)}
+        />
+      )}
     </div>
   );
 };

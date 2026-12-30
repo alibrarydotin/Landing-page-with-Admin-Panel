@@ -815,7 +815,7 @@ service cloud.firestore {
           'icon', 'iconSizePx', 'buttonLabel', 'buttonStyle', 'buttonShape', 'buttonBorderPx',
           'buttonBgColor', 'buttonTextColor', 'showIconOnButton', 'primaryColor', 'textColor',
           'cardBgColor', 'bgMode', 'bgColor', 'bgGradientEnd', 'tilePattern', 'tileOpacity',
-          'showBanner', 'bannerImageUrl', 'bannerHeight', 'bannerOverlayOpacity',
+          'showBanner', 'bannerImageUrl', 'additionalBannerUrls', 'bannerHeight', 'bannerOverlayOpacity',
           'displayFont', 'bodyFont', 'fontSizeScale', 'legacyCustomPageId',
           'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
         ]);
@@ -846,7 +846,7 @@ service cloud.firestore {
         (isStr(data.buttonBgColor, 0, 32) && isStr(data.buttonTextColor, 0, 32) && data.showIconOnButton is bool) &&
         (isStr(data.primaryColor, 0, 32) && isStr(data.textColor, 0, 32) && isStr(data.cardBgColor, 0, 32)) &&
         (data.bgMode in ['solid', 'gradient', 'pattern-tile'] && isStr(data.bgColor, 0, 32) && isStr(data.bgGradientEnd, 0, 32) && isStr(data.tilePattern, 0, 40) && isNum(data.tileOpacity, 0, 100)) &&
-        (data.showBanner is bool && isOptStr(data, 'bannerImageUrl', 250000) && data.bannerHeight in ['compact', 'standard', 'tall'] && isNum(data.bannerOverlayOpacity, 0, 100)) &&
+        (data.showBanner is bool && isOptStr(data, 'bannerImageUrl', 250000) && isOptList(data, 'additionalBannerUrls', 12) && data.bannerHeight in ['compact', 'standard', 'tall'] && isNum(data.bannerOverlayOpacity, 0, 100)) &&
         (isStr(data.displayFont, 0, 60) && isStr(data.bodyFont, 0, 60) && data.fontSizeScale in ['compact', 'standard', 'large']) &&
         hasAuditStamps(data);
     }

@@ -257,6 +257,43 @@ img[alt*="One More Scoop" i],
   will-change: transform;
 }
 
+@keyframes kenBurns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.05) translate3d(-0.8%, -0.5%, 0);
+  }
+}
+
+@keyframes omsBannerSweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.45;
+  }
+  42% {
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.oms-banner-shimmer {
+  animation: omsBannerSweep 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oms-banner-shimmer {
+    display: none;
+  }
+}
+
 @keyframes oms-hero-breathe {
   0% {
     transform: scale(1);

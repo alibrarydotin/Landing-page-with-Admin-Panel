@@ -1339,6 +1339,7 @@ export interface CustomBuiltPage {
   tileOpacity: number;
   showBanner: boolean;
   bannerImageUrl?: string;
+  additionalBannerUrls?: string[];
   bannerHeight: 'compact' | 'standard' | 'tall';
   bannerOverlayOpacity: number;
   displayFont: DisplayFontOption;
@@ -1632,6 +1633,7 @@ export interface MasterCataloguePageDoc {
   tileOpacity: number;
   showBanner: boolean;
   bannerImageUrl?: string;
+  additionalBannerUrls?: string[];
   bannerHeight: 'compact' | 'standard' | 'tall';
   bannerOverlayOpacity: number;
   displayFont: DisplayFontOption;

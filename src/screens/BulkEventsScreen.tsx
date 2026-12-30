@@ -59,9 +59,9 @@ import {
   getGuestTierLabel,
   resolveCateringPricingConfig,
 } from '../utils/cateringPricing';
+import { uploadCatalogueMediaFile } from '../services/masterCatalogueService';
 import {
   validateAndProcessEventVideo,
-  validateAndProcessProductImage,
 } from '../utils/imageUpload';
 import {
   downloadCateringEstimatePdf,
@@ -549,6 +549,7 @@ export function BulkEventsScreen() {
   const [decorFeatured, setDecorFeatured] = useState(false);
   const [decorImage, setDecorImage] = useState<string | undefined>(IMG_DECOR_KIT);
   const [isDraggingDecorPhoto, setIsDraggingDecorPhoto] = useState(false);
+  const [uploadingDecorPhoto, setUploadingDecorPhoto] = useState(false);
   const decorFileRef = useRef<HTMLInputElement | null>(null);
 
   // Gift & Educational Store modal
@@ -574,6 +575,7 @@ export function BulkEventsScreen() {
   const [giftImage, setGiftImage] = useState<string | undefined>(IMG_GIFT_STUDENT_EDU);
   const [isDraggingGiftQuick, setIsDraggingGiftQuick] = useState(false);
   const [isDraggingGiftModalPhoto, setIsDraggingGiftModalPhoto] = useState(false);
+  const [uploadingGiftPhoto, setUploadingGiftPhoto] = useState(false);
   const giftFileRef = useRef<HTMLInputElement | null>(null);
   const giftQuickFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -590,6 +592,7 @@ export function BulkEventsScreen() {
   const [evtFeedback, setEvtFeedback] = useState('');
   const [evtRating, setEvtRating] = useState('5');
   const [evtImage, setEvtImage] = useState<string>(IMG_EVENT_CART);
+  const [uploadingEventPhoto, setUploadingEventPhoto] = useState(false);
   const [evtVideoUrl, setEvtVideoUrl] = useState<string | undefined>(undefined);
   const [evtVideoRate, setEvtVideoRate] = useState<number>(1.0);
   const [evtVideoMeta, setEvtVideoMeta] = useState<string | undefined>(undefined);
@@ -739,12 +742,15 @@ export function BulkEventsScreen() {
   };
 
   const processDecorImageFile = async (file: File) => {
+    setUploadingDecorPhoto(true);
     try {
-      const processed = await validateAndProcessProductImage(file);
-      setDecorImage(processed.dataUrl);
-      showToast('Decoration photo ready');
+      const cloudUrl = await uploadCatalogueMediaFile(file, 'items');
+      setDecorImage(cloudUrl);
+      showToast('Decoration photo uploaded to ImageKit Cloud ✓');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+      showToast(err instanceof Error ? err.message : 'Cloud upload failed — check ImageKit settings');
+    } finally {
+      setUploadingDecorPhoto(false);
     }
   };
 
@@ -831,17 +837,20 @@ export function BulkEventsScreen() {
   };
 
   const processGiftImageFile = async (file: File, openNewModal = false) => {
+    setUploadingGiftPhoto(true);
     try {
-      const processed = await validateAndProcessProductImage(file);
+      const cloudUrl = await uploadCatalogueMediaFile(file, 'items');
       if (openNewModal) {
-        openAddGift(processed.dataUrl);
-        showToast('Gift box photo uploaded — set Title, MRP & Offer Price to publish!');
+        openAddGift(cloudUrl);
+        showToast('Gift box photo uploaded to ImageKit Cloud — set Title, MRP & Offer Price to publish!');
       } else {
-        setGiftImage(processed.dataUrl);
-        showToast('Gift box photo ready');
+        setGiftImage(cloudUrl);
+        showToast('Gift box photo uploaded to ImageKit Cloud ✓');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+      showToast(err instanceof Error ? err.message : 'Cloud upload failed — check ImageKit settings');
+    } finally {
+      setUploadingGiftPhoto(false);
     }
   };
 
@@ -947,12 +956,15 @@ export function BulkEventsScreen() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setUploadingEventPhoto(true);
     try {
-      const processed = await validateAndProcessProductImage(file);
-      setEvtImage(processed.dataUrl);
-      showToast('Event gallery photo updated');
+      const cloudUrl = await uploadCatalogueMediaFile(file, 'pages');
+      setEvtImage(cloudUrl);
+      showToast('Event gallery photo uploaded to ImageKit Cloud ✓');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Invalid PNG/JPEG image');
+      showToast(err instanceof Error ? err.message : 'Cloud upload failed — check ImageKit settings');
+    } finally {
+      setUploadingEventPhoto(false);
     }
   };
 
@@ -3974,17 +3986,19 @@ export function BulkEventsScreen() {
               </div>
               <div>
                 <p className="font-title text-title-sm text-light-on-surface">
-                  {isDraggingGiftQuick
-                    ? 'Drop Gift Material Photo Here to Launch Editor!'
-                    : 'Drag & Drop Gift Box Photo Here (or Click to Upload New Gift Item)'}
+                  {uploadingGiftPhoto
+                    ? 'Uploading Gift Photo to ImageKit Cloud...'
+                    : isDraggingGiftQuick
+                      ? 'Drop Gift Material Photo Here to Launch Editor!'
+                      : 'Drag & Drop Gift Box Photo Here (or Click to Upload New Gift Item)'}
                 </p>
                 <p className="font-body text-xs text-light-on-surface-variant">
-                  Instantly creates a new Gift &amp; Educational Box where you can set MRP (₹), Offer Price (₹), Age Groups &amp; Occasions.
+                  Uploads directly to ImageKit Cloud (HTTPS URL saved — never Base64) &amp; launches the Gift Box editor.
                 </p>
               </div>
             </div>
             <span className="px-3.5 py-1.5 rounded-full border border-light-primary text-light-primary font-label text-label-sm whitespace-nowrap shrink-0">
-              Browse Photo
+              {uploadingGiftPhoto ? 'Uploading...' : 'Browse Photo'}
             </span>
           </div>
 
@@ -4613,7 +4627,7 @@ export function BulkEventsScreen() {
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
-            <form onSubmit={handleSaveDecor} className="p-gutter-xl flex flex-col gap-gutter-md overflow-y-auto">
+            <form onSubmit={handleSaveDecor} className="p-gutter-xl space-y-3.5 overflow-y-auto flex-1 min-h-0">
               <input
                 ref={decorFileRef}
                 type="file"
@@ -4663,15 +4677,21 @@ export function BulkEventsScreen() {
                 <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
                   <button
                     type="button"
+                    disabled={uploadingDecorPhoto}
                     onClick={() => decorFileRef.current?.click()}
-                    className="self-start px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                    className="self-start px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer disabled:opacity-60"
                   >
-                    {isDraggingDecorPhoto
-                      ? 'Drop Decor Photo Now!'
-                      : decorImage
-                        ? 'Drag & Drop or Change Photo'
-                        : 'Drag & Drop or Upload PNG / JPEG'}
+                    {uploadingDecorPhoto
+                      ? 'Uploading to ImageKit Cloud...'
+                      : isDraggingDecorPhoto
+                        ? 'Drop Decor Photo Now!'
+                        : decorImage
+                          ? 'Drag & Drop or Change Photo'
+                          : 'Drag & Drop or Upload PNG / JPEG'}
                   </button>
+                  <span className="text-[10px] text-light-on-surface-variant">
+                    PC Drag &amp; Drop uploads directly to ImageKit Cloud (HTTPS URL saved).
+                  </span>
                   <div className="flex flex-wrap gap-1">
                     {[
                       { label: 'Theme Kit', url: IMG_DECOR_KIT },
@@ -4796,13 +4816,16 @@ export function BulkEventsScreen() {
                   {Math.round(((Number(decorMrp) - Number(decorPrice)) / Number(decorMrp)) * 100)}% OFF)
                 </p>
               )}
-              <textarea
-                rows={2}
-                value={decorDesc}
-                onChange={(e) => setDecorDesc(e.target.value)}
-                placeholder="What makes this decoration kit special..."
-                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
-              />
+              <div>
+                <label className="block font-label text-[11px] mb-1">Description</label>
+                <textarea
+                  rows={3}
+                  value={decorDesc}
+                  onChange={(e) => setDecorDesc(e.target.value)}
+                  placeholder="What makes this decoration kit special..."
+                  className="w-full min-h-[80px] resize-y px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md leading-relaxed"
+                />
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
                 <div>
                   <label className="block font-label text-[11px] mb-1">
@@ -4813,7 +4836,7 @@ export function BulkEventsScreen() {
                     value={decorIncludesText}
                     onChange={(e) => setDecorIncludesText(e.target.value)}
                     placeholder="Pastel Balloon Garland&#10;LED Neon Sign"
-                    className="w-full px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-xs"
+                    className="w-full min-h-[84px] resize-y px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-xs"
                   />
                 </div>
                 <div>
@@ -4825,7 +4848,7 @@ export function BulkEventsScreen() {
                     value={decorVariantsText}
                     onChange={(e) => setDecorVariantsText(e.target.value)}
                     placeholder="Standard Kit | 0&#10;Deluxe Backdrop | 400"
-                    className="w-full px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
+                    className="w-full min-h-[84px] resize-y px-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-xs"
                   />
                 </div>
               </div>
@@ -4868,7 +4891,7 @@ export function BulkEventsScreen() {
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
-            <form onSubmit={handleSaveGift} className="p-gutter-xl flex flex-col gap-3 overflow-y-auto">
+            <form onSubmit={handleSaveGift} className="p-gutter-xl space-y-3 overflow-y-auto flex-1 min-h-0">
               <input
                 ref={giftFileRef}
                 type="file"
@@ -4914,13 +4937,19 @@ export function BulkEventsScreen() {
                 <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
                   <button
                     type="button"
+                    disabled={uploadingGiftPhoto}
                     onClick={() => giftFileRef.current?.click()}
-                    className="self-start px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                    className="self-start px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer disabled:opacity-60"
                   >
-                    {isDraggingGiftModalPhoto
-                      ? 'Drop Gift Photo Right Here!'
-                      : 'Drag & Drop or Upload Gift Photo'}
+                    {uploadingGiftPhoto
+                      ? 'Uploading to ImageKit Cloud...'
+                      : isDraggingGiftModalPhoto
+                        ? 'Drop Gift Photo Right Here!'
+                        : 'Drag & Drop or Upload Gift Photo'}
                   </button>
+                  <span className="text-[10px] text-light-on-surface-variant">
+                    PC Drag &amp; Drop uploads directly to ImageKit Cloud (HTTPS URL saved).
+                  </span>
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
@@ -5114,13 +5143,18 @@ export function BulkEventsScreen() {
                 </label>
               </div>
 
-              <textarea
-                rows={2}
-                value={giftDesc}
-                onChange={(e) => setGiftDesc(e.target.value)}
-                placeholder="Describe this gift box and why families & students love it..."
-                className="w-full px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
-              />
+              <div>
+                <label className="block font-label text-[11px] mb-1">
+                  Gift Box Description (drag bottom-right corner to resize)
+                </label>
+                <textarea
+                  rows={3}
+                  value={giftDesc}
+                  onChange={(e) => setGiftDesc(e.target.value)}
+                  placeholder="Describe this gift box and why families & students love it..."
+                  className="w-full min-h-[84px] resize-y px-3 py-2 rounded-md border border-light-outline-variant bg-white text-xs leading-relaxed"
+                />
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -5131,7 +5165,7 @@ export function BulkEventsScreen() {
                     rows={3}
                     value={giftHighlightsText}
                     onChange={(e) => setGiftHighlightsText(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
+                    className="w-full min-h-[88px] resize-y px-2.5 py-2 rounded-md border border-light-outline-variant bg-white text-xs"
                   />
                 </div>
                 <div>
@@ -5142,7 +5176,7 @@ export function BulkEventsScreen() {
                     rows={3}
                     value={giftVariantsText}
                     onChange={(e) => setGiftVariantsText(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs"
+                    className="w-full min-h-[88px] resize-y px-2.5 py-2 rounded-md border border-light-outline-variant bg-white font-mono text-xs"
                   />
                 </div>
               </div>
@@ -5183,7 +5217,7 @@ export function BulkEventsScreen() {
                 <span className="material-symbols-outlined">close</span>
               </button>
             </div>
-            <form onSubmit={handleSaveEvent} className="p-gutter-xl flex flex-col gap-gutter-md overflow-y-auto">
+            <form onSubmit={handleSaveEvent} className="p-gutter-xl space-y-3.5 overflow-y-auto flex-1 min-h-0">
               <input
                 ref={evtFileRef}
                 type="file"
@@ -5219,13 +5253,14 @@ export function BulkEventsScreen() {
                   <div className="flex flex-col gap-1.5">
                     <button
                       type="button"
+                      disabled={uploadingEventPhoto}
                       onClick={() => evtFileRef.current?.click()}
-                      className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer"
+                      className="px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer disabled:opacity-60"
                     >
-                      Re-upload Photo (PNG/JPEG)
+                      {uploadingEventPhoto ? 'Uploading to ImageKit Cloud...' : 'Re-upload Photo (PNG/JPEG)'}
                     </button>
                     <span className="text-[10px] text-light-on-surface-variant">
-                      Cover photo shown on gallery &amp; video poster
+                      Uploads directly to ImageKit Cloud (HTTPS URL saved)
                     </span>
                   </div>
                 </div>
@@ -5315,14 +5350,14 @@ export function BulkEventsScreen() {
                 value={evtTitle}
                 onChange={(e) => setEvtTitle(e.target.value)}
                 placeholder="Event Title"
-                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <input
                 type="text"
                 value={evtSubtitle}
                 onChange={(e) => setEvtSubtitle(e.target.value)}
                 placeholder="Subtitle / Setup description"
-                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <div className="grid grid-cols-2 gap-gutter-sm">
                 <input
@@ -5330,14 +5365,14 @@ export function BulkEventsScreen() {
                   value={evtVenue}
                   onChange={(e) => setEvtVenue(e.target.value)}
                   placeholder="Venue"
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
                 />
                 <input
                   type="text"
                   value={evtGuests}
                   onChange={(e) => setEvtGuests(e.target.value)}
                   placeholder="Guest Count"
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
                 />
               </div>
               <div className="grid grid-cols-2 gap-gutter-sm">
@@ -5346,12 +5381,12 @@ export function BulkEventsScreen() {
                   value={evtTag}
                   onChange={(e) => setEvtTag(e.target.value)}
                   placeholder="Category Tag"
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
                 />
                 <select
                   value={evtRating}
                   onChange={(e) => setEvtRating(e.target.value)}
-                  className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
+                  className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-mono text-body-sm"
                 >
                   <option value="5">★★★★★ (5/5)</option>
                   <option value="4">★★★★ (4/5)</option>
@@ -5362,21 +5397,21 @@ export function BulkEventsScreen() {
                 value={evtHighlights}
                 onChange={(e) => setEvtHighlights(e.target.value)}
                 placeholder="Setup Highlights"
-                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <input
                 type="text"
                 value={evtClientName}
                 onChange={(e) => setEvtClientName(e.target.value)}
                 placeholder="Client / Host Name (for feedback)"
-                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                className="w-full px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <textarea
-                rows={2}
+                rows={3}
                 value={evtFeedback}
                 onChange={(e) => setEvtFeedback(e.target.value)}
                 placeholder="Verified client feedback quote..."
-                className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
+                className="w-full min-h-[80px] resize-y px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant bg-light-surface-bright font-body text-body-md"
               />
               <div className="flex justify-end gap-2 pt-2">
                 <button

@@ -250,7 +250,7 @@ function hydrateGiftItemsList(items: GiftCatalogItem[]): GiftCatalogItem[] {
 
 const STORAGE_KEY = 'oms_admin_state_v3';
 const TRUST_CREDENTIALS_CACHE_TTL_MS = 10 * 60 * 1000;
-const PUBLIC_STOREFRONT_CACHE_TTL_MS = 5 * 60 * 1000;
+const PUBLIC_STOREFRONT_CACHE_TTL_MS = 30 * 1000;
 
 let adminTrustCredsCache: { creds: TrustCredential[]; fetchedAtMs: number } | null = null;
 let publicStorefrontCache: { updates: Partial<PersistedData>; fetchedAtMs: number } | null = null;
@@ -1995,8 +1995,18 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     };
 
     void loadPublicStorefrontData();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void loadPublicStorefrontData();
+    };
+    const onFocus = () => {
+      void loadPublicStorefrontData();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [authReady, isAuthorizedAdmin]);
 

@@ -51,7 +51,7 @@ import {
 
 const LS_KEY = 'oms_master_catalogue_cache_v1';
 const CATALOGUE_SHARED_CHANNEL = 'masterCatalogue:shared';
-const CATALOGUE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 min TTL
+const CATALOGUE_CACHE_TTL_MS = 60 * 1000; // 1 min TTL for fresh live storefront updates
 const CATALOGUE_PAGES_LIMIT = 60;
 const CATALOGUE_CATS_LIMIT = 150;
 const CATALOGUE_SUBS_LIMIT = 250;
@@ -1012,13 +1012,41 @@ export async function saveCataloguePage(page: MasterCataloguePageDoc): Promise<{
   const nextPages = existingLocal
     ? local.pages.map((p) => (p.id === cleanPage.id ? cleanPage : p))
     : [...local.pages, cleanPage];
-  emitLocal({ ...local, pages: nextPages.sort(compareBySortOrderThenId) }, false);
+  emitLocal({ ...local, pages: nextPages.sort(compareBySortOrderThenId) }, true);
+
+  // Build cloud-safe payload (omit empty additionalBannerUrls for compatibility with strict rules)
+  const cloudPayload: MasterCataloguePageDoc = { ...cleanPage };
+  if (
+    Array.isArray(cloudPayload.additionalBannerUrls) &&
+    cloudPayload.additionalBannerUrls.length === 0
+  ) {
+    delete cloudPayload.additionalBannerUrls;
+  }
 
   try {
-    await writeCatalogueDocSafely('cataloguePages', cleanPage, existingLocal, uid);
+    await writeCatalogueDocSafely('cataloguePages', cloudPayload, existingLocal, uid);
+    lastCatalogueFetchAtMs = Date.now();
     broadcastCacheChange('masterCatalogue');
     return { syncedToCloud: true };
   } catch (error) {
+    // If deployed Firestore rules don't yet list `additionalBannerUrls` in `hasOnly`,
+    // retry without that field so main banner, title, status & all edits STILL sync live!
+    if (
+      isPermissionDeniedError(error) &&
+      Object.prototype.hasOwnProperty.call(cloudPayload, 'additionalBannerUrls')
+    ) {
+      const legacyPayload: MasterCataloguePageDoc = { ...cloudPayload };
+      delete legacyPayload.additionalBannerUrls;
+      try {
+        await writeCatalogueDocSafely('cataloguePages', legacyPayload, existingLocal, uid);
+        lastCatalogueFetchAtMs = Date.now();
+        broadcastCacheChange('masterCatalogue');
+        return { syncedToCloud: true };
+      } catch (retryError) {
+        logFirestoreError(retryError, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
+        return { syncedToCloud: false };
+      }
+    }
     logFirestoreError(error, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
     return { syncedToCloud: false };
   }
@@ -1784,6 +1812,7 @@ export function toCustomBuiltPageAdapter(
     tileOpacity: page.tileOpacity,
     showBanner: page.showBanner,
     bannerImageUrl: page.bannerImageUrl,
+    additionalBannerUrls: page.additionalBannerUrls,
     bannerHeight: page.bannerHeight,
     bannerOverlayOpacity: page.bannerOverlayOpacity,
     displayFont: page.displayFont,

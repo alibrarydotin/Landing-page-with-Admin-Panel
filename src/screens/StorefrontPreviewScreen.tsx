@@ -39,6 +39,7 @@ import {
   loadAllCatalogueItems,
   loadMoreCatalogueItems,
   MasterCatalogueSnapshot,
+  refreshMasterCatalogue,
   subscribeMasterCatalogue,
   toCustomBuiltPageAdapter,
 } from '../services/masterCatalogueService';
@@ -304,8 +305,31 @@ export function StorefrontPreviewScreen({
   const [loadingMoreCatalogue, setLoadingMoreCatalogue] = useState(false);
 
   useEffect(() => {
+    let lastForcedAt = 0;
     const unsub = subscribeMasterCatalogue({ publishedOnly: true }, setMasterCatalogue);
-    return unsub;
+
+    const triggerFreshFetch = () => {
+      const now = Date.now();
+      if (now - lastForcedAt < 15_000) return;
+      lastForcedAt = now;
+      void refreshMasterCatalogue({ publishedOnly: true, force: true }).then((fresh) => {
+        setMasterCatalogue(fresh);
+      });
+    };
+
+    // Always pull latest published edits when opening the Live Customer Storefront.
+    triggerFreshFetch();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') triggerFreshFetch();
+    };
+    window.addEventListener('focus', triggerFreshFetch);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      unsub();
+      window.removeEventListener('focus', triggerFreshFetch);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -551,11 +575,25 @@ export function StorefrontPreviewScreen({
 
   const activeCustomPage = useMemo(() => {
     if (activeMasterPage) {
-      return toCustomBuiltPageAdapter(
+      const adapted = toCustomBuiltPageAdapter(
         activeMasterPage,
         masterCatalogue.categories,
         masterCatalogue.items
       );
+      const matchedCustom = customPages.find(
+        (cp) => cp.id === activeMasterPage.id || cp.slug === activeMasterPage.slug
+      );
+      if (
+        (!adapted.additionalBannerUrls || adapted.additionalBannerUrls.length === 0) &&
+        matchedCustom?.additionalBannerUrls &&
+        matchedCustom.additionalBannerUrls.length > 0
+      ) {
+        return {
+          ...adapted,
+          additionalBannerUrls: matchedCustom.additionalBannerUrls,
+        };
+      }
+      return adapted;
     }
     if (!activeCustomPageSlug) return customPages.find((p) => p.published) ?? null;
     return (

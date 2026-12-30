@@ -354,7 +354,7 @@ export const HierarchyTreePane: React.FC<HierarchyTreePaneProps> = ({
       </div>
 
       {/* Tree Body */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-[760px]">
+      <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
         {filteredPages.length === 0 && (
           <div className="p-6 text-center text-xs text-light-on-surface-variant space-y-2">
             <Database className="w-6 h-6 mx-auto opacity-40" />
