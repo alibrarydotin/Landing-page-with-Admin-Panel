@@ -12,7 +12,6 @@ import {
   Home,
   IceCreamCone,
   LayoutGrid,
-  Menu,
   PhoneCall,
   ShoppingBag,
   Sparkles,
@@ -227,12 +226,12 @@ export function StorefrontHeader({
   return (
     <>
     <header className={headerStyles.wrapperClass} style={headerStyles.inlineStyle}>
-      <div className="w-full max-w-7xl mx-auto px-2.5 sm:px-5 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 lg:gap-3">
-        {/* Left: Brand Logo + Display Name (fluid truncation prevents clipping on small phones) */}
+      <div className="w-full max-w-7xl mx-auto px-3.5 sm:px-5 lg:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 lg:gap-3">
+        {/* Left: Brand Logo + Display Name */}
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink cursor-pointer text-left"
+          className="flex items-center gap-2 min-w-0 shrink cursor-pointer text-left"
         >
           <img
             src={logoSrc}
@@ -241,7 +240,7 @@ export function StorefrontHeader({
             className={headerLogoClass}
           />
           <span
-            className="font-display text-sm sm:text-base lg:text-lg xl:text-xl font-bold tracking-tight truncate max-w-[120px] sm:max-w-[200px] lg:max-w-none"
+            className="font-display text-[17px] sm:text-lg xl:text-xl font-bold tracking-tight whitespace-nowrap truncate max-w-[195px] sm:max-w-[240px] lg:max-w-none"
             style={{
               color: settings.theme.primaryColor,
               fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
@@ -384,6 +383,7 @@ export function StorefrontHeader({
             return (
               <PWAInstallButton
                 compact
+                mobileIconOnly
                 alwaysShow={appBranding.showHomeDownloadBanner}
                 showInstalledBadge
                 guidedScrollMode
@@ -407,27 +407,23 @@ export function StorefrontHeader({
                 ? `${activeNoticeCount} page removal notice${activeNoticeCount > 1 ? 's' : ''} active`
                 : 'Open Account & Scoop Club'
             }
-            className={`relative inline-flex items-center justify-center gap-1.5 h-8 sm:h-auto min-w-[32px] rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px] ${
-              customerAvatar || storefrontAccount?.avatarUrl
-                ? 'w-8 p-0 sm:w-auto sm:px-3 sm:py-1.5'
-                : 'px-1.5 sm:px-3 sm:py-1.5'
-            }`}
+            className="relative inline-flex items-center justify-center gap-1.5 w-9 h-9 p-0 md:w-auto md:h-auto md:px-3 md:py-1.5 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[130px]"
           >
             {customerAvatar || storefrontAccount?.avatarUrl ? (
               <img
                 src={customerAvatar || storefrontAccount?.avatarUrl}
                 alt={displayName || 'Guest'}
                 referrerPolicy="no-referrer"
-                className="w-full h-full sm:w-5 sm:h-5 rounded-full object-cover shrink-0"
+                className="w-full h-full md:w-5 md:h-5 rounded-full object-cover shrink-0"
               />
             ) : (
-              <User className="w-3.5 h-3.5 text-[#52443D] shrink-0" />
+              <User className="w-4 h-4 text-[#52443D] shrink-0" />
             )}
-            <span className="hidden sm:inline truncate">{displayName ? displayName : 'Account'}</span>
+            <span className="hidden md:inline truncate">{displayName ? displayName : 'Account'}</span>
             {activeNoticeCount > 0 && (
               <span
                 aria-label={`${activeNoticeCount} page removal notice`}
-                className="absolute -top-1 -right-1 sm:static w-4 h-4 rounded-full bg-[#A5374F] text-white flex items-center justify-center shrink-0 ring-2 ring-white sm:-mr-1"
+                className="absolute -top-0.5 -right-0.5 md:static w-4 h-4 rounded-full bg-[#A5374F] text-white flex items-center justify-center shrink-0 ring-2 ring-white md:-mr-1"
               >
                 <Clock className="w-2.5 h-2.5" />
               </span>
@@ -439,7 +435,7 @@ export function StorefrontHeader({
               type="button"
               onClick={onOpenEventBasket}
               aria-label={`Event Plan (${eventBasketCount})`}
-              className={`inline-flex items-center justify-center gap-1 h-8 sm:h-auto px-2 sm:px-3 sm:py-1.5 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`hidden md:inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 eventBasketCount > 0
                   ? 'border-[#A5374F] bg-[#FFF2F5] text-[#A5374F] hover:bg-[#FFE5EC]'
                   : 'border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-[#411902]'
@@ -447,8 +443,8 @@ export function StorefrontHeader({
               title="Open Multi-Service Event Plan Basket"
             >
               <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">Event Plan</span>
-              <span className="font-mono text-[11px] sm:text-xs tabular-nums">({eventBasketCount})</span>
+              <span>Event Plan</span>
+              <span className="font-mono text-xs tabular-nums">({eventBasketCount})</span>
             </button>
           )}
 
@@ -456,12 +452,12 @@ export function StorefrontHeader({
             type="button"
             onClick={onOpenCart}
             aria-label={`Cart (${cartCount})`}
-            className="inline-flex items-center justify-center gap-1 sm:gap-1.5 h-8 sm:h-auto px-2.5 sm:px-3.5 sm:py-1.5 text-xs font-semibold transition-all hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            className="hidden md:inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold transition-all hover:opacity-95 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
             style={getButtonInlineStyle(settings.theme, 'primary')}
           >
             <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Cart</span>
-            <span className="font-mono text-[11px] sm:text-xs tabular-nums">({cartCount})</span>
+            <span>Cart</span>
+            <span className="font-mono text-xs tabular-nums">({cartCount})</span>
           </button>
 
           <button
@@ -469,9 +465,25 @@ export function StorefrontHeader({
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
-            className="lg:hidden inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full border border-[#D7C2B9] bg-white text-[#411902] hover:bg-[#F9F3EB] shrink-0 cursor-pointer"
+            className="lg:hidden bg-transparent border-0 rounded-none p-2 flex items-center justify-center shrink-0 cursor-pointer"
           >
-            {mobileMenuOpen ? <X className="w-4 h-4 sm:w-5 sm:h-5" /> : <Menu className="w-4 h-4 sm:w-5 sm:h-5" />}
+            <span className="w-6 h-5 relative flex flex-col justify-between" aria-hidden="true">
+              <span
+                className={`block w-full h-[2px] rounded-full bg-[#2C1810] transition-all duration-300 ease-in-out origin-center ${
+                  mobileMenuOpen ? 'rotate-45 translate-y-[9px]' : ''
+                }`}
+              />
+              <span
+                className={`block w-4/5 ml-auto h-[2px] rounded-full bg-[#B8893E] transition-all duration-300 ease-in-out origin-right ${
+                  mobileMenuOpen ? 'opacity-0 scale-x-0' : ''
+                }`}
+              />
+              <span
+                className={`block w-full h-[2px] rounded-full bg-[#2C1810] transition-all duration-300 ease-in-out origin-center ${
+                  mobileMenuOpen ? '-rotate-45 -translate-y-[9px]' : ''
+                }`}
+              />
+            </span>
           </button>
         </div>
       </div>

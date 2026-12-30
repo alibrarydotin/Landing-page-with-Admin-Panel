@@ -19,6 +19,8 @@ interface PWAInstallButtonProps {
   guidedScrollMode?: boolean;
   /** Optional navigation callback to switch to Home if currently on another storefront tab */
   onGotItNavigateHome?: () => void;
+  /** Render sleek icon-only button on mobile (< 768px) and hide installed badge on mobile */
+  mobileIconOnly?: boolean;
   className?: string;
 }
 
@@ -30,6 +32,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   showInstalledBadge = false,
   guidedScrollMode = false,
   onGotItNavigateHome,
+  mobileIconOnly = false,
   className = '',
 }) => {
   const { isInstallable, isInstalled, isIOS, dismissed, triggerNativeInstall, dismiss } =
@@ -41,7 +44,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     if (!showInstalledBadge) return null;
     return (
       <span
-        className={`inline-flex items-center gap-1 rounded-full border border-[#1E6B43]/30 bg-[#1E6B43]/10 text-[#145332] px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 ${className}`}
+        className={`${
+          mobileIconOnly ? 'hidden md:inline-flex' : 'inline-flex'
+        } items-center gap-1 rounded-full border border-[#1E6B43]/30 bg-[#1E6B43]/10 text-[#145332] px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 ${className}`}
       >
         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
         <span className={compact ? 'hidden sm:inline' : ''}>App Installed</span>
@@ -77,7 +82,22 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   return (
     <>
-      <div className={`relative inline-flex items-center shrink-0 ${className}`}>
+      {mobileIconOnly && (
+        <button
+          type="button"
+          onClick={() => void handleTrigger()}
+          aria-label="Install App"
+          title={`Install ${appName} App`}
+          className={`md:hidden w-9 h-9 rounded-[12px] bg-[#FDF6EC] hover:bg-[#F5E9DC] border border-[#E6D3BE] text-[#7A1C2E] flex items-center justify-center shrink-0 transition-colors cursor-pointer ${className}`}
+        >
+          <Download className="w-[17px] h-[17px] shrink-0" />
+        </button>
+      )}
+      <div
+        className={`relative ${
+          mobileIconOnly ? 'hidden md:inline-flex' : 'inline-flex'
+        } items-center shrink-0 ${className}`}
+      >
         <div className="inline-flex items-center rounded-full border border-[#C89B41]/60 bg-[#1c1917] text-[#fbf9f5] shadow-xs overflow-hidden">
           <button
             type="button"
