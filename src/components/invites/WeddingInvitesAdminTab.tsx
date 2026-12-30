@@ -17,7 +17,11 @@ import {
 } from 'lucide-react';
 import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import { WeddingInviteScreen } from '../../screens/WeddingInviteScreen';
-import { buildInviteShareCopy, shareWithRichPreview } from '../../utils/shareHelper';
+import {
+  buildInviteShareCopy,
+  getPublicShareOrigin,
+  shareWithRichPreview,
+} from '../../utils/shareHelper';
 import {
   BAL_MANUHAR_PRESET_QUOTES,
   DEFAULT_ROYAL_FEAST_MENU,
@@ -56,8 +60,7 @@ const DIETARY_TAG_OPTIONS: WeddingFeastDietaryTag[] = [
 ];
 
 function buildShareUrl(slug: string): string {
-  if (typeof window === 'undefined') return `#/invite/${slug}`;
-  return `${window.location.origin}/#/invite/${slug}`;
+  return `${getPublicShareOrigin()}/#/invite/${slug}`;
 }
 
 function buildWhatsAppShareUrl(invite: WeddingInviteDoc): string {

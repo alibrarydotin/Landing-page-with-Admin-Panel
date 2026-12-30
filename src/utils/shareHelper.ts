@@ -6,6 +6,73 @@ export const DEFAULT_BRAND_SHARE_DESCRIPTION =
   'Explore our bespoke Digital Wedding Invitations, Royal Catering Menus, and Interactive Brochures.';
 export const DEFAULT_DOCUMENT_TITLE =
   'One More Scoop — Artisanal Gelato, Luxury Catering & Digital Invitations';
+export const DEFAULT_PUBLIC_SITE_URL =
+  'https://landing-page-with-admin-panel.vercel.app';
+
+/**
+ * Returns the publicly accessible production origin for shared links.
+ * Never leaks internal AI Studio preview domains (`ais-dev-*`, `*.run.app`) or `localhost`.
+ */
+export function getPublicShareOrigin(): string {
+  const configured = (
+    (typeof import.meta !== 'undefined' &&
+      (import.meta as { env?: Record<string, string | undefined> }).env
+        ?.VITE_PUBLIC_SITE_URL) ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+
+  if (typeof window === 'undefined') {
+    return DEFAULT_PUBLIC_SITE_URL;
+  }
+
+  const host = (window.location.hostname || '').toLowerCase();
+  const isInternalHost =
+    !host ||
+    host.includes('ais-dev') ||
+    host.includes('ais-pre') ||
+    host.includes('run.app') ||
+    host.includes('localhost') ||
+    host === '127.0.0.1';
+
+  return isInternalHost ? DEFAULT_PUBLIC_SITE_URL : window.location.origin;
+}
+
+/**
+ * Converts a share URL or relative path into a public production HTTPS link,
+ * swapping out internal preview/dev origins if present.
+ */
+export function toPublicShareUrl(rawUrl?: string | null): string {
+  const publicOrigin = getPublicShareOrigin();
+  const raw = (rawUrl || '').trim();
+  if (!raw) return publicOrigin;
+
+  try {
+    const parsed = new URL(
+      raw,
+      typeof window !== 'undefined' ? window.location.origin : publicOrigin
+    );
+    const host = parsed.hostname.toLowerCase();
+    const isInternalHost =
+      !host ||
+      host.includes('ais-dev') ||
+      host.includes('ais-pre') ||
+      host.includes('run.app') ||
+      host.includes('localhost') ||
+      host === '127.0.0.1';
+    if (isInternalHost) {
+      return `${publicOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.href;
+  } catch {
+    return `${publicOrigin}${raw.startsWith('/') ? raw : `/${raw}`}`;
+  }
+}
 
 export function toAbsoluteShareUrl(rawUrl?: string | null): string {
   const fallback = DEFAULT_APP_ICON_URL;
@@ -124,8 +191,8 @@ export async function shareWithRichPreview(
   payload: RichSharePayload,
   opts?: { fallbackToWhatsApp?: boolean }
 ): Promise<RichShareResult> {
-  const safeUrl = toAbsoluteShareUrl(payload.url);
-  const fullMessage = `${payload.text.trim()}\n\n${safeUrl}`;
+  const publicUrl = toPublicShareUrl(payload.url);
+  const formattedCaptionWithUrl = `${payload.text.trim()}\n\n${publicUrl}`;
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     const candidates = Array.from(
@@ -143,10 +210,11 @@ export async function shareWithRichPreview(
     );
 
     if (imageFile) {
+      // Omit `url` alongside `files` so WhatsApp renders ONE unified bubble
+      // (cover photo on top + greeting text & clickable link directly underneath).
       const withFile: ShareData = {
         title: payload.title,
-        text: payload.text,
-        url: safeUrl,
+        text: formattedCaptionWithUrl,
         files: [imageFile],
       };
       if (
@@ -160,7 +228,7 @@ export async function shareWithRichPreview(
           if (err instanceof DOMException && err.name === 'AbortError') {
             return 'cancelled';
           }
-          // Fall through to share without file
+          // Fall through to text-only share
         }
       }
     }
@@ -168,8 +236,7 @@ export async function shareWithRichPreview(
     try {
       await navigator.share({
         title: payload.title,
-        text: payload.text,
-        url: safeUrl,
+        text: formattedCaptionWithUrl,
       });
       return 'shared';
     } catch (err) {
@@ -180,7 +247,7 @@ export async function shareWithRichPreview(
   }
 
   if (opts?.fallbackToWhatsApp) {
-    const waHref = `https://wa.me/?text=${encodeURIComponent(fullMessage)}`;
+    const waHref = `https://wa.me/?text=${encodeURIComponent(formattedCaptionWithUrl)}`;
     const link = document.createElement('a');
     link.href = waHref;
     link.target = '_blank';
@@ -192,7 +259,7 @@ export async function shareWithRichPreview(
   }
 
   try {
-    await navigator.clipboard.writeText(fullMessage);
+    await navigator.clipboard.writeText(formattedCaptionWithUrl);
     return 'copied';
   } catch {
     return 'cancelled';

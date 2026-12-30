@@ -42,6 +42,7 @@ import {
 } from '../../types/brochure';
 import {
   buildBrochureShareCopy,
+  getPublicShareOrigin,
   resetDocumentSocialMeta,
   shareWithRichPreview,
   syncDocumentSocialMeta,
@@ -3214,7 +3215,7 @@ export function IssuuFlipbookReader({
   ]);
 
   const shareUrl = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const origin = getPublicShareOrigin();
     const base = `${origin}/brochures/${encodeURIComponent(brochure.id)}`;
     return shareStartAtPage && primaryPageNumber > 1 ? `${base}/${primaryPageNumber}` : base;
   }, [brochure.id, shareStartAtPage, primaryPageNumber]);

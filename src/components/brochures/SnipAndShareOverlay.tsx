@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BrochurePageAccess } from '../../utils/brochureAccess';
+import { getPublicShareOrigin } from '../../utils/shareHelper';
 
 interface SnipAndShareOverlayProps {
   active: boolean;
@@ -220,7 +221,7 @@ export function SnipAndShareOverlay({
 
   const getDeepLinkUrl = useCallback(
     (pageNum: number) => {
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const origin = getPublicShareOrigin();
       return `${origin}/brochures#${encodeURIComponent(bookId)}/${pageNum}`;
     },
     [bookId]
@@ -783,7 +784,7 @@ export function SnipAndShareOverlay({
     });
     const shareData: ShareData = {
       title: `${bookTitle} — Page ${posterPageNum}`,
-      text: `Check out Page ${posterPageNum} from "${bookTitle}" (${brandName}): ${getDeepLinkUrl(posterPageNum)}`,
+      text: `Check out Page ${posterPageNum} from "${bookTitle}" (${brandName})\n\n${getDeepLinkUrl(posterPageNum)}`,
       files: [file],
     };
     if (typeof navigator.canShare === 'function' && navigator.canShare(shareData)) {

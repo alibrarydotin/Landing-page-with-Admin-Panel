@@ -44,6 +44,7 @@ import { resolveBrandCircleIconCandidates } from '../utils/appBranding';
 import { acquireBodyScrollLock } from '../utils/readerFullscreen';
 import {
   buildInviteShareCopy,
+  getPublicShareOrigin,
   resetDocumentSocialMeta,
   shareWithRichPreview,
   syncDocumentSocialMeta,
@@ -628,10 +629,7 @@ export const WeddingInviteScreen: React.FC<WeddingInviteScreenProps> = ({
 
   const handleShareInvite = useCallback(async () => {
     if (!invite) return;
-    const url =
-      typeof window !== 'undefined'
-        ? `${window.location.origin}/#/invite/${invite.slug}`
-        : `https://onemorescoop.in/#/invite/${invite.slug}`;
+    const url = `${getPublicShareOrigin()}/#/invite/${invite.slug}`;
     const copy = buildInviteShareCopy({
       coupleTitle: invite.coupleTitle,
       weddingDateDisplay: invite.weddingDateDisplay,
