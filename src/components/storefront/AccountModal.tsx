@@ -57,6 +57,7 @@ import {
 import {
   deleteUserExhibitionPass,
   encodeExhibitionQrPayload,
+  isPassOtpActive,
   isPassStatusCheckedIn,
   isPassStatusConfirmed,
   isPassVerifiedFlagActive,
@@ -1207,7 +1208,7 @@ export function AccountModal({
               ) : (
                 myExhibitionPasses.map((pass) => {
                   const flagActive = isPassVerifiedFlagActive(pass, liveFlagTickMs);
-                  const otpLive = pass.scanStatus === 'otp_requested' && Boolean(pass.activeOtp);
+                  const otpLive = isPassOtpActive(pass, liveFlagTickMs);
                   const organizerConfirmed =
                     isPassStatusConfirmed(pass.status) || isPassStatusCheckedIn(pass.status);
                   const checkedIn = isPassStatusCheckedIn(pass.status) || pass.scanStatus === 'verified';

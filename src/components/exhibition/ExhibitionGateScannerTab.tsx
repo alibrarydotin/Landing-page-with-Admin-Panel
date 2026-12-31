@@ -14,8 +14,11 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import {
+  expirePassOtpInCloud,
   extractPassIdFromScanText,
   fetchExhibitionPassById,
+  getPassOtpRemainingSeconds,
+  isPassOtpActive,
   isPassStatusCheckedIn,
   isPassStatusConfirmed,
   isPassVerifiedFlagActive,
@@ -66,7 +69,9 @@ export function ExhibitionGateScannerTab({
   const [otpInput, setOtpInput] = useState('');
   const [busyAction, setBusyAction] = useState<'lookup' | 'send-otp' | 'verify-otp' | null>(null);
   const [gateMessage, setGateMessage] = useState<{ kind: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const otpInputRef = useRef<HTMLInputElement | null>(null);
+  const autoExpiredOtpKeysRef = useRef<Set<string>>(new Set());
 
   // Camera scanner state
   const [cameraActive, setCameraActive] = useState(false);
@@ -116,6 +121,72 @@ export function ExhibitionGateScannerTab({
         : null)
     );
   }, [directSelectedPass, passes, selectedPassId]);
+
+  const hasAnyRequestedOtp = useMemo(
+    () =>
+      passes.some((p) => p.scanStatus === 'otp_requested') ||
+      selectedPass?.scanStatus === 'otp_requested',
+    [passes, selectedPass]
+  );
+
+  useEffect(() => {
+    if (!hasAnyRequestedOtp) return;
+    setNowTickMs(Date.now());
+    const id = window.setInterval(() => setNowTickMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [hasAnyRequestedOtp]);
+
+  const selectedPassOtpActive = useMemo(
+    () => (selectedPass ? isPassOtpActive(selectedPass, nowTickMs) : false),
+    [selectedPass, nowTickMs]
+  );
+  const selectedPassOtpRemainingSec = useMemo(
+    () => (selectedPass && selectedPassOtpActive ? getPassOtpRemainingSeconds(selectedPass, nowTickMs) : 0),
+    [selectedPass, selectedPassOtpActive, nowTickMs]
+  );
+
+  useEffect(() => {
+    if (!hasAnyRequestedOtp) return;
+    const candidates = [...passes];
+    if (
+      selectedPass &&
+      !candidates.some((p) => p.passId.trim().toUpperCase() === selectedPass.passId.trim().toUpperCase())
+    ) {
+      candidates.push(selectedPass);
+    }
+    candidates.forEach((p) => {
+      if (p.scanStatus !== 'otp_requested') return;
+      if (isPassOtpActive(p, nowTickMs)) return;
+      const expiryKey = `${p.passId}:${p.otpExpiresAt ?? p.otpGeneratedAtMs ?? 'missing'}`;
+      if (autoExpiredOtpKeysRef.current.has(expiryKey)) return;
+      autoExpiredOtpKeysRef.current.add(expiryKey);
+      void expirePassOtpInCloud(p.passId, passes);
+      const expiredPass: ExhibitionPassDoc = {
+        ...p,
+        scanStatus: p.entries.length > 0 ? 'verified' : 'registered',
+        activeOtp: null,
+        gateOtp: null,
+        otpExpiresAt: null,
+        gateVerificationStatus: 'expired',
+        updatedAtIso: new Date(nowTickMs).toISOString(),
+      };
+      if (selectedPass && selectedPass.passId.trim().toUpperCase() === p.passId.trim().toUpperCase()) {
+        setDirectSelectedPass(expiredPass);
+        setOtpInput('');
+        setGateMessage({
+          kind: 'error',
+          text: 'OTP Expired — Ask visitor to request a fresh code',
+        });
+      }
+      if (onPassMutated) {
+        onPassMutated(expiredPass);
+      } else {
+        setLocalPasses((prev) =>
+          prev.map((row) => (row.passId === expiredPass.passId ? expiredPass : row))
+        );
+      }
+    });
+  }, [hasAnyRequestedOtp, nowTickMs, onPassMutated, passes, selectedPass]);
 
   const stopCamera = useCallback(() => {
     cameraRequestSeqRef.current += 1;
@@ -388,6 +459,9 @@ export function ExhibitionGateScannerTab({
         ...selectedPass,
         scanStatus: selectedPass.entries.length > 0 ? 'verified' : 'registered',
         activeOtp: null,
+        gateOtp: null,
+        otpExpiresAt: null,
+        gateVerificationStatus: 'cancelled',
         updatedAtIso: new Date().toISOString(),
       };
       setDirectSelectedPass(next);
@@ -459,7 +533,7 @@ export function ExhibitionGateScannerTab({
   }, [passes, searchTerm]);
 
   const verifiedCount = passes.filter((p) => p.entries.length > 0).length;
-  const otpPendingCount = passes.filter((p) => p.scanStatus === 'otp_requested').length;
+  const otpPendingCount = passes.filter((p) => isPassOtpActive(p, nowTickMs)).length;
 
   return (
     <div className="flex flex-col gap-gutter-lg">
@@ -719,11 +793,13 @@ export function ExhibitionGateScannerTab({
                 <div>
                   <p className="text-[#85746C] uppercase text-[11px] font-semibold">Current Status</p>
                   <p className="font-semibold text-[#411902] capitalize">
-                    {selectedPass.scanStatus === 'otp_requested'
-                      ? 'OTP Requested (Live on Visitor Phone)'
-                      : selectedPass.scanStatus === 'verified'
-                        ? `Verified (${selectedPass.entries.length} check-in${selectedPass.entries.length === 1 ? '' : 's'})`
-                        : 'Registered (Awaiting Scan)'}
+                    {selectedPassOtpActive
+                      ? `OTP Live (${selectedPassOtpRemainingSec}s left)`
+                      : selectedPass.gateVerificationStatus === 'expired'
+                        ? 'OTP Expired — Request Fresh Code'
+                        : selectedPass.scanStatus === 'verified'
+                          ? `Verified (${selectedPass.entries.length} check-in${selectedPass.entries.length === 1 ? '' : 's'})`
+                          : 'Registered (Awaiting Scan)'}
                   </p>
                 </div>
               </div>
@@ -740,13 +816,13 @@ export function ExhibitionGateScannerTab({
                   <span>
                     {busyAction === 'send-otp'
                       ? 'Sending OTP...'
-                      : selectedPass.scanStatus === 'otp_requested'
+                      : selectedPassOtpActive
                         ? 'Resend / New OTP'
                         : 'Scan & Send 6-Digit OTP'}
                   </span>
                 </button>
 
-                {selectedPass.scanStatus === 'otp_requested' && (
+                {selectedPassOtpActive && (
                   <button
                     type="button"
                     disabled={busyAction !== null}
@@ -762,26 +838,47 @@ export function ExhibitionGateScannerTab({
               <form
                 onSubmit={(e) => void handleVerifyOtp(e)}
                 className={`rounded-2xl border-2 p-4 sm:p-5 flex flex-col gap-3.5 transition-all ${
-                  selectedPass.scanStatus === 'otp_requested'
-                    ? 'border-emerald-400 bg-emerald-50/70 shadow-sm'
+                  selectedPassOtpActive
+                    ? selectedPassOtpRemainingSec <= 5
+                      ? 'border-red-400 bg-red-50/70 shadow-sm'
+                      : 'border-emerald-400 bg-emerald-50/70 shadow-sm'
                     : 'border-[#D7C2B9] bg-white'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-black/10">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#2C160C] flex items-center gap-1.5">
+                    <p className="text-xs font-bold text-[#2C160C] flex flex-wrap items-center gap-1.5">
                       <ShieldCheck
                         className={`w-4 h-4 shrink-0 ${
-                          selectedPass.scanStatus === 'otp_requested'
-                            ? 'text-emerald-600'
+                          selectedPassOtpActive
+                            ? selectedPassOtpRemainingSec <= 5
+                              ? 'text-red-600'
+                              : 'text-emerald-600'
                             : 'text-[#8B5E2E]'
                         }`}
                       />
                       <span>
-                        {selectedPass.scanStatus === 'otp_requested'
+                        {selectedPassOtpActive
                           ? 'QR Verified! Ask Guest for their 6-Digit OTP'
                           : 'Admin OTP Verification Box'}
                       </span>
+                      {selectedPassOtpActive && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold ${
+                            selectedPassOtpRemainingSec <= 5
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>Expires in {selectedPassOtpRemainingSec}s</span>
+                        </span>
+                      )}
+                      {!selectedPassOtpActive && selectedPass.gateVerificationStatus === 'expired' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10.5px] font-bold">
+                          OTP Expired
+                        </span>
+                      )}
                     </p>
                     <p className="text-[11px] text-[#5D4037] mt-0.5 truncate">
                       Guest: <strong className="text-[#2C160C]">{selectedPass.fullName}</strong> ·{' '}
@@ -914,17 +1011,17 @@ export function ExhibitionGateScannerTab({
                         ({p.guestCount} guest{p.guestCount === 1 ? '' : 's'})
                       </span>
                       {flagLive && <VerifiedEntryFlagBadge pass={p} compact />}
-                      {!flagLive && p.scanStatus === 'otp_requested' && (
+                      {!flagLive && isPassOtpActive(p, nowTickMs) && (
                         <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10.5px] font-bold">
-                          OTP Live on Phone
+                          OTP Live ({getPassOtpRemainingSeconds(p, nowTickMs)}s)
                         </span>
                       )}
-                      {!flagLive && p.scanStatus !== 'otp_requested' && checkedIn && (
+                      {!flagLive && !isPassOtpActive(p, nowTickMs) && checkedIn && (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 text-[10.5px] font-bold">
                           Checked In
                         </span>
                       )}
-                      {!flagLive && p.scanStatus !== 'otp_requested' && !checkedIn && confirmed && (
+                      {!flagLive && !isPassOtpActive(p, nowTickMs) && !checkedIn && confirmed && (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 text-[10.5px] font-bold">
                           Confirmed
                         </span>

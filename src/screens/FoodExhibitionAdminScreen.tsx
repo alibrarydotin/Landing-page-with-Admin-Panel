@@ -23,6 +23,7 @@ import { useOms } from '../context/OmsContext';
 import {
   deleteExhibitionPassAdmin,
   fetchAllExhibitionPasses,
+  isPassOtpActive,
   isPassStatusCheckedIn,
   isPassStatusConfirmed,
   subscribeAllExhibitionPasses,
@@ -556,7 +557,7 @@ export function FoodExhibitionAdminScreen() {
         notes: pass.notes || existing?.notes,
         status: displayStatus,
         normalizedStatus,
-        otpRequested: !checkedIn && pass.scanStatus === 'otp_requested',
+        otpRequested: !checkedIn && isPassOtpActive(pass),
         entryMode: pass.entryMode,
         ticketPriceInr: pass.ticketPriceInr,
         createdAt: pass.createdAtIso || existing?.createdAt || new Date(0).toISOString(),

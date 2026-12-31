@@ -34,6 +34,96 @@ export const LS_MY_EXHIBITION_PASS_IDS = 'oms_my_exhibition_pass_ids_v1';
 export const LS_MY_EXHIBITION_PASS_CACHE = 'oms_my_exhibition_pass_cache_v1';
 export const LS_DELETED_MY_PASS_IDS = 'oms_deleted_my_exhibition_pass_ids_v1';
 export const VERIFIED_FLAG_DURATION_MS = 24 * 60 * 60 * 1000;
+export const GATE_OTP_TTL_MS = 18 * 1000;
+export const LS_EXPIRED_GATE_OTP_KEYS = 'oms_expired_gate_otp_keys_v1';
+
+export function resolvePassOtpExpiresAt(
+  pass: Pick<ExhibitionPassDoc, 'otpExpiresAt' | 'otpGeneratedAtMs'> | null | undefined
+): number | null {
+  if (!pass) return null;
+  if (typeof pass.otpExpiresAt === 'number' && Number.isFinite(pass.otpExpiresAt) && pass.otpExpiresAt > 0) {
+    return pass.otpExpiresAt;
+  }
+  if (
+    typeof pass.otpGeneratedAtMs === 'number' &&
+    Number.isFinite(pass.otpGeneratedAtMs) &&
+    pass.otpGeneratedAtMs > 0
+  ) {
+    return pass.otpGeneratedAtMs + GATE_OTP_TTL_MS;
+  }
+  return null;
+}
+
+export function isPassOtpActive(
+  pass:
+    | Pick<
+        ExhibitionPassDoc,
+        'scanStatus' | 'activeOtp' | 'gateOtp' | 'otpExpiresAt' | 'otpGeneratedAtMs' | 'gateVerificationStatus'
+      >
+    | null
+    | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!pass) return false;
+  const code = pass.activeOtp || pass.gateOtp;
+  if (pass.scanStatus !== 'otp_requested' || !code) return false;
+  if (pass.gateVerificationStatus === 'expired' || pass.gateVerificationStatus === 'cancelled') {
+    return false;
+  }
+  const expiresAt = resolvePassOtpExpiresAt(pass);
+  if (expiresAt === null) return false;
+  return nowMs < expiresAt;
+}
+
+export function getPassOtpRemainingMs(
+  pass:
+    | Pick<ExhibitionPassDoc, 'otpExpiresAt' | 'otpGeneratedAtMs'>
+    | null
+    | undefined,
+  nowMs = Date.now()
+): number {
+  const expiresAt = resolvePassOtpExpiresAt(pass);
+  if (expiresAt === null) return 0;
+  return Math.max(0, Math.min(GATE_OTP_TTL_MS, expiresAt - nowMs));
+}
+
+export function getPassOtpRemainingSeconds(
+  pass:
+    | Pick<ExhibitionPassDoc, 'otpExpiresAt' | 'otpGeneratedAtMs'>
+    | null
+    | undefined,
+  nowMs = Date.now()
+): number {
+  const ms = getPassOtpRemainingMs(pass, nowMs);
+  if (ms <= 0) return 0;
+  return Math.max(1, Math.ceil(ms / 1000));
+}
+
+export function readExpiredOtpKeys(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(LS_EXPIRED_GATE_OTP_KEYS);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+export function markOtpKeyExpired(key: string): void {
+  if (typeof window === 'undefined' || !key) return;
+  try {
+    const next = readExpiredOtpKeys();
+    next.add(key);
+    // Keep only the most recent 100 expired keys to stay tiny in localStorage
+    const compact = Array.from(next).slice(-100);
+    window.localStorage.setItem(LS_EXPIRED_GATE_OTP_KEYS, JSON.stringify(compact));
+  } catch {
+    // Ignore storage errors silently
+  }
+}
 
 const PASS_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -329,6 +419,29 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
     data.scanStatus === 'otp_requested' || data.scanStatus === 'verified'
       ? data.scanStatus
       : 'registered';
+  const rawOtp =
+    typeof data.activeOtp === 'string' && data.activeOtp
+      ? data.activeOtp
+      : typeof data.gateOtp === 'string' && data.gateOtp
+        ? data.gateOtp
+        : null;
+  const otpGeneratedAtMs =
+    typeof data.otpGeneratedAtMs === 'number' && Number.isFinite(data.otpGeneratedAtMs)
+      ? data.otpGeneratedAtMs
+      : undefined;
+  const otpExpiresAt =
+    typeof data.otpExpiresAt === 'number' && Number.isFinite(data.otpExpiresAt)
+      ? data.otpExpiresAt
+      : otpGeneratedAtMs
+        ? otpGeneratedAtMs + GATE_OTP_TTL_MS
+        : null;
+  const gateVerificationStatus =
+    data.gateVerificationStatus === 'requested' ||
+    data.gateVerificationStatus === 'verified' ||
+    data.gateVerificationStatus === 'expired' ||
+    data.gateVerificationStatus === 'cancelled'
+      ? data.gateVerificationStatus
+      : undefined;
 
   return {
     passId: String(data.passId || id).trim().toUpperCase(),
@@ -369,11 +482,16 @@ function mapDocToPass(id: string, data: Record<string, unknown>): ExhibitionPass
     notes: typeof data.notes === 'string' && data.notes ? data.notes : undefined,
     scanStatus: normalizedScanStatus,
     activeOtp:
-      normalizedScanStatus === 'otp_requested' && typeof data.activeOtp === 'string' && data.activeOtp
-        ? data.activeOtp
+      normalizedScanStatus === 'otp_requested' && gateVerificationStatus !== 'expired'
+        ? rawOtp
         : null,
-    otpGeneratedAtMs:
-      typeof data.otpGeneratedAtMs === 'number' ? data.otpGeneratedAtMs : undefined,
+    gateOtp:
+      normalizedScanStatus === 'otp_requested' && gateVerificationStatus !== 'expired'
+        ? rawOtp
+        : null,
+    otpGeneratedAtMs,
+    otpExpiresAt,
+    gateVerificationStatus,
     entries,
     entryHistory,
     verifiedFlagActive: Boolean(data.verifiedFlagActive),
@@ -403,7 +521,10 @@ function mapRegistrationToPassDoc(
     passId?: string;
     scanStatus?: ExhibitionPassDoc['scanStatus'];
     activeOtp?: string | null;
+    gateOtp?: string | null;
     otpGeneratedAtMs?: number;
+    otpExpiresAt?: number | null;
+    gateVerificationStatus?: ExhibitionPassDoc['gateVerificationStatus'];
     entries?: ExhibitionPassEntryLog[];
     verifiedFlagActive?: boolean;
     verifiedExpiresAt?: number;
@@ -416,6 +537,22 @@ function mapRegistrationToPassDoc(
     : regAny.scanStatus === 'otp_requested' || regAny.scanStatus === 'verified'
       ? regAny.scanStatus
       : 'registered';
+  const rawOtp =
+    typeof regAny.activeOtp === 'string' && regAny.activeOtp
+      ? regAny.activeOtp
+      : typeof regAny.gateOtp === 'string' && regAny.gateOtp
+        ? regAny.gateOtp
+        : null;
+  const otpGeneratedAtMs =
+    typeof regAny.otpGeneratedAtMs === 'number' && Number.isFinite(regAny.otpGeneratedAtMs)
+      ? regAny.otpGeneratedAtMs
+      : undefined;
+  const otpExpiresAt =
+    typeof regAny.otpExpiresAt === 'number' && Number.isFinite(regAny.otpExpiresAt)
+      ? regAny.otpExpiresAt
+      : otpGeneratedAtMs
+        ? otpGeneratedAtMs + GATE_OTP_TTL_MS
+        : null;
   return {
     passId,
     registrationId: reg.id,
@@ -442,12 +579,16 @@ function mapRegistrationToPassDoc(
     ...(reg.notes ? { notes: reg.notes } : {}),
     scanStatus,
     activeOtp:
-      scanStatus === 'otp_requested' && typeof regAny.activeOtp === 'string' && regAny.activeOtp
-        ? regAny.activeOtp
+      scanStatus === 'otp_requested' && regAny.gateVerificationStatus !== 'expired'
+        ? rawOtp
         : null,
-    ...(typeof regAny.otpGeneratedAtMs === 'number'
-      ? { otpGeneratedAtMs: regAny.otpGeneratedAtMs }
-      : {}),
+    gateOtp:
+      scanStatus === 'otp_requested' && regAny.gateVerificationStatus !== 'expired'
+        ? rawOtp
+        : null,
+    ...(typeof otpGeneratedAtMs === 'number' ? { otpGeneratedAtMs } : {}),
+    otpExpiresAt,
+    ...(regAny.gateVerificationStatus ? { gateVerificationStatus: regAny.gateVerificationStatus } : {}),
     entries: Array.isArray(regAny.entries) ? regAny.entries : [],
     verifiedFlagActive: Boolean(regAny.verifiedFlagActive),
     ...(typeof regAny.verifiedExpiresAt === 'number'
@@ -506,6 +647,32 @@ function mergePassRecords(
           : secondary.scanStatus === 'otp_requested'
             ? secondary.activeOtp || null
             : null,
+    gateOtp:
+      primary.scanStatus === 'verified' || secondary.scanStatus === 'verified'
+        ? null
+        : primary.scanStatus === 'otp_requested'
+          ? primary.gateOtp || primary.activeOtp || secondary.gateOtp || secondary.activeOtp || null
+          : secondary.scanStatus === 'otp_requested'
+            ? secondary.gateOtp || secondary.activeOtp || null
+            : null,
+    otpGeneratedAtMs:
+      primary.scanStatus === 'otp_requested'
+        ? primary.otpGeneratedAtMs ?? secondary.otpGeneratedAtMs
+        : secondary.scanStatus === 'otp_requested'
+          ? secondary.otpGeneratedAtMs ?? primary.otpGeneratedAtMs
+          : primary.otpGeneratedAtMs,
+    otpExpiresAt:
+      primary.scanStatus === 'verified' || secondary.scanStatus === 'verified'
+        ? null
+        : primary.scanStatus === 'otp_requested'
+          ? primary.otpExpiresAt ?? secondary.otpExpiresAt ?? null
+          : secondary.scanStatus === 'otp_requested'
+            ? secondary.otpExpiresAt ?? primary.otpExpiresAt ?? null
+            : null,
+    gateVerificationStatus:
+      primary.scanStatus === 'verified' || secondary.scanStatus === 'verified'
+        ? 'verified'
+        : primary.gateVerificationStatus || secondary.gateVerificationStatus,
   };
 }
 
@@ -1185,6 +1352,7 @@ export async function requestPassOtpAtGate(
 
   const uniqueOtp = generateUnique6DigitOtp(activeOtpSet);
   const nowMs = Date.now();
+  const otpExpiresAt = nowMs + GATE_OTP_TTL_MS;
   const nowIso = new Date(nowMs).toISOString();
 
   if (resolved.source === 'cloud') {
@@ -1192,7 +1360,10 @@ export async function requestPassOtpAtGate(
       await updateDoc(resolved.ref, {
         scanStatus: 'otp_requested',
         activeOtp: uniqueOtp,
+        gateOtp: uniqueOtp,
         otpGeneratedAtMs: nowMs,
+        otpExpiresAt,
+        gateVerificationStatus: 'requested',
         otpGeneratedAt: serverTimestamp(),
         updatedAtIso: nowIso,
         updatedAt: serverTimestamp(),
@@ -1206,7 +1377,10 @@ export async function requestPassOtpAtGate(
       ...resolved.data,
       scanStatus: 'otp_requested',
       activeOtp: uniqueOtp,
+      gateOtp: uniqueOtp,
       otpGeneratedAtMs: nowMs,
+      otpExpiresAt,
+      gateVerificationStatus: 'requested',
       updatedAtIso: nowIso,
     });
     return { pass: updated, otpSent: true };
@@ -1239,7 +1413,10 @@ export async function requestPassOtpAtGate(
           ...regs[idx],
           scanStatus: 'otp_requested',
           activeOtp: uniqueOtp,
+          gateOtp: uniqueOtp,
           otpGeneratedAtMs: nowMs,
+          otpExpiresAt,
+          gateVerificationStatus: 'requested',
         };
         await updateDoc(cateringRef, {
           'payload.exhibitionRegistrations': regs,
@@ -1257,7 +1434,10 @@ export async function requestPassOtpAtGate(
     ...resolved.mappedPass,
     scanStatus: 'otp_requested',
     activeOtp: uniqueOtp,
+    gateOtp: uniqueOtp,
     otpGeneratedAtMs: nowMs,
+    otpExpiresAt,
+    gateVerificationStatus: 'requested',
     updatedAtIso: nowIso,
   };
   return { pass: updatedMirror, otpSent: true };
@@ -1283,8 +1463,17 @@ export async function verifyPassOtpAtGate(
     throw new Error(`Pass "${cleanPassId}" not found.`);
   }
   const current = resolved.mappedPass;
-  if (current.scanStatus !== 'otp_requested' || !current.activeOtp) {
-    throw new Error('No active OTP request for this pass. Scan the QR code first to generate OTP.');
+  if (
+    current.scanStatus !== 'otp_requested' ||
+    !current.activeOtp ||
+    current.gateVerificationStatus === 'expired'
+  ) {
+    throw new Error('OTP Expired — Ask visitor to request a fresh code');
+  }
+  const expiresAt = resolvePassOtpExpiresAt(current);
+  if (expiresAt === null || Date.now() > expiresAt) {
+    void expirePassOtpInCloud(params.passId, fallbackPasses);
+    throw new Error('OTP Expired — Ask visitor to request a fresh code');
   }
   if (current.activeOtp !== cleanOtp) {
     throw new Error('Incorrect 6-digit OTP. Ask the visitor to check the live code below their QR.');
@@ -1311,6 +1500,9 @@ export async function verifyPassOtpAtGate(
         status: 'checked_in',
         scanStatus: 'verified',
         activeOtp: null,
+        gateOtp: null,
+        otpExpiresAt: null,
+        gateVerificationStatus: 'verified',
         entries: nextEntries,
         entryHistory: nextEntryHistory,
         verifiedFlagActive: true,
@@ -1351,6 +1543,9 @@ export async function verifyPassOtpAtGate(
             status: 'Checked In',
             scanStatus: 'verified',
             activeOtp: null,
+            gateOtp: null,
+            otpExpiresAt: null,
+            gateVerificationStatus: 'verified',
             entries: nextEntries,
             verifiedFlagActive: true,
             verifiedExpiresAt,
@@ -1373,6 +1568,9 @@ export async function verifyPassOtpAtGate(
     status: 'checked_in',
     scanStatus: 'verified',
     activeOtp: null,
+    gateOtp: null,
+    otpExpiresAt: null,
+    gateVerificationStatus: 'verified',
     entries: nextEntries,
     entryHistory: nextEntryHistory,
     verifiedFlagActive: true,
@@ -1380,6 +1578,68 @@ export async function verifyPassOtpAtGate(
     checkedInAt: nowIso,
     updatedAtIso: nowIso,
   };
+}
+
+export async function expirePassOtpInCloud(
+  passId: string,
+  fallbackPasses?: ExhibitionPassDoc[]
+): Promise<void> {
+  try {
+    const resolved = await resolveExhibitionPassDoc(passId, fallbackPasses);
+    if (!resolved) return;
+    const current = resolved.mappedPass;
+    const nowIso = new Date().toISOString();
+    if (resolved.source === 'cloud') {
+      await updateDoc(resolved.ref, {
+        scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
+        activeOtp: null,
+        gateOtp: null,
+        otpExpiresAt: null,
+        gateVerificationStatus: 'expired',
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    const cateringRef = doc(db, 'workspaceModules', 'catering');
+    const snap = await getDoc(cateringRef);
+    if (snap.exists()) {
+      const docData = snap.data() as {
+        payload?: {
+          exhibitionRegistrations?: Array<ExhibitionRegistration & Record<string, unknown>>;
+        };
+      };
+      const regs = Array.isArray(docData?.payload?.exhibitionRegistrations)
+        ? [...docData.payload!.exhibitionRegistrations!]
+        : [];
+      const targetId = resolved.cleanPassId.trim().toUpperCase();
+      const idx =
+        typeof resolved.cateringRegIndex === 'number' && resolved.cateringRegIndex < regs.length
+          ? resolved.cateringRegIndex
+          : regs.findIndex(
+              (r) =>
+                (r.linkedPassId || '').trim().toUpperCase() === targetId ||
+                (r.id || '').trim().toUpperCase() === targetId
+            );
+      if (idx >= 0) {
+        regs[idx] = {
+          ...regs[idx],
+          scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
+          activeOtp: null,
+          gateOtp: null,
+          otpExpiresAt: null,
+          gateVerificationStatus: 'expired',
+        };
+        await updateDoc(cateringRef, {
+          'payload.exhibitionRegistrations': regs,
+          updatedBy: auth.currentUser?.uid || 'visitor',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal: non-staff visitors may not hold update permission; localStorage guard still prevents re-opening
+  }
 }
 
 export async function resetPassOtpRequest(
@@ -1393,6 +1653,9 @@ export async function resetPassOtpRequest(
     await updateDoc(resolved.ref, {
       scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
       activeOtp: null,
+      gateOtp: null,
+      otpExpiresAt: null,
+      gateVerificationStatus: 'cancelled',
       updatedAtIso: new Date().toISOString(),
       updatedAt: serverTimestamp(),
     });
@@ -1420,6 +1683,9 @@ export async function resetPassOtpRequest(
         ...regs[idx],
         scanStatus: current.entries.length > 0 ? 'verified' : 'registered',
         activeOtp: null,
+        gateOtp: null,
+        otpExpiresAt: null,
+        gateVerificationStatus: 'cancelled',
       };
       await updateDoc(cateringRef, {
         'payload.exhibitionRegistrations': regs,

@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Flag, KeyRound, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, Clock, Flag, KeyRound, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
+  expirePassOtpInCloud,
+  GATE_OTP_TTL_MS,
+  getPassOtpRemainingMs,
+  isPassOtpActive,
   isPassVerifiedFlagActive,
+  markOtpKeyExpired,
+  readExpiredOtpKeys,
   readStoredMyPassIds,
   subscribeUserExhibitionPasses,
 } from '../../services/exhibitionPassService';
@@ -10,7 +16,7 @@ import { ExhibitionPassDoc } from '../../types/oms';
 import { VerifiedEntryFlagBadge } from './VerifiedEntryFlagBadge';
 
 function makeOtpKey(pass: ExhibitionPassDoc): string {
-  return `${pass.passId}:${pass.activeOtp || ''}:${pass.otpGeneratedAtMs || ''}`;
+  return `${pass.passId}:${pass.activeOtp || pass.gateOtp || ''}:${pass.otpGeneratedAtMs || ''}:${pass.otpExpiresAt || ''}`;
 }
 
 export function FloatingGateOtpPopup() {
@@ -18,10 +24,24 @@ export function FloatingGateOtpPopup() {
   const [passes, setPasses] = useState<ExhibitionPassDoc[]>([]);
   const [localPassIds, setLocalPassIds] = useState<string[]>(() => readStoredMyPassIds());
   const [activePopupPassId, setActivePopupPassId] = useState<string | null>(null);
-  const [popupPhase, setPopupPhase] = useState<'otp' | 'verified' | null>(null);
+  const [popupPhase, setPopupPhase] = useState<'otp' | 'verified' | 'expired' | null>(null);
   const [verifiedSnapshotPass, setVerifiedSnapshotPass] = useState<ExhibitionPassDoc | null>(null);
-  const dismissedOtpKeysRef = useRef<Set<string>>(new Set());
+  const [expiredSnapshotPass, setExpiredSnapshotPass] = useState<ExhibitionPassDoc | null>(null);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+
+  const dismissedOtpKeysRef = useRef<Set<string>>(readExpiredOtpKeys());
   const activeOtpKeyRef = useRef<string | null>(null);
+  const expiredCleanupSentRef = useRef<Set<string>>(new Set());
+  const closeTimerRef = useRef<number | null>(null);
+
+  // Clean up auto-dismiss timer on unmount
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Stay updated whenever a guest registers a pass in this browser
   useEffect(() => {
@@ -68,9 +88,26 @@ export function FloatingGateOtpPopup() {
     isAuthorizedAdmin,
   ]);
 
-  // Automatically open popup on scanStatus === 'otp_requested' & transition smoothly on 'verified'
+  // Silently clean up stale/expired OTP requests on load & open only truly active (<18s remaining) popups
   useEffect(() => {
-    // 1. If a popup is already open for a specific pass, watch for transition to 'verified'
+    const currentNow = Date.now();
+
+    // Sweep stale OTP records that already expired (or lack otpExpiresAt) so they never haunt reloads
+    passes.forEach((p) => {
+      if (p.scanStatus === 'otp_requested' && (p.activeOtp || p.gateOtp)) {
+        if (!isPassOtpActive(p, currentNow)) {
+          const staleKey = makeOtpKey(p);
+          dismissedOtpKeysRef.current.add(staleKey);
+          markOtpKeyExpired(staleKey);
+          if (!expiredCleanupSentRef.current.has(staleKey)) {
+            expiredCleanupSentRef.current.add(staleKey);
+            void expirePassOtpInCloud(p.passId, passes);
+          }
+        }
+      }
+    });
+
+    // 1. If a popup is already open for a specific pass, watch for transition to 'verified' or cancellation
     if (activePopupPassId && popupPhase === 'otp') {
       const tracked = passes.find((p) => p.passId === activePopupPassId);
       if (tracked) {
@@ -78,23 +115,29 @@ export function FloatingGateOtpPopup() {
           tracked.scanStatus === 'verified' &&
           (tracked.verifiedFlagActive || isPassVerifiedFlagActive(tracked))
         ) {
+          if (closeTimerRef.current !== null) {
+            window.clearTimeout(closeTimerRef.current);
+            closeTimerRef.current = null;
+          }
           setVerifiedSnapshotPass(tracked);
           setPopupPhase('verified');
           if (activeOtpKeyRef.current) {
             dismissedOtpKeysRef.current.add(activeOtpKeyRef.current);
+            markOtpKeyExpired(activeOtpKeyRef.current);
           }
           return;
         }
-        // If Admin regenerated a NEW OTP, keep popup open with the fresh OTP key
-        if (tracked.scanStatus === 'otp_requested' && tracked.activeOtp) {
+        // If Admin regenerated a NEW valid OTP, keep popup open with the fresh OTP key & expiry
+        if (isPassOtpActive(tracked, currentNow)) {
           const nextKey = makeOtpKey(tracked);
           if (nextKey !== activeOtpKeyRef.current) {
             activeOtpKeyRef.current = nextKey;
+            setNowTickMs(currentNow);
           }
           return;
         }
-        // If Admin cancelled the OTP request, close cleanly
-        if (tracked.scanStatus === 'registered') {
+        // If Admin cancelled or cleared the OTP request, close cleanly
+        if (tracked.scanStatus === 'registered' && !tracked.activeOtp && !tracked.gateOtp) {
           setActivePopupPassId(null);
           setPopupPhase(null);
           activeOtpKeyRef.current = null;
@@ -102,20 +145,22 @@ export function FloatingGateOtpPopup() {
       }
     }
 
-    // 2. Otherwise, check if ANY pass has an active un-dismissed OTP request
+    // 2. Otherwise, check if ANY pass has a currently valid (<18s) un-dismissed OTP request
     const pendingOtpPass = passes.find((p) => {
-      if (p.scanStatus !== 'otp_requested' || !p.activeOtp) return false;
+      if (!isPassOtpActive(p, currentNow)) return false;
       const key = makeOtpKey(p);
       return !dismissedOtpKeysRef.current.has(key);
     });
 
-    if (pendingOtpPass && popupPhase !== 'verified') {
+    if (pendingOtpPass && popupPhase !== 'verified' && popupPhase !== 'expired') {
       const key = makeOtpKey(pendingOtpPass);
       if (activePopupPassId !== pendingOtpPass.passId || activeOtpKeyRef.current !== key) {
         activeOtpKeyRef.current = key;
         setActivePopupPassId(pendingOtpPass.passId);
         setPopupPhase('otp');
         setVerifiedSnapshotPass(null);
+        setExpiredSnapshotPass(null);
+        setNowTickMs(currentNow);
       }
     }
   }, [passes, activePopupPassId, popupPhase]);
@@ -124,21 +169,72 @@ export function FloatingGateOtpPopup() {
     if (popupPhase === 'verified' && verifiedSnapshotPass) {
       return passes.find((p) => p.passId === verifiedSnapshotPass.passId) || verifiedSnapshotPass;
     }
+    if (popupPhase === 'expired' && expiredSnapshotPass) {
+      return expiredSnapshotPass;
+    }
     if (!activePopupPassId) return null;
     return passes.find((p) => p.passId === activePopupPassId) ?? null;
-  }, [activePopupPassId, passes, popupPhase, verifiedSnapshotPass]);
+  }, [activePopupPassId, passes, popupPhase, verifiedSnapshotPass, expiredSnapshotPass]);
+
+  // Smooth live 18s countdown tick driven strictly by otpExpiresAt (never resets on reload)
+  useEffect(() => {
+    if (popupPhase !== 'otp' || !activePass) return;
+
+    const checkTick = () => {
+      const now = Date.now();
+      setNowTickMs(now);
+      const remainingMs = getPassOtpRemainingMs(activePass, now);
+      if (remainingMs <= 0) {
+        const key = makeOtpKey(activePass);
+        dismissedOtpKeysRef.current.add(key);
+        markOtpKeyExpired(key);
+        if (!expiredCleanupSentRef.current.has(key)) {
+          expiredCleanupSentRef.current.add(key);
+          void expirePassOtpInCloud(activePass.passId, passes);
+        }
+        setExpiredSnapshotPass(activePass);
+        setPopupPhase('expired');
+        if (closeTimerRef.current !== null) {
+          window.clearTimeout(closeTimerRef.current);
+        }
+        closeTimerRef.current = window.setTimeout(() => {
+          setActivePopupPassId(null);
+          setPopupPhase(null);
+          setExpiredSnapshotPass(null);
+          activeOtpKeyRef.current = null;
+          closeTimerRef.current = null;
+        }, 850);
+      }
+    };
+
+    checkTick();
+    const intervalId = window.setInterval(checkTick, 250);
+    return () => window.clearInterval(intervalId);
+  }, [popupPhase, activePass, passes]);
 
   if (!popupPhase || !activePass) return null;
 
   const handleClose = () => {
-    if (popupPhase === 'otp' && activeOtpKeyRef.current) {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if ((popupPhase === 'otp' || popupPhase === 'expired') && activeOtpKeyRef.current) {
       dismissedOtpKeysRef.current.add(activeOtpKeyRef.current);
+      markOtpKeyExpired(activeOtpKeyRef.current);
     }
     setActivePopupPassId(null);
     setPopupPhase(null);
     setVerifiedSnapshotPass(null);
+    setExpiredSnapshotPass(null);
     activeOtpKeyRef.current = null;
   };
+
+  const remainingMs = popupPhase === 'expired' ? 0 : getPassOtpRemainingMs(activePass, nowTickMs);
+  const remainingSec = remainingMs <= 0 ? 0 : Math.min(18, Math.ceil(remainingMs / 1000));
+  const progressPct = Math.max(0, Math.min(100, (remainingMs / GATE_OTP_TTL_MS) * 100));
+  const isUrgent = remainingSec <= 5;
+  const isExpiredPhase = popupPhase === 'expired';
 
   const latestEntryIso =
     activePass.checkedInAt ||
@@ -150,7 +246,13 @@ export function FloatingGateOtpPopup() {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={popupPhase === 'verified' ? 'Entry Verified' : 'Gate Verification OTP'}
+      aria-label={
+        popupPhase === 'verified'
+          ? 'Entry Verified'
+          : isExpiredPhase
+            ? 'OTP Expired'
+            : 'Gate Verification OTP'
+      }
       className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#180B05]/75 backdrop-blur-sm p-4"
     >
       {popupPhase === 'verified' ? (
@@ -226,9 +328,22 @@ export function FloatingGateOtpPopup() {
               <X className="w-4 h-4" />
             </button>
 
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[11px] font-bold uppercase tracking-wider mb-2.5">
-              <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
-              <span>Gate Verification Requested</span>
+            <div className="flex flex-wrap items-center gap-2 mb-2.5 pr-8">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[11px] font-bold uppercase tracking-wider">
+                <span className="w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+                <span>Gate Verification Requested</span>
+              </div>
+
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold tabular-nums border transition-colors ${
+                  isUrgent
+                    ? 'bg-red-500/25 border-red-300/60 text-red-100'
+                    : 'bg-white/10 border-[#D4A359]/50 text-[#F5D8A8]'
+                }`}
+              >
+                <Clock className="w-3 h-3 shrink-0" />
+                <span>{isExpiredPhase ? '0s' : `${remainingSec}s`}</span>
+              </span>
             </div>
 
             <h2 className="text-lg sm:text-xl font-bold leading-tight">
@@ -264,13 +379,38 @@ export function FloatingGateOtpPopup() {
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>6-Digit Gate OTP</span>
               </p>
-              <div className="text-3xl sm:text-4xl font-mono font-extrabold tracking-[0.35em] pl-[0.35em] text-[#2C160C] tabular-nums select-all">
-                {activePass.activeOtp}
+              <div
+                className={`text-3xl sm:text-4xl font-mono font-extrabold tracking-[0.35em] pl-[0.35em] tabular-nums select-all transition-colors ${
+                  isExpiredPhase ? 'text-red-600/60 line-through' : 'text-[#2C160C]'
+                }`}
+              >
+                {isExpiredPhase ? 'EXPIRED' : activePass.activeOtp || activePass.gateOtp}
+              </div>
+
+              {/* Subtle Live 18s Countdown Indicator + Shrinking Progress Bar */}
+              <div className="mt-3.5 max-w-[220px] mx-auto space-y-1.5">
+                <p
+                  className={`text-[11px] font-semibold tabular-nums transition-colors ${
+                    isUrgent ? 'text-red-600' : 'text-[#8B5E2E]'
+                  }`}
+                >
+                  {isExpiredPhase ? 'OTP Expired' : `Expires in ${remainingSec}s`}
+                </p>
+                <div className="w-full h-1 rounded-full bg-[#C98E40]/20 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ease-linear ${
+                      isUrgent ? 'bg-red-600' : 'bg-[#C98E40]'
+                    }`}
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
               </div>
             </div>
 
             <p className="text-xs sm:text-sm font-medium text-[#5D4037] leading-relaxed max-w-xs">
-              Read this 6-digit OTP to the Gate Admin. This screen updates automatically the instant your entry is verified.
+              {isExpiredPhase
+                ? 'This verification code has expired. Please ask the Gate Admin for a fresh OTP.'
+                : 'Read this 6-digit OTP to the Gate Admin. This screen updates automatically the instant your entry is verified.'}
             </p>
 
             <button
@@ -278,7 +418,7 @@ export function FloatingGateOtpPopup() {
               onClick={handleClose}
               className="px-5 py-2 rounded-full border border-[#D7C2B9] text-xs font-semibold text-[#5D4037] hover:bg-[#FAF6F0] transition cursor-pointer"
             >
-              Minimize
+              {isExpiredPhase ? 'Close' : 'Minimize'}
             </button>
           </div>
         </div>
@@ -286,3 +426,4 @@ export function FloatingGateOtpPopup() {
     </div>
   );
 }
+

@@ -667,7 +667,10 @@ export interface ExhibitionPassDoc {
   notes?: string;
   scanStatus: ExhibitionPassScanStatus;
   activeOtp?: string | null;
+  gateOtp?: string | null;
   otpGeneratedAtMs?: number;
+  otpExpiresAt?: number | null;
+  gateVerificationStatus?: 'requested' | 'verified' | 'expired' | 'cancelled';
   entries: ExhibitionPassEntryLog[];
   entryHistory?: Array<{ timestamp: string; verifiedBy: string }>;
   verifiedFlagActive: boolean;
