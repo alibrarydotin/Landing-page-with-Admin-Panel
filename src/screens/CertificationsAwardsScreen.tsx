@@ -1,8 +1,9 @@
-import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useMemo, useRef, useState } from 'react';
 import { CentralMediaUploadDrawer } from '../components/media/CentralMediaUploadDrawer';
 import { PdfThumbnailPreview } from '../components/PdfThumbnailPreview';
+import { lazyWithRetry } from '../utils/chunkLoadRecovery';
 
-const PdfCredentialViewerModal = lazy(() =>
+const PdfCredentialViewerModal = lazyWithRetry(() =>
   import('../components/PdfCredentialViewerModal').then((m) => ({
     default: m.PdfCredentialViewerModal,
   }))

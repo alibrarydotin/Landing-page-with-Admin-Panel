@@ -383,7 +383,7 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
         {/* Scrollable Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-5">
           {/* Live Interactive Banner Preview */}
-          <div className="rounded-2xl overflow-hidden border border-[#D8B26E]/40 border-b-[#D8B26E]/50 shadow-lg">
+          <div className="rounded-none overflow-hidden border border-[#D8B26E]/40 border-b-[#D8B26E]/50 shadow-lg">
             {draft.showBanner ? (
               <div
                 className={`relative px-6 sm:px-8 flex items-end overflow-hidden transition-all group ${heightMeta.previewClass}`}

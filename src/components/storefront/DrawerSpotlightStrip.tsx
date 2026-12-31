@@ -301,32 +301,32 @@ export function DrawerSpotlightStrip({
         <button
           type="button"
           onClick={() => onNavigate(wx.route)}
-          className={`relative w-1/2 h-full px-3 py-2.5 flex items-center gap-2.5 text-left cursor-pointer overflow-hidden ${wx.bgClass}`}
+          className={`relative w-1/2 h-full px-2.5 py-2 flex items-center gap-2 text-left cursor-pointer overflow-hidden ${wx.bgClass}`}
         >
           <AtmosphericBackground stage={stage} />
-          <div className="relative z-10 w-9 h-9 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
-            <AnimatedWeatherSceneIcon stage={stage} className="w-7 h-7 shrink-0" />
+          <div className="relative z-10 w-8 h-8 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+            <AnimatedWeatherSceneIcon stage={stage} className="w-6 h-6 shrink-0" />
           </div>
           <div className="relative z-10 min-w-0 flex-1">
-            <div className="pr-8 flex items-center gap-1 text-[11px] font-bold text-[#F7DDA3] leading-none tabular-nums whitespace-nowrap overflow-hidden">
+            <div className="pr-7 flex items-center gap-1 text-[10px] font-bold text-[#F7DDA3] leading-none tabular-nums whitespace-nowrap overflow-hidden">
               <span>{Math.round(weather.tempC)}°C</span>
               <span aria-hidden="true" className="opacity-60">·</span>
-              <span>{wx.conditionLabel}</span>
-              <span aria-hidden="true" className="opacity-60">·</span>
-              <span>Renukoot</span>
+              <span className="truncate">{wx.conditionLabel}</span>
+              <span aria-hidden="true" className="opacity-60 shrink-0">·</span>
+              <span className="shrink-0">Renukoot</span>
             </div>
-            <div className="mt-1.5 flex items-center justify-between gap-1.5 min-w-0">
-              <span className="text-[12px] font-medium text-[#FFF9F0] leading-tight whitespace-nowrap truncate">
+            <div className="mt-1.5 flex items-center justify-between gap-1 min-w-0">
+              <span className="text-[11px] font-medium text-[#FFF9F0] leading-tight whitespace-nowrap truncate">
                 {wx.cravingLine}
               </span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#F3D79B] shrink-0" />
+              <ArrowRight className="w-3 h-3 text-[#F3D79B] shrink-0" />
             </div>
           </div>
         </button>
 
         {/* SLIDE 2: Occasional Festival Banner OR Active Offer */}
         <div
-          className="relative w-1/2 h-full px-3 py-2.5 flex items-center gap-2.5 overflow-hidden"
+          className="relative w-1/2 h-full px-2.5 py-2 flex items-center gap-2 overflow-hidden"
           style={{
             background: preset
               ? preset.bgGradient
@@ -342,32 +342,32 @@ export function DrawerSpotlightStrip({
             />
           )}
           <div
-            className="relative z-10 w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+            className="relative z-10 w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
             style={{
               backgroundColor: preset ? preset.badgeBg : 'rgba(243, 215, 155, 0.16)',
               borderColor: preset ? preset.borderColor : 'rgba(243, 215, 155, 0.4)',
               color: preset ? preset.accentColor : '#F5D88A',
             }}
           >
-            {liveBanner ? <Sparkles className="w-4 h-4" /> : <Tag className="w-4 h-4" />}
+            {liveBanner ? <Sparkles className="w-3.5 h-3.5" /> : <Tag className="w-3.5 h-3.5" />}
           </div>
-          <div className="relative z-10 min-w-0 flex-1 pr-5">
+          <div className="relative z-10 min-w-0 flex-1 pr-1">
             <button
               type="button"
               onClick={() => onNavigate(liveBanner ? liveBanner.targetRoute : activeOffer.route)}
               className="block w-full text-left cursor-pointer min-w-0"
             >
               <span
-                className="block text-[11px] font-bold uppercase tracking-[0.08em] leading-none truncate"
+                className="block text-[10px] font-bold uppercase tracking-[0.06em] leading-none truncate"
                 style={{ color: preset ? preset.badgeText : '#F7DDA3' }}
               >
                 {liveBanner && preset ? preset.eyebrow : 'ACTIVE OFFER'}
               </span>
-              <span className="mt-1 flex items-center gap-1.5 min-w-0">
-                <span className="text-[12px] font-semibold text-[#FFF9F0] leading-tight truncate">
+              <span className="mt-1 flex items-center gap-1 min-w-0">
+                <span className="text-[11px] font-semibold text-[#FFF9F0] leading-tight truncate">
                   {liveBanner ? liveBanner.title : activeOffer.title}
                 </span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#F3D79B] shrink-0" />
+                <ArrowRight className="w-3 h-3 text-[#F3D79B] shrink-0" />
               </span>
             </button>
           </div>
@@ -379,16 +379,16 @@ export function DrawerSpotlightStrip({
                 handleCopyCode(promoCode);
               }}
               aria-label={`Copy promo code ${promoCode}`}
-              className="relative z-10 mt-3.5 inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#F5D88A]/55 bg-black/30 hover:bg-black/45 text-[11px] font-mono font-bold text-[#FFF3CE] shrink-0 cursor-pointer transition-colors"
+              className="relative z-10 mt-3 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-[#F5D88A]/55 bg-black/30 hover:bg-black/45 text-[10px] font-mono font-bold text-[#FFF3CE] shrink-0 cursor-pointer transition-colors"
             >
               {isCopied ? (
                 <>
-                  <Check className="w-3 h-3 text-emerald-300" />
+                  <Check className="w-2.5 h-2.5 text-emerald-300" />
                   <span>Copied</span>
                 </>
               ) : (
                 <>
-                  <Copy className="w-3 h-3 text-[#F5D88A]" />
+                  <Copy className="w-2.5 h-2.5 text-[#F5D88A]" />
                   <span>{promoCode}</span>
                 </>
               )}

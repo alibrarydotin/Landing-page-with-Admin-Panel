@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary, ModuleErrorBoundary } from './components/ErrorBoundary';
+import { lazyWithRetry } from './utils/chunkLoadRecovery';
 import { ScreenSuspenseFallback } from './components/ScreenSuspenseFallback';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { OmsProvider, useOms } from './context/OmsContext';
@@ -42,97 +43,97 @@ import {
   stripImageCacheBustParam,
 } from './utils/smartCloudDedupe';
 
-const LayoutShell = lazy(() =>
+const LayoutShell = lazyWithRetry(() =>
   import('./components/LayoutShell').then((m) => ({ default: m.LayoutShell }))
 );
-const CampaignModal = lazy(() =>
+const CampaignModal = lazyWithRetry(() =>
   import('./components/CampaignModal').then((m) => ({ default: m.CampaignModal }))
 );
-const OrderDetailDrawer = lazy(() =>
+const OrderDetailDrawer = lazyWithRetry(() =>
   import('./components/OrderDetailDrawer').then((m) => ({ default: m.OrderDetailDrawer }))
 );
-const AdminLoginScreen = lazy(() =>
+const AdminLoginScreen = lazyWithRetry(() =>
   import('./screens/AdminLoginScreen').then((m) => ({ default: m.AdminLoginScreen }))
 );
-const BrochuresShowcaseScreen = lazy(() =>
+const BrochuresShowcaseScreen = lazyWithRetry(() =>
   import('./screens/BrochuresShowcaseScreen').then((m) => ({ default: m.BrochuresShowcaseScreen }))
 );
-const WeddingInviteScreen = lazy(() =>
+const WeddingInviteScreen = lazyWithRetry(() =>
   import('./screens/WeddingInviteScreen').then((m) => ({ default: m.WeddingInviteScreen }))
 );
-const OverviewScreen = lazy(() =>
+const OverviewScreen = lazyWithRetry(() =>
   import('./screens/OverviewScreen').then((m) => ({ default: m.OverviewScreen }))
 );
-const OrdersKitchenScreen = lazy(() =>
+const OrdersKitchenScreen = lazyWithRetry(() =>
   import('./screens/OrdersKitchenScreen').then((m) => ({ default: m.OrdersKitchenScreen }))
 );
-const ProductsPricingScreen = lazy(() =>
+const ProductsPricingScreen = lazyWithRetry(() =>
   import('./screens/ProductsPricingScreen').then((m) => ({ default: m.ProductsPricingScreen }))
 );
-const PosBillingScreen = lazy(() =>
+const PosBillingScreen = lazyWithRetry(() =>
   import('./screens/PosBillingScreen').then((m) => ({ default: m.PosBillingScreen }))
 );
-const BulkEventsScreen = lazy(() =>
+const BulkEventsScreen = lazyWithRetry(() =>
   import('./screens/BulkEventsScreen').then((m) => ({ default: m.BulkEventsScreen }))
 );
-const BhojanMenuStudioScreen = lazy(() =>
+const BhojanMenuStudioScreen = lazyWithRetry(() =>
   import('./screens/BhojanMenuStudioScreen').then((m) => ({ default: m.BhojanMenuStudioScreen }))
 );
-const CakeStudioAdminScreen = lazy(() =>
+const CakeStudioAdminScreen = lazyWithRetry(() =>
   import('./screens/CakeStudioAdminScreen').then((m) => ({ default: m.CakeStudioAdminScreen }))
 );
-const FoodExhibitionAdminScreen = lazy(() =>
+const FoodExhibitionAdminScreen = lazyWithRetry(() =>
   import('./screens/FoodExhibitionAdminScreen').then((m) => ({ default: m.FoodExhibitionAdminScreen }))
 );
-const TopPicksReviewsScreen = lazy(() =>
+const TopPicksReviewsScreen = lazyWithRetry(() =>
   import('./screens/TopPicksReviewsScreen').then((m) => ({ default: m.TopPicksReviewsScreen }))
 );
-const CustomersLoyaltyScreen = lazy(() =>
+const CustomersLoyaltyScreen = lazyWithRetry(() =>
   import('./screens/CustomersLoyaltyScreen').then((m) => ({ default: m.CustomersLoyaltyScreen }))
 );
-const InventoryRecipesScreen = lazy(() =>
+const InventoryRecipesScreen = lazyWithRetry(() =>
   import('./screens/InventoryRecipesScreen').then((m) => ({ default: m.InventoryRecipesScreen }))
 );
-const MarketingScreen = lazy(() =>
+const MarketingScreen = lazyWithRetry(() =>
   import('./screens/MarketingScreen').then((m) => ({ default: m.MarketingScreen }))
 );
-const ReportsAnalyticsScreen = lazy(() =>
+const ReportsAnalyticsScreen = lazyWithRetry(() =>
   import('./screens/ReportsAnalyticsScreen').then((m) => ({ default: m.ReportsAnalyticsScreen }))
 );
-const BranchesScreen = lazy(() =>
+const BranchesScreen = lazyWithRetry(() =>
   import('./screens/BranchesScreen').then((m) => ({ default: m.BranchesScreen }))
 );
-const PlannerChatScreen = lazy(() =>
+const PlannerChatScreen = lazyWithRetry(() =>
   import('./screens/PlannerChatScreen').then((m) => ({ default: m.PlannerChatScreen }))
 );
-const ApiLicenseVaultScreen = lazy(() =>
+const ApiLicenseVaultScreen = lazyWithRetry(() =>
   import('./screens/ApiLicenseVaultScreen').then((m) => ({ default: m.ApiLicenseVaultScreen }))
 );
-const CertificationsAwardsScreen = lazy(() =>
+const CertificationsAwardsScreen = lazyWithRetry(() =>
   import('./screens/CertificationsAwardsScreen').then((m) => ({ default: m.CertificationsAwardsScreen }))
 );
-const ServicesStatusScreen = lazy(() =>
+const ServicesStatusScreen = lazyWithRetry(() =>
   import('./screens/ServicesStatusScreen').then((m) => ({ default: m.ServicesStatusScreen }))
 );
-const PageBuilderStudioScreen = lazy(() =>
+const PageBuilderStudioScreen = lazyWithRetry(() =>
   import('./screens/PageBuilderStudioScreen').then((m) => ({ default: m.PageBuilderStudioScreen }))
 );
-const SettingsRolesScreen = lazy(() =>
+const SettingsRolesScreen = lazyWithRetry(() =>
   import('./screens/SettingsRolesScreen').then((m) => ({ default: m.SettingsRolesScreen }))
 );
-const VendorsVenuesScreen = lazy(() =>
+const VendorsVenuesScreen = lazyWithRetry(() =>
   import('./screens/VendorsVenuesScreen').then((m) => ({ default: m.VendorsVenuesScreen }))
 );
-const QuotationsPaymentsScreen = lazy(() =>
+const QuotationsPaymentsScreen = lazyWithRetry(() =>
   import('./screens/QuotationsPaymentsScreen').then((m) => ({ default: m.QuotationsPaymentsScreen }))
 );
-const MediaLibraryScreen = lazy(() =>
+const MediaLibraryScreen = lazyWithRetry(() =>
   import('./screens/MediaLibraryScreen').then((m) => ({ default: m.MediaLibraryScreen }))
 );
-const BrochuresAdminScreen = lazy(() =>
+const BrochuresAdminScreen = lazyWithRetry(() =>
   import('./screens/BrochuresAdminScreen').then((m) => ({ default: m.BrochuresAdminScreen }))
 );
-const AttendanceScreen = lazy(() =>
+const AttendanceScreen = lazyWithRetry(() =>
   import('./screens/AttendanceScreen').then((m) => ({ default: m.AttendanceScreen }))
 );
 

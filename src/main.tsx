@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { registerServiceWorker } from './utils/pwaManager';
+import { installGlobalChunkErrorHandlers } from './utils/chunkLoadRecovery';
 
 // Tier 1 Google Maps Platform quota & auth failure listener (module root before React render)
 (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
@@ -17,6 +18,7 @@ console.error = (...args: unknown[]) => {
   }
 };
 
+installGlobalChunkErrorHandlers();
 registerServiceWorker();
 
 createRoot(document.getElementById('root')!).render(<App />);

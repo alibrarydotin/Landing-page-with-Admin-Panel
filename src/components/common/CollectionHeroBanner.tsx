@@ -93,7 +93,7 @@ export const CollectionHeroBanner: React.FC<CollectionHeroBannerProps> = ({
 
   return (
     <div
-      className={`mx-0 mt-0 md:mx-6 md:mt-4 relative rounded-none rounded-b-2xl md:rounded-2xl overflow-hidden border-0 border-b border-b-[#D8B26E]/45 md:border md:border-[#D8B26E]/40 md:border-b-[#D8B26E]/50 shadow-md md:shadow-lg group px-4 sm:px-6 md:px-9 flex items-end ${heightClass} ${className}`}
+      className={`w-full mx-0 mt-0 relative rounded-none overflow-hidden border-0 border-b border-b-[#D8B26E]/45 shadow-md group px-4 sm:px-6 md:px-9 flex items-end ${heightClass} ${className}`}
     >
       {/* Ken Burns slow-motion slideshow layers */}
       {slides.length > 0 ? (

@@ -14,7 +14,6 @@ import {
   LayoutGrid,
   MapPin,
   PhoneCall,
-  Search,
   ShoppingBag,
   Sparkles,
   Star,
@@ -154,9 +153,6 @@ export function StorefrontHeader({
   void resolveCustomPages;
   void getButtonInlineStyle;
 
-  const resolvedHeaderLogo = resolveSlotLogoInfo(settings.theme, 'landingHeader');
-  const logoSrc = resolvedHeaderLogo.src;
-
   const desktopRedBrandLogoSrc =
     resolveBrandCircleIconCandidates(settings)[0] || '/icons/icon-512.png';
 
@@ -221,21 +217,21 @@ export function StorefrontHeader({
       {/* ============================================================
           MOBILE TOP HEADER (< 768px) — COMPACT NATIVE APP BAR
           ============================================================ */}
-      <div className="md:hidden w-full px-3 h-14 flex items-center justify-between gap-2">
+      <div className="md:hidden w-full px-3.5 h-14 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer text-left"
+          className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
         >
           <img
-            src={logoSrc}
+            src={desktopRedBrandLogoSrc}
             alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
             referrerPolicy="no-referrer"
-            className="h-8 w-8 rounded-full object-cover border border-[#D7C2B9]/80 bg-white shrink-0"
+            className="w-9 h-9 rounded-full object-contain bg-white ring-1 ring-[#D8B26E]/60 shrink-0"
           />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0">
             <span
-              className="block font-display text-[15px] font-bold tracking-tight leading-none whitespace-nowrap truncate"
+              className="block font-display text-[16px] font-bold tracking-tight leading-none whitespace-nowrap"
               style={{
                 color: settings.theme.primaryColor,
                 fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
@@ -243,14 +239,14 @@ export function StorefrontHeader({
             >
               {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
             </span>
-            <span className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] font-medium text-[#7D6557] leading-none whitespace-nowrap max-w-full truncate">
+            <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[#7D6557] leading-none whitespace-nowrap">
               <MapPin className="w-2.5 h-2.5 text-[#A5374F] shrink-0" aria-hidden="true" />
-              <span className="truncate">Renukoot Flagship</span>
+              <span>Renukoot Flagship</span>
             </span>
           </div>
         </button>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {!isAdminPreview && (() => {
             const appBranding = resolveAppBranding(settings);
             return (
@@ -275,43 +271,24 @@ export function StorefrontHeader({
 
           <button
             type="button"
-            onClick={() => handleNav('catalogue-hub')}
-            aria-label="Search collections and services"
-            className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors shrink-0 cursor-pointer ${
-              activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
-                ? 'bg-[#411902] text-[#F3D79B]'
-                : 'text-[#2C1810] hover:bg-[#F5E9DC]'
-            }`}
+            onClick={onOpenAccount}
+            aria-label={displayName ? `Account: ${displayName}` : 'Sign in or open account'}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 cursor-pointer transition-colors"
           >
-            <Search className="w-[18px] h-[18px]" aria-hidden="true" />
-          </button>
-
-          {onOpenEventBasket && (
-            <button
-              type="button"
-              onClick={onOpenEventBasket}
-              aria-label={`Open Event Plan (${eventBasketCount})`}
-              className="relative inline-flex items-center justify-center w-9 h-9 rounded-full text-[#2C1810] hover:bg-[#F5E9DC] transition-colors shrink-0 cursor-pointer"
-            >
-              <CalendarPlus className="w-[18px] h-[18px]" aria-hidden="true" />
-              {eventBasketCount > 0 && (
-                <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#A5374F] text-white text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-white">
-                  {eventBasketCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onOpenCart}
-            aria-label={`Open Cart (${cartCount})`}
-            className="relative inline-flex items-center justify-center w-9 h-9 rounded-full text-[#2C1810] hover:bg-[#F5E9DC] transition-colors shrink-0 cursor-pointer"
-          >
-            <ShoppingBag className="w-[18px] h-[18px]" aria-hidden="true" />
-            {cartCount > 0 && (
-              <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#411902] text-[#F3D79B] text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-white">
-                {cartCount}
+            {customerAvatar || storefrontAccount?.avatarUrl ? (
+              <img
+                src={customerAvatar || storefrontAccount?.avatarUrl}
+                alt={displayName || 'Profile'}
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-full object-cover ring-1 ring-[#D8B26E]/70 shrink-0"
+              />
+            ) : displayName ? (
+              <span className="w-9 h-9 rounded-full bg-[#4A1525] text-[#F3D79B] text-xs font-bold flex items-center justify-center ring-1 ring-[#D8B26E]/70 shrink-0">
+                {displayName.charAt(0).toUpperCase()}
+              </span>
+            ) : (
+              <span className="w-9 h-9 rounded-full border border-[#E2D2C4] bg-white hover:bg-[#FAF3E8] flex items-center justify-center shrink-0">
+                <User className="w-[18px] h-[18px] text-[#7A1C2E]" aria-hidden="true" />
               </span>
             )}
           </button>
@@ -358,7 +335,7 @@ export function StorefrontHeader({
             src={desktopRedBrandLogoSrc}
             alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
             referrerPolicy="no-referrer"
-            className="w-9 h-9 rounded-full object-cover ring-1 ring-[#D8B26E]/60 shrink-0"
+            className="w-9 h-9 rounded-full object-contain bg-white ring-1 ring-[#D8B26E]/60 shrink-0"
           />
           <span
             className="font-serif text-lg lg:text-xl font-bold tracking-tight text-[#2C1810] whitespace-nowrap"
@@ -608,26 +585,26 @@ export function StorefrontHeader({
         />
 
         {/* Slide-Over Panel */}
-        <div className="relative z-10 w-[min(94vw,380px)] h-full bg-[#FDF9F3] border-l border-[#E6D5C3] shadow-2xl flex flex-col">
+        <div className="relative z-10 w-[82%] max-w-[310px] h-full bg-[#FDF9F3] border-l border-[#E6D5C3] shadow-2xl flex flex-col">
           {/* Compact Pinned Royal Velvet Brand Bar */}
-          <div className="relative overflow-hidden bg-gradient-to-br from-[#2B0E14] via-[#3D151D] to-[#230B10] text-[#FAF3E8] px-3.5 sm:px-4 pb-2.5 shrink-0 oms-safe-top">
+          <div className="relative overflow-hidden bg-gradient-to-br from-[#2B0E14] via-[#3D151D] to-[#230B10] text-[#FAF3E8] px-3.5 pb-2.5 shrink-0 oms-safe-top">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute -top-10 -right-10 w-36 h-36 rounded-full bg-[#D8B26E]/15 blur-2xl"
             />
             <div className="relative z-10 pt-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div className="w-10 h-10 rounded-full p-0.5 bg-gradient-to-tr from-[#B8893E] via-[#F3D79B] to-[#9E7028] shadow-md shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <div className="w-9 h-9 rounded-full p-0.5 bg-gradient-to-tr from-[#B8893E] via-[#F3D79B] to-[#9E7028] shadow-md shrink-0">
                   <img
                     src={resolvedMobileSidebarLogo.src}
                     alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full rounded-full object-cover bg-[#230B10]"
+                    className="w-full h-full rounded-full object-contain bg-[#230B10]"
                   />
                 </div>
                 <div className="min-w-0 flex-1">
                   <span
-                    className="block font-serif text-[18px] sm:text-[19px] font-bold tracking-tight text-[#FFF9F0] leading-tight whitespace-nowrap"
+                    className="block font-serif text-[16.5px] font-bold tracking-tight text-[#FFF9F0] leading-tight whitespace-nowrap truncate"
                     style={{
                       fontFamily: `"${settings.theme.displayFont || 'Playfair Display'}", Georgia, serif`,
                     }}
@@ -636,7 +613,7 @@ export function StorefrontHeader({
                   </span>
                   <span
                     data-brand-eyebrow="true"
-                    className="block text-[9.5px] min-[400px]:text-[10.5px] font-semibold tracking-[0.06em] min-[400px]:tracking-[0.1em] uppercase text-[#E5C687] mt-0.5 whitespace-nowrap"
+                    className="block text-[8.5px] font-semibold tracking-[0.04em] uppercase text-[#E5C687] mt-0.5 whitespace-nowrap truncate"
                   >
                     RENUKOOT · GELATO &amp; CELEBRATIONS
                   </span>
@@ -656,7 +633,7 @@ export function StorefrontHeader({
           {/* Unified Smooth-Scrolling Drawer Body (Spotlight + Quick Actions + Menu + Showcase + Footer) */}
           <div className="flex-1 overflow-y-auto overscroll-contain">
             {/* Compact Auto-Rotating Spotlight Strip inside Royal Velvet Cap */}
-            <div className="relative overflow-hidden bg-gradient-to-b from-[#2A0E14] to-[#230B10] px-3.5 sm:px-4 pt-1 pb-3 border-b border-[#D8B26E]/40">
+            <div className="relative overflow-hidden bg-gradient-to-b from-[#2A0E14] to-[#230B10] px-3.5 pt-1 pb-3 border-b border-[#D8B26E]/40">
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -bottom-10 -left-8 w-28 h-28 rounded-full bg-[#A5374F]/20 blur-2xl"
@@ -669,11 +646,11 @@ export function StorefrontHeader({
               </div>
             </div>
 
-            {/* Sleek Compact Horizontal Quick-Action Pill-Cards (44px, rounded-[12px] to avoid @theme --radius-xl: 24px capsule) */}
+            {/* Sleek Compact Horizontal Quick-Action Pill-Cards (42px, rounded-[12px] to avoid @theme --radius-xl: 24px capsule) */}
             <div
               className={`px-3.5 py-2.5 border-b border-[#E8D8C8] bg-[#FDF8F2] grid ${
                 onOpenEventBasket ? 'grid-cols-3' : 'grid-cols-2'
-              } gap-2`}
+              } gap-1.5`}
             >
               <button
                 type="button"
@@ -681,10 +658,10 @@ export function StorefrontHeader({
                   setMobileMenuOpen(false);
                   onOpenAccount();
                 }}
-                className="h-11 rounded-[12px] px-2 bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] text-[#2C1810] shadow-xs flex items-center justify-center gap-1.5 text-xs font-bold tracking-wide whitespace-nowrap transition-colors cursor-pointer min-w-0"
+                className="h-10 rounded-[12px] px-1.5 bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] text-[#2C1810] shadow-xs flex items-center justify-center gap-1 text-[11px] font-bold tracking-tight whitespace-nowrap transition-colors cursor-pointer min-w-0"
               >
-                <User className="w-[15px] h-[15px] text-[#9F1239] shrink-0" />
-                <span className="truncate max-w-[68px]">
+                <User className="w-3.5 h-3.5 text-[#9F1239] shrink-0" />
+                <span className="truncate">
                   {displayName ? displayName.toUpperCase() : 'ACCOUNT'}
                 </span>
               </button>
@@ -696,11 +673,11 @@ export function StorefrontHeader({
                     setMobileMenuOpen(false);
                     onOpenEventBasket();
                   }}
-                  className="h-11 rounded-[12px] px-2 bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] text-[#2C1810] shadow-xs flex items-center justify-center gap-1.5 text-xs font-bold tracking-wide whitespace-nowrap transition-colors cursor-pointer min-w-0"
+                  className="h-10 rounded-[12px] px-1.5 bg-white hover:bg-[#FAF3E8] border border-[#E6D3BE] text-[#2C1810] shadow-xs flex items-center justify-center gap-1 text-[11px] font-bold tracking-tight whitespace-nowrap transition-colors cursor-pointer min-w-0"
                 >
-                  <CalendarHeart className="w-[15px] h-[15px] text-[#B45309] shrink-0" />
+                  <CalendarHeart className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
                   <span>Plan</span>
-                  <span className="px-1.5 py-0.5 text-[10px] leading-none font-bold rounded-full bg-[#F5E6CE] text-[#78350F] tabular-nums shrink-0">
+                  <span className="px-1 py-0.5 text-[9.5px] leading-none font-bold rounded-full bg-[#F5E6CE] text-[#78350F] tabular-nums shrink-0">
                     {eventBasketCount}
                   </span>
                 </button>
@@ -712,18 +689,18 @@ export function StorefrontHeader({
                   setMobileMenuOpen(false);
                   onOpenCart();
                 }}
-                className="h-11 rounded-[12px] px-2 bg-gradient-to-r from-[#3B171E] to-[#260D12] border border-[#D8B26E]/60 text-[#FFF9F0] shadow-sm hover:brightness-105 flex items-center justify-center gap-1.5 text-xs font-bold tracking-wide whitespace-nowrap transition-all cursor-pointer min-w-0"
+                className="h-10 rounded-[12px] px-1.5 bg-gradient-to-r from-[#3B171E] to-[#260D12] border border-[#D8B26E]/60 text-[#FFF9F0] shadow-sm hover:brightness-105 flex items-center justify-center gap-1 text-[11px] font-bold tracking-tight whitespace-nowrap transition-all cursor-pointer min-w-0"
               >
-                <ShoppingBag className="w-[15px] h-[15px] text-[#F3D79B] shrink-0" />
+                <ShoppingBag className="w-3.5 h-3.5 text-[#F3D79B] shrink-0" />
                 <span>Cart</span>
-                <span className="px-1.5 py-0.5 text-[10px] leading-none font-extrabold rounded-full bg-[#E5C17B] text-[#230B10] tabular-nums shrink-0">
+                <span className="px-1 py-0.5 text-[9.5px] leading-none font-extrabold rounded-full bg-[#E5C17B] text-[#230B10] tabular-nums shrink-0">
                   {cartCount}
                 </span>
               </button>
             </div>
 
             {/* Structured Menu Items + Featured Showcase Cards */}
-            <nav className="px-3 py-2 space-y-0.5">
+            <nav className="px-3.5 py-2 space-y-0.5">
               {NAV_LINKS.filter((l) => l.route !== 'catalogue-hub').map((item) => {
                 const active =
                   activeRoute === item.route ||
@@ -739,26 +716,26 @@ export function StorefrontHeader({
                     key={item.route}
                     type="button"
                     onClick={() => handleNav(item.route)}
-                    className={`w-full py-2 px-3 rounded-xl flex items-center justify-between gap-2.5 transition-colors cursor-pointer text-left ${
+                    className={`w-full py-2 px-2.5 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer text-left ${
                       active
                         ? 'bg-[#3B1D14] text-white shadow-xs'
                         : 'text-[#2C1810] hover:bg-[#F5E9DC]/70'
                     }`}
                   >
-                  <span className="flex items-center gap-3 min-w-0 flex-1">
+                  <span className="flex items-center gap-2.5 min-w-0 flex-1">
                     <span
-                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                         active
                           ? 'bg-white/15 text-[#F5D8A8]'
                           : 'bg-[#F5E9DC] text-[#5C3A2E]'
                       }`}
                     >
-                      <Icon className="w-[18px] h-[18px]" />
+                      <Icon className="w-4 h-4" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5 min-w-0">
                         <span
-                          className={`font-semibold text-[15px] leading-tight truncate ${
+                          className={`font-semibold text-[14px] leading-tight truncate ${
                             active ? 'text-white' : 'text-[#2C1810]'
                           }`}
                         >
@@ -778,7 +755,7 @@ export function StorefrontHeader({
                         )}
                       </span>
                       <span
-                        className={`block text-[11px] leading-snug truncate mt-0.5 ${
+                        className={`block text-[10.5px] leading-snug truncate mt-0.5 ${
                           active ? 'text-white/75' : 'text-[#8A7265]'
                         }`}
                       >
@@ -796,42 +773,42 @@ export function StorefrontHeader({
             })}
 
             {/* Featured Showcase Cards */}
-            <div className="pt-3 mt-2 border-t border-[#E6D5C3]/70 space-y-2.5 pb-1">
-              <p className="px-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#8A7265]">
+            <div className="pt-3 mt-2 border-t border-[#E6D5C3]/70 space-y-2 pb-1">
+              <p className="px-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#8A7265]">
                 Digital Showcase
               </p>
 
               <button
                 type="button"
                 onClick={() => handleNav('catalogue-hub')}
-                className={`w-full rounded-2xl p-3.5 border transition-all cursor-pointer flex items-center justify-between gap-3 text-left ${
+                className={`w-full rounded-2xl p-3 border transition-all cursor-pointer flex items-center justify-between gap-2.5 text-left ${
                   activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
                     ? 'border-[#3B1D14] bg-[#3B1D14] text-white shadow-sm'
                     : 'border-[#D8B26E]/60 bg-gradient-to-r from-[#FDF6EC] to-[#F7E8D4] hover:from-[#FBF0E0] hover:to-[#F3DFC4] text-[#2C1810]'
                 }`}
               >
-                <span className="flex items-center gap-3 min-w-0">
+                <span className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                       activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
                         ? 'bg-white/15 text-[#F5D8A8]'
                         : 'bg-[#3B1D14] text-[#F5D8A8] shadow-xs'
                     }`}
                   >
-                    <LayoutGrid className="w-[18px] h-[18px]" />
+                    <LayoutGrid className="w-4 h-4" />
                   </span>
                   <span className="min-w-0">
-                    <span className="flex items-center gap-1.5 font-semibold text-sm leading-tight truncate">
+                    <span className="flex items-center gap-1 font-semibold text-[13px] leading-tight truncate">
                       <span>Browse Full Catalogue</span>
                       {activeNoticeCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] font-mono text-[#A5374F] bg-[#FFF2F5] px-1.5 py-0.5 rounded-full">
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[#A5374F] bg-[#FFF2F5] px-1.5 py-0.5 rounded-full">
                           <Clock className="w-2.5 h-2.5" />
                           {activeNoticeCount}
                         </span>
                       )}
                     </span>
                     <span
-                      className={`block text-[11px] leading-snug truncate mt-0.5 ${
+                      className={`block text-[10.5px] leading-snug truncate mt-0.5 ${
                         activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
                           ? 'text-white/75'
                           : 'text-[#8A7265]'
@@ -858,17 +835,17 @@ export function StorefrontHeader({
                     setMobileMenuOpen(false);
                     onOpenBrochures();
                   }}
-                  className="w-full rounded-2xl p-3.5 border border-[#D8B26E]/60 bg-gradient-to-r from-[#FDF6EC] to-[#F7E8D4] hover:from-[#FBF0E0] hover:to-[#F3DFC4] text-[#2C1810] transition-all cursor-pointer flex items-center justify-between gap-3 text-left"
+                  className="w-full rounded-2xl p-3 border border-[#D8B26E]/60 bg-gradient-to-r from-[#FDF6EC] to-[#F7E8D4] hover:from-[#FBF0E0] hover:to-[#F3DFC4] text-[#2C1810] transition-all cursor-pointer flex items-center justify-between gap-2.5 text-left"
                 >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <span className="w-10 h-10 rounded-xl bg-[#5C3A2E] text-[#FDF6EC] flex items-center justify-center shrink-0 shadow-xs">
-                      <BookOpen className="w-[18px] h-[18px]" />
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-9 h-9 rounded-xl bg-[#5C3A2E] text-[#FDF6EC] flex items-center justify-center shrink-0 shadow-xs">
+                      <BookOpen className="w-4 h-4" />
                     </span>
                     <span className="min-w-0">
-                      <span className="block font-semibold text-sm leading-tight truncate">
+                      <span className="block font-semibold text-[13px] leading-tight truncate">
                         Brochures &amp; Catalogs
                       </span>
-                      <span className="block text-[11px] leading-snug text-[#8A7265] truncate mt-0.5">
+                      <span className="block text-[10.5px] leading-snug text-[#8A7265] truncate mt-0.5">
                         3D interactive lookbooks
                       </span>
                     </span>

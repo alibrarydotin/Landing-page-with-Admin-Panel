@@ -20,16 +20,17 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { MenuThumbnail } from '../components/MenuThumbnail';
+import { lazyWithRetry } from '../utils/chunkLoadRecovery';
 
-const BarcodeStickerModal = lazy(() =>
+const BarcodeStickerModal = lazyWithRetry(() =>
   import('../components/BarcodeStickerModal').then((m) => ({
     default: m.BarcodeStickerModal,
   }))
 );
-const PcPrinterManagerModal = lazy(() =>
+const PcPrinterManagerModal = lazyWithRetry(() =>
   import('../components/PcPrinterManagerModal').then((m) => ({
     default: m.PcPrinterManagerModal,
   }))

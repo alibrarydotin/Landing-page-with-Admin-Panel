@@ -605,7 +605,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
   };
 
   return (
-    <section className="max-w-7xl mx-auto w-full px-0 md:px-6 lg:px-8 pt-0 pb-24 md:py-8 space-y-7 md:space-y-10 overflow-x-hidden">
+    <section className="max-w-7xl mx-auto w-full px-0 md:px-6 lg:px-8 pt-0 pb-12 md:py-8 space-y-7 md:space-y-10 overflow-x-hidden">
       {/* Top Breadcrumb & Summary */}
       <div className="hidden md:flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-[#6E5B4F]">
@@ -696,7 +696,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
 
       {/* Luxury Editorial Hero */}
       <div
-        className={`group relative overflow-hidden rounded-none rounded-b-2xl md:rounded-[20px] border-0 border-b md:border shadow-md md:shadow-xl ${heroPaddingClass} px-4 sm:px-6 md:px-10 py-7 md:py-12`}
+        className={`group relative w-full overflow-hidden rounded-none border-0 border-b shadow-md ${heroPaddingClass} px-4 sm:px-6 md:px-10 py-7 md:py-12`}
         style={{
           borderColor: hexToRgba(hero.accentColor, 0.35),
           backgroundColor: hero.gradientStart,

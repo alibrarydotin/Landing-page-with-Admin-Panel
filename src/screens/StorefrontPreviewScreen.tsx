@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StorefrontFooter } from '../components/StorefrontFooter';
+import { lazyWithRetry } from '../utils/chunkLoadRecovery';
 
-const PdfCredentialViewerModal = lazy(() =>
+const PdfCredentialViewerModal = lazyWithRetry(() =>
   import('../components/PdfCredentialViewerModal').then((m) => ({
     default: m.PdfCredentialViewerModal,
   }))
@@ -1874,7 +1875,7 @@ export function StorefrontPreviewScreen({
             onContactSupport={() => navigateRoute('contact')}
           />
         ) : activeRoute === 'custom-page' && activeCustomPage ? (
-          <section className="max-w-7xl mx-auto w-full px-0 md:px-6 lg:px-8 pt-0 pb-24 md:py-8 overflow-x-hidden">
+          <section className="max-w-7xl mx-auto w-full px-0 md:px-6 lg:px-8 pt-0 pb-12 md:py-8 overflow-x-hidden">
             {activeMasterPage?.slug === 'invitations-stationery' && (
               <div className="mx-4 md:mx-0 mt-4 md:mt-0 mb-4 md:mb-6 rounded-2xl border border-[#DFBA77]/80 bg-gradient-to-r from-[#2A0B14] via-[#4D1424] to-[#6B1A30] text-[#FFF9F0] p-4 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
                 <div className="space-y-1 max-w-2xl">
@@ -2171,60 +2172,12 @@ export function StorefrontPreviewScreen({
         />
       )}
 
-      {/* Native Mobile Sticky Bottom App Bar (Active Plan / Cart Summary) */}
-      {(eventBasket.length > 0 || cartCount > 0) && (
-        <div
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pt-2 pb-2 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E5D4C8] shadow-[0_-8px_24px_-12px_rgba(44,24,16,0.28)] oms-safe-bottom"
-          role="region"
-          aria-label="Plan and cart summary"
-        >
-          <div className="flex items-center gap-2">
-            {eventBasket.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setEventBasketOpen(true)}
-                className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#411902] active:scale-[0.99] text-[#FFF8F0] flex items-center justify-between gap-2 text-xs font-semibold shadow-sm cursor-pointer"
-              >
-                <span className="truncate tabular-nums">
-                  {eventBasket.length} {eventBasket.length === 1 ? 'Item' : 'Items'} in Plan
-                </span>
-                <span className="shrink-0 text-[#F3D79B] font-bold whitespace-nowrap">
-                  View Plan →
-                </span>
-              </button>
-            )}
-            {cartCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setCartOpen(true)}
-                className={`min-h-[46px] px-4 rounded-xl active:scale-[0.99] flex items-center justify-between gap-2 text-xs font-semibold shadow-sm cursor-pointer ${
-                  eventBasket.length > 0
-                    ? 'bg-[#A5374F] text-white shrink-0'
-                    : 'flex-1 bg-[#A5374F] text-white'
-                }`}
-              >
-                <span className="tabular-nums whitespace-nowrap">
-                  {eventBasket.length > 0
-                    ? `Cart (${cartCount})`
-                    : `${cartCount} ${cartCount === 1 ? 'Item' : 'Items'} in Cart`}
-                </span>
-                {eventBasket.length === 0 && (
-                  <span className="shrink-0 font-bold whitespace-nowrap">View Cart →</span>
-                )}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Clean Toast Notification */}
       {visibleToast && (
         <div
           role="status"
           aria-live="polite"
-          className={`fixed right-4 md:right-5 z-50 px-5 py-3 rounded-full bg-[#411902] text-white text-xs font-semibold shadow-xl border border-[#FEB693]/35 max-w-[calc(100vw-2rem)] ${
-            eventBasket.length > 0 || cartCount > 0 ? 'bottom-20 md:bottom-5' : 'bottom-5'
-          }`}
+          className="fixed bottom-5 right-4 md:right-5 z-50 px-5 py-3 rounded-full bg-[#411902] text-white text-xs font-semibold shadow-xl border border-[#FEB693]/35 max-w-[calc(100vw-2rem)]"
         >
           {visibleToast}
         </div>

@@ -459,7 +459,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                   <img
                     src={resolveVersionedImageUrl(settings.theme.brandLogoUrl)}
                     alt="One More Scoop"
-                    className="h-8 w-8 rounded-lg object-cover border border-black/10"
+                    className="h-8 w-auto max-w-[96px] rounded-md object-contain border border-black/10 bg-white p-0.5 shrink-0"
                   />
                 ) : (
                   <div

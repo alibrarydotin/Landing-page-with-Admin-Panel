@@ -299,7 +299,7 @@ export function LayoutShell({
                     onError={() => setLogoError(true)}
                     className={
                       adminLogoShape === 'circle'
-                        ? 'w-full h-full object-cover rounded-full'
+                        ? 'w-full h-full object-contain rounded-full'
                         : 'w-full h-full object-contain'
                     }
                   />

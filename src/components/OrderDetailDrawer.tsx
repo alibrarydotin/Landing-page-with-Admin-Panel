@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyWithRetry } from '../utils/chunkLoadRecovery';
 import { Lock, Timer } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
@@ -27,7 +28,7 @@ import {
 } from './OrderItemThumbnail';
 import { resolveOrderItemCakeSpec } from '../utils/customerCakeStorage';
 import { OrderDateTimeBadge } from './OrderDateTimeBadge';
-const PcPrinterManagerModal = lazy(() =>
+const PcPrinterManagerModal = lazyWithRetry(() =>
   import('./PcPrinterManagerModal').then((m) => ({
     default: m.PcPrinterManagerModal,
   }))

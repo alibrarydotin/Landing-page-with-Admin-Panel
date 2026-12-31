@@ -73,7 +73,7 @@ export function CinematicHeroCarousel({
   headline,
   compact = false,
   fullBleed = false,
-  borderRadius = '24px',
+  borderRadius = '0px',
   beforeHeadline,
   children,
 }: CinematicHeroCarouselProps) {
@@ -136,7 +136,7 @@ export function CinematicHeroCarousel({
 
   return (
     <section
-      className={`relative overflow-hidden text-white shadow-sm select-none flex flex-col ${
+      className={`relative overflow-hidden rounded-none text-white shadow-sm select-none flex flex-col ${
         compact
           ? 'min-h-[210px] p-4'
           : fullBleed
@@ -144,7 +144,7 @@ export function CinematicHeroCarousel({
             : 'min-h-[340px] sm:min-h-[400px] p-6 sm:p-10'
       }`}
       style={{
-        borderRadius,
+        borderRadius: '0px',
         background: `linear-gradient(135deg, ${theme.primaryColor} 0%, ${theme.secondaryColor} 100%)`,
       }}
       onMouseEnter={() => {
