@@ -1,4 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, ScanFace, Search, X } from 'lucide-react';
 import { ModuleErrorBoundary } from './ErrorBoundary';
 import { ScreenSuspenseFallback } from './ScreenSuspenseFallback';
@@ -140,6 +141,10 @@ export function LayoutShell({
   const [outletMenuOpen, setOutletMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileHeaderMenuOpen, setMobileHeaderMenuOpen] = useState(false);
+  const [mobileHeaderMenuPos, setMobileHeaderMenuPos] = useState<{ top: number; right: number }>({
+    top: 60,
+    right: 12,
+  });
   const [customPagesExpanded, setCustomPagesExpanded] = useState(false);
   const [customPageFilter, setCustomPageFilter] = useState('');
   const [masterCatalogue, setMasterCatalogue] = useState<MasterCatalogueSnapshot>(() =>
@@ -147,6 +152,8 @@ export function LayoutShell({
   );
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const mobileHeaderMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileHeaderMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const mobileHeaderMenuPortalRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const unsub = subscribeMasterCatalogue({ publishedOnly: false }, setMasterCatalogue);
@@ -163,16 +170,48 @@ export function LayoutShell({
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (dropdownRef.current && !dropdownRef.current.contains(target)) {
         setOutletMenuOpen(false);
       }
-      if (mobileHeaderMenuRef.current && !mobileHeaderMenuRef.current.contains(e.target as Node)) {
+      const insideTrigger = mobileHeaderMenuRef.current?.contains(target);
+      const insidePortal = mobileHeaderMenuPortalRef.current?.contains(target);
+      if (!insideTrigger && !insidePortal) {
+        setMobileHeaderMenuOpen(false);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setOutletMenuOpen(false);
         setMobileHeaderMenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!mobileHeaderMenuOpen) return;
+    const updatePosition = () => {
+      const rect = mobileHeaderMenuButtonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setMobileHeaderMenuPos({
+        top: Math.max(12, Math.round(rect.bottom + 8)),
+        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+      });
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [mobileHeaderMenuOpen]);
 
   const currentOutletLabel =
     selectedOutletId === 'all'
@@ -742,8 +781,20 @@ export function LayoutShell({
           {/* Mobile (<640px) Compact Expandable Quick Actions Menu */}
           <div className="relative sm:hidden shrink-0" ref={mobileHeaderMenuRef}>
             <button
+              ref={mobileHeaderMenuButtonRef}
               type="button"
-              onClick={() => setMobileHeaderMenuOpen((v) => !v)}
+              onClick={() => {
+                if (!mobileHeaderMenuOpen) {
+                  const rect = mobileHeaderMenuButtonRef.current?.getBoundingClientRect();
+                  if (rect) {
+                    setMobileHeaderMenuPos({
+                      top: Math.max(12, Math.round(rect.bottom + 8)),
+                      right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+                    });
+                  }
+                }
+                setMobileHeaderMenuOpen((v) => !v);
+              }}
               aria-expanded={mobileHeaderMenuOpen}
               aria-haspopup="menu"
               aria-label="Open quick actions menu"
@@ -757,107 +808,123 @@ export function LayoutShell({
               )}
             </button>
 
-            {mobileHeaderMenuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 mt-2 w-60 rounded-2xl bg-light-surface-container-lowest border border-light-outline-variant/70 shadow-xl py-1.5 z-50"
-              >
-                {allowedModulesForActiveRole.includes('storefront-preview') && (
-                  <>
+            {mobileHeaderMenuOpen &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                <>
+                  {/* Transparent click-catcher so tapping outside never leaks through to the storefront header */}
+                  <div
+                    aria-hidden="true"
+                    className="fixed inset-0 z-[9998] bg-transparent"
+                    onClick={() => setMobileHeaderMenuOpen(false)}
+                  />
+                  <div
+                    ref={mobileHeaderMenuPortalRef}
+                    role="menu"
+                    style={{
+                      top: `${mobileHeaderMenuPos.top}px`,
+                      right: `${mobileHeaderMenuPos.right}px`,
+                    }}
+                    className="fixed z-[9999] min-w-[215px] max-w-[calc(100vw-24px)] rounded-2xl bg-white border border-[#E6DCD2] shadow-2xl py-1.5 opacity-100"
+                  >
+                    {allowedModulesForActiveRole.includes('storefront-preview') && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMobileHeaderMenuOpen(false);
+                            openStorefrontSection('home');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-[#2C1810] hover:bg-[#FAF3E8] cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
+                            web
+                          </span>
+                          <span>Landing Page</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMobileHeaderMenuOpen(false);
+                            openStorefrontSection('account');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-[#2C1810] hover:bg-[#FAF3E8] cursor-pointer"
+                        >
+                          {storefrontAccount?.avatarUrl ? (
+                            <img
+                              src={storefrontAccount.avatarUrl}
+                              alt={storefrontAccount.name}
+                              className="w-5 h-5 rounded-full object-cover shrink-0"
+                            />
+                          ) : (
+                            <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
+                              account_circle
+                            </span>
+                          )}
+                          <span className="truncate">
+                            {storefrontAccount
+                              ? `${storefrontAccount.name.split(' ')[0]}'s Profile`
+                              : 'User Profile'}
+                          </span>
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => {
                         setMobileHeaderMenuOpen(false);
-                        openStorefrontSection('home');
+                        setQuickChatChannel(
+                          pendingDirectivesForMe.length > 0 ? 'owner-directives' : 'all-team'
+                        );
+                        setQuickChatOpen(true);
                       }}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-[#2C1810] hover:bg-[#FAF3E8] cursor-pointer"
                     >
-                      <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
-                        web
-                      </span>
-                      <span>Landing Page</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setMobileHeaderMenuOpen(false);
-                        openStorefrontSection('account');
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
-                    >
-                      {storefrontAccount?.avatarUrl ? (
-                        <img
-                          src={storefrontAccount.avatarUrl}
-                          alt={storefrontAccount.name}
-                          className="w-5 h-5 rounded-full object-cover shrink-0"
-                        />
-                      ) : (
+                      <span className="flex items-center gap-2.5">
                         <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
-                          account_circle
+                          {pendingDirectivesForMe.length > 0 ? 'notifications_active' : 'forum'}
+                        </span>
+                        <span>Team Chat</span>
+                      </span>
+                      {pendingDirectivesForMe.length > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-light-secondary text-white font-mono text-[11px] font-bold">
+                          {pendingDirectivesForMe.length}
                         </span>
                       )}
-                      <span>
-                        {storefrontAccount
-                          ? `${storefrontAccount.name.split(' ')[0]}'s Profile`
-                          : 'User Profile'}
-                      </span>
                     </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileHeaderMenuOpen(false);
-                    setQuickChatChannel(
-                      pendingDirectivesForMe.length > 0 ? 'owner-directives' : 'all-team'
-                    );
-                    setQuickChatOpen(true);
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-light-on-surface hover:bg-light-surface-container-low cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <span className="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">
-                      {pendingDirectivesForMe.length > 0 ? 'notifications_active' : 'forum'}
-                    </span>
-                    <span>Team Chat</span>
-                  </span>
-                  {pendingDirectivesForMe.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-light-secondary text-white font-mono text-[11px] font-bold">
-                      {pendingDirectivesForMe.length}
-                    </span>
-                  )}
-                </button>
-                <div className="my-1 border-t border-light-outline-variant/40" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileHeaderMenuOpen(false);
-                    setIsCampaignModalOpen(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-bold text-light-primary hover:bg-light-surface-container-low cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    campaign
-                  </span>
-                  <span>+ New Campaign</span>
-                </button>
-                {activeModule === 'attendance' && (
-                  <>
-                    <div className="my-1 border-t border-light-outline-variant/40" />
-                    <div className="px-3.5 py-2 flex items-center gap-2 text-[11px] text-light-on-surface-variant">
-                      <span className="material-symbols-outlined text-[16px] text-light-primary shrink-0" aria-hidden="true">
-                        {isOutletLocked ? 'lock' : 'storefront'}
+                    <div className="my-1 border-t border-[#EFE3D5]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileHeaderMenuOpen(false);
+                        setIsCampaignModalOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-bold text-light-primary hover:bg-[#FAF3E8] cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        campaign
                       </span>
-                      <span className="truncate font-medium">{currentOutletLabel}</span>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+                      <span>+ New Campaign</span>
+                    </button>
+                    {activeModule === 'attendance' && (
+                      <>
+                        <div className="my-1 border-t border-[#EFE3D5]" />
+                        <div className="px-3.5 py-2 flex items-center gap-2 text-[11px] text-[#574238]">
+                          <span className="material-symbols-outlined text-[16px] text-light-primary shrink-0" aria-hidden="true">
+                            {isOutletLocked ? 'lock' : 'storefront'}
+                          </span>
+                          <span className="truncate font-medium">{currentOutletLabel}</span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>,
+                document.body
+              )}
           </div>
 
           <div className={`${activeModule === 'attendance' ? 'hidden sm:flex' : 'flex'} flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-1.5 sm:gap-2.5 w-full xl:w-auto min-w-0`}>

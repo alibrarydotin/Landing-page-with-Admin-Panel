@@ -7,6 +7,11 @@ import { IMG_CAKE, IMG_COFFEE, IMG_PASTA, IMG_TRUFFLE, IMG_WAFFLE } from '../dat
 import { DietaryTag, MenuCategory, MenuItem } from '../types/oms';
 import { validateAndProcessProductImage } from '../utils/imageUpload';
 import { validateExternalMediaUrl } from '../utils/mediaUrlValidator';
+import {
+  ensureMenuImageOnCloud,
+  isPublicCloudHttpsUrl,
+  uploadMenuImageFileToCloud,
+} from '../utils/menuCloudImageHelper';
 import { downloadMenuCatalogA4ReportPdf } from '../utils/pdfReportEngine';
 import { parseYouTubeVideo } from '../utils/youtube';
 
@@ -55,10 +60,10 @@ export function ProductsPricingScreen() {
     deleteDietaryTag,
     toggleMenuItemAvailability,
     toggleMenuItemBestSeller,
-    updateMenuItem,
     updateMenuItemImage,
-    addMenuItem,
     deleteMenuItem,
+    replaceAllMenuItems,
+    syncMenuToCloudNow,
     showToast,
   } = useOms();
 
@@ -69,6 +74,17 @@ export function ProductsPricingScreen() {
   const [isAdding, setIsAdding] = useState(false);
   const [showTaxonomyManager, setShowTaxonomyManager] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [syncingAllImages, setSyncingAllImages] = useState(false);
+  const [syncStatusMessage, setSyncStatusMessage] = useState<{
+    tone: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+  const [isSavingItem, setIsSavingItem] = useState(false);
+
+  const unsyncedImageCount = useMemo(
+    () => menuItems.filter((m) => !isPublicCloudHttpsUrl(m.image)).length,
+    [menuItems]
+  );
 
   const activeOutlet = useMemo(
     () =>
@@ -213,13 +229,28 @@ export function ProductsPricingScreen() {
 
     if (!file || !targetId) return;
 
+    const targetItem = menuItems.find((m) => m.id === targetId);
     setProcessingCardId(targetId);
     try {
       const processed = await validateAndProcessProductImage(file);
-      updateMenuItemImage(targetId, processed.dataUrl);
+      void processed;
+      const uploaded = await uploadMenuImageFileToCloud({
+        file,
+        itemTitle: targetItem?.name || file.name,
+        forceFreshUpload: true,
+        sectionTitle: 'Menu & Product Catalogue',
+      });
+      updateMenuItemImage(targetId, uploaded.url);
+      setSyncStatusMessage({
+        tone: 'success',
+        text: `Uploaded "${targetItem?.name || 'product'}" image to ${uploaded.provider} and synced to Cloud Firestore.`,
+      });
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'Please select a valid PNG or JPEG image file.';
+        err instanceof Error
+          ? err.message
+          : 'Could not upload image to Cloud Storage. Please sign in as Admin and try again.';
+      setSyncStatusMessage({ tone: 'error', text: msg });
       showToast(msg);
     } finally {
       setProcessingCardId(null);
@@ -233,13 +264,23 @@ export function ProductsPricingScreen() {
     setIsProcessingModalImage(true);
     try {
       const processed = await validateAndProcessProductImage(file);
-      setFormImage(processed.dataUrl);
+      const uploaded = await uploadMenuImageFileToCloud({
+        file,
+        itemTitle: formName.trim() || editingItem?.name || file.name,
+        forceFreshUpload: Boolean(editingItem),
+        sectionTitle: 'Menu & Product Catalogue',
+      });
+      setFormImage(uploaded.url);
+      setFormImageUrlDraft(uploaded.url);
       setFormImageMeta(
-        `${processed.format} · ${processed.width}×${processed.height}px · ${processed.sizeKb} KB`
+        `${uploaded.provider} · ${processed.width}×${processed.height}px · Cloud HTTPS`
       );
+      showToast(`Uploaded image to ${uploaded.provider}`);
     } catch (err) {
       setImageError(
-        err instanceof Error ? err.message : 'Please choose a valid PNG or JPEG image file.'
+        err instanceof Error
+          ? err.message
+          : 'Cloud upload failed. Please make sure you are signed in as Google Admin.'
       );
     } finally {
       setIsProcessingModalImage(false);
@@ -271,48 +312,189 @@ export function ProductsPricingScreen() {
     showToast(`Product image updated via ${check.providerLabel} URL`);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSyncAllImagesToCloud = async () => {
+    if (syncingAllImages) return;
+    setSyncingAllImages(true);
+    setSyncStatusMessage(null);
+    try {
+      let uploadedCount = 0;
+      const failedNames: string[] = [];
+      const repairedItems: MenuItem[] = [];
+
+      for (const item of menuItems) {
+        if (isPublicCloudHttpsUrl(item.image)) {
+          repairedItems.push(item);
+          continue;
+        }
+        const sourceCandidate =
+          item.image?.trim() || DEFAULT_IMAGE_BY_CATEGORY[item.category] || IMG_TRUFFLE;
+        try {
+          const resolved = await ensureMenuImageOnCloud({
+            imageUrl: sourceCandidate,
+            itemTitle: item.name,
+            forceFreshUpload: false,
+            sectionTitle: 'Menu & Product Catalogue',
+          });
+          if (resolved.uploaded) uploadedCount += 1;
+          repairedItems.push({ ...item, image: resolved.url });
+        } catch (err) {
+          failedNames.push(item.name);
+          repairedItems.push(item);
+          console.error(`Failed syncing image for "${item.name}":`, err);
+        }
+      }
+
+      replaceAllMenuItems(repairedItems);
+      const syncRes = await syncMenuToCloudNow(repairedItems);
+      if (!syncRes.ok) {
+        setSyncStatusMessage({
+          tone: syncRes.requiresGoogleSignIn ? 'warning' : 'error',
+          text:
+            syncRes.error ||
+            'Failed to publish repaired menu to Cloud Firestore. Please check your Google Admin login.',
+        });
+        showToast(syncRes.error || 'Firestore sync failed');
+        return;
+      }
+
+      if (failedNames.length > 0) {
+        const preview = failedNames.slice(0, 3).join(', ');
+        setSyncStatusMessage({
+          tone: 'warning',
+          text: `Synced ${uploadedCount} image(s) to cloud and saved menu to Firestore. ${failedNames.length} item(s) could not be uploaded automatically: ${preview}${failedNames.length > 3 ? '...' : ''}.`,
+        });
+        showToast(`Synced ${uploadedCount} image(s); ${failedNames.length} need manual re-upload.`);
+      } else {
+        setSyncStatusMessage({
+          tone: 'success',
+          text:
+            uploadedCount > 0
+              ? `All done! Uploaded ${uploadedCount} menu image(s) to Cloud Storage and synced workspaceModules/menu to Firestore for all customers.`
+              : 'All menu product images are already public https:// cloud URLs and synced to Firestore.',
+        });
+        showToast(
+          uploadedCount > 0
+            ? `Uploaded & synced ${uploadedCount} menu image(s) to Cloud Firestore!`
+            : 'All menu images are synced to Cloud Firestore.'
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to sync menu images right now.';
+      setSyncStatusMessage({ tone: 'error', text: msg });
+      showToast(msg);
+    } finally {
+      setSyncingAllImages(false);
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isProcessingModalImage) return;
+    if (isProcessingModalImage || isSavingItem) return;
     const trimmedYt = formPromoYoutubeUrl.trim();
     if (trimmedYt && !parseYouTubeVideo(trimmedYt)) {
       setYoutubeError('Valid YouTube link daalein (watch?v=, youtu.be/ ya shorts/).');
       return;
     }
     setYoutubeError(null);
-    const numericPrice = Math.max(20, Number(formPrice) || 200);
-    const numericPrep = Math.max(1, Number(formPrepMins) || 5);
-    const selectedDietary = formDietary.length > 0 ? formDietary : ['Pure Veg'];
+    setImageError(null);
+    setIsSavingItem(true);
 
-    if (isAdding) {
-      addMenuItem({
-        name: formName.trim(),
-        category: formCategory,
-        price: numericPrice,
-        unitLabel: formUnit.trim() || 'Serving',
-        description: formDesc.trim() || 'Handcrafted artisanal dish prepared fresh to order.',
-        image: formImage ?? DEFAULT_IMAGE_BY_CATEGORY[formCategory],
-        dietary: selectedDietary,
-        available: true,
-        prepMins: numericPrep,
-        popular: false,
-        promoYoutubeUrl: trimmedYt || undefined,
-      });
-      closeModal();
-    } else if (editingItem) {
-      updateMenuItem({
-        ...editingItem,
-        name: formName.trim(),
-        category: formCategory,
-        price: numericPrice,
-        unitLabel: formUnit.trim(),
-        description: formDesc.trim(),
-        dietary: selectedDietary,
-        prepMins: numericPrep,
-        image: formImage,
-        promoYoutubeUrl: trimmedYt || undefined,
-      });
-      closeModal();
+    try {
+      const itemTitle = formName.trim() || 'menu-item';
+      const numericPrice = Math.max(20, Number(formPrice) || 200);
+      const numericPrep = Math.max(1, Number(formPrepMins) || 5);
+      const selectedDietary = formDietary.length > 0 ? formDietary : ['Pure Veg'];
+
+      // Guarantee every saved menu image is a permanent public https:// URL
+      let finalImageUrl: string | undefined = formImage?.trim() || undefined;
+      if (!finalImageUrl && isAdding) {
+        finalImageUrl = DEFAULT_IMAGE_BY_CATEGORY[formCategory];
+      }
+      if (finalImageUrl && !isPublicCloudHttpsUrl(finalImageUrl)) {
+        try {
+          const uploaded = await ensureMenuImageOnCloud({
+            imageUrl: finalImageUrl,
+            itemTitle,
+            forceFreshUpload: false,
+            sectionTitle: 'Menu & Product Catalogue',
+          });
+          finalImageUrl = uploaded.url;
+        } catch (err) {
+          setImageError(
+            err instanceof Error
+              ? `Cloud image upload required before saving: ${err.message}`
+              : 'Could not upload product image to Cloud Storage. Please sign in as Admin and retry.'
+          );
+          return;
+        }
+      }
+
+      if (isAdding) {
+        const added: MenuItem = {
+          id: `menu-${Date.now()}`,
+          name: itemTitle,
+          category: formCategory,
+          price: numericPrice,
+          unitLabel: formUnit.trim() || 'Serving',
+          description: formDesc.trim() || 'Handcrafted artisanal dish prepared fresh to order.',
+          image: finalImageUrl,
+          dietary: selectedDietary,
+          available: true,
+          prepMins: numericPrep,
+          popular: false,
+          promoYoutubeUrl: trimmedYt || undefined,
+        };
+        const nextList = [added, ...menuItems.filter((m) => m.id !== added.id)];
+        replaceAllMenuItems(nextList);
+        const res = await syncMenuToCloudNow(nextList);
+        if (!res.ok) {
+          setSyncStatusMessage({
+            tone: res.requiresGoogleSignIn ? 'warning' : 'error',
+            text: res.error || 'Item saved locally, but failed to publish to Cloud Firestore.',
+          });
+          showToast(res.error || 'Saved locally — Firestore sync failed');
+        } else {
+          setSyncStatusMessage({
+            tone: 'success',
+            text: `Published "${added.name}" with cloud image URL to Firestore for all customers.`,
+          });
+          showToast(`Added & published "${added.name}" to Cloud Firestore`);
+        }
+        closeModal();
+      } else if (editingItem) {
+        const updated: MenuItem = {
+          ...editingItem,
+          name: itemTitle,
+          category: formCategory,
+          price: numericPrice,
+          unitLabel: formUnit.trim(),
+          description: formDesc.trim(),
+          dietary: selectedDietary,
+          prepMins: numericPrep,
+          image: finalImageUrl,
+          promoYoutubeUrl: trimmedYt || undefined,
+        };
+        const nextList = menuItems.map((m) => (m.id === updated.id ? updated : m));
+        replaceAllMenuItems(nextList);
+        const res = await syncMenuToCloudNow(nextList);
+        if (!res.ok) {
+          setSyncStatusMessage({
+            tone: res.requiresGoogleSignIn ? 'warning' : 'error',
+            text: res.error || 'Changes saved locally, but failed to publish to Cloud Firestore.',
+          });
+          showToast(res.error || 'Saved locally — Firestore sync failed');
+        } else {
+          setSyncStatusMessage({
+            tone: 'success',
+            text: `Updated "${updated.name}" and synced to Cloud Firestore for all customers.`,
+          });
+          showToast(`Saved & synced "${updated.name}" to Cloud Firestore`);
+        }
+        closeModal();
+      }
+    } finally {
+      setIsSavingItem(false);
     }
   };
 
@@ -441,6 +623,29 @@ export function ProductsPricingScreen() {
 
           <button
             type="button"
+            disabled={syncingAllImages}
+            onClick={() => void handleSyncAllImagesToCloud()}
+            title="Scan menu items for local/missing/Base64 images, upload them to ImageKit/Cloudinary, and sync workspaceModules/menu to Firestore"
+            className={`inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-full border font-label text-label-md transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer ${
+              unsyncedImageCount > 0
+                ? 'border-amber-500/70 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                : 'border-emerald-500/50 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+            }`}
+          >
+            <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              {syncingAllImages ? 'sync' : 'cloud_upload'}
+            </span>
+            <span>
+              {syncingAllImages
+                ? 'Syncing Images...'
+                : unsyncedImageCount > 0
+                  ? `Sync All Images to Cloud (${unsyncedImageCount})`
+                  : 'Sync All Images to Cloud'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             disabled={exportingPdf}
             onClick={handleExportMenuPdf}
             className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-full border border-light-primary/40 bg-light-surface-container-low text-light-primary font-label text-label-md hover:bg-light-primary hover:text-light-on-primary transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
@@ -474,6 +679,38 @@ export function ProductsPricingScreen() {
           </button>
         </div>
       </div>
+
+      {syncStatusMessage && (
+        <div
+          role={syncStatusMessage.tone === 'error' ? 'alert' : 'status'}
+          className={`rounded-lg px-4 py-3 border flex items-start justify-between gap-3 text-xs font-medium ${
+            syncStatusMessage.tone === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : syncStatusMessage.tone === 'warning'
+                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <span className="flex items-start gap-2 min-w-0">
+            <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
+              {syncStatusMessage.tone === 'success'
+                ? 'verified'
+                : syncStatusMessage.tone === 'warning'
+                  ? 'warning'
+                  : 'error'}
+            </span>
+            <span>{syncStatusMessage.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSyncStatusMessage(null)}
+            className="text-current opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
+            aria-label="Dismiss sync status"
+          >
+            <span className="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      )}
 
       {/* Admin Categories & Dietary Tags Control Panel */}
       {showTaxonomyManager && (
@@ -1125,10 +1362,14 @@ export function ProductsPricingScreen() {
                   </button>
                   <button
                     type="submit"
-                    disabled={isProcessingModalImage}
+                    disabled={isProcessingModalImage || isSavingItem}
                     className="px-gutter-xl py-gutter-sm rounded-full bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    Save Item
+                    {isSavingItem
+                      ? 'Syncing...'
+                      : isProcessingModalImage
+                        ? 'Uploading...'
+                        : 'Save Item'}
                   </button>
                 </div>
               </div>
@@ -1142,11 +1383,40 @@ export function ProductsPricingScreen() {
         onClose={() => setMediaLibraryOpen(false)}
         kindFilter="image"
         onSelectUrl={(url, rec) => {
-          setFormImage(url);
-          setFormImageUrlDraft(url);
-          setFormImageMeta(`Media Library (${rec.provider})`);
-          setImageError(null);
-          showToast(`Product image picked from Media Library (${rec.provider})`);
+          void (async () => {
+            if (isPublicCloudHttpsUrl(url)) {
+              setFormImage(url.trim());
+              setFormImageUrlDraft(url.trim());
+              setFormImageMeta(`Media Library (${rec.provider}) · Cloud HTTPS`);
+              setImageError(null);
+              showToast(`Product image picked from Media Library (${rec.provider})`);
+              return;
+            }
+            setIsProcessingModalImage(true);
+            setImageError(null);
+            try {
+              const uploaded = await ensureMenuImageOnCloud({
+                imageUrl: url,
+                itemTitle: formName.trim() || editingItem?.name || rec.fileName || 'menu-item',
+                forceFreshUpload: false,
+                sectionTitle: 'Menu & Product Catalogue',
+              });
+              setFormImage(uploaded.url);
+              setFormImageUrlDraft(uploaded.url);
+              setFormImageMeta(
+                `Media Library → ${uploaded.provider || rec.provider} · Cloud HTTPS`
+              );
+              showToast('Library image uploaded to Cloud Storage as public https:// URL');
+            } catch (err) {
+              setImageError(
+                err instanceof Error
+                  ? `Could not promote local library image to cloud URL: ${err.message}`
+                  : 'Could not upload local library image to cloud storage.'
+              );
+            } finally {
+              setIsProcessingModalImage(false);
+            }
+          })();
         }}
       />
     </div>

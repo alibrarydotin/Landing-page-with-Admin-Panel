@@ -3,6 +3,7 @@ import {
   collection,
   deleteField,
   doc,
+  getDocFromServer,
   limit,
   orderBy,
   query,
@@ -648,8 +649,14 @@ interface OmsContextValue {
   toggleMenuItemBestSeller: (id: string) => void;
   updateMenuItem: (item: MenuItem) => void;
   updateMenuItemImage: (id: string, image: string | undefined) => void;
-  addMenuItem: (item: Omit<MenuItem, 'id'>) => void;
+  addMenuItem: (item: Omit<MenuItem, 'id'>) => MenuItem;
   deleteMenuItem: (id: string) => void;
+  replaceAllMenuItems: (items: MenuItem[]) => void;
+  syncMenuToCloudNow: (overrideMenuItems?: MenuItem[]) => Promise<{
+    ok: boolean;
+    error?: string;
+    requiresGoogleSignIn?: boolean;
+  }>;
   restockIngredient: (id: string, addedQty: number, targetOutletId?: string) => void;
   setIngredientOutletStock: (id: string, outletId: string, nextQty: number) => void;
   addIngredient: (ing: Omit<Ingredient, 'id'>) => void;
@@ -1811,8 +1818,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     if (!authReady || isAuthorizedAdmin) return;
     let active = true;
 
-    const loadPublicStorefrontData = async () => {
+    const loadPublicStorefrontData = async (forceFresh = false) => {
       if (
+        !forceFresh &&
         publicStorefrontCache &&
         Date.now() - publicStorefrontCache.fetchedAtMs < PUBLIC_STOREFRONT_CACHE_TTL_MS
       ) {
@@ -1839,7 +1847,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       await Promise.all(
         publicKeys.map(async (key) => {
           try {
-            const snap = await getDoc(doc(db, 'workspaceModules', key));
+            const ref = doc(db, 'workspaceModules', key);
+            // Always bypass stale IndexedDB/local cache for menu so mobile customers
+            // immediately see newly added products and public cloud images.
+            const snap =
+              key === 'menu'
+                ? await getDocFromServer(ref).catch(() => getDoc(ref))
+                : await getDoc(ref);
             if (!snap.exists()) return;
             const docData = snap.data() as { payload?: Record<string, unknown> };
             if (!docData.payload) return;
@@ -2008,12 +2022,12 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    void loadPublicStorefrontData();
+    void loadPublicStorefrontData(true);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') void loadPublicStorefrontData();
+      if (document.visibilityState === 'visible') void loadPublicStorefrontData(true);
     };
     const onFocus = () => {
-      void loadPublicStorefrontData();
+      void loadPublicStorefrontData(true);
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
@@ -3134,20 +3148,120 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     showToast('Home Page Best Seller spotlight updated');
   };
 
+  const syncMenuToCloudNow = useCallback(
+    async (
+      overrideMenuItems?: MenuItem[]
+    ): Promise<{ ok: boolean; error?: string; requiresGoogleSignIn?: boolean }> => {
+      if (!authReady || !firebaseUser) {
+        return {
+          ok: false,
+          requiresGoogleSignIn: true,
+          error:
+            'Not signed in with Google Admin. Changes are saved only on this device until you sign in with Google (alibrary.in@gmail.com / hashcracker444@gmail.com) and sync to Cloud Firestore.',
+        };
+      }
+      if (!isAuthorizedAdmin) {
+        return {
+          ok: false,
+          requiresGoogleSignIn: true,
+          error:
+            'Your current account does not have Admin permission to publish workspaceModules/menu to Cloud Firestore.',
+        };
+      }
+      if (quotaPausedRef.current) {
+        return {
+          ok: false,
+          error:
+            'Daily Firestore free write limit reached — changes stay saved locally until reset.',
+        };
+      }
+
+      const current = latestDataRef.current;
+      const itemsToPersist = overrideMenuItems ?? current.menuItems;
+      const menuPayload = sanitizeForFirestore({
+        menuCategories: current.menuCategories,
+        dietaryTags: current.dietaryTags,
+        menuItems: itemsToPersist,
+        mostLoved: current.mostLoved,
+        lovedCombos: current.lovedCombos,
+      });
+      const nextHash = fingerprintPayload(menuPayload);
+      const revision = `${clientInstanceIdRef.current}:${Date.now()}`;
+
+      try {
+        const cloudPayload = await offloadMediaAssetsForCloud(menuPayload, firebaseUser.uid);
+        await setDoc(doc(db, 'workspaceModules', 'menu'), {
+          moduleKey: 'menu',
+          payload: cloudPayload,
+          revision,
+          updatedBy: firebaseUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+        lastSyncedHashesRef.current.menu = nextHash;
+        publicStorefrontCache = null;
+        return { ok: true };
+      } catch (err) {
+        delete lastSyncedHashesRef.current.menu;
+        if (isQuotaExceededError(err)) {
+          quotaPausedRef.current = true;
+          return {
+            ok: false,
+            error:
+              'Daily Firestore free write limit reached — cloud sync paused until reset; changes stay saved locally.',
+          };
+        }
+        const msg = err instanceof Error ? err.message : 'Failed to save menu to Cloud Firestore.';
+        console.error('Atomic sync failed for workspaceModules/menu:', err);
+        return { ok: false, error: msg };
+      }
+    },
+    [authReady, firebaseUser, isAuthorizedAdmin]
+  );
+
+  const replaceAllMenuItems = (items: MenuItem[]) => {
+    const nextData: PersistedData = {
+      ...latestDataRef.current,
+      menuItems: items,
+    };
+    latestDataRef.current = nextData;
+    publicStorefrontCache = null;
+    setData(nextData);
+  };
+
   const updateMenuItem = (item: MenuItem) => {
-    setData((prev) => ({
-      ...prev,
-      menuItems: prev.menuItems.map((m) => (m.id === item.id ? item : m)),
-    }));
+    const nextItems = latestDataRef.current.menuItems.map((m) => (m.id === item.id ? item : m));
+    const nextData: PersistedData = {
+      ...latestDataRef.current,
+      menuItems: nextItems,
+    };
+    latestDataRef.current = nextData;
+    publicStorefrontCache = null;
+    setData(nextData);
+    void syncMenuToCloudNow(nextItems).then((res) => {
+      if (!res.ok) {
+        showToast(res.error || 'Could not sync menu item to Cloud Firestore.');
+      }
+    });
     showToast(`Saved changes to ${item.name}`);
   };
 
   const updateMenuItemImage = (id: string, image: string | undefined) => {
-    const target = data.menuItems.find((m) => m.id === id);
-    setData((prev) => ({
-      ...prev,
-      menuItems: prev.menuItems.map((m) => (m.id === id ? { ...m, image } : m)),
-    }));
+    const target = latestDataRef.current.menuItems.find((m) => m.id === id);
+    const nextItems = latestDataRef.current.menuItems.map((m) =>
+      m.id === id ? { ...m, image } : m
+    );
+    const nextData: PersistedData = {
+      ...latestDataRef.current,
+      menuItems: nextItems,
+    };
+    latestDataRef.current = nextData;
+    publicStorefrontCache = null;
+    setData(nextData);
+    void syncMenuToCloudNow(nextItems).then((res) => {
+      if (!res.ok) {
+        showToast(res.error || 'Could not sync product image to Cloud Firestore.');
+      }
+    });
     if (target) {
       showToast(image ? `Updated image for ${target.name}` : `Removed image for ${target.name}`);
     } else {
@@ -3155,24 +3269,43 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const addMenuItem = (item: Omit<MenuItem, 'id'>) => {
+  const addMenuItem = (item: Omit<MenuItem, 'id'>): MenuItem => {
     const newItem: MenuItem = {
       ...item,
       id: `menu-${Date.now()}`,
     };
-    setData((prev) => ({
-      ...prev,
-      menuItems: [newItem, ...prev.menuItems],
-    }));
+    const nextItems = [newItem, ...latestDataRef.current.menuItems];
+    const nextData: PersistedData = {
+      ...latestDataRef.current,
+      menuItems: nextItems,
+    };
+    latestDataRef.current = nextData;
+    publicStorefrontCache = null;
+    setData(nextData);
+    void syncMenuToCloudNow(nextItems).then((res) => {
+      if (!res.ok) {
+        showToast(res.error || 'Could not publish new menu item to Cloud Firestore.');
+      }
+    });
     showToast(`Added ${item.name} to menu catalog`);
+    return newItem;
   };
 
   const deleteMenuItem = (id: string) => {
-    const target = data.menuItems.find((m) => m.id === id);
-    setData((prev) => ({
-      ...prev,
-      menuItems: prev.menuItems.filter((m) => m.id !== id),
-    }));
+    const target = latestDataRef.current.menuItems.find((m) => m.id === id);
+    const nextItems = latestDataRef.current.menuItems.filter((m) => m.id !== id);
+    const nextData: PersistedData = {
+      ...latestDataRef.current,
+      menuItems: nextItems,
+    };
+    latestDataRef.current = nextData;
+    publicStorefrontCache = null;
+    setData(nextData);
+    void syncMenuToCloudNow(nextItems).then((res) => {
+      if (!res.ok) {
+        showToast(res.error || 'Could not delete menu item from Cloud Firestore.');
+      }
+    });
     showToast(target ? `Deleted "${target.name}"` : 'Deleted menu item');
   };
 
@@ -5177,6 +5310,8 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         updateMenuItemImage,
         addMenuItem,
         deleteMenuItem,
+        replaceAllMenuItems,
+        syncMenuToCloudNow,
         restockIngredient,
         setIngredientOutletStock,
         addIngredient,
