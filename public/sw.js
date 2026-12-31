@@ -1,5 +1,5 @@
 /* One More Scoop — Safe, Zero-Bloat Progressive Web App Service Worker */
-const SW_VERSION = 'v1.1.0';
+const SW_VERSION = 'v1.1.1';
 const SHELL_CACHE = `oms-shell-${SW_VERSION}`;
 const STATIC_CACHE = `oms-static-${SW_VERSION}`;
 const MAX_STATIC_ENTRIES = 80;
@@ -47,11 +47,15 @@ function shouldBypassCompletely(request, url) {
   // CRITICAL: Never intercept HTTP Range requests (PDF/EPUB Byte-Range streaming & media)
   if (request.headers.has('range')) return true;
 
-  // Never cache Vite dev internals or HMR sockets
+  // Never cache Vite dev internals, source modules, or HMR sockets
   if (
     url.pathname.startsWith('/@vite') ||
     url.pathname.startsWith('/@react-refresh') ||
-    url.pathname.startsWith('/node_modules/')
+    url.pathname.startsWith('/@id/') ||
+    url.pathname.startsWith('/@fs/') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/src/') ||
+    /\.(ts|tsx|jsx|map)(\?|$)/i.test(url.pathname)
   ) {
     return true;
   }
@@ -107,7 +111,7 @@ self.addEventListener('install', (event) => {
           )
         )
       )
-      .then(() => undefined)
+      .then(() => self.skipWaiting())
   );
 });
 

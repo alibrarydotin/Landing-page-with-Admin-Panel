@@ -203,12 +203,14 @@ export function CertificationsAwardsScreen() {
     const uploaded = await uploadFileToCloudProvider(file, {
       provider: 'cloudinary',
       category: 'certifications-pdf',
+      sectionTitle: 'Certifications & Awards',
+      itemTitle: title.trim() || file.name.replace(/\.[^.]+$/, ''),
       onProgress,
     });
 
     try {
       await saveCloudMediaRecord({
-        fileName: file.name,
+        fileName: uploaded.cloudFileName || file.name,
         publicUrl: uploaded.publicUrl,
         provider: 'cloudinary',
         providerFileId: uploaded.providerFileId,

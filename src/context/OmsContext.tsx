@@ -1329,10 +1329,24 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                 if (p.settings && typeof p.settings === 'object') {
                   const remoteSettings = p.settings as StoreSettings;
                   const rTheme = remoteSettings.theme;
+                  const remoteCustomPages = resolveCustomPages({ customPages: remoteSettings.customPages });
+                  const localCustomPages = resolveCustomPages(prev.settings);
+                  const mergedCustomPages = remoteCustomPages.map((rp) => {
+                    const lp = localCustomPages.find((x) => x.id === rp.id || x.slug === rp.slug);
+                    if (!lp) return rp;
+                    const localMs = lp.updatedAtIso ? Date.parse(lp.updatedAtIso) || 0 : 0;
+                    const remoteMs = rp.updatedAtIso ? Date.parse(rp.updatedAtIso) || 0 : 0;
+                    return localMs > remoteMs ? lp : rp;
+                  });
+                  for (const lp of localCustomPages) {
+                    if (!mergedCustomPages.some((mp) => mp.id === lp.id || mp.slug === lp.slug)) {
+                      mergedCustomPages.push(lp);
+                    }
+                  }
                   remoteUpdates.settings = {
                     ...INITIAL_SETTINGS,
                     ...remoteSettings,
-                    customPages: resolveCustomPages({ customPages: remoteSettings.customPages }),
+                    customPages: mergedCustomPages,
                     theme: {
                       ...INITIAL_THEME,
                       ...(rTheme ?? {}),

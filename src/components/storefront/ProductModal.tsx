@@ -83,11 +83,11 @@ export function ProductModal({ item, onClose, onAddConfiguredItem }: ProductModa
       role="dialog"
       aria-modal="true"
       aria-label={`Customise ${item.name}`}
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4"
       onClick={onClose}
     >
       <div
-        className="bg-[#FFF8F0] border border-[#D7C2B9] rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col"
+        className="bg-[#FFF8F0] border-t md:border border-[#D7C2B9] rounded-t-3xl md:rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col oms-safe-bottom"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Image Banner */}

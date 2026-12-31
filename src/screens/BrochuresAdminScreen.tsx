@@ -427,6 +427,8 @@ export function BrochuresAdminScreen() {
       const uploaded = await uploadFileToCloudProvider(file, {
         provider: routerProvider,
         category: 'brochures-pdf',
+        sectionTitle: 'Company Brochures & Library',
+        itemTitle: draft.title.trim() || file.name.replace(/\.[^.]+$/, ''),
         onProgress: (pct, stageLabel) => {
           setUploadPercent(pct);
           setUploadStage(stageLabel);

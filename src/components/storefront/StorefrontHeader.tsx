@@ -12,7 +12,9 @@ import {
   Home,
   IceCreamCone,
   LayoutGrid,
+  MapPin,
   PhoneCall,
+  Search,
   ShoppingBag,
   Sparkles,
   Star,
@@ -154,12 +156,6 @@ export function StorefrontHeader({
 
   const resolvedHeaderLogo = resolveSlotLogoInfo(settings.theme, 'landingHeader');
   const logoSrc = resolvedHeaderLogo.src;
-  const headerLogoClass =
-    resolvedHeaderLogo.shape === 'circle'
-      ? 'h-8 w-8 sm:h-9 sm:w-9 rounded-full object-cover border border-[#D7C2B9]/60 bg-white shrink-0'
-      : resolvedHeaderLogo.shape === 'square'
-        ? 'h-8 w-8 sm:h-9 sm:w-9 rounded-md object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0'
-        : 'h-8 w-10 sm:h-9 sm:w-12 rounded-lg object-contain border border-[#D7C2B9]/60 bg-white p-0.5 shrink-0';
 
   const desktopRedBrandLogoSrc =
     resolveBrandCircleIconCandidates(settings)[0] || '/icons/icon-512.png';
@@ -223,79 +219,99 @@ export function StorefrontHeader({
     <>
     <header className={headerStyles.wrapperClass} style={headerStyles.inlineStyle}>
       {/* ============================================================
-          MOBILE TOP HEADER (< 768px) — PRESERVED 100% UNTOUCHED
+          MOBILE TOP HEADER (< 768px) — COMPACT NATIVE APP BAR
           ============================================================ */}
-      <div className="md:hidden w-full px-3.5 h-14 flex items-center justify-between gap-2">
+      <div className="md:hidden w-full px-3 h-14 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="flex items-center gap-2 min-w-0 shrink cursor-pointer text-left"
+          className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer text-left"
         >
           <img
             src={logoSrc}
             alt={settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
             referrerPolicy="no-referrer"
-            className={headerLogoClass}
+            className="h-8 w-8 rounded-full object-cover border border-[#D7C2B9]/80 bg-white shrink-0"
           />
-          <span
-            className="font-display text-[17px] font-bold tracking-tight whitespace-nowrap truncate max-w-[195px]"
-            style={{
-              color: settings.theme.primaryColor,
-              fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
-            }}
-          >
-            {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
-          </span>
+          <div className="min-w-0 flex-1">
+            <span
+              className="block font-display text-[15px] font-bold tracking-tight leading-none whitespace-nowrap truncate"
+              style={{
+                color: settings.theme.primaryColor,
+                fontFamily: `"${settings.theme.displayFont}", Georgia, serif`,
+              }}
+            >
+              {settings.theme.footerBrandTitle?.trim() || 'One More Scoop'}
+            </span>
+            <span className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] font-medium text-[#7D6557] leading-none whitespace-nowrap max-w-full truncate">
+              <MapPin className="w-2.5 h-2.5 text-[#A5374F] shrink-0" aria-hidden="true" />
+              <span className="truncate">Renukoot Flagship</span>
+            </span>
+          </div>
         </button>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {!isAdminPreview && (() => {
             const appBranding = resolveAppBranding(settings);
             return (
-              <PWAInstallButton
-                compact
-                mobileIconOnly
-                alwaysShow={appBranding.showHomeDownloadBanner}
-                showInstalledBadge
-                guidedScrollMode
-                onGotItNavigateHome={() => handleNav('home')}
-                appIconUrl={
-                  appBranding.iosSquircleIconUrl ||
-                  appBranding.appleTouchIconUrl ||
-                  appBranding.appIconUrl
-                }
-                appName={appBranding.appName}
-              />
+              <div className="hidden min-[430px]:flex">
+                <PWAInstallButton
+                  compact
+                  mobileIconOnly
+                  alwaysShow={appBranding.showHomeDownloadBanner}
+                  showInstalledBadge
+                  guidedScrollMode
+                  onGotItNavigateHome={() => handleNav('home')}
+                  appIconUrl={
+                    appBranding.iosSquircleIconUrl ||
+                    appBranding.appleTouchIconUrl ||
+                    appBranding.appIconUrl
+                  }
+                  appName={appBranding.appName}
+                />
+              </div>
             );
           })()}
 
           <button
             type="button"
-            onClick={onOpenAccount}
-            aria-label={displayName ? `Account: ${displayName}` : 'Open Account'}
-            title={
-              activeNoticeCount > 0
-                ? `${activeNoticeCount} page removal notice${activeNoticeCount > 1 ? 's' : ''} active`
-                : 'Open Account & Scoop Club'
-            }
-            className="relative inline-flex items-center justify-center w-9 h-9 p-0 rounded-full border border-[#D7C2B9] bg-white hover:bg-[#F9F3EB] text-xs font-semibold text-[#1D1B17] transition-colors shrink-0 cursor-pointer"
+            onClick={() => handleNav('catalogue-hub')}
+            aria-label="Search collections and services"
+            className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors shrink-0 cursor-pointer ${
+              activeRoute === 'catalogue-hub' || activeRoute === 'custom-page'
+                ? 'bg-[#411902] text-[#F3D79B]'
+                : 'text-[#2C1810] hover:bg-[#F5E9DC]'
+            }`}
           >
-            {customerAvatar || storefrontAccount?.avatarUrl ? (
-              <img
-                src={customerAvatar || storefrontAccount?.avatarUrl}
-                alt={displayName || 'Guest'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full rounded-full object-cover shrink-0"
-              />
-            ) : (
-              <User className="w-4 h-4 text-[#52443D] shrink-0" />
-            )}
-            {activeNoticeCount > 0 && (
-              <span
-                aria-label={`${activeNoticeCount} page removal notice`}
-                className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#A5374F] text-white flex items-center justify-center shrink-0 ring-2 ring-white"
-              >
-                <Clock className="w-2.5 h-2.5" />
+            <Search className="w-[18px] h-[18px]" aria-hidden="true" />
+          </button>
+
+          {onOpenEventBasket && (
+            <button
+              type="button"
+              onClick={onOpenEventBasket}
+              aria-label={`Open Event Plan (${eventBasketCount})`}
+              className="relative inline-flex items-center justify-center w-9 h-9 rounded-full text-[#2C1810] hover:bg-[#F5E9DC] transition-colors shrink-0 cursor-pointer"
+            >
+              <CalendarPlus className="w-[18px] h-[18px]" aria-hidden="true" />
+              {eventBasketCount > 0 && (
+                <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#A5374F] text-white text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-white">
+                  {eventBasketCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenCart}
+            aria-label={`Open Cart (${cartCount})`}
+            className="relative inline-flex items-center justify-center w-9 h-9 rounded-full text-[#2C1810] hover:bg-[#F5E9DC] transition-colors shrink-0 cursor-pointer"
+          >
+            <ShoppingBag className="w-[18px] h-[18px]" aria-hidden="true" />
+            {cartCount > 0 && (
+              <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#411902] text-[#F3D79B] text-[10px] font-bold leading-none flex items-center justify-center tabular-nums ring-2 ring-white">
+                {cartCount}
               </span>
             )}
           </button>
@@ -305,12 +321,12 @@ export function StorefrontHeader({
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileMenuOpen}
-            className="bg-transparent border-0 rounded-none p-2 flex items-center justify-center shrink-0 cursor-pointer"
+            className="bg-transparent border-0 rounded-full w-9 h-9 flex items-center justify-center shrink-0 cursor-pointer hover:bg-[#F5E9DC]"
           >
-            <span className="w-6 h-5 relative flex flex-col justify-between" aria-hidden="true">
+            <span className="w-5 h-4 relative flex flex-col justify-between" aria-hidden="true">
               <span
                 className={`block w-full h-[2px] rounded-full bg-[#2C1810] transition-all duration-300 ease-in-out origin-center ${
-                  mobileMenuOpen ? 'rotate-45 translate-y-[9px]' : ''
+                  mobileMenuOpen ? 'rotate-45 translate-y-[7px]' : ''
                 }`}
               />
               <span
@@ -320,7 +336,7 @@ export function StorefrontHeader({
               />
               <span
                 className={`block w-full h-[2px] rounded-full bg-[#2C1810] transition-all duration-300 ease-in-out origin-center ${
-                  mobileMenuOpen ? '-rotate-45 -translate-y-[9px]' : ''
+                  mobileMenuOpen ? '-rotate-45 -translate-y-[7px]' : ''
                 }`}
               />
             </span>

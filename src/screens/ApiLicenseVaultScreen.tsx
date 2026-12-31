@@ -709,10 +709,14 @@ export function ApiLicenseVaultScreen() {
         const rulesText = await res.text();
         if (mode === 'copy') {
           await navigator.clipboard.writeText(rulesText);
-          showToastRef.current('Full firestore.rules copied — paste & Publish in Firebase Console');
+          showToastRef.current(
+            `Full firestore.rules copied — publish to database "${firebaseConfig.firestoreDatabaseId}" (not "(default)")`
+          );
         } else {
           triggerTextFileDownload('firestore.rules', rulesText);
-          showToastRef.current('Downloaded complete firestore.rules');
+          showToastRef.current(
+            `Downloaded full firestore.rules — publish to "${firebaseConfig.firestoreDatabaseId}"`
+          );
         }
       } catch (err) {
         showToastRef.current(
@@ -1440,19 +1444,37 @@ export function ApiLicenseVaultScreen() {
     );
   };
 
-  const handleDownloadRules = () => {
-    const fsRules = buildHardenedFirestoreRulesBundle({
-      ownerEmails: OWNER_EMAILS_DEFAULT,
-      killSwitchEnabled: firewall.killSwitchEnabled,
-      rateLimitShieldEnabled: firewall.rateLimitShieldEnabled,
-      readOnlySafeModeEnabled: firewall.readOnlySafeModeEnabled,
-    });
+  const handleDownloadRules = async () => {
+    let fsRules = '';
+    if (firebaseUser) {
+      try {
+        const idToken = await firebaseUser.getIdToken();
+        const res = await fetch('/api/vault/firestore-rules', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (res.ok) {
+          fsRules = await res.text();
+        }
+      } catch {
+        // Fallback to generated bundle if server endpoint is unavailable.
+      }
+    }
+    if (!fsRules) {
+      fsRules = buildHardenedFirestoreRulesBundle({
+        ownerEmails: OWNER_EMAILS_DEFAULT,
+        killSwitchEnabled: firewall.killSwitchEnabled,
+        rateLimitShieldEnabled: firewall.rateLimitShieldEnabled,
+        readOnlySafeModeEnabled: firewall.readOnlySafeModeEnabled,
+      });
+    }
     const stRules = buildHardenedStorageRulesBundle();
     triggerTextFileDownload('firestore.rules', fsRules);
     window.setTimeout(() => {
       triggerTextFileDownload('storage.rules', stRules);
     }, 350);
-    showToastRef.current('Downloaded hardened firestore.rules & storage.rules');
+    showToastRef.current(
+      `Downloaded firestore.rules & storage.rules — publish to "${firebaseConfig.firestoreDatabaseId}" (not "(default)")`
+    );
   };
 
   const handleFlushPendingUsage = async () => {

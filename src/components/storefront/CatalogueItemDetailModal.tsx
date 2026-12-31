@@ -118,9 +118,10 @@ export const CatalogueItemDetailModal: React.FC<CatalogueItemDetailModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5">
-      <div className="bg-[#FFFDF9] rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-hidden shadow-2xl border border-[#D7C2B9] flex flex-col">
-        <div className="px-5 py-3.5 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between gap-3">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end md:items-center justify-center p-0 md:p-5">
+      <div className="bg-[#FFFDF9] rounded-t-3xl md:rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-hidden shadow-2xl border-t md:border border-[#D7C2B9] flex flex-col oms-safe-bottom">
+        <div className="md:hidden w-10 h-1.5 rounded-full bg-[#D7C2B9] mx-auto mt-2.5 mb-0.5 shrink-0" aria-hidden="true" />
+        <div className="px-4 md:px-5 py-3.5 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between gap-3">
           <div className="min-w-0">
             <nav
               aria-label="Service breadcrumb"

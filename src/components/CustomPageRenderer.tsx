@@ -1,11 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  ChevronLeft,
   ChevronRight,
   Edit3,
-  ImagePlus,
   Layers,
   Phone,
   Search,
@@ -25,10 +23,16 @@ import {
 } from '../types/oms';
 import { EventEnquiryBasketItem } from '../types/storefront';
 import { PageIconDisplay } from './PageIconDisplay';
+import { CollectionHeroBanner } from './common/CollectionHeroBanner';
 import {
   getCustomPageBackgroundStyle,
   getCustomPageButtonInlineStyle,
 } from '../utils/customPages';
+import { resolveVersionedImageUrl } from '../utils/smartCloudDedupe';
+import {
+  resolveUniqueItemImageUrl,
+  resolveUniquePageBannerUrl,
+} from '../utils/catalogueImageFallbacks';
 
 interface CustomPageRendererProps {
   page: CustomBuiltPage;
@@ -81,41 +85,55 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   const [customerNotes, setCustomerNotes] = useState('');
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
-  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
 
-  const heroBannerSlides = useMemo(() => {
+  const pageUpdatedMs = useMemo(() => {
+    const t = Date.parse(page.updatedAtIso || '');
+    return Number.isFinite(t) ? t : 0;
+  }, [page.updatedAtIso]);
+
+  const masterUpdatedMs = useMemo(() => {
+    const t = Date.parse(masterPage?.updatedAtIso || '');
+    return Number.isFinite(t) ? t : 0;
+  }, [masterPage?.updatedAtIso]);
+
+  const preferPageOverMaster = !masterPage || pageUpdatedMs >= masterUpdatedMs;
+
+  const effectiveBannerUrl = useMemo(() => {
+    const chosenRaw = !masterPage
+      ? page.bannerImageUrl || ''
+      : pageUpdatedMs > masterUpdatedMs
+      ? page.bannerImageUrl ?? ''
+      : masterUpdatedMs > pageUpdatedMs
+      ? masterPage.bannerImageUrl ?? ''
+      : page.bannerImageUrl ?? masterPage.bannerImageUrl ?? '';
+    return resolveUniquePageBannerUrl({
+      id: masterPage?.id || page.id,
+      slug: masterPage?.slug || page.slug,
+      pageCode: masterPage?.pageCode || '',
+      bannerImageUrl: chosenRaw,
+    });
+  }, [masterPage, masterUpdatedMs, page.bannerImageUrl, page.id, page.slug, pageUpdatedMs]);
+
+  const effectiveBannerUpdatedAt = preferPageOverMaster
+    ? page.updatedAtIso || masterPage?.updatedAtIso
+    : masterPage?.updatedAtIso || page.updatedAtIso;
+
+  const effectiveAdditionalBanners = useMemo(() => {
     const masterExtras = Array.isArray(masterPage?.additionalBannerUrls)
       ? masterPage.additionalBannerUrls
-      : [];
+      : undefined;
     const pageExtras = Array.isArray(page.additionalBannerUrls)
       ? page.additionalBannerUrls
-      : [];
-    const effectiveExtras = masterExtras.length > 0 ? masterExtras : pageExtras;
-    const raw = [
-      masterPage?.bannerImageUrl || page.bannerImageUrl || '',
-      ...effectiveExtras,
-    ]
-      .map((u) => (u || '').trim())
-      .filter(Boolean);
-    return Array.from(new Set(raw));
-  }, [
-    masterPage?.bannerImageUrl,
-    masterPage?.additionalBannerUrls,
-    page.bannerImageUrl,
-    page.additionalBannerUrls,
-  ]);
-
-  useEffect(() => {
-    setActiveSlideIdx(0);
-  }, [page.id, heroBannerSlides.length]);
-
-  useEffect(() => {
-    if (heroBannerSlides.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setActiveSlideIdx((prev) => (prev + 1) % heroBannerSlides.length);
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [heroBannerSlides.length]);
+      : undefined;
+    if (!masterPage) return pageExtras || [];
+    if (pageUpdatedMs > masterUpdatedMs) {
+      return pageExtras ?? masterExtras ?? [];
+    }
+    if (masterUpdatedMs > pageUpdatedMs) {
+      return masterExtras ?? pageExtras ?? [];
+    }
+    return (pageExtras && pageExtras.length > 0 ? pageExtras : masterExtras) || [];
+  }, [masterPage, masterUpdatedMs, page.additionalBannerUrls, pageUpdatedMs]);
 
   const activeMasterCategories = useMemo(
     () =>
@@ -158,6 +176,49 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
     return activeOnly.filter((it) => it.category === selectedCategory);
   }, [page.items, selectedCategory]);
 
+  const masterItemImageMap = useMemo(() => {
+    const used = new Set<string>();
+    const map = new Map<string, string>();
+    const pageRef = {
+      id: masterPage?.id || page.id,
+      slug: masterPage?.slug || page.slug,
+      pageCode: masterPage?.pageCode || '',
+      bannerImageUrl: effectiveBannerUrl,
+    };
+    activeMasterItems.forEach((it) => {
+      map.set(it.id, resolveUniqueItemImageUrl(it, pageRef, used));
+    });
+    return map;
+  }, [activeMasterItems, effectiveBannerUrl, masterPage?.id, masterPage?.pageCode, masterPage?.slug, page.id, page.slug]);
+
+  const legacyItemImageMap = useMemo(() => {
+    const used = new Set<string>();
+    const map = new Map<string, string>();
+    const pageRef = {
+      id: masterPage?.id || page.id,
+      slug: masterPage?.slug || page.slug,
+      pageCode: masterPage?.pageCode || '',
+      bannerImageUrl: effectiveBannerUrl,
+    };
+    visibleItems.forEach((it) => {
+      map.set(
+        it.id,
+        resolveUniqueItemImageUrl(
+          {
+            id: it.id,
+            skuCode: it.id,
+            mainImageUrl: it.imageUrl || '',
+            pageId: page.id,
+            title: it.title,
+          },
+          pageRef,
+          used
+        )
+      );
+    });
+    return map;
+  }, [visibleItems, effectiveBannerUrl, masterPage?.id, masterPage?.pageCode, masterPage?.slug, page.id, page.slug]);
+
   const categories = useMemo(() => {
     const set = new Set<string>(page.categories || []);
     page.items.forEach((it) => {
@@ -194,12 +255,12 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
     };
   }, [page.fontSizeScale]);
 
-  const bannerHeightClass =
-    page.bannerHeight === 'compact'
-      ? 'min-h-[190px] py-8'
-      : page.bannerHeight === 'tall'
-        ? 'min-h-[340px] py-14'
-        : 'min-h-[250px] py-11';
+  const bannerCategoryCount = hasMasterHierarchy
+    ? activeMasterCategories.length
+    : categories.length;
+  const bannerServiceCount = hasMasterHierarchy
+    ? (masterItems || []).filter((it) => it.status === 'published').length
+    : page.items.filter((it) => it.active !== false).length;
 
   const getCategoryName = (categoryId: string) =>
     activeMasterCategories.find((c) => c.id === categoryId)?.name || page.categoryLabel;
@@ -315,20 +376,20 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
   return (
     <div
       style={bgStyle}
-      className={`${effectivePreviewMode ? 'flex flex-col' : 'min-h-[420px] flex flex-col'} rounded-2xl overflow-hidden border border-black/10 transition-colors`}
+      className={`${effectivePreviewMode ? 'flex flex-col' : 'min-h-[420px] flex flex-col'} rounded-none md:rounded-2xl overflow-hidden border-0 md:border md:border-black/10 transition-colors`}
     >
       {/* Clean Breadcrumb & Back Navigation */}
       {onBackToCatalogue && (
         <div
-          className="px-5 md:px-8 py-3 border-b flex flex-wrap items-center justify-between gap-3 backdrop-blur-sm"
+          className="px-4 md:px-8 py-2.5 md:py-3 border-b flex items-center justify-between gap-3 backdrop-blur-sm overflow-x-auto no-scrollbar"
           style={{
             borderColor: `${page.primaryColor}18`,
-            backgroundColor: 'rgba(255,253,249,0.94)',
+            backgroundColor: 'rgba(255,253,249,0.96)',
           }}
         >
           <nav
             aria-label="Catalogue breadcrumb"
-            className="flex flex-wrap items-center gap-1.5 text-xs text-[#6E5B4F] min-w-0"
+            className="flex flex-nowrap items-center gap-1.5 text-xs text-[#6E5B4F] min-w-0 whitespace-nowrap"
           >
             <button
               type="button"
@@ -383,7 +444,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
       )}
 
       {/* Optional Brand Header Bar */}
-      {(page.showBrandLogo || page.customHeaderNote || onEditPageClick || onEditBannerClick) && (
+      {(page.showBrandLogo || page.customHeaderNote || onEditPageClick || (!page.showBanner && onEditBannerClick)) && (
         <div
           className="px-5 md:px-8 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 backdrop-blur-sm"
           style={{
@@ -396,7 +457,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
               <div className="flex items-center gap-2.5">
                 {settings.theme.brandLogoUrl ? (
                   <img
-                    src={settings.theme.brandLogoUrl}
+                    src={resolveVersionedImageUrl(settings.theme.brandLogoUrl)}
                     alt="One More Scoop"
                     className="h-8 w-8 rounded-lg object-cover border border-black/10"
                   />
@@ -431,7 +492,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onEditBannerClick && (
+            {!page.showBanner && onEditBannerClick && (
               <button
                 type="button"
                 onClick={onEditBannerClick}
@@ -442,8 +503,8 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                   backgroundColor: '#FFF8F0',
                 }}
               >
-                <ImagePlus className="w-3.5 h-3.5 text-[#A5374F]" />
-                Edit Banner
+                <Edit3 className="w-3.5 h-3.5 text-[#A5374F]" />
+                Change Banner Image
               </button>
             )}
             {onEditPageClick && (
@@ -465,146 +526,29 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
         </div>
       )}
 
-      {/* Optional Hero Banner */}
+      {/* Unified Luxury Hero Banner */}
       {page.showBanner ? (
-        <div
-          className={`${onBackToCatalogue ? 'mx-4 sm:mx-6 mt-4' : 'mx-4 sm:mx-6 mt-4'} relative rounded-2xl overflow-hidden min-h-[180px] sm:min-h-[220px] border border-[#D8B26E]/40 border-b-[#D8B26E]/50 shadow-lg group px-6 sm:px-9 flex items-end ${bannerHeightClass}`}
-        >
-          {heroBannerSlides.length > 0 &&
-            heroBannerSlides.map((slideUrl, sIdx) => {
-              const isCurrent = sIdx === activeSlideIdx % heroBannerSlides.length;
-              return (
-                <img
-                  key={`${slideUrl}-${sIdx}`}
-                  src={slideUrl}
-                  alt={page.title}
-                  className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-in-out animate-[kenBurns_18s_ease-in-out_infinite_alternate] motion-reduce:animate-none will-change-transform ${
-                    isCurrent ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                  }`}
-                />
-              );
-            })}
-          {/* Fallback brand gradient when no image */}
-          {heroBannerSlides.length === 0 && (
-            <div
-              className="absolute inset-0"
-              style={{
-                background: `linear-gradient(135deg, ${page.primaryColor} 0%, #160A07 100%)`,
-              }}
-            />
-          )}
-          {/* Multi-layered directional espresso-velvet vignette directly driven by overlay slider */}
-          {(() => {
-            const rawPct = Number.isFinite(Number(page.bannerOverlayOpacity))
-              ? Number(page.bannerOverlayOpacity)
-              : 42;
-            const factor = Math.max(0.1, Math.min(0.9, rawPct / 100));
-            return (
-              <>
-                <div
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    background: `linear-gradient(90deg, rgba(22,10,7,${Math.min(0.9, factor * 1.15).toFixed(2)}) 0%, rgba(22,10,7,${(factor * 0.52).toFixed(2)}) 48%, rgba(22,10,7,${(factor * 0.08).toFixed(2)}) 100%)`,
-                  }}
-                  aria-hidden="true"
-                />
-                <div
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    background: `linear-gradient(0deg, rgba(22,10,7,${(factor * 0.62).toFixed(2)}) 0%, rgba(22,10,7,0) 58%, rgba(22,10,7,${(factor * 0.14).toFixed(2)}) 100%)`,
-                  }}
-                  aria-hidden="true"
-                />
-              </>
-            );
-          })()}
-          {/* Soft champagne-gold ambient radial glow behind text */}
-          <div
-            className="absolute -left-16 -bottom-12 w-80 h-56 rounded-full bg-[#D8B26E]/15 blur-2xl pointer-events-none"
-            aria-hidden="true"
-          />
-          {/* Delicate light-sweep shimmer */}
-          <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
-            <div className="oms-banner-shimmer motion-reduce:hidden absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-[#F3D79B]/18 to-transparent" />
-          </div>
-          {/* Delicate hairline bottom gold accent */}
-          <div
-            className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[#D8B26E]/65 to-transparent pointer-events-none"
-            aria-hidden="true"
-          />
-          {onEditBannerClick && (
-            <button
-              type="button"
-              onClick={onEditBannerClick}
-              className="absolute top-3.5 right-4 z-20 inline-flex items-center gap-1.5 bg-black/45 hover:bg-black/65 backdrop-blur-md border border-[#D8B26E]/50 text-[#FAF3E8] px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-md transition-all cursor-pointer"
-            >
-              <ImagePlus className="w-3.5 h-3.5 text-[#F3D79B]" />
-              Edit Banner
-            </button>
-          )}
-          {heroBannerSlides.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveSlideIdx(
-                    (prev) => (prev - 1 + heroBannerSlides.length) % heroBannerSlides.length
-                  )
-                }
-                aria-label="Previous banner slide"
-                className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-xs border border-[#D8B26E]/45 text-[#FAF3E8] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveSlideIdx((prev) => (prev + 1) % heroBannerSlides.length)}
-                aria-label="Next banner slide"
-                className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-xs border border-[#D8B26E]/45 text-[#FAF3E8] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <div className="absolute bottom-3.5 right-5 z-20 flex items-center gap-1.5">
-                {heroBannerSlides.map((_, dotIdx) => {
-                  const active = dotIdx === activeSlideIdx % heroBannerSlides.length;
-                  return (
-                    <button
-                      key={dotIdx}
-                      type="button"
-                      onClick={() => setActiveSlideIdx(dotIdx)}
-                      aria-label={`Show banner ${dotIdx + 1}`}
-                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                        active
-                          ? 'w-6 bg-[#F3D79B] shadow'
-                          : 'w-1.5 bg-white/50 hover:bg-white/80'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-            </>
-          )}
-          <div className="relative z-10 max-w-3xl text-white">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/35 backdrop-blur-xs border border-[#D8B26E]/35 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#F3D79B] drop-shadow-xs mb-2.5">
-              <PageIconDisplay icon={page.icon} sizePx={Math.min(18, page.iconSizePx || 15)} />
-              <span>{page.categoryLabel}</span>
-            </div>
-            <h1
-              className={`${scaleClasses.h1} font-bold tracking-tight text-white leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.6)]`}
-              style={{ fontFamily: `"${page.displayFont}", serif` }}
-            >
-              {page.title}
-            </h1>
-            {page.subtitle && (
-              <p
-                className={`${scaleClasses.sub} text-[#FAF3E8]/90 mt-2.5 max-w-2xl leading-relaxed drop-shadow-[0_1px_4px_rgba(0,0,0,0.55)]`}
-                style={{ fontFamily: `"${page.bodyFont}", sans-serif` }}
-              >
-                {page.subtitle}
-              </p>
-            )}
-          </div>
-        </div>
+        <CollectionHeroBanner
+          pageKey={page.id}
+          updatedAtKey={effectiveBannerUpdatedAt}
+          title={page.title}
+          subtitle={page.subtitle}
+          categoryLabel={page.categoryLabel}
+          icon={page.icon}
+          iconSizePx={page.iconSizePx}
+          bannerImageUrl={effectiveBannerUrl}
+          additionalBannerUrls={effectiveAdditionalBanners}
+          bannerHeight={page.bannerHeight}
+          bannerOverlayOpacity={page.bannerOverlayOpacity}
+          primaryColor={page.primaryColor}
+          displayFont={page.displayFont}
+          bodyFont={page.bodyFont}
+          titleClassName={scaleClasses.h1}
+          subtitleClassName={scaleClasses.sub}
+          categoryCount={bannerCategoryCount}
+          serviceCount={bannerServiceCount}
+          onChangeBannerClick={onEditBannerClick}
+        />
       ) : (
         <div
           className="px-6 md:px-10 pt-8 pb-6 border-b"
@@ -660,19 +604,19 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
       )}
 
       {/* Category -> Subcategory Filter Row + Showcase Grid */}
-      <div className="px-6 md:px-10 py-7 space-y-5">
+      <div className="px-4 md:px-10 py-5 md:py-7 space-y-5">
         {hasMasterHierarchy ? (
           <>
             {/* Search & Level-1 Category Pills */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-3">
+              <div className="flex flex-nowrap md:flex-wrap items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 pb-1">
                 <button
                   type="button"
                   onClick={() => {
                     setSelectedCategoryId('ALL');
                     setSelectedSubcategoryId('ALL');
                   }}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer"
+                  className="shrink-0 whitespace-nowrap min-h-[40px] md:min-h-0 px-4 md:px-3.5 py-2 md:py-1.5 rounded-full md:rounded-lg text-xs font-semibold transition-all border cursor-pointer"
                   style={
                     selectedCategoryId === 'ALL'
                       ? {
@@ -699,7 +643,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                         setSelectedCategoryId(cat.id);
                         setSelectedSubcategoryId('ALL');
                       }}
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border cursor-pointer"
+                      className="shrink-0 whitespace-nowrap min-h-[40px] md:min-h-0 px-4 md:px-3.5 py-2 md:py-1.5 rounded-full md:rounded-lg text-xs font-semibold transition-all border cursor-pointer"
                       style={
                         active
                           ? {
@@ -734,11 +678,11 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
 
             {/* Level-2 Subcategory Pills */}
             {activeMasterSubcategories.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pl-1 border-l-2" style={{ borderColor: `${page.primaryColor}45` }}>
+              <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 md:pl-2 md:border-l-2 pb-1" style={{ borderColor: `${page.primaryColor}45` }}>
                 <button
                   type="button"
                   onClick={() => setSelectedSubcategoryId('ALL')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                  className={`shrink-0 whitespace-nowrap min-h-[36px] md:min-h-0 px-3 md:px-2.5 py-1.5 md:py-1 rounded-full md:rounded-md text-[11px] font-semibold transition cursor-pointer ${
                     selectedSubcategoryId === 'ALL'
                       ? 'bg-stone-800 text-white'
                       : 'bg-white/75 text-stone-700 hover:bg-white border border-black/10'
@@ -753,7 +697,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                       key={sub.id}
                       type="button"
                       onClick={() => setSelectedSubcategoryId(sub.id)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                      className={`shrink-0 whitespace-nowrap min-h-[36px] md:min-h-0 px-3 md:px-2.5 py-1.5 md:py-1 rounded-full md:rounded-md text-[11px] font-semibold transition cursor-pointer ${
                         active
                           ? 'bg-stone-800 text-white'
                           : 'bg-white/75 text-stone-700 hover:bg-white border border-black/10'
@@ -816,17 +760,21 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                         onClick={() => handleOpenMasterItem(item)}
                       >
                         <div className="aspect-[16/10] w-full bg-stone-100 overflow-hidden relative">
-                          {item.mainImageUrl ? (
-                            <img
-                              src={item.mainImageUrl}
-                              alt={item.title}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center opacity-45">
-                              <PageIconDisplay icon={page.icon} sizePx={36} />
-                            </div>
-                          )}
+                          {(() => {
+                            const resolvedThumb =
+                              masterItemImageMap.get(item.id) || item.mainImageUrl;
+                            return resolvedThumb ? (
+                              <img
+                                src={resolveVersionedImageUrl(resolvedThumb, item.updatedAtIso)}
+                                alt={item.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center opacity-45">
+                                <PageIconDisplay icon={page.icon} sizePx={36} />
+                              </div>
+                            );
+                          })()}
                           <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
                             {item.featuredPopular && (
                               <span className="px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold uppercase tracking-wider shadow-xs">
@@ -898,7 +846,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                           type="button"
                           onClick={() => handleOpenMasterItem(item)}
                           style={btnStyle}
-                          className="px-3.5 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0 cursor-pointer"
+                          className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 sm:px-3.5 py-2.5 sm:py-2 text-sm sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap max-w-full shrink-0 cursor-pointer"
                         >
                           {page.showIconOnButton && (
                             <PageIconDisplay
@@ -918,11 +866,11 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
         ) : (
           <>
             {categories.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-nowrap md:flex-wrap items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 pb-1">
                 <button
                   type="button"
                   onClick={() => setSelectedCategory('ALL')}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border"
+                  className="shrink-0 whitespace-nowrap min-h-[40px] md:min-h-0 px-4 md:px-3.5 py-2 md:py-1.5 rounded-full md:rounded-lg text-xs font-semibold transition-all border cursor-pointer"
                   style={
                     selectedCategory === 'ALL'
                       ? {
@@ -946,7 +894,7 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                       key={cat}
                       type="button"
                       onClick={() => setSelectedCategory(cat)}
-                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border"
+                      className="shrink-0 whitespace-nowrap min-h-[40px] md:min-h-0 px-4 md:px-3.5 py-2 md:py-1.5 rounded-full md:rounded-lg text-xs font-semibold transition-all border cursor-pointer"
                       style={
                         active
                           ? {
@@ -995,17 +943,20 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                     }}
                   >
                     <div className="md:col-span-5 aspect-[16/10] md:aspect-auto md:min-h-[240px] w-full bg-stone-100 overflow-hidden relative">
-                      {item.imageUrl ? (
-                        <img
-                          src={item.imageUrl}
-                          alt={item.title}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center opacity-45">
-                          <PageIconDisplay icon={page.icon} sizePx={40} />
-                        </div>
-                      )}
+                      {(() => {
+                        const resolvedThumb = legacyItemImageMap.get(item.id) || item.imageUrl;
+                        return resolvedThumb ? (
+                          <img
+                            src={resolveVersionedImageUrl(resolvedThumb, page.updatedAtIso)}
+                            alt={item.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center opacity-45">
+                            <PageIconDisplay icon={page.icon} sizePx={40} />
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="md:col-span-7 flex flex-col justify-between">
                       <div className="p-5 sm:p-6 space-y-2.5">
@@ -1087,17 +1038,20 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
                   >
                     <div>
                       <div className="aspect-[16/10] w-full bg-stone-100 overflow-hidden relative">
-                        {item.imageUrl ? (
-                          <img
-                            src={item.imageUrl}
-                            alt={item.title}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center opacity-45">
-                            <PageIconDisplay icon={page.icon} sizePx={36} />
-                          </div>
-                        )}
+                        {(() => {
+                          const resolvedThumb = legacyItemImageMap.get(item.id) || item.imageUrl;
+                          return resolvedThumb ? (
+                            <img
+                              src={resolveVersionedImageUrl(resolvedThumb, page.updatedAtIso)}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center opacity-45">
+                              <PageIconDisplay icon={page.icon} sizePx={36} />
+                            </div>
+                          );
+                        })()}
                       </div>
                       <div className="p-5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] font-bold uppercase tracking-[0.1em]">
@@ -1165,13 +1119,14 @@ export const CustomPageRenderer: React.FC<CustomPageRendererProps> = ({
         )}
       </div>
 
-      {/* Booking Modal Fallback */}
+      {/* Booking Modal Fallback (Native bottom sheet on mobile) */}
       {bookingItem && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4">
           <form
             onSubmit={handleBookingSubmit}
-            className="w-full max-w-md bg-white text-stone-900 rounded-2xl shadow-2xl border border-stone-200 overflow-hidden max-h-[92vh] flex flex-col"
+            className="w-full max-w-md bg-white text-stone-900 rounded-t-3xl md:rounded-2xl shadow-2xl border-t md:border border-stone-200 overflow-hidden max-h-[90vh] md:max-h-[92vh] flex flex-col oms-safe-bottom"
           >
+            <div className="md:hidden w-10 h-1.5 rounded-full bg-stone-300 mx-auto mt-2.5 mb-0.5 shrink-0" aria-hidden="true" />
             <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="w-4 h-4 text-[#411902] shrink-0" />

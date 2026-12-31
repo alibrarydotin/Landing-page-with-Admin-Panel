@@ -10,6 +10,10 @@ import {
   VendorProfileDoc,
   VenueProfileDoc,
 } from '../types/oms';
+import {
+  resolveUniqueItemImageUrl,
+  UNIQUE_PAGE_FALLBACK_BY_CODE,
+} from '../utils/catalogueImageFallbacks';
 
 export interface DomainBlueprintItemInput {
   title: string;
@@ -1085,7 +1089,7 @@ export function buildInitialSeedEntities(uid: string, nowIso: string): {
       tilePattern: 'subtle-grid',
       tileOpacity: 6,
       showBanner: true,
-      bannerImageUrl: bp.bannerImageUrl,
+      bannerImageUrl: UNIQUE_PAGE_FALLBACK_BY_CODE[bp.code] || bp.bannerImageUrl,
       bannerHeight: 'compact',
       bannerOverlayOpacity: 54,
       displayFont: 'Playfair Display',
@@ -1133,8 +1137,25 @@ export function buildInitialSeedEntities(uid: string, nowIso: string): {
           updatedAtIso: nowIso,
         });
 
+        const usedItemUrls = new Set<string>();
         subBp.items.forEach((itemBp, itemIdx) => {
           const itemId = `mitem_${bp.code.toLowerCase()}_${catIdx + 1}_${subIdx + 1}_${itemIdx + 1}`;
+          const resolvedMainImg = resolveUniqueItemImageUrl(
+            {
+              id: itemId,
+              skuCode: `OMS-${bp.code}-${String(catIdx + 1)}${String(subIdx + 1)}${String(itemIdx + 1)}`,
+              mainImageUrl: itemBp.mainImageUrl,
+              pageId,
+              title: itemBp.title,
+            },
+            {
+              id: pageId,
+              slug: bp.slug,
+              pageCode: bp.code,
+              bannerImageUrl: UNIQUE_PAGE_FALLBACK_BY_CODE[bp.code] || bp.bannerImageUrl,
+            },
+            usedItemUrls
+          );
           items.push({
             id: itemId,
             skuCode: `OMS-${bp.code}-${String(catIdx + 1)}${String(subIdx + 1)}${String(itemIdx + 1)}`,
@@ -1144,8 +1165,8 @@ export function buildInitialSeedEntities(uid: string, nowIso: string): {
             title: itemBp.title,
             shortDescription: itemBp.shortDescription,
             detailedDescription: itemBp.detailedDescription,
-            mainImageUrl: itemBp.mainImageUrl,
-            galleryImages: [itemBp.mainImageUrl],
+            mainImageUrl: resolvedMainImg,
+            galleryImages: [resolvedMainImg],
             basePrice: itemBp.basePrice,
             ...(itemBp.compareAtPrice ? { compareAtPrice: itemBp.compareAtPrice } : {}),
             pricingType: itemBp.pricingType,

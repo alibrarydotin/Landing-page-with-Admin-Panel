@@ -27,12 +27,19 @@ import {
   PageBannerStudioModal,
 } from './components/pageBuilder/PageBannerStudioModal';
 import {
-  getCachedMasterCatalogue,
-  refreshMasterCatalogue,
+  getInitialCatalogueSnapshot,
+  MasterCatalogueSnapshot,
+  mergeMasterPageWithCustomOverride,
   saveCataloguePage,
+  subscribeMasterCatalogue,
+  toCustomBuiltPageAdapter,
 } from './services/masterCatalogueService';
-import { CustomBuiltPage } from './types/oms';
+import { CustomBuiltPage, MasterCataloguePageDoc } from './types/oms';
 import { forceUnlockBodyScroll, getFullscreenElement } from './utils/readerFullscreen';
+import {
+  bumpImageCacheVersion,
+  stripImageCacheBustParam,
+} from './utils/smartCloudDedupe';
 
 const LayoutShell = lazy(() =>
   import('./components/LayoutShell').then((m) => ({ default: m.LayoutShell }))
@@ -129,69 +136,157 @@ const AttendanceScreen = lazy(() =>
 );
 
 function AdminCustomPageView({
-  selected,
+  selectedPageId,
   onEditInStudio,
 }: {
-  selected: CustomBuiltPage;
-  onEditInStudio: () => void;
+  selectedPageId: string | null;
+  onEditInStudio: (pageId: string) => void;
 }) {
   const { settings, updateSettings, showToast } = useOms();
+  const [masterSnap, setMasterSnap] = useState<MasterCatalogueSnapshot>(() =>
+    getInitialCatalogueSnapshot({ publishedOnly: false })
+  );
   const [bannerModalOpen, setBannerModalOpen] = useState(false);
   const [savingBanner, setSavingBanner] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeMasterCatalogue({ publishedOnly: false }, setMasterSnap);
+    return unsub;
+  }, []);
+
+  const legacyCustomPages = resolveCustomPages(settings);
+  const rawMatchedMasterPage: MasterCataloguePageDoc | undefined =
+    masterSnap.pages.find(
+      (p) => p.status !== 'archived' && (p.id === selectedPageId || p.slug === selectedPageId)
+    ) ??
+    (!selectedPageId ? masterSnap.pages.find((p) => p.status !== 'archived') : undefined);
+
+  const matchedMasterPage: MasterCataloguePageDoc | undefined = rawMatchedMasterPage
+    ? mergeMasterPageWithCustomOverride(rawMatchedMasterPage, legacyCustomPages)
+    : undefined;
+
+  const selected: CustomBuiltPage | undefined = matchedMasterPage
+    ? toCustomBuiltPageAdapter(matchedMasterPage, masterSnap.categories, masterSnap.items)
+    : legacyCustomPages.find((p) => p.id === selectedPageId || p.slug === selectedPageId) ??
+      legacyCustomPages[0];
+
+  const pageCategories = matchedMasterPage
+    ? masterSnap.categories.filter((c) => c.pageId === matchedMasterPage.id)
+    : undefined;
+  const pageSubcategories = matchedMasterPage
+    ? masterSnap.subcategories.filter((s) => s.pageId === matchedMasterPage.id)
+    : undefined;
+  const pageItems = matchedMasterPage
+    ? masterSnap.items.filter((i) => i.pageId === matchedMasterPage.id)
+    : undefined;
+
+  if (!selected) {
+    return <PageBuilderStudioScreen />;
+  }
 
   const handleSaveBanner = async (patch: Partial<PageBannerEditableFields>) => {
     setSavingBanner(true);
     try {
       const nowIso = new Date().toISOString();
-      const updatedCustom: CustomBuiltPage = {
-        ...selected,
+      const nowMs = Date.parse(nowIso) || Date.now();
+      const cleanBannerUrl =
+        patch.bannerImageUrl !== undefined
+          ? stripImageCacheBustParam(patch.bannerImageUrl)
+          : undefined;
+      const cleanAdditionalUrls = Array.isArray(patch.additionalBannerUrls)
+        ? patch.additionalBannerUrls.map((u) => stripImageCacheBustParam(u)).filter(Boolean)
+        : undefined;
+      const sanitizedPatch: Partial<PageBannerEditableFields> = {
         ...patch,
-        updatedAtIso: nowIso,
+        ...(cleanBannerUrl !== undefined ? { bannerImageUrl: cleanBannerUrl } : {}),
+        ...(cleanAdditionalUrls !== undefined
+          ? { additionalBannerUrls: cleanAdditionalUrls }
+          : {}),
       };
-      const existingList = resolveCustomPages(settings);
-      const nextCustomPages = existingList.some((p) => p.id === selected.id)
-        ? existingList.map((p) => (p.id === selected.id ? updatedCustom : p))
-        : [...existingList, updatedCustom];
-
-      updateSettings({
-        ...settings,
-        customPages: nextCustomPages,
-      });
-
-      const snap =
-        getCachedMasterCatalogue() ||
-        (await refreshMasterCatalogue({ publishedOnly: false }).catch(() => null));
-      const matchedMaster = snap?.pages.find(
-        (mp) => mp.id === selected.id || mp.slug === selected.slug
-      );
-      if (matchedMaster) {
-        const res = await saveCataloguePage({
-          ...matchedMaster,
-          title: patch.title ?? matchedMaster.title,
-          subtitle: patch.subtitle ?? matchedMaster.subtitle,
-          categoryLabel: patch.categoryLabel ?? matchedMaster.categoryLabel,
-          customHeaderNote: patch.customHeaderNote ?? matchedMaster.customHeaderNote,
-          showBrandLogo: patch.showBrandLogo ?? matchedMaster.showBrandLogo,
-          showBanner: patch.showBanner ?? matchedMaster.showBanner,
-          bannerImageUrl: patch.bannerImageUrl ?? matchedMaster.bannerImageUrl,
-          additionalBannerUrls: patch.additionalBannerUrls ?? matchedMaster.additionalBannerUrls,
-          bannerHeight: patch.bannerHeight ?? matchedMaster.bannerHeight,
-          bannerOverlayOpacity:
-            patch.bannerOverlayOpacity ?? matchedMaster.bannerOverlayOpacity,
-          primaryColor: patch.primaryColor ?? matchedMaster.primaryColor,
-          bgColor: patch.bgColor ?? matchedMaster.bgColor,
-          displayFont: patch.displayFont ?? matchedMaster.displayFont,
-          updatedAtIso: nowIso,
-        });
-        showToast(
-          res.syncedToCloud
-            ? `Banner saved & published for "${updatedCustom.title}" ✓`
-            : `Banner saved locally for "${updatedCustom.title}" (check Firestore rules to sync live).`
-        );
-      } else {
-        showToast(`Banner saved & published for "${updatedCustom.title}" ✓`);
+      if (cleanBannerUrl) {
+        bumpImageCacheVersion(cleanBannerUrl, nowMs);
       }
-      setBannerModalOpen(false);
+      cleanAdditionalUrls?.forEach((u) => bumpImageCacheVersion(u, nowMs));
+
+      if (matchedMasterPage) {
+        const updatedMaster: MasterCataloguePageDoc = {
+          ...matchedMasterPage,
+          title: sanitizedPatch.title ?? matchedMasterPage.title,
+          subtitle: sanitizedPatch.subtitle ?? matchedMasterPage.subtitle,
+          categoryLabel: sanitizedPatch.categoryLabel ?? matchedMasterPage.categoryLabel,
+          customHeaderNote: sanitizedPatch.customHeaderNote ?? matchedMasterPage.customHeaderNote,
+          showBrandLogo: sanitizedPatch.showBrandLogo ?? matchedMasterPage.showBrandLogo,
+          showBanner: sanitizedPatch.showBanner ?? matchedMasterPage.showBanner,
+          bannerImageUrl:
+            sanitizedPatch.bannerImageUrl !== undefined
+              ? sanitizedPatch.bannerImageUrl
+              : matchedMasterPage.bannerImageUrl,
+          additionalBannerUrls:
+            sanitizedPatch.additionalBannerUrls ?? matchedMasterPage.additionalBannerUrls,
+          bannerHeight: sanitizedPatch.bannerHeight ?? matchedMasterPage.bannerHeight,
+          bannerOverlayOpacity:
+            sanitizedPatch.bannerOverlayOpacity ?? matchedMasterPage.bannerOverlayOpacity,
+          primaryColor: sanitizedPatch.primaryColor ?? matchedMasterPage.primaryColor,
+          bgColor: sanitizedPatch.bgColor ?? matchedMasterPage.bgColor,
+          displayFont: sanitizedPatch.displayFont ?? matchedMasterPage.displayFont,
+          updatedAtIso: nowIso,
+        };
+
+        // Immediately sync local view & broadcast to Master Studio, Sidebar, and live Customer view
+        setMasterSnap((prev) => ({
+          ...prev,
+          pages: prev.pages.map((p) => (p.id === updatedMaster.id ? updatedMaster : p)),
+        }));
+        const res = await saveCataloguePage(updatedMaster);
+
+        // Always keep settings.customPages in lockstep with cataloguePages using the exact same updatedAtIso
+        const updatedAdapter = toCustomBuiltPageAdapter(
+          updatedMaster,
+          masterSnap.categories,
+          masterSnap.items
+        );
+        const alreadyExists = legacyCustomPages.some(
+          (p) => p.id === updatedMaster.id || p.slug === updatedMaster.slug
+        );
+        updateSettings({
+          ...settings,
+          customPages: alreadyExists
+            ? legacyCustomPages.map((p) =>
+                p.id === updatedMaster.id || p.slug === updatedMaster.slug ? updatedAdapter : p
+              )
+            : [...legacyCustomPages, updatedAdapter],
+        });
+
+        if (res.syncedToCloud) {
+          showToast(`Saved to Cloud ✓ — "${updatedMaster.title}" banner published live.`);
+          setBannerModalOpen(false);
+        } else if (res.requiresGoogleSignIn) {
+          showToast(
+            'Saved locally for preview. Open your live website in a browser tab and sign in with Google (alibrary.in@gmail.com) to publish changes to Cloud Firestore for all customers.'
+          );
+        } else {
+          showToast(
+            `⚠ Cloud save failed for "${updatedMaster.title}"${res.error ? `: ${res.error}` : ' — check Firestore rules.'}`
+          );
+        }
+        return res;
+      } else {
+        const updatedCustom: CustomBuiltPage = {
+          ...selected,
+          ...sanitizedPatch,
+          updatedAtIso: nowIso,
+        };
+        const nextCustomPages = legacyCustomPages.some((p) => p.id === selected.id)
+          ? legacyCustomPages.map((p) => (p.id === selected.id ? updatedCustom : p))
+          : [...legacyCustomPages, updatedCustom];
+        updateSettings({
+          ...settings,
+          customPages: nextCustomPages,
+        });
+        showToast(`Saved to Cloud ✓ — "${updatedCustom.title}" banner updated.`);
+        setBannerModalOpen(false);
+        return { syncedToCloud: true };
+      }
     } finally {
       setSavingBanner(false);
     }
@@ -202,8 +297,12 @@ function AdminCustomPageView({
       <CustomPageRenderer
         page={selected}
         isAdminPreview
+        masterPage={matchedMasterPage}
+        masterCategories={pageCategories}
+        masterSubcategories={pageSubcategories}
+        masterItems={pageItems}
         onEditBannerClick={() => setBannerModalOpen(true)}
-        onEditPageClick={onEditInStudio}
+        onEditPageClick={() => onEditInStudio(matchedMasterPage?.id || selected.id)}
       />
       <PageBannerStudioModal
         open={bannerModalOpen}
@@ -279,20 +378,14 @@ function ActiveScreenRouter() {
     case 'page-builder':
       return <PageBuilderStudioScreen />;
     case 'custom-page': {
-      const customPages = resolveCustomPages(settings);
-      const selected =
-        customPages.find((p) => p.id === selectedCustomPageId) ?? customPages[0];
-      if (!selected) {
-        return <PageBuilderStudioScreen />;
-      }
       return (
         <AdminCustomPageView
-          selected={selected}
-          onEditInStudio={() => {
+          selectedPageId={selectedCustomPageId}
+          onEditInStudio={(targetPageId) => {
             try {
               window.sessionStorage.setItem(
                 'oms_page_builder_focus',
-                JSON.stringify({ pageId: selected.id, tab: 'theme' })
+                JSON.stringify({ pageId: targetPageId, tab: 'theme' })
               );
             } catch {
               // ignore storage errors

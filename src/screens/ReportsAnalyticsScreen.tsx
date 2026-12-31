@@ -451,7 +451,11 @@ export function ReportsAnalyticsScreen() {
     if (!file) return;
     setUploadingPostImage(true);
     try {
-      const hostedUrl = await uploadCatalogueMediaFile(file, 'items');
+      const hostedUrl = await uploadCatalogueMediaFile(file, 'items', {
+        forceFreshUpload: true,
+        sectionTitle: 'Social Media Creatives',
+        itemTitle: postTitle.trim() || `${postPlatform} Post`,
+      });
       setPostImage(hostedUrl);
       showToast('Creative uploaded to ImageKit CDN');
     } catch (err) {

@@ -264,6 +264,9 @@ export const AppBrandingConfigCard: React.FC = () => {
       const uploaded = await uploadFileToCloudProvider(pendingFilesRef.current.primary, {
         provider,
         category: 'app-branding',
+        sectionTitle: 'App Branding & Icons',
+        itemTitle: 'Main App Icon',
+        forceFreshUpload: true,
       });
       nextMain = uploaded.publicUrl;
       delete pendingFilesRef.current.primary;
@@ -278,6 +281,9 @@ export const AppBrandingConfigCard: React.FC = () => {
       const uploaded = await uploadFileToCloudProvider(pendingFilesRef.current.squircle, {
         provider,
         category: 'app-branding',
+        sectionTitle: 'App Branding & Icons',
+        itemTitle: 'iOS Squircle Icon',
+        forceFreshUpload: true,
       });
       nextSquircle = uploaded.publicUrl;
       delete pendingFilesRef.current.squircle;
@@ -289,6 +295,9 @@ export const AppBrandingConfigCard: React.FC = () => {
       const uploaded = await uploadFileToCloudProvider(pendingFilesRef.current.circle, {
         provider,
         category: 'app-branding',
+        sectionTitle: 'App Branding & Icons',
+        itemTitle: 'Android Circle Icon',
+        forceFreshUpload: true,
       });
       nextCircle = uploaded.publicUrl;
       delete pendingFilesRef.current.circle;
@@ -371,6 +380,9 @@ export const AppBrandingConfigCard: React.FC = () => {
       const uploaded = await uploadFileToCloudProvider(file, {
         provider,
         category: 'app-branding',
+        sectionTitle: 'App Branding & Icons',
+        itemTitle: `${label} Icon`,
+        forceFreshUpload: true,
         onProgress: (pct, stage) => {
           setUploadStatus(`${label}: ${stage} (${pct}%)`);
         },
@@ -453,6 +465,9 @@ export const AppBrandingConfigCard: React.FC = () => {
       const uploaded = await uploadFileToCloudProvider(uploadTarget, {
         provider,
         category: 'app-branding',
+        sectionTitle: 'App Branding & Icons',
+        itemTitle: 'Main App Icon 512',
+        forceFreshUpload: true,
         onProgress: (pct, stage) => {
           setUploadStatus(`${stage} (${pct}%)`);
         },
@@ -555,6 +570,8 @@ export const AppBrandingConfigCard: React.FC = () => {
         const res = await uploadFileToCloudProvider(asset.file, {
           provider,
           category: 'app-branding',
+          sectionTitle: 'App Branding & Icons',
+          itemTitle: asset.filename.replace(/\.[^.]+$/, ''),
         });
         urlByKey[asset.key] = res.publicUrl;
       }

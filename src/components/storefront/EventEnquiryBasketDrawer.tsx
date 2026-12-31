@@ -137,9 +137,10 @@ export const EventEnquiryBasketDrawer: React.FC<EventEnquiryBasketDrawerProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex justify-end">
-      <div className="w-full max-w-lg h-full bg-[#FFFDF9] shadow-2xl border-l border-[#D7C2B9] flex flex-col">
-        <div className="px-5 py-4 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between">
+    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end md:items-stretch justify-center md:justify-end">
+      <div className="w-full max-w-lg max-h-[90vh] md:max-h-full md:h-full rounded-t-3xl md:rounded-none bg-[#FFFDF9] shadow-2xl border-t md:border-t-0 md:border-l border-[#D7C2B9] flex flex-col oms-safe-bottom">
+        <div className="md:hidden w-10 h-1.5 rounded-full bg-[#D7C2B9] mx-auto mt-2.5 mb-0.5 shrink-0" aria-hidden="true" />
+        <div className="px-5 py-3.5 md:py-4 border-b border-[#E7D8CD] bg-[#FFF8F0] flex items-center justify-between">
           <div>
             <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#A5374F]">
               Multi-Service Proposal Request

@@ -22,6 +22,12 @@ import {
 } from '../../utils/catalogueHero';
 import { CUSTOM_PAGE_IMAGE_PRESETS } from '../../utils/customPages';
 import { uploadCatalogueMediaFile } from '../../services/masterCatalogueService';
+import {
+  bumpImageCacheVersion,
+  resolveVersionedImageUrl,
+  stripImageCacheBustParam,
+} from '../../utils/smartCloudDedupe';
+import { extractCloudAssetDisplayInfo } from '../../utils/semanticCloudNaming';
 
 interface CatalogueHeroStudioModalProps {
   open: boolean;
@@ -62,8 +68,18 @@ export const CatalogueHeroStudioModal: React.FC<CatalogueHeroStudioModalProps> =
     if (!file) return;
     setUploading(true);
     try {
-      const url = await uploadCatalogueMediaFile(file, 'pages');
+      const url = stripImageCacheBustParam(
+        await uploadCatalogueMediaFile(file, 'pages', {
+          forceFreshUpload: true,
+          sectionTitle: 'Catalogue Hero & Theme Studio',
+          itemTitle: draft.headline || 'Catalogue Hero Banner',
+        })
+      );
+      bumpImageCacheVersion(url, Date.now());
       update({ bannerImageUrl: url, showBannerImage: true });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Banner upload failed — verify cloud settings.';
+      window.console.error('Catalogue hero upload failed:', msg);
     } finally {
       setUploading(false);
     }
@@ -135,7 +151,7 @@ export const CatalogueHeroStudioModal: React.FC<CatalogueHeroStudioModalProps> =
           >
             {draft.showBannerImage && draft.bannerImageUrl && (
               <img
-                src={draft.bannerImageUrl}
+                src={resolveVersionedImageUrl(draft.bannerImageUrl)}
                 alt="Hero Preview"
                 className="absolute inset-0 w-full h-full object-cover scale-105"
               />
@@ -437,8 +453,28 @@ export const CatalogueHeroStudioModal: React.FC<CatalogueHeroStudioModalProps> =
                     ? draft.bannerImageUrl
                     : ''
                 }
-                onApply={(url) => update({ bannerImageUrl: url, showBannerImage: true })}
+                onApply={(url) => {
+                  const clean = stripImageCacheBustParam(url);
+                  bumpImageCacheVersion(clean);
+                  update({ bannerImageUrl: clean, showBannerImage: true });
+                }}
               />
+              {draft.bannerImageUrl && (() => {
+                const info = extractCloudAssetDisplayInfo(draft.bannerImageUrl, {
+                  sectionTitle: 'Catalogue Hero & Theme Studio',
+                  itemTitle: draft.headline || 'Catalogue Hero Banner',
+                });
+                return (
+                  <div className="rounded-lg bg-[#FFF8F0] border border-[#E5D4C8] px-3 py-2 text-[11px]">
+                    <div className="font-semibold text-[#411902] font-mono truncate" title={info.fileName}>
+                      {info.fileName}
+                    </div>
+                    <div className="text-[10px] text-[#6E5B4F] font-mono truncate" title={info.fullPath}>
+                      {info.providerLabel} · Folder: {info.folderPath}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -572,7 +608,10 @@ export const CatalogueHeroStudioModal: React.FC<CatalogueHeroStudioModalProps> =
             <button
               type="button"
               onClick={() => {
-                onSave(draft);
+                onSave({
+                  ...draft,
+                  bannerImageUrl: stripImageCacheBustParam(draft.bannerImageUrl || ''),
+                });
                 onClose();
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#411902] text-white text-xs font-semibold hover:bg-[#5B2606] cursor-pointer"

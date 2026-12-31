@@ -1638,7 +1638,11 @@ export const VendorsVenuesScreen: React.FC = () => {
                                 try {
                                   const uploaded: string[] = [];
                                   for (const file of files) {
-                                    const url = await uploadCatalogueMediaFile(file, 'venues');
+                                    const url = await uploadCatalogueMediaFile(file, 'venues', {
+                                      forceFreshUpload: true,
+                                      sectionTitle: 'Venue Spaces',
+                                      itemTitle: `${editingVenue?.name || 'Venue'} ${sp.name || 'Space'}`,
+                                    });
                                     if (url) uploaded.push(url);
                                   }
                                   if (uploaded.length > 0) {
@@ -1985,7 +1989,11 @@ export const VendorsVenuesScreen: React.FC = () => {
                         try {
                           const uploaded: string[] = [];
                           for (const file of files) {
-                            const url = await uploadCatalogueMediaFile(file, 'venues');
+                            const url = await uploadCatalogueMediaFile(file, 'venues', {
+                              forceFreshUpload: true,
+                              sectionTitle: 'Venue Directory',
+                              itemTitle: editingVenue?.name || 'Venue Photo',
+                            });
                             if (url) uploaded.push(url);
                           }
                           if (uploaded.length > 0) {
@@ -2135,7 +2143,11 @@ export const VendorsVenuesScreen: React.FC = () => {
                         try {
                           const uploaded: string[] = [];
                           for (const file of files) {
-                            const url = await uploadCatalogueMediaFile(file, 'venues');
+                            const url = await uploadCatalogueMediaFile(file, 'venues', {
+                              forceFreshUpload: true,
+                              sectionTitle: 'Venue Directory',
+                              itemTitle: editingVenue?.name || 'Venue Photo',
+                            });
                             if (url) uploaded.push(url);
                           }
                           if (uploaded.length > 0) {
@@ -2508,7 +2520,11 @@ export const VendorsVenuesScreen: React.FC = () => {
                           try {
                             const uploaded: string[] = [];
                             for (const file of files) {
-                              const url = await uploadCatalogueMediaFile(file, 'equipment');
+                              const url = await uploadCatalogueMediaFile(file, 'equipment', {
+                                forceFreshUpload: true,
+                                sectionTitle: 'Event Equipment',
+                                itemTitle: editingAsset?.name || 'Equipment Photo',
+                              });
                               if (url) uploaded.push(url);
                             }
                             if (uploaded.length > 0) {

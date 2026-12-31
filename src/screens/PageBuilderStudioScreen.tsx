@@ -101,6 +101,11 @@ import {
   resolveCustomPages,
 } from '../utils/customPages';
 import { validateAndProcessCustomIconFile } from '../utils/imageUpload';
+import {
+  bumpImageCacheVersion,
+  resolveVersionedImageUrl,
+  stripImageCacheBustParam,
+} from '../utils/smartCloudDedupe';
 
 type InspectorTab = 'general' | 'button' | 'theme' | 'typography';
 type CenterMode = 'items' | 'preview';
@@ -180,10 +185,20 @@ export const PageBuilderStudioScreen: React.FC = () => {
   const [confirmRemoveExtraBannerIdx, setConfirmRemoveExtraBannerIdx] = useState<number | null>(null);
   const [copiedMainBannerUrl, setCopiedMainBannerUrl] = useState(false);
   const [isPageDirty, setIsPageDirty] = useState(false);
+  const isPageDirtyRef = useRef(false);
+  const selectedPageIdRef = useRef('');
   const [savedRecently, setSavedRecently] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
   const lastAutoJumpedQueryRef = useRef<string>('');
   const consumedFocusRef = useRef(false);
+
+  useEffect(() => {
+    isPageDirtyRef.current = isPageDirty;
+  }, [isPageDirty]);
+
+  useEffect(() => {
+    selectedPageIdRef.current = selectedPageId;
+  }, [selectedPageId]);
   const [showRecycleBin, setShowRecycleBin] = useState(false);
   const [recycleBinEntries, setRecycleBinEntries] = useState<RecycleBinEntryDoc[]>([]);
   const [restoringBinId, setRestoringBinId] = useState<string | null>(null);
@@ -202,7 +217,17 @@ export const PageBuilderStudioScreen: React.FC = () => {
 
   useEffect(() => {
     const unsub = subscribeMasterCatalogue({ publishedOnly: false }, (snap) => {
-      setPages(snap.pages);
+      setPages((prev) => {
+        if (!isPageDirtyRef.current || !selectedPageIdRef.current) {
+          return snap.pages;
+        }
+        const localDirty = prev.find((p) => p.id === selectedPageIdRef.current);
+        if (!localDirty) return snap.pages;
+        const existsInSnap = snap.pages.some((p) => p.id === localDirty.id);
+        return existsInSnap
+          ? snap.pages.map((p) => (p.id === localDirty.id ? localDirty : p))
+          : [...snap.pages, localDirty];
+      });
       setCategories(snap.categories);
       setSubcategories(snap.subcategories);
       setItems(snap.items);
@@ -410,9 +435,9 @@ export const PageBuilderStudioScreen: React.FC = () => {
   ) => {
     const sidebarPages = dedupeCustomPages(
       nextPages
-        .filter((p) => p.status === 'published' && (p.showInAdminSidebar || p.showInStorefrontNav))
+        .filter((p) => p.status === 'published')
         .map((p) => toCustomBuiltPageAdapter(p, categories, items))
-    ).slice(0, 18);
+    );
 
     const retiredPageNotices = buildRetiredPageNoticesFromBin(
       overrideBinEntries ?? readRecycleBin()
@@ -605,15 +630,29 @@ export const PageBuilderStudioScreen: React.FC = () => {
       setInspectorTab('general');
       return;
     }
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.parse(nowIso) || Date.now();
+    const cleanBannerUrl = stripImageCacheBustParam(activePage.bannerImageUrl || '');
+    const cleanExtraUrls = (activePage.additionalBannerUrls || [])
+      .map((u) => stripImageCacheBustParam(u))
+      .filter(Boolean);
+    if (cleanBannerUrl) {
+      bumpImageCacheVersion(cleanBannerUrl, nowMs);
+    }
+    cleanExtraUrls.forEach((u) => bumpImageCacheVersion(u, nowMs));
     const toSave: MasterCataloguePageDoc = {
       ...activePage,
+      bannerImageUrl: cleanBannerUrl,
+      additionalBannerUrls: cleanExtraUrls,
       status: overrideStatus || activePage.status,
-      updatedAtIso: new Date().toISOString(),
+      updatedAtIso: nowIso,
     };
+    setPages((prev) => prev.map((p) => (p.id === toSave.id ? toSave : p)));
+    isPageDirtyRef.current = false;
+    setIsPageDirty(false);
     const res = await saveCataloguePage(toSave);
     const nextPages = pages.map((p) => (p.id === toSave.id ? toSave : p));
     syncSidebarBridge(nextPages);
-    setIsPageDirty(false);
     setSavedRecently(true);
     if (savedTimerRef.current !== null) {
       window.clearTimeout(savedTimerRef.current);
@@ -624,8 +663,8 @@ export const PageBuilderStudioScreen: React.FC = () => {
     }, 3500);
     showToast(
       res.syncedToCloud
-        ? `Saved & Published "${toSave.title}" to Master Catalogue & Sidebar.`
-        : `Saved "${toSave.title}" locally (publish updated Firestore rules to sync live).`
+        ? `Saved to Cloud ✓ — "${toSave.title}" is live across Master Catalogue & Sidebar.`
+        : `⚠ Cloud save failed for "${toSave.title}"${res.error ? `: ${res.error}` : ' — check Firestore rules.'}`
     );
   };
 
@@ -914,9 +953,18 @@ export const PageBuilderStudioScreen: React.FC = () => {
     if (!file || !activePage) return;
     setUploadingBanner(true);
     try {
-      const url = await uploadCatalogueMediaFile(file, 'pages');
+      const url = stripImageCacheBustParam(
+        await uploadCatalogueMediaFile(file, 'pages', {
+          forceFreshUpload: true,
+          sectionTitle: 'Custom Studio Pages',
+          itemTitle: activePage.title || activePage.categoryLabel || 'Custom Page Banner',
+        })
+      );
+      bumpImageCacheVersion(url, Date.now());
       handleUpdatePageField({ bannerImageUrl: url, showBanner: true });
-      showToast('Banner updated — click Save Page to publish.');
+      showToast('Fresh banner uploaded — click Save Page to publish to Cloud.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Banner cloud upload failed.');
     } finally {
       setUploadingBanner(false);
     }
@@ -1315,7 +1363,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                         >
                           {it.mainImageUrl ? (
                             <img
-                              src={it.mainImageUrl}
+                              src={resolveVersionedImageUrl(it.mainImageUrl, it.updatedAtIso)}
                               alt={it.title}
                               className="w-full h-full object-cover"
                             />
@@ -2151,7 +2199,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                         <div className="relative rounded-xl overflow-hidden aspect-[16/6] w-full border border-[#D8B26E]/40 border-b-[#D8B26E]/50 shadow-sm group">
                           {activePage.bannerImageUrl && (
                             <img
-                              src={activePage.bannerImageUrl}
+                              src={resolveVersionedImageUrl(activePage.bannerImageUrl, activePage.updatedAtIso)}
                               alt={activePage.title}
                               className="absolute inset-0 w-full h-full object-cover animate-[kenBurns_18s_ease-in-out_infinite_alternate] motion-reduce:animate-none will-change-transform"
                             />
@@ -2227,7 +2275,14 @@ export const PageBuilderStudioScreen: React.FC = () => {
                           if (!file || !activePage) return;
                           setUploadingBanner(true);
                           try {
-                            const url = await uploadCatalogueMediaFile(file, 'pages');
+                            const url = stripImageCacheBustParam(
+                              await uploadCatalogueMediaFile(file, 'pages', {
+                                forceFreshUpload: true,
+                                sectionTitle: 'Custom Studio Pages',
+                                itemTitle: activePage.title || activePage.categoryLabel || 'Custom Page Banner',
+                              })
+                            );
+                            bumpImageCacheVersion(url, Date.now());
                             handleUpdatePageField({ bannerImageUrl: url, showBanner: true });
                             showToast('Banner uploaded to ImageKit Cloud — click Save & Publish.');
                           } catch (err) {
@@ -2326,8 +2381,10 @@ export const PageBuilderStudioScreen: React.FC = () => {
                             : ''
                         }
                         onApply={(url, provider) => {
+                          const cleanUrl = stripImageCacheBustParam(url);
+                          bumpImageCacheVersion(cleanUrl);
                           handleUpdatePageField({
-                            bannerImageUrl: url,
+                            bannerImageUrl: cleanUrl,
                             showBanner: true,
                           });
                           showToast(`Banner URL applied (${provider}) — click Save & Publish`);
@@ -2339,7 +2396,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                         <div className="rounded-xl border border-[#D8B26E]/60 bg-[#FFF8F0] overflow-hidden">
                           <div className="relative aspect-[16/6] w-full bg-stone-100">
                             <img
-                              src={activePage.bannerImageUrl}
+                              src={resolveVersionedImageUrl(activePage.bannerImageUrl, activePage.updatedAtIso)}
                               alt="Active main banner"
                               referrerPolicy="no-referrer"
                               className="w-full h-full object-cover block"
@@ -2509,7 +2566,14 @@ export const PageBuilderStudioScreen: React.FC = () => {
                                 if (!file || !activePage) return;
                                 setUploadingExtraBanner(true);
                                 try {
-                                  const url = await uploadCatalogueMediaFile(file, 'pages');
+                                  const url = stripImageCacheBustParam(
+                                    await uploadCatalogueMediaFile(file, 'pages', {
+                                      forceFreshUpload: true,
+                                      sectionTitle: 'Custom Studio Pages',
+                                      itemTitle: `${activePage.title || 'Custom Page'} Slide ${(activePage.additionalBannerUrls || []).length + 2}`,
+                                    })
+                                  );
+                                  bumpImageCacheVersion(url, Date.now());
                                   const nextExtra = Array.from(
                                     new Set([...(activePage.additionalBannerUrls || []), url])
                                   ).slice(0, 12);
@@ -2546,7 +2610,14 @@ export const PageBuilderStudioScreen: React.FC = () => {
                                   if (!file || !activePage) return;
                                   setUploadingExtraBanner(true);
                                   try {
-                                    const url = await uploadCatalogueMediaFile(file, 'pages');
+                                    const url = stripImageCacheBustParam(
+                                      await uploadCatalogueMediaFile(file, 'pages', {
+                                        forceFreshUpload: true,
+                                        sectionTitle: 'Custom Studio Pages',
+                                        itemTitle: `${activePage.title || 'Custom Page'} Slide ${(activePage.additionalBannerUrls || []).length + 2}`,
+                                      })
+                                    );
+                                    bumpImageCacheVersion(url, Date.now());
                                     const nextExtra = Array.from(
                                       new Set([...(activePage.additionalBannerUrls || []), url])
                                     ).slice(0, 12);
@@ -2571,8 +2642,10 @@ export const PageBuilderStudioScreen: React.FC = () => {
                               placeholder="Or paste extra banner URL..."
                               initialValue=""
                               onApply={(url, provider) => {
+                                const cleanUrl = stripImageCacheBustParam(url);
+                                bumpImageCacheVersion(cleanUrl);
                                 const nextExtra = Array.from(
-                                  new Set([...(activePage.additionalBannerUrls || []), url])
+                                  new Set([...(activePage.additionalBannerUrls || []), cleanUrl])
                                 ).slice(0, 12);
                                 handleUpdatePageField({ additionalBannerUrls: nextExtra });
                                 showToast(`Added extra banner (${provider}) — click Save & Publish.`);
@@ -2601,7 +2674,7 @@ export const PageBuilderStudioScreen: React.FC = () => {
                               >
                                 <div className="relative aspect-[16/6] w-full bg-stone-100">
                                   <img
-                                    src={extraUrl}
+                                    src={resolveVersionedImageUrl(extraUrl, activePage.updatedAtIso)}
                                     alt={`Additional banner ${idx + 1}`}
                                     referrerPolicy="no-referrer"
                                     className="w-full h-full object-cover block"
@@ -2883,23 +2956,46 @@ export const PageBuilderStudioScreen: React.FC = () => {
           }}
           onClose={() => setShowBannerStudioModal(false)}
           onSave={async (patch) => {
+            const nowIso = new Date().toISOString();
+            const nowMs = Date.parse(nowIso) || Date.now();
+            const cleanBannerUrl =
+              patch.bannerImageUrl !== undefined
+                ? stripImageCacheBustParam(patch.bannerImageUrl)
+                : stripImageCacheBustParam(activePage.bannerImageUrl || '');
+            const cleanExtras = (
+              patch.additionalBannerUrls ?? activePage.additionalBannerUrls ?? []
+            )
+              .map((u) => stripImageCacheBustParam(u))
+              .filter(Boolean);
+            if (cleanBannerUrl) bumpImageCacheVersion(cleanBannerUrl, nowMs);
+            cleanExtras.forEach((u) => bumpImageCacheVersion(u, nowMs));
             const toSave = {
               ...activePage,
               ...patch,
-              updatedAtIso: new Date().toISOString(),
+              bannerImageUrl: cleanBannerUrl,
+              additionalBannerUrls: cleanExtras,
+              updatedAtIso: nowIso,
             };
-            const res = await saveCataloguePage(toSave);
             const nextPages = pages.map((p) => (p.id === toSave.id ? toSave : p));
             setPages(nextPages);
             syncSidebarBridge(nextPages);
+            isPageDirtyRef.current = false;
             setIsPageDirty(false);
-            setSavedRecently(true);
-            setShowBannerStudioModal(false);
-            showToast(
-              res.syncedToCloud
-                ? `Banner saved & published for "${toSave.title}" ✓`
-                : `Banner saved locally for "${toSave.title}" (check Firestore rules to sync live).`
-            );
+            const res = await saveCataloguePage(toSave);
+            if (res.syncedToCloud) {
+              setSavedRecently(true);
+              setShowBannerStudioModal(false);
+              showToast(`Saved to Cloud ✓ — "${toSave.title}" banner published live.`);
+            } else if (res.requiresGoogleSignIn) {
+              showToast(
+                'Saved locally for preview. Open your live website in a browser tab and sign in with Google (alibrary.in@gmail.com) to publish changes to Cloud Firestore for all customers.'
+              );
+            } else {
+              showToast(
+                `⚠ Cloud save failed for "${toSave.title}"${res.error ? `: ${res.error}` : ' — check Firestore rules.'}`
+              );
+            }
+            return res;
           }}
           onNotify={(msg) => showToast(msg)}
         />

@@ -29,6 +29,10 @@ import { StoreClosedNoticeCard } from '../components/storefront/StoreClosedNotic
 import { StorefrontHeader } from '../components/storefront/StorefrontHeader';
 import { TestimonialsView } from '../components/storefront/TestimonialsView';
 import { CustomPageRenderer } from '../components/CustomPageRenderer';
+import {
+  PageBannerEditableFields,
+  PageBannerStudioModal,
+} from '../components/pageBuilder/PageBannerStudioModal';
 import { CatalogueHubView } from '../components/storefront/CatalogueHubView';
 import { CatalogueItemDetailModal } from '../components/storefront/CatalogueItemDetailModal';
 import { EventEnquiryBasketDrawer } from '../components/storefront/EventEnquiryBasketDrawer';
@@ -39,7 +43,9 @@ import {
   loadAllCatalogueItems,
   loadMoreCatalogueItems,
   MasterCatalogueSnapshot,
+  reconcileMasterPagesWithCustomOverrides,
   refreshMasterCatalogue,
+  saveCataloguePage,
   subscribeMasterCatalogue,
   toCustomBuiltPageAdapter,
 } from '../services/masterCatalogueService';
@@ -51,6 +57,10 @@ import {
   useNowTick,
 } from '../services/recycleBinService';
 import { resolveCustomPages } from '../utils/customPages';
+import {
+  bumpImageCacheVersion,
+  stripImageCacheBustParam,
+} from '../utils/smartCloudDedupe';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import {
@@ -171,6 +181,7 @@ export function StorefrontPreviewScreen({
 
   const {
     settings,
+    updateSettings,
     menuItems,
     menuCategories,
     dietaryTags,
@@ -304,15 +315,19 @@ export function StorefrontPreviewScreen({
 
   const [loadingMoreCatalogue, setLoadingMoreCatalogue] = useState(false);
 
+  const lastLocalBannerSaveAtRef = useRef(0);
+
   useEffect(() => {
     let lastForcedAt = 0;
     const unsub = subscribeMasterCatalogue({ publishedOnly: true }, setMasterCatalogue);
 
     const triggerFreshFetch = () => {
       const now = Date.now();
+      if (now - lastLocalBannerSaveAtRef.current < 10_000) return;
       if (now - lastForcedAt < 15_000) return;
       lastForcedAt = now;
       void refreshMasterCatalogue({ publishedOnly: true, force: true }).then((fresh) => {
+        if (Date.now() - lastLocalBannerSaveAtRef.current < 10_000) return;
         setMasterCatalogue(fresh);
       });
     };
@@ -565,35 +580,26 @@ export function StorefrontPreviewScreen({
   }, [activeCustomPageSlug, activeRetiredNotices]);
 
   const customPages = useMemo(() => resolveCustomPages(settings), [settings]);
+  const reconciledCataloguePages = useMemo(
+    () => reconcileMasterPagesWithCustomOverrides(masterCatalogue.pages, customPages),
+    [masterCatalogue.pages, customPages]
+  );
+
   const activeMasterPage = useMemo(() => {
-    const pubPages = masterCatalogue.pages
+    const pubPages = reconciledCataloguePages
       .filter((p) => p.status === 'published')
       .sort((a, b) => a.sortOrder - b.sortOrder);
     if (!activeCustomPageSlug) return null;
     return pubPages.find((p) => p.slug === activeCustomPageSlug) ?? null;
-  }, [masterCatalogue.pages, activeCustomPageSlug]);
+  }, [reconciledCataloguePages, activeCustomPageSlug]);
 
   const activeCustomPage = useMemo(() => {
     if (activeMasterPage) {
-      const adapted = toCustomBuiltPageAdapter(
+      return toCustomBuiltPageAdapter(
         activeMasterPage,
         masterCatalogue.categories,
         masterCatalogue.items
       );
-      const matchedCustom = customPages.find(
-        (cp) => cp.id === activeMasterPage.id || cp.slug === activeMasterPage.slug
-      );
-      if (
-        (!adapted.additionalBannerUrls || adapted.additionalBannerUrls.length === 0) &&
-        matchedCustom?.additionalBannerUrls &&
-        matchedCustom.additionalBannerUrls.length > 0
-      ) {
-        return {
-          ...adapted,
-          additionalBannerUrls: matchedCustom.additionalBannerUrls,
-        };
-      }
-      return adapted;
     }
     if (!activeCustomPageSlug) return customPages.find((p) => p.published) ?? null;
     return (
@@ -601,7 +607,114 @@ export function StorefrontPreviewScreen({
       customPages.find((p) => p.published) ??
       null
     );
-  }, [activeMasterPage, masterCatalogue, customPages, activeCustomPageSlug]);
+  }, [activeMasterPage, masterCatalogue.categories, masterCatalogue.items, customPages, activeCustomPageSlug]);
+
+  const [bannerModalOpen, setBannerModalOpen] = useState(false);
+  const [savingBanner, setSavingBanner] = useState(false);
+
+  const handleSaveActivePageBanner = useCallback(
+    async (patch: Partial<PageBannerEditableFields>) => {
+      if (!activeCustomPage) return;
+      setSavingBanner(true);
+      try {
+        const nowIso = new Date().toISOString();
+        const nowMs = Date.parse(nowIso) || Date.now();
+        const cleanBannerUrl =
+          patch.bannerImageUrl !== undefined
+            ? stripImageCacheBustParam(patch.bannerImageUrl)
+            : undefined;
+        const cleanAdditionalUrls = Array.isArray(patch.additionalBannerUrls)
+          ? patch.additionalBannerUrls
+              .map((u) => stripImageCacheBustParam(u))
+              .filter(Boolean)
+          : undefined;
+        const sanitizedPatch: Partial<PageBannerEditableFields> = {
+          ...patch,
+          ...(cleanBannerUrl !== undefined ? { bannerImageUrl: cleanBannerUrl } : {}),
+          ...(cleanAdditionalUrls !== undefined
+            ? { additionalBannerUrls: cleanAdditionalUrls }
+            : {}),
+        };
+
+        if (cleanBannerUrl) {
+          bumpImageCacheVersion(cleanBannerUrl, nowMs);
+        }
+        cleanAdditionalUrls?.forEach((u) => bumpImageCacheVersion(u, nowMs));
+        lastLocalBannerSaveAtRef.current = Date.now();
+
+        const updatedCustom = {
+          ...activeCustomPage,
+          ...sanitizedPatch,
+          updatedAtIso: nowIso,
+        };
+        const existingList = resolveCustomPages(settings);
+        const matchesActive = (p: { id: string; slug: string }) =>
+          p.id === activeCustomPage.id || p.slug === activeCustomPage.slug;
+        const nextCustomPages = existingList.some(matchesActive)
+          ? existingList.map((p) => (matchesActive(p) ? updatedCustom : p))
+          : [...existingList, updatedCustom];
+
+        updateSettings({
+          ...settings,
+          customPages: nextCustomPages,
+        });
+
+        if (activeMasterPage) {
+          const updatedMaster: MasterCataloguePageDoc = {
+            ...activeMasterPage,
+            title: sanitizedPatch.title ?? activeMasterPage.title,
+            subtitle: sanitizedPatch.subtitle ?? activeMasterPage.subtitle,
+            categoryLabel: sanitizedPatch.categoryLabel ?? activeMasterPage.categoryLabel,
+            customHeaderNote:
+              sanitizedPatch.customHeaderNote ?? activeMasterPage.customHeaderNote,
+            showBrandLogo: sanitizedPatch.showBrandLogo ?? activeMasterPage.showBrandLogo,
+            showBanner: sanitizedPatch.showBanner ?? activeMasterPage.showBanner,
+            bannerImageUrl:
+              sanitizedPatch.bannerImageUrl !== undefined
+                ? sanitizedPatch.bannerImageUrl
+                : activeMasterPage.bannerImageUrl,
+            additionalBannerUrls:
+              sanitizedPatch.additionalBannerUrls ?? activeMasterPage.additionalBannerUrls,
+            bannerHeight: sanitizedPatch.bannerHeight ?? activeMasterPage.bannerHeight,
+            bannerOverlayOpacity:
+              sanitizedPatch.bannerOverlayOpacity ?? activeMasterPage.bannerOverlayOpacity,
+            primaryColor: sanitizedPatch.primaryColor ?? activeMasterPage.primaryColor,
+            bgColor: sanitizedPatch.bgColor ?? activeMasterPage.bgColor,
+            displayFont: sanitizedPatch.displayFont ?? activeMasterPage.displayFont,
+            updatedAtIso: nowIso,
+          };
+
+          // Immediately sync React state so the new banner renders with zero delay or revert.
+          setMasterCatalogue((prev) => ({
+            ...prev,
+            pages: prev.pages.map((p) => (p.id === updatedMaster.id ? updatedMaster : p)),
+          }));
+
+          const res = await saveCataloguePage(updatedMaster);
+          if (res.syncedToCloud) {
+            notify(`Saved to Cloud ✓ — "${updatedCustom.title}" banner published live.`);
+            setBannerModalOpen(false);
+          } else if (res.requiresGoogleSignIn) {
+            notify(
+              'Saved locally for preview. Open your live website in a browser tab and sign in with Google (alibrary.in@gmail.com) to publish changes to Cloud Firestore for all customers.'
+            );
+          } else {
+            notify(
+              `⚠ Cloud save failed for "${updatedCustom.title}"${res.error ? `: ${res.error}` : ' — check Firestore rules.'}`
+            );
+          }
+          return res;
+        } else {
+          notify(`Saved to Cloud ✓ — "${updatedCustom.title}" banner updated.`);
+          setBannerModalOpen(false);
+          return { syncedToCloud: true };
+        }
+      } finally {
+        setSavingBanner(false);
+      }
+    },
+    [activeCustomPage, activeMasterPage, settings, updateSettings, notify]
+  );
 
   const handleAddToEventBasket = useCallback(
     (entry: EventEnquiryBasketItem) => {
@@ -1275,8 +1388,8 @@ export function StorefrontPreviewScreen({
     <div
       className={
         isPublic
-          ? `min-h-screen w-full overflow-x-clip flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
-          : `rounded-2xl border border-[#D7C2B9]/80 shadow-sm overflow-hidden flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
+          ? `min-h-screen w-full overflow-x-hidden flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
+          : `rounded-none md:rounded-2xl border-0 md:border md:border-[#D7C2B9]/80 shadow-none md:shadow-sm overflow-x-hidden flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
       }
       style={rootStyle}
     >
@@ -1290,7 +1403,7 @@ export function StorefrontPreviewScreen({
         onOpenCart={() => setCartOpen(true)}
         eventBasketCount={eventBasket.length}
         onOpenEventBasket={() => setEventBasketOpen(true)}
-        customMasterPages={masterCatalogue.pages}
+        customMasterPages={reconciledCataloguePages}
         retiredPageNotices={activeRetiredNotices}
         nowMs={retiredNowMs}
         onOpenAccount={() => setAccountOpen(true)}
@@ -1635,8 +1748,9 @@ export function StorefrontPreviewScreen({
 
         {activeRoute === 'catalogue-hub' && (
           <CatalogueHubView
-            pages={masterCatalogue.pages}
+            pages={reconciledCataloguePages}
             categories={masterCatalogue.categories}
+            subcategories={masterCatalogue.subcategories}
             items={masterCatalogue.items}
             heroConfig={settings.catalogueHubHero}
             retiredPageNotices={activeRetiredNotices}
@@ -1753,9 +1867,9 @@ export function StorefrontPreviewScreen({
             onContactSupport={() => navigateRoute('contact')}
           />
         ) : activeRoute === 'custom-page' && activeCustomPage ? (
-          <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8">
+          <section className="max-w-7xl mx-auto w-full px-0 md:px-6 lg:px-8 pt-0 pb-24 md:py-8 overflow-x-hidden">
             {activeMasterPage?.slug === 'invitations-stationery' && (
-              <div className="mb-6 rounded-2xl border border-[#DFBA77]/80 bg-gradient-to-r from-[#2A0B14] via-[#4D1424] to-[#6B1A30] text-[#FFF9F0] p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
+              <div className="mx-4 md:mx-0 mt-4 md:mt-0 mb-4 md:mb-6 rounded-2xl border border-[#DFBA77]/80 bg-gradient-to-r from-[#2A0B14] via-[#4D1424] to-[#6B1A30] text-[#FFF9F0] p-4 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
                 <div className="space-y-1 max-w-2xl">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#DFBA77]">
                     Interactive Web Invite Showcase
@@ -1782,6 +1896,7 @@ export function StorefrontPreviewScreen({
             <CustomPageRenderer
               page={activeCustomPage}
               isAdminPreview={!isPublic}
+              onEditBannerClick={isAuthorizedAdmin ? () => setBannerModalOpen(true) : undefined}
               onBackToCatalogue={() => navigateRoute('catalogue-hub')}
               masterPage={activeMasterPage ?? undefined}
               masterCategories={
@@ -2019,12 +2134,90 @@ export function StorefrontPreviewScreen({
         }}
       />
 
+      {isAuthorizedAdmin && activeCustomPage && (
+        <PageBannerStudioModal
+          open={bannerModalOpen}
+          page={{
+            title: activeCustomPage.title,
+            subtitle: activeCustomPage.subtitle,
+            categoryLabel: activeCustomPage.categoryLabel,
+            customHeaderNote: activeCustomPage.customHeaderNote || '',
+            icon: activeCustomPage.icon,
+            iconSizePx: activeCustomPage.iconSizePx,
+            showBrandLogo: activeCustomPage.showBrandLogo,
+            showBanner: activeCustomPage.showBanner,
+            bannerImageUrl: activeCustomPage.bannerImageUrl,
+            additionalBannerUrls: activeCustomPage.additionalBannerUrls || [],
+            bannerHeight: activeCustomPage.bannerHeight || 'standard',
+            bannerOverlayOpacity: Number.isFinite(Number(activeCustomPage.bannerOverlayOpacity))
+              ? Number(activeCustomPage.bannerOverlayOpacity)
+              : 42,
+            primaryColor: activeCustomPage.primaryColor,
+            bgColor: activeCustomPage.bgColor,
+            displayFont: activeCustomPage.displayFont,
+            bodyFont: activeCustomPage.bodyFont,
+          }}
+          saving={savingBanner}
+          onClose={() => setBannerModalOpen(false)}
+          onSave={handleSaveActivePageBanner}
+          onNotify={(msg) => notify(msg)}
+        />
+      )}
+
+      {/* Native Mobile Sticky Bottom App Bar (Active Plan / Cart Summary) */}
+      {(eventBasket.length > 0 || cartCount > 0) && (
+        <div
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pt-2 pb-2 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E5D4C8] shadow-[0_-8px_24px_-12px_rgba(44,24,16,0.28)] oms-safe-bottom"
+          role="region"
+          aria-label="Plan and cart summary"
+        >
+          <div className="flex items-center gap-2">
+            {eventBasket.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setEventBasketOpen(true)}
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#411902] active:scale-[0.99] text-[#FFF8F0] flex items-center justify-between gap-2 text-xs font-semibold shadow-sm cursor-pointer"
+              >
+                <span className="truncate tabular-nums">
+                  {eventBasket.length} {eventBasket.length === 1 ? 'Item' : 'Items'} in Plan
+                </span>
+                <span className="shrink-0 text-[#F3D79B] font-bold whitespace-nowrap">
+                  View Plan →
+                </span>
+              </button>
+            )}
+            {cartCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                className={`min-h-[46px] px-4 rounded-xl active:scale-[0.99] flex items-center justify-between gap-2 text-xs font-semibold shadow-sm cursor-pointer ${
+                  eventBasket.length > 0
+                    ? 'bg-[#A5374F] text-white shrink-0'
+                    : 'flex-1 bg-[#A5374F] text-white'
+                }`}
+              >
+                <span className="tabular-nums whitespace-nowrap">
+                  {eventBasket.length > 0
+                    ? `Cart (${cartCount})`
+                    : `${cartCount} ${cartCount === 1 ? 'Item' : 'Items'} in Cart`}
+                </span>
+                {eventBasket.length === 0 && (
+                  <span className="shrink-0 font-bold whitespace-nowrap">View Cart →</span>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Clean Toast Notification */}
       {visibleToast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 px-5 py-3 rounded-full bg-[#411902] text-white text-xs font-semibold shadow-xl border border-[#FEB693]/35"
+          className={`fixed right-4 md:right-5 z-50 px-5 py-3 rounded-full bg-[#411902] text-white text-xs font-semibold shadow-xl border border-[#FEB693]/35 max-w-[calc(100vw-2rem)] ${
+            eventBasket.length > 0 || cartCount > 0 ? 'bottom-20 md:bottom-5' : 'bottom-5'
+          }`}
         >
           {visibleToast}
         </div>

@@ -17,7 +17,19 @@ import {
 import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
 import { PageIconDisplay } from '../PageIconDisplay';
 import { uploadCatalogueMediaFile } from '../../services/masterCatalogueService';
+import {
+  bumpImageCacheVersion,
+  forgetImageCacheVersion,
+  resolveVersionedImageUrl,
+  stripImageCacheBustParam,
+} from '../../utils/smartCloudDedupe';
+import { extractCloudAssetDisplayInfo } from '../../utils/semanticCloudNaming';
+import { useAuth } from '../../context/AuthContext';
+import { auth } from '../../firebase';
 import { BodyFontOption, DisplayFontOption } from '../../types/oms';
+
+const LOCAL_PREVIEW_ONLY_MESSAGE =
+  'Saved locally for preview. Open your live website in a browser tab and sign in with Google (alibrary.in@gmail.com) to publish changes to Cloud Firestore for all customers.';
 
 export interface PageBannerEditableFields {
   title: string;
@@ -43,7 +55,12 @@ interface PageBannerStudioModalProps {
   page: PageBannerEditableFields | null;
   saving?: boolean;
   onClose: () => void;
-  onSave: (patch: Partial<PageBannerEditableFields>) => Promise<void> | void;
+  onSave: (
+    patch: Partial<PageBannerEditableFields>
+  ) =>
+    | Promise<{ syncedToCloud?: boolean; error?: string; requiresGoogleSignIn?: boolean } | void>
+    | { syncedToCloud?: boolean; error?: string; requiresGoogleSignIn?: boolean }
+    | void;
   onNotify?: (msg: string) => void;
 }
 
@@ -77,6 +94,8 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
   onSave,
   onNotify,
 }) => {
+  const { firebaseUser, isEmailVerified, signInWithGoogle, authActionLoading } = useAuth();
+  const needsGoogleCloudAuth = !firebaseUser || !isEmailVerified;
   const [draft, setDraft] = useState<PageBannerEditableFields | null>(page);
   const [activeTab, setActiveTab] = useState<BannerTab>('photo');
   const [uploading, setUploading] = useState(false);
@@ -89,6 +108,9 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
   const [isDraggingExtra, setIsDraggingExtra] = useState(false);
   const [confirmRemoveExtraIdx, setConfirmRemoveExtraIdx] = useState<number | null>(null);
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [previewInfoNote, setPreviewInfoNote] = useState<string | null>(null);
+  const [savedToCloudBadge, setSavedToCloudBadge] = useState(false);
   const originalBannerUrlRef = useRef('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const extraFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -116,6 +138,9 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
       setShowAddMorePanel(false);
       setConfirmRemoveExtraIdx(null);
       setPreviewSlideIdx(0);
+      setSaveError(null);
+      setPreviewInfoNote(null);
+      setSavedToCloudBadge(false);
     }
     wasOpenRef.current = open;
   }, [open, page]);
@@ -146,11 +171,29 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
   const processBannerFile = async (file: File) => {
     setUploading(true);
     setUploadError(null);
+    setSaveError(null);
+    setPreviewInfoNote(null);
+    setSavedToCloudBadge(false);
     try {
-      const cloudUrl = await uploadCatalogueMediaFile(file, 'pages');
+      const prevUrl = (draft.bannerImageUrl || '').trim();
+      const cloudUrl = stripImageCacheBustParam(
+        await uploadCatalogueMediaFile(file, 'pages', {
+          forceFreshUpload: true,
+          sectionTitle: 'Page Banner & Header Studio',
+          itemTitle: draft.title || draft.categoryLabel || 'Page Banner',
+        })
+      );
+      if (prevUrl && prevUrl !== cloudUrl) {
+        forgetImageCacheVersion(prevUrl);
+      }
+      bumpImageCacheVersion(cloudUrl, Date.now());
       update({ bannerImageUrl: cloudUrl, showBanner: true });
       setConfirmRemovePhoto(false);
-      onNotify?.('Banner photo uploaded to ImageKit Cloud ✓');
+      const displayInfo = extractCloudAssetDisplayInfo(cloudUrl, {
+        sectionTitle: 'Page Banner & Header Studio',
+        itemTitle: draft.title || draft.categoryLabel || 'Page Banner',
+      });
+      onNotify?.(`Uploaded as ${displayInfo.fileName} in ${displayInfo.folderPath} ✓ — click Save & Publish`);
     } catch (err) {
       const msg =
         err instanceof Error
@@ -189,11 +232,25 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
     }
     setUploadingExtra(true);
     setUploadError(null);
+    setSaveError(null);
+    setPreviewInfoNote(null);
+    setSavedToCloudBadge(false);
     try {
-      const cloudUrl = await uploadCatalogueMediaFile(file, 'pages');
+      const cloudUrl = stripImageCacheBustParam(
+        await uploadCatalogueMediaFile(file, 'pages', {
+          forceFreshUpload: true,
+          sectionTitle: 'Page Banner & Header Studio',
+          itemTitle: `${draft.title || draft.categoryLabel || 'Page Banner'} Slide ${extraBanners.length + 2}`,
+        })
+      );
+      bumpImageCacheVersion(cloudUrl, Date.now());
       const next = Array.from(new Set([...extraBanners, cloudUrl])).slice(0, 12);
       update({ additionalBannerUrls: next, showBanner: true });
-      onNotify?.('Extra banner uploaded to ImageKit Cloud — added to slideshow ✓');
+      const extraInfo = extractCloudAssetDisplayInfo(cloudUrl, {
+        sectionTitle: 'Page Banner & Header Studio',
+        itemTitle: `${draft.title || 'Page Banner'} Slide ${extraBanners.length + 2}`,
+      });
+      onNotify?.(`Added ${extraInfo.fileName} to ${extraInfo.folderPath} ✓`);
     } catch (err) {
       const msg =
         err instanceof Error
@@ -238,21 +295,55 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSave({
-      title: draft.title.trim() || page?.title || 'Catalogue Page',
-      subtitle: draft.subtitle.trim(),
-      categoryLabel: draft.categoryLabel.trim() || 'MASTER CATALOGUE',
-      customHeaderNote: draft.customHeaderNote.trim(),
-      showBrandLogo: draft.showBrandLogo,
-      showBanner: draft.showBanner,
-      bannerImageUrl: draft.bannerImageUrl || '',
-      additionalBannerUrls: draft.additionalBannerUrls || [],
-      bannerHeight: draft.bannerHeight,
-      bannerOverlayOpacity: draft.bannerOverlayOpacity,
-      primaryColor: draft.primaryColor,
-      bgColor: draft.bgColor,
-      displayFont: draft.displayFont,
-    });
+    setSaveError(null);
+    setPreviewInfoNote(null);
+    setSavedToCloudBadge(false);
+    const signedInBeforeSave = Boolean(auth.currentUser);
+    try {
+      const result = await onSave({
+        title: draft.title.trim() || page?.title || 'Catalogue Page',
+        subtitle: draft.subtitle.trim(),
+        categoryLabel: draft.categoryLabel.trim() || 'MASTER CATALOGUE',
+        customHeaderNote: draft.customHeaderNote.trim(),
+        showBrandLogo: draft.showBrandLogo,
+        showBanner: draft.showBanner,
+        bannerImageUrl: stripImageCacheBustParam(draft.bannerImageUrl || ''),
+        additionalBannerUrls: (draft.additionalBannerUrls || [])
+          .map((u) => stripImageCacheBustParam(u))
+          .filter(Boolean),
+        bannerHeight: draft.bannerHeight,
+        bannerOverlayOpacity: draft.bannerOverlayOpacity,
+        primaryColor: draft.primaryColor,
+        bgColor: draft.bgColor,
+        displayFont: draft.displayFont,
+      });
+      if (
+        !signedInBeforeSave ||
+        (result && typeof result === 'object' && result.requiresGoogleSignIn === true)
+      ) {
+        setPreviewInfoNote(LOCAL_PREVIEW_ONLY_MESSAGE);
+        return;
+      }
+      if (result && typeof result === 'object' && result.syncedToCloud === false) {
+        setSaveError(
+          result.error
+            ? `Failed to save to Cloud Firestore: ${result.error}`
+            : 'Saved locally only — Cloud Firestore sync failed. Please check permissions and retry.'
+        );
+        return;
+      }
+      setSavedToCloudBadge(true);
+    } catch (err) {
+      if (!signedInBeforeSave) {
+        setPreviewInfoNote(LOCAL_PREVIEW_ONLY_MESSAGE);
+        return;
+      }
+      setSaveError(
+        err instanceof Error
+          ? `Failed to save to Cloud Firestore: ${err.message}`
+          : 'Failed to save banner to Cloud Firestore. Please try again.'
+      );
+    }
   };
 
   return (
@@ -300,10 +391,11 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
                 {previewSlides.length > 0 &&
                   previewSlides.map((slideUrl, sIdx) => {
                     const isCurrent = sIdx === previewSlideIdx % previewSlides.length;
+                    const versionedSlideUrl = resolveVersionedImageUrl(slideUrl);
                     return (
                       <img
-                        key={`${slideUrl}-${sIdx}`}
-                        src={slideUrl}
+                        key={`${versionedSlideUrl}-${sIdx}`}
+                        src={versionedSlideUrl}
                         alt={draft.title}
                         className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-in-out animate-[kenBurns_18s_ease-in-out_infinite_alternate] motion-reduce:animate-none will-change-transform ${
                           isCurrent ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -500,31 +592,50 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
                   <div className="flex flex-wrap sm:flex-nowrap items-center gap-3">
                     <div className="w-24 h-14 rounded-lg overflow-hidden border border-[#D7C2B9] shrink-0 bg-stone-100">
                       <img
-                        src={bannerUrlValue}
+                        src={resolveVersionedImageUrl(bannerUrlValue)}
                         alt="Active banner"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     </div>
                     <div className="flex-1 min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            isCloudUrl
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {isCloudUrl ? <Check className="w-3 h-3" /> : null}
-                          {cloudProviderLabel}
-                        </span>
-                        <span className="text-[10px] text-[#6E5B4F]">
-                          Active Banner Image
-                        </span>
-                      </div>
-                      <p className="font-mono text-[11px] text-[#411902] truncate" title={bannerUrlValue}>
-                        {bannerUrlValue}
-                      </p>
+                      {(() => {
+                        const assetInfo = extractCloudAssetDisplayInfo(bannerUrlValue, {
+                          sectionTitle: 'Page Banner & Header Studio',
+                          itemTitle: draft.title || draft.categoryLabel || 'Page Banner',
+                        });
+                        return (
+                          <>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isCloudUrl
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {isCloudUrl ? <Check className="w-3 h-3" /> : null}
+                                {cloudProviderLabel}
+                              </span>
+                              <span className="text-[10px] text-[#6E5B4F]">
+                                Active Banner Image
+                              </span>
+                            </div>
+                            <p
+                              className="font-mono text-[11px] font-semibold text-[#411902] truncate"
+                              title={assetInfo.fileName}
+                            >
+                              {assetInfo.fileName}
+                            </p>
+                            <p
+                              className="font-mono text-[10px] text-[#6E5B4F] truncate"
+                              title={assetInfo.fullPath}
+                            >
+                              Folder: {assetInfo.folderPath}
+                            </p>
+                          </>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
@@ -621,7 +732,9 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
                     : ''
                 }
                 onApply={(url, provider) => {
-                  update({ bannerImageUrl: url, showBanner: true });
+                  const cleanUrl = stripImageCacheBustParam(url);
+                  bumpImageCacheVersion(cleanUrl);
+                  update({ bannerImageUrl: cleanUrl, showBanner: true });
                   setUploadError(null);
                   setConfirmRemovePhoto(false);
                   onNotify?.(`Banner URL applied (${provider})`);
@@ -725,7 +838,9 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
                           setUploadError('Maximum 12 additional banners allowed per page.');
                           return;
                         }
-                        const next = Array.from(new Set([...extraBanners, url])).slice(0, 12);
+                        const cleanUrl = stripImageCacheBustParam(url);
+                        bumpImageCacheVersion(cleanUrl);
+                        const next = Array.from(new Set([...extraBanners, cleanUrl])).slice(0, 12);
                         update({ additionalBannerUrls: next, showBanner: true });
                         setUploadError(null);
                         onNotify?.(`Extra banner added (${provider})`);
@@ -748,7 +863,7 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
                       >
                         <div className="relative aspect-[16/6] w-full bg-stone-100">
                           <img
-                            src={extraUrl}
+                            src={resolveVersionedImageUrl(extraUrl)}
                             alt={`Extra banner ${idx + 2}`}
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-cover block"
@@ -1003,26 +1118,77 @@ export const PageBannerStudioModal: React.FC<PageBannerStudioModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 bg-[#FFF8F0] border-t border-[#D7C2B9] flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <span className="text-[11px] text-[#6E5B4F]">
-            Changes sync to both Admin preview &amp; Live Storefront.
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-[#D7C2B9] bg-white text-xs font-semibold text-[#411902] hover:bg-[#F3E5D5] cursor-pointer"
+        <div className="px-5 py-3.5 bg-[#FFF8F0] border-t border-[#D7C2B9] space-y-2.5 shrink-0">
+          {needsGoogleCloudAuth && (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || uploading}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#411902] hover:bg-[#5B2606] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              <div className="min-w-0 flex-1 leading-relaxed">
+                <strong className="font-bold">Local session detected:</strong>{' '}
+                Cloud Firestore requires a verified Google Sign-In (
+                <span className="font-mono text-[11px]">alibrary.in@gmail.com</span> or{' '}
+                <span className="font-mono text-[11px]">hashcracker444@gmail.com</span>
+                ) to publish banners. If AI Studio&apos;s preview iframe blocks the Google popup, open this app in a full browser tab to sign in.
+              </div>
+              <button
+                type="button"
+                disabled={authActionLoading}
+                onClick={() => {
+                  void signInWithGoogle();
+                }}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-[#411902] hover:bg-[#5B2606] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {authActionLoading ? 'Opening...' : 'Sign in with Google'}
+              </button>
+            </div>
+          )}
+          {previewInfoNote && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950 leading-relaxed"
             >
-              <Save className="w-3.5 h-3.5" />
-              {saving ? 'Saving...' : 'Save & Publish Banner'}
-            </button>
+              {previewInfoNote}
+            </div>
+          )}
+          {saveError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800"
+            >
+              {saveError}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {savedToCloudBadge ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  <Check className="w-3 h-3" />
+                  Saved to Cloud ✓
+                </span>
+              ) : (
+                <span className="text-[11px] text-[#6E5B4F]">
+                  Changes sync to both Admin preview &amp; Live Storefront.
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-lg border border-[#D7C2B9] bg-white text-xs font-semibold text-[#411902] hover:bg-[#F3E5D5] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || uploading}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#411902] hover:bg-[#5B2606] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {saving ? 'Saving...' : 'Save & Publish Banner'}
+              </button>
+            </div>
           </div>
         </div>
       </form>

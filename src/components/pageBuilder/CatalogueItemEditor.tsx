@@ -16,6 +16,12 @@ import {
   uploadCatalogueMediaFile,
 } from '../../services/masterCatalogueService';
 import {
+  bumpImageCacheVersion,
+  resolveVersionedImageUrl,
+  stripImageCacheBustParam,
+} from '../../utils/smartCloudDedupe';
+import { extractCloudAssetDisplayInfo } from '../../utils/semanticCloudNaming';
+import {
   CatalogueCategoryDoc,
   CatalogueItemAddon,
   CatalogueItemDoc,
@@ -99,7 +105,14 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
     try {
       const uploadedUrls: string[] = [];
       for (const file of files.slice(0, 6)) {
-        const url = await uploadCatalogueMediaFile(file, 'items');
+        const url = stripImageCacheBustParam(
+          await uploadCatalogueMediaFile(file, 'items', {
+            forceFreshUpload: true,
+            sectionTitle: 'Service Catalogue',
+            itemTitle: draft.title || draft.skuCode || 'Catalogue Item',
+          })
+        );
+        bumpImageCacheVersion(url, Date.now());
         uploadedUrls.push(url);
       }
       const nextGallery = Array.from(
@@ -144,11 +157,22 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
     e.preventDefault();
     setSaving(true);
     try {
-      await onSave(draft, {
-        internalAdminNotes: internalNotes,
-        costPriceInr,
-        preferredVendorId: preferredVendorId.trim() || undefined,
-      });
+      const cleanMain = stripImageCacheBustParam(draft.mainImageUrl || '');
+      const cleanGallery = (draft.galleryImages || [])
+        .map((u) => stripImageCacheBustParam(u))
+        .filter(Boolean);
+      await onSave(
+        {
+          ...draft,
+          mainImageUrl: cleanMain,
+          galleryImages: cleanGallery,
+        },
+        {
+          internalAdminNotes: internalNotes,
+          costPriceInr,
+          preferredVendorId: preferredVendorId.trim() || undefined,
+        }
+      );
     } finally {
       setSaving(false);
     }
@@ -432,13 +456,15 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
               label="Or Add Image URL to Gallery"
               placeholder="https://... (Cloudinary, R2, ImageKit, ImgBB or /images/...)"
               onApply={(url) => {
+                const cleanUrl = stripImageCacheBustParam(url);
+                bumpImageCacheVersion(cleanUrl);
                 setDraft((prev) => {
                   const nextGallery = Array.from(
-                    new Set([...(prev.galleryImages || []), url])
+                    new Set([...(prev.galleryImages || []), cleanUrl])
                   ).slice(0, 12);
                   return {
                     ...prev,
-                    mainImageUrl: prev.mainImageUrl || url,
+                    mainImageUrl: prev.mainImageUrl || cleanUrl,
                     galleryImages: nextGallery,
                   };
                 });
@@ -478,7 +504,7 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
                     }`}
                   >
                     <img
-                      src={imgUrl}
+                      src={resolveVersionedImageUrl(imgUrl, draft.updatedAtIso)}
                       alt={`Gallery ${idx + 1}`}
                       className="w-full h-20 object-cover"
                     />
@@ -517,6 +543,22 @@ export const CatalogueItemEditor: React.FC<CatalogueItemEditorProps> = ({
                 );
               })}
             </div>
+            {draft.mainImageUrl && (() => {
+              const coverInfo = extractCloudAssetDisplayInfo(draft.mainImageUrl, {
+                sectionTitle: 'Service Catalogue',
+                itemTitle: draft.title || draft.skuCode || 'Catalogue Item',
+              });
+              return (
+                <div className="mt-2 rounded-lg bg-[#FFF8F0] border border-[#E5D4C8] px-3 py-1.5 text-[10px] font-mono text-[#6E5B4F] flex flex-wrap items-center justify-between gap-2">
+                  <span className="truncate font-semibold text-[#411902]" title={coverInfo.fileName}>
+                    Cover: {coverInfo.fileName}
+                  </span>
+                  <span className="truncate" title={coverInfo.fullPath}>
+                    {coverInfo.providerLabel} · {coverInfo.folderPath}
+                  </span>
+                </div>
+              );
+            })()}
           </section>
 
           {/* Pricing, GST & Quantities */}

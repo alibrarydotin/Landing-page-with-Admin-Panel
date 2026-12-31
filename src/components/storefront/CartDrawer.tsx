@@ -321,15 +321,16 @@ export function CartDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Your Celebration Cart"
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex justify-end"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end md:items-stretch justify-center md:justify-end"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-[#FFF8F0] h-full shadow-2xl border-l border-[#D7C2B9] flex flex-col"
+        className="w-full max-w-md bg-[#FFF8F0] max-h-[90vh] md:max-h-full md:h-full rounded-t-3xl md:rounded-none shadow-2xl border-t md:border-t-0 md:border-l border-[#D7C2B9] flex flex-col oms-safe-bottom"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="md:hidden w-10 h-1.5 rounded-full bg-[#D7C2B9] mx-auto mt-2.5 mb-0.5 shrink-0" aria-hidden="true" />
         {/* Header */}
-        <div className="px-6 py-4 bg-white border-b border-[#D7C2B9]/70 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 md:px-6 py-3.5 md:py-4 bg-white border-b border-[#D7C2B9]/70 flex items-center justify-between gap-3 shrink-0 rounded-t-3xl md:rounded-none">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-full bg-[#411902] text-white flex items-center justify-center">
               <ShoppingBag className="w-4 h-4" />

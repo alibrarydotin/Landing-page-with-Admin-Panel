@@ -11,6 +11,7 @@ import {
 import type { CloudMediaFileKind, CloudMediaRecord, CloudStorageProviderId } from '../../types/oms';
 import {
   ALLOWED_MEDIA_ACCEPT,
+  CLOUD_MEDIA_CATEGORIES,
   fetchCloudinaryRemoteFiles,
   fetchCloudProviderStatus,
   fetchImageKitRemoteFiles,
@@ -261,19 +262,26 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
 
     let cloudUrl = '';
     try {
+      const drawerSectionLabel =
+        CLOUD_MEDIA_CATEGORIES.find((c) => c.value === targetCategory)?.label ||
+        title ||
+        targetCategory ||
+        'Media Library';
       const result = await uploadFileToCloudProvider(file, {
         provider: effectiveProvider,
         category: targetCategory,
+        sectionTitle: drawerSectionLabel,
         onProgress: (pct, label) => {
           setUploadProgress(pct);
           setUploadStage(label);
         },
       });
       cloudUrl = result.publicUrl;
+      const displayFileName = result.cloudFileName || file.name;
 
       let savedRecord: CloudMediaRecord = {
         id: `temp_${Date.now().toString(36)}`,
-        fileName: file.name,
+        fileName: displayFileName,
         publicUrl: result.publicUrl,
         provider: result.provider,
         providerFileId: result.providerFileId,
@@ -293,7 +301,7 @@ export const CentralMediaUploadDrawer: React.FC<CentralMediaUploadDrawerProps> =
 
       try {
         savedRecord = await saveCloudMediaRecord({
-          fileName: file.name,
+          fileName: displayFileName,
           publicUrl: result.publicUrl,
           provider: result.provider,
           providerFileId: result.providerFileId,

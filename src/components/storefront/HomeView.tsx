@@ -657,13 +657,13 @@ export function HomeView({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
+          <div className="flex overflow-x-auto no-scrollbar snap-x gap-3 -mx-4 px-4 pb-1 sm:mx-0 sm:px-0 sm:pb-0 sm:grid sm:grid-cols-3 lg:grid-cols-5 sm:gap-5">
             {topCategories.map(({ category, count, rep }) => (
               <button
                 key={category}
                 type="button"
                 onClick={() => onSelectCategoryAndGoMenu(category)}
-                className={`group overflow-hidden text-left cursor-pointer flex flex-col ${cardCls}`}
+                className={`group overflow-hidden text-left cursor-pointer flex flex-col w-[68vw] max-w-[240px] shrink-0 snap-start sm:w-auto sm:max-w-none ${cardCls}`}
                 style={cardStyle}
               >
                 <div className="aspect-[4/3] w-full overflow-hidden bg-[#F9F3EB]">

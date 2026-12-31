@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,10 +25,17 @@ import {
   hexToRgba,
   resolveCatalogueHubHero,
 } from '../../utils/catalogueHero';
+import { resolveVersionedImageUrl } from '../../utils/smartCloudDedupe';
+import {
+  buildDuplicateLegacyBannerSet,
+  resolveUniqueItemImageUrl,
+  resolveUniquePageBannerUrl,
+} from '../../utils/catalogueImageFallbacks';
 import {
   CatalogueCategoryDoc,
   CatalogueHubHeroConfig,
   CatalogueItemDoc,
+  CatalogueSubcategoryDoc,
   MasterCataloguePageDoc,
   RetiredPageNotice,
 } from '../../types/oms';
@@ -36,6 +43,7 @@ import {
 interface CatalogueHubViewProps {
   pages: MasterCataloguePageDoc[];
   categories: CatalogueCategoryDoc[];
+  subcategories?: CatalogueSubcategoryDoc[];
   items: CatalogueItemDoc[];
   heroConfig?: Partial<CatalogueHubHeroConfig> | null;
   retiredPageNotices?: RetiredPageNotice[];
@@ -66,9 +74,14 @@ const ResilientCoverImage: React.FC<CoverImageProps> = ({
   className = '',
   iconSizePx = 36,
 }) => {
+  const versionedSrc = resolveVersionedImageUrl(src);
   const [failed, setFailed] = useState(false);
 
-  if (!src || failed) {
+  useEffect(() => {
+    setFailed(false);
+  }, [versionedSrc]);
+
+  if (!versionedSrc || failed) {
     return (
       <div
         className={`w-full h-full flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#3A1608] via-[#5A1E2E] to-[#240D04] text-[#F5D8A8] px-4 text-center ${className}`}
@@ -90,7 +103,7 @@ const ResilientCoverImage: React.FC<CoverImageProps> = ({
 
   return (
     <img
-      src={src}
+      src={versionedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
@@ -102,6 +115,7 @@ const ResilientCoverImage: React.FC<CoverImageProps> = ({
 export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
   pages,
   categories,
+  subcategories = [],
   items,
   heroConfig,
   retiredPageNotices = [],
@@ -124,6 +138,12 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
       : `linear-gradient(125deg, ${hero.gradientStart} 0%, ${hero.gradientMid} 52%, ${hero.gradientEnd} 100%)`;
 
   const [search, setSearch] = useState('');
+  const [featuredSearch, setFeaturedSearch] = useState('');
+  const [featuredPage, setFeaturedPage] = useState(1);
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(max-width: 767px)').matches;
+  });
   const [selectedSlug, setSelectedSlug] = useState<string>('ALL');
   const [directoryTab, setDirectoryTab] = useState<'collections' | 'categories' | 'services'>('collections');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -132,7 +152,17 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
   const [addedPageId, setAddedPageId] = useState<string | null>(null);
   const [addedItemId, setAddedItemId] = useState<string | null>(null);
   const pillStripRef = useRef<HTMLDivElement | null>(null);
+  const featuredSectionRef = useRef<HTMLDivElement | null>(null);
   const directorySectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const handleChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
 
   const publishedPages = useMemo(
     () =>
@@ -142,8 +172,14 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
     [pages]
   );
 
-  const featuredSpotlightPages = useMemo(
-    () => publishedPages.filter((p) => p.showInStorefrontNav),
+  // Put curated spotlight picks first, then remaining published collections so all 21 are searchable & paginated
+  const orderedFeaturedPool = useMemo(
+    () =>
+      [...publishedPages].sort((a, b) => {
+        const spotDiff = (a.showInStorefrontNav ? 0 : 1) - (b.showInStorefrontNav ? 0 : 1);
+        if (spotDiff !== 0) return spotDiff;
+        return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      }),
     [publishedPages]
   );
 
@@ -164,6 +200,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
   );
 
   const pageMetaMap = useMemo(() => {
+    const duplicateLegacySet = buildDuplicateLegacyBannerSet(publishedPages);
     const map = new Map<
       string,
       {
@@ -174,6 +211,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
         minPrice: number | null;
         starterItem: CatalogueItemDoc | null;
         coverImage: string;
+        itemImageById: Map<string, string>;
       }
     >();
 
@@ -191,8 +229,12 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
         pgItems.find((i) => Number(i.basePrice || 0) > 0) ||
         pgItems[0] ||
         null;
-      const coverImage =
-        pg.bannerImageUrl || pgItems.find((i) => Boolean(i.mainImageUrl))?.mainImageUrl || '';
+      const coverImage = resolveUniquePageBannerUrl(pg, duplicateLegacySet);
+      const usedItemUrls = new Set<string>();
+      const itemImageById = new Map<string, string>();
+      pgItems.forEach((it) => {
+        itemImageById.set(it.id, resolveUniqueItemImageUrl(it, pg, usedItemUrls));
+      });
       map.set(pg.id, {
         pgCats,
         pgItems,
@@ -201,6 +243,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
         minPrice,
         starterItem,
         coverImage,
+        itemImageById,
       });
     });
 
@@ -267,8 +310,188 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
     [items, publishedPages]
   );
 
+  const featuredItemImageMap = useMemo(() => {
+    const used = new Set<string>();
+    const map = new Map<string, string>();
+    featuredItems.forEach((it) => {
+      const parentPg = publishedPages.find((p) => p.id === it.pageId);
+      map.set(it.id, resolveUniqueItemImageUrl(it, parentPg, used));
+    });
+    return map;
+  }, [featuredItems, publishedPages]);
+
+  // Precomputed in-memory search index for Featured Collections (0 extra Firestore reads)
+  const featuredIndexMap = useMemo(() => {
+    const subsByPageId = new Map<string, CatalogueSubcategoryDoc[]>();
+    subcategories.forEach((sub) => {
+      if (sub.active === false) return;
+      const list = subsByPageId.get(sub.pageId) || [];
+      list.push(sub);
+      subsByPageId.set(sub.pageId, list);
+    });
+
+    const map = new Map<
+      string,
+      {
+        haystack: string;
+        priceDigits: string;
+        minPrice: number | null;
+        allPrices: number[];
+      }
+    >();
+
+    orderedFeaturedPool.forEach((pg) => {
+      const meta = pageMetaMap.get(pg.id);
+      const pgCats = meta?.pgCats || [];
+      const pgItems = meta?.pgItems || [];
+      const pgSubs = subsByPageId.get(pg.id) || [];
+      const allPrices = pgItems
+        .map((it) => Number(it.basePrice || 0))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const minPrice = allPrices.length > 0 ? Math.min(...allPrices) : null;
+
+      const textParts: string[] = [
+        pg.title,
+        pg.buttonLabel,
+        pg.subtitle,
+        pg.categoryLabel,
+        pg.pageCode,
+        pg.slug,
+      ];
+      pgCats.forEach((c) => {
+        textParts.push(c.name, c.description || '');
+      });
+      pgSubs.forEach((s) => {
+        textParts.push(s.name, s.description || '');
+      });
+      pgItems.forEach((it) => {
+        textParts.push(
+          it.title,
+          it.shortDescription,
+          it.detailedDescription || '',
+          it.skuCode || '',
+          it.qualityGrade || '',
+          it.unitLabel || '',
+          ...(Array.isArray(it.tags) ? it.tags : [])
+        );
+      });
+
+      const priceDigits = allPrices
+        .map((p) => `${p} ${p.toLocaleString('en-IN')}`)
+        .join(' ');
+
+      map.set(pg.id, {
+        haystack: textParts.filter(Boolean).join(' ').toLowerCase(),
+        priceDigits,
+        minPrice,
+        allPrices,
+      });
+    });
+
+    return map;
+  }, [orderedFeaturedPool, pageMetaMap, subcategories]);
+
+  const filteredFeaturedPages = useMemo(() => {
+    const raw = featuredSearch.trim().toLowerCase();
+    if (!raw) return orderedFeaturedPool;
+
+    let maxBudget: number | null = null;
+    let targetPrice: number | null = null;
+
+    // Parse upper-bound budget phrases: "under 50000", "below 25k", "upto ₹50,000", "<= 15000"
+    let remaining = raw.replace(
+      /\b(?:under|below|upto|up\s+to|less\s+than|within|max)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b|<=\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?/gi,
+      (_match, n1, k1, n2, k2) => {
+        const numRaw = (n1 || n2 || '').replace(/,/g, '');
+        const val = Number(numRaw);
+        if (Number.isFinite(val) && val > 0) {
+          maxBudget = (k1 || k2) ? val * 1000 : val;
+        }
+        return ' ';
+      }
+    );
+
+    // Parse standalone price tokens: "₹15,000", "15000", "15k", "rs 20000"
+    remaining = remaining.replace(
+      /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)\s*(k)?|\b([\d]{1,3}(?:,[\d]{2,3})+|\d{3,})\s*(k)?\b|\b(\d+(?:\.\d+)?)(k)\b/gi,
+      (_match, n1, k1, n2, k2, n3, k3) => {
+        const numRaw = (n1 || n2 || n3 || '').replace(/,/g, '');
+        const val = Number(numRaw);
+        if (Number.isFinite(val) && val > 0) {
+          const scaled = (k1 || k2 || k3) ? val * 1000 : val;
+          if (maxBudget === null && targetPrice === null) {
+            targetPrice = scaled;
+          } else if (maxBudget === null && scaled > (targetPrice ?? 0)) {
+            maxBudget = scaled;
+          }
+        }
+        return ' ';
+      }
+    );
+
+    const textTokens = remaining
+      .replace(/[₹,]+/g, ' ')
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0 && t !== 'and' && t !== 'or' && t !== 'for');
+
+    return orderedFeaturedPool.filter((pg) => {
+      const idx = featuredIndexMap.get(pg.id);
+      if (!idx) return false;
+
+      if (maxBudget !== null) {
+        const fitsMax =
+          (idx.minPrice !== null && idx.minPrice <= maxBudget) ||
+          idx.allPrices.some((p) => p <= maxBudget!);
+        if (!fitsMax) return false;
+      }
+
+      if (targetPrice !== null) {
+        const digitsOnly = String(Math.round(targetPrice));
+        const fitsTarget =
+          idx.priceDigits.includes(digitsOnly) ||
+          (idx.minPrice !== null && idx.minPrice <= targetPrice) ||
+          idx.allPrices.some((p) => p <= targetPrice! * 1.25);
+        if (!fitsTarget) return false;
+      }
+
+      if (textTokens.length > 0) {
+        return textTokens.every((token) => idx.haystack.includes(token));
+      }
+
+      return true;
+    });
+  }, [orderedFeaturedPool, featuredSearch, featuredIndexMap]);
+
+  const featuredPerPage = isMobile ? 4 : 6;
+  const totalFeaturedPages = Math.max(1, Math.ceil(filteredFeaturedPages.length / featuredPerPage));
+  const safeFeaturedPage = Math.min(Math.max(1, featuredPage), totalFeaturedPages);
+  const featuredStartIdx = (safeFeaturedPage - 1) * featuredPerPage;
+  const paginatedFeaturedPages = useMemo(
+    () => filteredFeaturedPages.slice(featuredStartIdx, featuredStartIdx + featuredPerPage),
+    [filteredFeaturedPages, featuredStartIdx, featuredPerPage]
+  );
+  const featuredRangeStart = filteredFeaturedPages.length === 0 ? 0 : featuredStartIdx + 1;
+  const featuredRangeEnd = Math.min(
+    featuredStartIdx + featuredPerPage,
+    filteredFeaturedPages.length
+  );
+
+  const handleFeaturedSearchChange = (value: string) => {
+    setFeaturedSearch(value);
+    setFeaturedPage(1);
+  };
+
+  const handleFeaturedPageChange = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), totalFeaturedPages);
+    setFeaturedPage(clamped);
+    window.setTimeout(() => {
+      featuredSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 20);
+  };
+
   const showSpotlight =
-    selectedSlug === 'ALL' && !search.trim() && featuredSpotlightPages.length > 0;
+    selectedSlug === 'ALL' && !search.trim() && orderedFeaturedPool.length > 0;
 
   const handleQuickAdd = (pg: MasterCataloguePageDoc) => {
     const meta = pageMetaMap.get(pg.id);
@@ -332,6 +555,15 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
       }>;
   }, [items, publishedPages, categories, selectedSlug, search]);
 
+  const filteredServiceImageMap = useMemo(() => {
+    const used = new Set<string>();
+    const map = new Map<string, string>();
+    filteredServicesList.forEach(({ item, parentPg }) => {
+      map.set(item.id, resolveUniqueItemImageUrl(item, parentPg, used));
+    });
+    return map;
+  }, [filteredServicesList]);
+
   const jumpToDirectoryTab = (
     tab: 'collections' | 'categories' | 'services',
     mode?: 'grid' | 'list'
@@ -373,9 +605,9 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
   };
 
   return (
-    <section className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-10">
+    <section className="max-w-7xl mx-auto w-full px-0 md:px-6 lg:px-8 pt-0 pb-24 md:py-8 space-y-7 md:space-y-10 overflow-x-hidden">
       {/* Top Breadcrumb & Summary */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-[#6E5B4F]">
           {onBackToHome && (
             <>
@@ -464,7 +696,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
 
       {/* Luxury Editorial Hero */}
       <div
-        className={`group relative overflow-hidden rounded-[20px] border shadow-xl ${heroPaddingClass}`}
+        className={`group relative overflow-hidden rounded-none rounded-b-2xl md:rounded-[20px] border-0 border-b md:border shadow-md md:shadow-xl ${heroPaddingClass} px-4 sm:px-6 md:px-10 py-7 md:py-12`}
         style={{
           borderColor: hexToRgba(hero.accentColor, 0.35),
           backgroundColor: hero.gradientStart,
@@ -473,7 +705,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
       >
         {hero.showBannerImage && hero.bannerImageUrl && (
           <img
-            src={hero.bannerImageUrl}
+            src={resolveVersionedImageUrl(hero.bannerImageUrl)}
             alt={hero.headline}
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover scale-[1.02] group-hover:scale-[1.05] transition-transform duration-[1800ms] ease-out"
@@ -490,7 +722,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
           <>
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-3 sm:inset-4 rounded-[14px] border"
+              className="hidden md:block pointer-events-none absolute inset-3 sm:inset-4 rounded-[14px] border"
               style={{ borderColor: hexToRgba(hero.accentColor, 0.28) }}
             />
             <div
@@ -545,7 +777,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
           </div>
 
           <h1
-            className="text-3xl sm:text-4xl lg:text-5xl font-bold leading-[1.12] tracking-tight text-balance"
+            className="text-[26px] sm:text-4xl lg:text-5xl font-bold leading-[1.14] tracking-tight text-balance"
             style={{
               fontFamily: '"Playfair Display", Georgia, serif',
               color: hero.textColor,
@@ -555,7 +787,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
           </h1>
 
           <p
-            className="text-sm sm:text-base max-w-2xl leading-relaxed opacity-90"
+            className="text-[13.5px] sm:text-base max-w-2xl leading-relaxed opacity-92"
             style={{ color: hero.textColor }}
           >
             {hero.subtitle}
@@ -589,10 +821,10 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
         </div>
       </div>
 
-      {/* Featured Spotlight Strip */}
+      {/* Featured Spotlight Strip with Smart Multi-Search & Responsive Pagination */}
       {showSpotlight && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#E7D8CD] pb-3">
+        <div ref={featuredSectionRef} className="space-y-4 px-4 md:px-0 scroll-mt-20">
+          <div className="flex flex-wrap items-end justify-between gap-2.5 border-b border-[#E7D8CD] pb-3">
             <div>
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#A5374F]">
                 <Star className="w-3.5 h-3.5 fill-[#A5374F]" aria-hidden="true" />
@@ -605,72 +837,197 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                 Featured Collections
               </h2>
             </div>
-            <span className="text-xs text-[#6E5B4F]">
-              Handpicked highlights from our event planners
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-[#6E5B4F] hidden sm:inline">
+                Handpicked highlights from our event planners
+              </span>
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF0E2] border border-[#D7A16B]/55 text-xs font-semibold text-[#411902] tabular-nums"
+                aria-live="polite"
+              >
+                <Sparkles className="w-3 h-3 text-[#A5374F]" aria-hidden="true" />
+                {featuredSearch.trim()
+                  ? `Showing ${filteredFeaturedPages.length} of ${orderedFeaturedPool.length} Collections`
+                  : `Showing ${paginatedFeaturedPages.length} of ${orderedFeaturedPool.length} Collections`}
+              </span>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-            {featuredSpotlightPages.slice(0, 6).map((pg) => {
-              const meta = pageMetaMap.get(pg.id);
-              const itemCount = meta?.itemCount ?? 0;
-              const minPrice = meta?.minPrice ?? null;
-              return (
-                <button
-                  key={`spot-${pg.id}`}
-                  type="button"
-                  onClick={() => onOpenMasterPage(pg.slug)}
-                  className="group relative aspect-[16/10] sm:aspect-[16/10] rounded-2xl overflow-hidden text-left border border-[#D7A16B]/45 shadow-sm hover:shadow-xl transition-all duration-300 cursor-pointer bg-[#160A07]"
+          {/* Sleek Full-Width Smart Multi-Search Bar */}
+          <div className="relative w-full">
+            <Search
+              className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#8A6648] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={featuredSearch}
+              onChange={(e) => handleFeaturedSearchChange(e.target.value)}
+              placeholder="Search collections, services, categories, or budget (e.g. Wedding, Catering, Stage, ₹15,000)..."
+              aria-label="Search featured collections by title, service, category, or budget"
+              className="w-full min-h-[48px] pl-11 pr-12 py-3 rounded-2xl bg-[#FFFDF9] border border-[#D7A16B]/60 text-sm text-[#411902] placeholder:text-[#8E7665] shadow-xs focus:outline-none focus:border-[#A5374F] focus:ring-2 focus:ring-[#D8B26E]/35 transition-all"
+            />
+            {featuredSearch && (
+              <button
+                type="button"
+                onClick={() => handleFeaturedSearchChange('')}
+                aria-label="Clear search"
+                title="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center text-[#6E5B4F] hover:text-[#411902] hover:bg-[#F3E5D5] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          {filteredFeaturedPages.length === 0 ? (
+            <div className="rounded-2xl border border-[#D7A16B]/45 bg-[#FFFDF9] px-6 py-12 text-center shadow-xs space-y-3">
+              <div className="w-12 h-12 rounded-full bg-[#FAF0E2] border border-[#D7A16B]/45 flex items-center justify-center mx-auto text-[#A5374F]">
+                <Search className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1 max-w-md mx-auto">
+                <h3
+                  className="text-lg font-bold text-[#411902]"
+                  style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
                 >
-                  <ResilientCoverImage
-                    src={meta?.coverImage}
-                    alt={pg.title}
-                    icon={pg.icon}
-                    fallbackLabel={pg.title}
-                    className="group-hover:scale-105 transition-transform duration-500"
-                  />
-                  {/* Multi-stop espresso scrim across bottom 72% — upper photo stays bright & unobstructed */}
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-[72%] pointer-events-none bg-gradient-to-t from-[#160A07]/95 via-[#160A07]/65 to-transparent"
-                  />
+                  No collections match &ldquo;{featuredSearch.trim()}&rdquo;
+                </h3>
+                <p className="text-xs sm:text-sm text-[#6E5B4F]">
+                  Try searching by collection title, category, included service (like Haldi or Stage), or budget (like under 50000).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleFeaturedSearchChange('')}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full bg-[#411902] text-[#FFF8F0] hover:bg-[#5A2405] text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+                <span>Reset Search</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                {paginatedFeaturedPages.map((pg) => {
+                  const meta = pageMetaMap.get(pg.id);
+                  const itemCount = meta?.itemCount ?? 0;
+                  const minPrice = meta?.minPrice ?? null;
+                  return (
+                    <button
+                      key={`spot-${pg.id}`}
+                      type="button"
+                      onClick={() => onOpenMasterPage(pg.slug)}
+                      className="group relative aspect-[16/10] sm:aspect-[16/10] rounded-2xl overflow-hidden text-left border border-[#D7A16B]/45 shadow-sm hover:shadow-xl transition-all duration-300 cursor-pointer bg-[#160A07]"
+                    >
+                      <ResilientCoverImage
+                        src={meta?.coverImage}
+                        alt={pg.title}
+                        icon={pg.icon}
+                        fallbackLabel={pg.title}
+                        className="group-hover:scale-105 transition-transform duration-500"
+                      />
+                      {/* Multi-stop espresso scrim across bottom 72% — upper photo stays bright & unobstructed */}
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 h-[72%] pointer-events-none bg-gradient-to-t from-[#160A07]/95 via-[#160A07]/65 to-transparent"
+                      />
 
-                  <div className="absolute bottom-0 inset-x-0 p-4 sm:p-5 text-white space-y-1">
-                    <span className="block text-[10px] font-bold tracking-[0.14em] uppercase text-[#F3D79B] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] line-clamp-1">
-                      {pg.categoryLabel}
-                    </span>
-                    <h3 className="font-serif text-lg sm:text-xl font-bold text-white leading-snug line-clamp-2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-                      {pg.title}
-                    </h3>
-                    <div className="flex items-center justify-between gap-2 pt-2 mt-2 border-t border-white/15">
-                      <span className="px-2.5 py-1 rounded-full bg-black/35 backdrop-blur-xs text-xs font-medium text-[#FAF3E8] tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] whitespace-nowrap">
-                        {itemCount} {itemCount === 1 ? 'Service' : 'Services'}
-                        {minPrice !== null
-                          ? ` · From ₹${minPrice.toLocaleString('en-IN')}`
-                          : ' · Quote'}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-xs text-[#F3D79B] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 group-hover:bg-[#D8B26E] group-hover:text-[#1C0D08] transition-colors">
-                        <span>Open</span>
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </span>
+                      <div className="absolute bottom-0 inset-x-0 p-4 sm:p-5 text-white space-y-1">
+                        <span className="block text-[10px] font-bold tracking-[0.14em] uppercase text-[#F3D79B] drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] line-clamp-1">
+                          {pg.categoryLabel}
+                        </span>
+                        <h3 className="font-serif text-lg sm:text-xl font-bold text-white leading-snug line-clamp-2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                          {pg.title}
+                        </h3>
+                        <div className="flex items-center justify-between gap-2 pt-2 mt-2 border-t border-white/15">
+                          <span className="px-2.5 py-1 rounded-full bg-black/35 backdrop-blur-xs text-xs font-medium text-[#FAF3E8] tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] whitespace-nowrap">
+                            {itemCount} {itemCount === 1 ? 'Service' : 'Services'}
+                            {minPrice !== null
+                              ? ` · From ₹${minPrice.toLocaleString('en-IN')}`
+                              : ' · Quote'}
+                          </span>
+                          <span className="px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-xs text-[#F3D79B] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 group-hover:bg-[#D8B26E] group-hover:text-[#1C0D08] transition-colors">
+                            <span>Open</span>
+                            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Clean Responsive Pagination Controls */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+                <p className="text-xs font-medium text-[#6E5B4F] tabular-nums">
+                  Showing <span className="font-semibold text-[#411902]">{featuredRangeStart}–{featuredRangeEnd}</span> of{' '}
+                  <span className="font-semibold text-[#411902]">{filteredFeaturedPages.length}</span>{' '}
+                  {filteredFeaturedPages.length === 1 ? 'collection' : 'collections'}
+                </p>
+
+                {totalFeaturedPages > 1 && (
+                  <nav
+                    aria-label="Featured collections pagination"
+                    className="flex flex-wrap items-center justify-center gap-1.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleFeaturedPageChange(safeFeaturedPage - 1)}
+                      disabled={safeFeaturedPage <= 1}
+                      className="inline-flex items-center gap-1 min-h-[44px] md:min-h-[38px] px-3.5 rounded-full border border-[#D7A16B]/60 bg-[#FFFDF9] text-xs font-semibold text-[#411902] hover:bg-[#FAF0E2] hover:border-[#A5374F]/45 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#FFFDF9] disabled:hover:border-[#D7A16B]/60 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Prev</span>
+                    </button>
+
+                    <div className="flex items-center gap-1.5">
+                      {Array.from({ length: totalFeaturedPages }, (_, i) => i + 1).map((pageNum) => {
+                        const isActive = pageNum === safeFeaturedPage;
+                        return (
+                          <button
+                            key={`feat-pg-${pageNum}`}
+                            type="button"
+                            onClick={() => handleFeaturedPageChange(pageNum)}
+                            aria-label={`Page ${pageNum}`}
+                            aria-current={isActive ? 'page' : undefined}
+                            className={`min-w-[40px] md:min-w-[36px] min-h-[44px] md:min-h-[38px] px-2.5 rounded-full text-xs font-bold tabular-nums border transition-all cursor-pointer ${
+                              isActive
+                                ? 'bg-[#411902] text-[#F3D79B] border-[#411902] shadow-sm'
+                                : 'bg-[#FFFDF9] text-[#411902] border-[#D7A16B]/55 hover:bg-[#FAF0E2] hover:border-[#A5374F]/45'
+                            }`}
+                          >
+                            {pageNum}
+                          </button>
+                        );
+                      })}
                     </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleFeaturedPageChange(safeFeaturedPage + 1)}
+                      disabled={safeFeaturedPage >= totalFeaturedPages}
+                      className="inline-flex items-center gap-1 min-h-[44px] md:min-h-[38px] px-3.5 rounded-full border border-[#D7A16B]/60 bg-[#FFFDF9] text-xs font-semibold text-[#411902] hover:bg-[#FAF0E2] hover:border-[#A5374F]/45 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#FFFDF9] disabled:hover:border-[#D7A16B]/60 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Next</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </nav>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
       {/* Quick-Jump Collection Pills + Directory Tabs (Collections / Categories / Services) & Grid/List View */}
-      <div ref={directorySectionRef} className="space-y-4 scroll-mt-24">
+      <div ref={directorySectionRef} className="space-y-4 scroll-mt-20 px-4 md:px-0">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E7D8CD] pb-3">
           <div>
             <span className="text-xs font-semibold text-[#A5374F]">
               Complete Directory
             </span>
             <h2
-              className="text-2xl sm:text-3xl font-bold text-[#411902] mt-0.5"
+              className="text-[22px] sm:text-3xl font-bold text-[#411902] mt-0.5 leading-tight"
               style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
             >
               {directoryTab === 'collections'
@@ -681,13 +1038,13 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {/* Segmented Directory Tab Switcher */}
-            <div className="inline-flex items-center p-1 rounded-[12px] bg-[#F5ECE2] border border-[#E5D4C8]">
+            <div className="w-full sm:w-auto inline-flex items-center p-1 rounded-[12px] bg-[#F5ECE2] border border-[#E5D4C8] overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setDirectoryTab('collections')}
-                className={`px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial min-h-[38px] md:min-h-0 px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   directoryTab === 'collections'
                     ? 'bg-[#411902] text-[#FFF8F0] shadow-xs'
                     : 'text-[#5E4A3E] hover:text-[#411902]'
@@ -837,13 +1194,12 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
         {/* Single-Row Horizontal Scrollable Quick-Jump Strip */}
         <div
           ref={pillStripRef}
-          className="flex items-center gap-2 overflow-x-auto pb-2 snap-x scroll-smooth"
-          style={{ scrollbarWidth: 'thin' }}
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 pb-1 snap-x scroll-smooth"
         >
           <button
             type="button"
             onClick={() => setSelectedSlug('ALL')}
-            className={`snap-start shrink-0 px-4 py-2 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            className={`snap-start shrink-0 min-h-[40px] md:min-h-0 px-4 py-2 rounded-full md:rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               selectedSlug === 'ALL'
                 ? 'bg-[#411902] text-[#FFF8F0] shadow-xs'
                 : 'bg-white border border-[#D7C2B9] text-[#411902] hover:bg-[#FFF8F0]'
@@ -860,7 +1216,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                 key={`pill-${pg.id}`}
                 type="button"
                 onClick={() => setSelectedSlug(pg.slug)}
-                className={`snap-start shrink-0 px-3.5 py-2 rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                className={`snap-start shrink-0 min-h-[40px] md:min-h-0 px-3.5 py-2 rounded-full md:rounded-[10px] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                   active
                     ? 'bg-[#A5374F] text-white shadow-xs'
                     : 'bg-white border border-[#D7C2B9] text-[#411902] hover:bg-[#FFF8F0] hover:border-[#A5374F]/50'
@@ -877,6 +1233,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
       </div>
 
       {/* Directory Content: Collections (Grid / List), Categories List, or Services List */}
+      <div className="px-4 md:px-0 space-y-6">
       {directoryTab === 'categories' ? (
         filteredCategoriesList.length === 0 ? (
           <div className="rounded-[16px] border border-dashed border-[#D7C2B9] bg-[#FFFDF9] p-12 text-center space-y-3">
@@ -968,7 +1325,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                       className="w-24 h-[64px] sm:w-28 sm:h-[72px] rounded-[10px] overflow-hidden shrink-0 bg-[#2B170E] border border-[#E5D4C8] cursor-pointer"
                     >
                       <ResilientCoverImage
-                        src={item.mainImageUrl}
+                        src={filteredServiceImageMap.get(item.id) || item.mainImageUrl}
                         alt={item.title}
                         icon={parentPg.icon}
                         iconSizePx={22}
@@ -1307,7 +1664,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                                   aria-label={`View details for ${item.title}`}
                                 >
                                   <ResilientCoverImage
-                                    src={item.mainImageUrl}
+                                    src={meta?.itemImageById.get(item.id) || item.mainImageUrl}
                                     alt={item.title}
                                     icon={pg.icon}
                                     iconSizePx={20}
@@ -1422,8 +1779,8 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                 </button>
 
                 {/* Card Content */}
-                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                  <div className="space-y-2">
+                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="space-y-1.5 sm:space-y-2">
                     <div className="flex items-center gap-2 text-xs text-[#7D6557]">
                       <span className="truncate">{pg.categoryLabel}</span>
                       <span aria-hidden="true">·</span>
@@ -1438,14 +1795,14 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                       className="text-left block w-full cursor-pointer"
                     >
                       <h3
-                        className="text-lg font-bold text-[#411902] leading-snug group-hover:text-[#A5374F] transition-colors line-clamp-1"
+                        className="text-[19px] sm:text-lg font-bold text-[#411902] leading-snug group-hover:text-[#A5374F] transition-colors line-clamp-2 sm:line-clamp-1"
                         style={{ fontFamily: '"Playfair Display", Georgia, serif' }}
                       >
                         {pg.title}
                       </h3>
                     </button>
 
-                    <p className="text-[13px] text-[#5E4A3E] line-clamp-2 leading-relaxed">
+                    <p className="text-[13.5px] sm:text-[13px] text-[#5E4A3E] line-clamp-2 leading-relaxed">
                       {pg.subtitle}
                     </p>
                   </div>
@@ -1454,27 +1811,27 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                   <div className="space-y-3 pt-3 border-t border-[#EFE3D9]">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-xs text-[#7D6557]">Starting price</span>
-                      <span className="font-mono text-sm font-bold text-[#411902] tabular-nums">
+                      <span className="font-mono text-[15px] sm:text-sm font-bold text-[#411902] tabular-nums">
                         {minPrice !== null
                           ? `Starting ₹${minPrice.toLocaleString('en-IN')}`
                           : 'Custom Quote'}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col sm:grid sm:grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => onOpenMasterPage(pg.slug)}
-                        className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-[10px] bg-[#411902] hover:bg-[#5B2606] text-[#FFF8F0] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 py-2.5 px-3 rounded-[12px] sm:rounded-[10px] bg-[#411902] hover:bg-[#5B2606] text-[#FFF8F0] text-sm sm:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
                       >
                         <span>Explore Services</span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <ArrowRight className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleQuickAdd(pg)}
-                        className={`inline-flex items-center justify-center gap-1 py-2.5 px-2.5 rounded-[10px] border text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                        className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 py-2.5 px-2.5 rounded-[12px] sm:rounded-[10px] border text-sm sm:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                           justAdded
                             ? 'bg-[#EAF8F0] border-[#1E6B43]/40 text-[#1E6B43]'
                             : 'bg-white border-[#D7C2B9] hover:border-[#A5374F] hover:text-[#A5374F] text-[#411902]'
@@ -1482,12 +1839,12 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                       >
                         {justAdded ? (
                           <>
-                            <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>Added</span>
+                            <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Added to Plan</span>
                           </>
                         ) : (
                           <>
-                            <CalendarPlus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <CalendarPlus className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
                             <span>Add to Plan</span>
                           </>
                         )}
@@ -1500,10 +1857,11 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
           })}
         </div>
       )}
+      </div>
 
       {/* Services Inside Selected Collection (Quick Preview When Filtered to 1 Chip) */}
       {selectedPageObj && focusedCollectionItems.length > 0 && (
-        <div className="space-y-4 pt-6 border-t border-[#E7D8CD]">
+        <div className="space-y-4 pt-6 border-t border-[#E7D8CD] px-4 md:px-0">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <span className="text-xs font-semibold text-[#A5374F]">
@@ -1539,7 +1897,10 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                   className="aspect-video w-full overflow-hidden bg-[#2B170E] text-left cursor-pointer block"
                 >
                   <ResilientCoverImage
-                    src={it.mainImageUrl}
+                    src={
+                      pageMetaMap.get(selectedPageObj.id)?.itemImageById.get(it.id) ||
+                      it.mainImageUrl
+                    }
                     alt={it.title}
                     icon={selectedPageObj.icon}
                     fallbackLabel={it.title}
@@ -1581,7 +1942,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
 
       {/* 48-Hour Sunset Locked Pages Notice (if any) */}
       {activeRetiredNotices.length > 0 && (
-        <div className="space-y-4 pt-6 border-t border-[#E7D8CD]">
+        <div className="space-y-4 pt-6 border-t border-[#E7D8CD] px-4 md:px-0">
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-[#A5374F]" aria-hidden="true" />
             <h3 className="font-headline text-lg font-bold text-[#6E5B4F]">
@@ -1601,7 +1962,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                   {notice.bannerImageUrl && (
                     <div className="aspect-video w-full overflow-hidden relative bg-[#2B170E]">
                       <img
-                        src={notice.bannerImageUrl}
+                        src={resolveVersionedImageUrl(notice.bannerImageUrl)}
                         alt={notice.title}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover opacity-40 grayscale"
@@ -1647,7 +2008,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
 
       {/* Most Booked Signature Services Strip */}
       {selectedSlug === 'ALL' && featuredItems.length > 0 && (
-        <div className="pt-8 border-t border-[#E7D8CD] space-y-5">
+        <div className="pt-8 border-t border-[#E7D8CD] space-y-5 px-4 md:px-0">
           <div>
             <span className="text-xs font-semibold text-[#A5374F]">
               Most Booked Signatures
@@ -1673,7 +2034,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
                 >
                   <div className="w-20 h-20 rounded-[10px] overflow-hidden shrink-0 border border-[#EFE3D9] bg-[#3A1806]">
                     <ResilientCoverImage
-                      src={it.mainImageUrl}
+                      src={featuredItemImageMap.get(it.id) || it.mainImageUrl}
                       alt={it.title}
                       icon={parentPg.icon}
                       iconSizePx={24}
@@ -1704,7 +2065,7 @@ export const CatalogueHubView: React.FC<CatalogueHubViewProps> = ({
 
       {/* Bottom Back Button */}
       {onBackToHome && (
-        <div className="pt-4 flex justify-center">
+        <div className="pt-4 flex justify-center px-4 md:px-0">
           <button
             type="button"
             onClick={onBackToHome}

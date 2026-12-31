@@ -543,11 +543,11 @@ export function AccountModal({
       role="dialog"
       aria-modal="true"
       aria-label="Account and Scoop Club"
-      className="fixed inset-0 z-50 bg-[#140A05]/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 bg-[#140A05]/65 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-5"
       onClick={onClose}
     >
       <div
-        className="bg-[#FFFDF9] border border-[#D7C2B9]/90 rounded-[28px] max-w-[720px] w-full max-h-[92vh] overflow-hidden shadow-[0_32px_80px_-24px_rgba(20,10,5,0.65)] flex flex-col"
+        className="bg-[#FFFDF9] border-t md:border border-[#D7C2B9]/90 rounded-t-[28px] md:rounded-[28px] max-w-[720px] w-full max-h-[92vh] overflow-hidden shadow-[0_32px_80px_-24px_rgba(20,10,5,0.65)] flex flex-col oms-safe-bottom"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}

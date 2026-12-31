@@ -28,6 +28,11 @@ import {
 } from '../../types/oms';
 import { optimizeImageLightweight } from '../../utils/imageUpload';
 import {
+  ensureSmoothUploadTiming,
+  findExistingCloudAsset,
+  registerCloudUploadInCache,
+} from '../../utils/smartCloudDedupe';
+import {
   BOTTOM_BORDER_OPTIONS,
   DRIP_PLACEMENT_OPTIONS,
   DRIP_STYLE_OPTIONS,
@@ -366,12 +371,25 @@ export function CakeDesignStudio({
     }
     setUploadingImage(true);
     try {
+      const startMs = Date.now();
+      const existingCake = await findExistingCloudAsset(file, {
+        preferredProvider: 'cloudinary',
+      });
+      if (existingCake) {
+        await ensureSmoothUploadTiming(startMs, 300);
+        setReferenceImageUrl(existingCake.url);
+        setReferenceImageName(file.name);
+        onNotify?.('Cake photo uploaded to Cake Design Order folder.');
+        return;
+      }
+
       const optimized = await optimizeImageLightweight(file, {
         maxWidth: 1080,
         maxHeight: 1080,
         maxTargetBytes: 240 * 1024,
         quality: 0.9,
         skipGoogleBucket: true,
+        skipDedupe: true,
       });
 
       let hostedUrl = optimized.dataUrl;
@@ -395,6 +413,24 @@ export function CakeDesignStudio({
           };
           if (json.ok && json.imageUrl) {
             hostedUrl = json.imageUrl;
+            if (json.imageUrl.startsWith('https://')) {
+              const providerId =
+                json.provider === 'imagekit' || json.provider === 'cloudflare-r2'
+                  ? json.provider
+                  : 'cloudinary';
+              registerCloudUploadInCache({
+                fileName: file.name,
+                url: json.imageUrl,
+                provider: providerId,
+                providerFileId: json.imageUrl,
+                resourceType: 'image',
+                mimeType: file.type || 'image/jpeg',
+                fileKind: 'image',
+                sizeBytes: file.size,
+                width: optimized.width,
+                height: optimized.height,
+              });
+            }
             if (json.folder) {
               savedInFolder = true;
             }

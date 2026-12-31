@@ -39,6 +39,7 @@ import {
   validateMediaFileClient,
   type CloudProviderStatus,
 } from '../utils/cloudMediaRouter';
+import { bumpImageCacheVersion } from '../utils/smartCloudDedupe';
 
 type ActiveTab = 'upload' | 'library' | 'logs';
 
@@ -521,9 +522,12 @@ export function MediaLibraryScreen() {
 
       let cloudUploadedUrl = '';
       try {
+        const activeCatLabel =
+          CLOUD_MEDIA_CATEGORIES.find((c) => c.value === category)?.label || category || 'Media Library';
         const result = await uploadFileToCloudProvider(item.file, {
           provider: selectedProvider,
           category,
+          sectionTitle: activeCatLabel,
           onProgress: (pct, stageLabel) => {
             setQueue((prev) =>
               prev.map((q) =>
@@ -537,7 +541,7 @@ export function MediaLibraryScreen() {
         cloudUploadedUrl = result.publicUrl;
 
         const savedRec = await saveCloudMediaRecord({
-          fileName: item.file.name,
+          fileName: result.cloudFileName || item.file.name,
           publicUrl: result.publicUrl,
           provider: result.provider,
           providerFileId: result.providerFileId,
@@ -733,17 +737,28 @@ export function MediaLibraryScreen() {
     setReplacing(true);
     setReplaceError(null);
     try {
+      const replaceCatLabel =
+        CLOUD_MEDIA_CATEGORIES.find((c) => c.value === replaceRecord.category)?.label ||
+        replaceRecord.category ||
+        'Media Library';
       const uploaded = await uploadFileToCloudProvider(replaceFile, {
         provider: replaceProvider,
         category: replaceRecord.category,
+        sectionTitle: replaceCatLabel,
+        itemTitle: replaceRecord.fileName.replace(/\.[^.]+$/, ''),
+        forceFreshUpload: true,
         onProgress: (pct, stage) => {
           setReplaceProgress(pct);
           setReplaceStage(stage);
         },
       });
+      bumpImageCacheVersion(uploaded.publicUrl, Date.now());
+      if (replaceRecord.publicUrl) {
+        bumpImageCacheVersion(replaceRecord.publicUrl);
+      }
 
       const updated = await updateCloudMediaRecord(replaceRecord, {
-        fileName: replaceFile.name,
+        fileName: uploaded.cloudFileName || replaceFile.name,
         publicUrl: uploaded.publicUrl,
         provider: uploaded.provider,
         providerFileId: uploaded.providerFileId,

@@ -1,6 +1,11 @@
 import { deleteObject, getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import { app, FIREBASE_STORAGE_BUCKET } from '../firebase';
 import type { GoogleBucketConfig } from '../types/oms';
+import {
+  inferDedupeFileKind,
+  lookupCloudAssetInLocalCache,
+  registerCloudUploadInCache,
+} from './smartCloudDedupe';
 
 const GOOGLE_BUCKET_RUNTIME_KEY = 'oms_google_bucket_config_v1';
 const DEFAULT_BUCKET_FOLDER = 'one-more-scoop';
@@ -161,6 +166,18 @@ export async function uploadMediaToGoogleBucket(
     throw new Error('Google / Firebase Storage Bucket name is required.');
   }
 
+  if (options.fileName && options.subfolder !== 'connection-test') {
+    const cachedHit = lookupCloudAssetInLocalCache(options.fileName);
+    if (cachedHit) {
+      return {
+        downloadUrl: cachedHit.url,
+        objectPath: cachedHit.providerFileId,
+        bytes: cachedHit.sizeBytes,
+        contentType: cachedHit.mimeType,
+      };
+    }
+  }
+
   const filePayload: Blob =
     typeof input === 'string'
       ? input.startsWith('data:')
@@ -197,11 +214,26 @@ export async function uploadMediaToGoogleBucket(
       cacheControl: 'public, max-age=31536000',
     });
     const downloadUrl = await getDownloadURL(snap.ref);
+    const finalBytes = snap.metadata.size ?? filePayload.size;
+    const finalContentType = snap.metadata.contentType ?? contentType;
+    if (options.fileName && options.subfolder !== 'connection-test') {
+      const kind = inferDedupeFileKind(ext, finalContentType);
+      registerCloudUploadInCache({
+        fileName: options.fileName,
+        url: downloadUrl,
+        provider: 'google-bucket',
+        providerFileId: objectPath,
+        resourceType: kind === 'video' ? 'video' : kind === 'document' ? 'raw' : 'image',
+        mimeType: finalContentType,
+        fileKind: kind,
+        sizeBytes: finalBytes,
+      });
+    }
     return {
       downloadUrl,
       objectPath,
-      bytes: snap.metadata.size ?? filePayload.size,
-      contentType: snap.metadata.contentType ?? contentType,
+      bytes: finalBytes,
+      contentType: finalContentType,
     };
   } catch (err) {
     throw new Error(formatGoogleBucketError(err, cfg.bucketName));

@@ -54,6 +54,22 @@ service cloud.firestore {
       return !(key in data) || (data[key] is list && data[key].size() <= maxLen);
     }
 
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isNoLargeBase64(val) {
+      return !(val is string && val.size() > 20000 && val[0:5].lower() == 'data:');
+    }
+
+    function isOptNoLargeBase64(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is string &&
+        data[key].size() <= maxLen &&
+        isNoLargeBase64(data[key])
+      );
+    }
+
     function hasAuditStamps(data) {
       return isStr(data.createdByUid, 1, 128) &&
         isStr(data.updatedByUid, 1, 128) &&
@@ -65,7 +81,12 @@ service cloud.firestore {
     }
 
     function isBootstrappedOwner() {
-      return isVerifiedUser() && request.auth.token.email in ['alibrary.in@gmail.com', 'hashcracker444@gmail.com'];
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        (
+          request.auth.token.email in ['alibrary.in@gmail.com', 'hashcracker444@gmail.com'] ||
+          request.auth.token.email.lower() in ['alibrary.in@gmail.com', 'hashcracker444@gmail.com']
+        );
     }
 
     function hasUserDoc() {
@@ -767,7 +788,7 @@ service cloud.firestore {
       return data.keys().hasAll(['assetId', 'dataUrl', 'mimeType', 'byteSize', 'updatedBy', 'createdAt']) &&
         data.keys().hasOnly(['assetId', 'dataUrl', 'mimeType', 'byteSize', 'updatedBy', 'createdAt']) &&
         data.assetId is string && data.assetId == assetId && isValidId(data.assetId) &&
-        data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 920000 &&
+        data.dataUrl is string && data.dataUrl.size() >= 10 && data.dataUrl.size() <= 920000 && isNoLargeBase64(data.dataUrl) &&
         data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 60 &&
         data.byteSize is number && data.byteSize >= 1 && data.byteSize <= 920000 &&
         data.updatedBy is string && data.updatedBy == request.auth.uid && data.updatedBy.size() <= 128 &&
@@ -799,13 +820,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     function isValidCataloguePageKeys(data) {
       return data.keys().hasAll([
-          'id', 'slug', 'pageCode', 'title', 'subtitle', 'categoryLabel', 'pageType',
-          'defaultInteractionMode', 'status', 'sortOrder', 'showInAdminSidebar',
-          'showInStorefrontNav', 'showInCatalogueHub', 'showBrandLogo', 'icon', 'iconSizePx',
-          'buttonLabel', 'buttonStyle', 'buttonShape', 'buttonBorderPx', 'buttonBgColor',
-          'buttonTextColor', 'showIconOnButton', 'primaryColor', 'textColor', 'cardBgColor',
-          'bgMode', 'bgColor', 'bgGradientEnd', 'tilePattern', 'tileOpacity', 'showBanner',
-          'bannerHeight', 'bannerOverlayOpacity', 'displayFont', 'bodyFont', 'fontSizeScale',
+          'id', 'slug', 'title', 'status', 'showBanner',
           'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
@@ -824,30 +839,48 @@ service cloud.firestore {
     function isValidCataloguePageMeta(data, pageId) {
       return data.id is string && data.id == pageId && isValidId(data.id) &&
         isStr(data.slug, 1, 120) &&
-        isStr(data.pageCode, 1, 20) &&
+        isOptStr(data, 'pageCode', 20) &&
         isStr(data.title, 1, 120) &&
-        isStr(data.subtitle, 0, 300) &&
-        isStr(data.categoryLabel, 1, 100) &&
-        data.pageType in ['retail_menu', 'event_service', 'hybrid_showcase', 'venue_directory'] &&
-        data.defaultInteractionMode in ['direct_purchase', 'event_enquiry', 'both'] &&
+        isOptStr(data, 'subtitle', 300) &&
+        isOptStr(data, 'categoryLabel', 100) &&
+        (!('pageType' in data) || data.pageType in ['retail_menu', 'event_service', 'hybrid_showcase', 'venue_directory']) &&
+        (!('defaultInteractionMode' in data) || data.defaultInteractionMode in ['direct_purchase', 'event_enquiry', 'both']) &&
         data.status in ['draft', 'published', 'archived'] &&
-        isNum(data.sortOrder, 0, 10000) &&
-        data.showInAdminSidebar is bool &&
-        data.showInStorefrontNav is bool &&
-        data.showInCatalogueHub is bool &&
-        data.showBrandLogo is bool &&
+        isOptNum(data, 'sortOrder', 10000) &&
+        isOptBool(data, 'showInAdminSidebar') &&
+        isOptBool(data, 'showInStorefrontNav') &&
+        isOptBool(data, 'showInCatalogueHub') &&
+        isOptBool(data, 'showBrandLogo') &&
         isOptStr(data, 'customHeaderNote', 300) &&
         isOptStr(data, 'legacyCustomPageId', 128);
     }
 
     function isValidCataloguePageStyle(data) {
-      return (isStr(data.icon, 1, 160000) && isNum(data.iconSizePx, 10, 64)) &&
-        (isStr(data.buttonLabel, 1, 80) && isStr(data.buttonStyle, 1, 40) && data.buttonShape in ['pill', 'rounded', 'sharp'] && isNum(data.buttonBorderPx, 1, 4)) &&
-        (isStr(data.buttonBgColor, 0, 32) && isStr(data.buttonTextColor, 0, 32) && data.showIconOnButton is bool) &&
-        (isStr(data.primaryColor, 0, 32) && isStr(data.textColor, 0, 32) && isStr(data.cardBgColor, 0, 32)) &&
-        (data.bgMode in ['solid', 'gradient', 'pattern-tile'] && isStr(data.bgColor, 0, 32) && isStr(data.bgGradientEnd, 0, 32) && isStr(data.tilePattern, 0, 40) && isNum(data.tileOpacity, 0, 100)) &&
-        (data.showBanner is bool && isOptStr(data, 'bannerImageUrl', 250000) && isOptList(data, 'additionalBannerUrls', 12) && data.bannerHeight in ['compact', 'standard', 'tall'] && isNum(data.bannerOverlayOpacity, 0, 100)) &&
-        (isStr(data.displayFont, 0, 60) && isStr(data.bodyFont, 0, 60) && data.fontSizeScale in ['compact', 'standard', 'large']) &&
+      return isOptNoLargeBase64(data, 'icon', 160000) &&
+        isOptNum(data, 'iconSizePx', 64) &&
+        isOptStr(data, 'buttonLabel', 80) &&
+        isOptStr(data, 'buttonStyle', 40) &&
+        (!('buttonShape' in data) || data.buttonShape in ['pill', 'rounded', 'sharp']) &&
+        isOptNum(data, 'buttonBorderPx', 4) &&
+        isOptStr(data, 'buttonBgColor', 32) &&
+        isOptStr(data, 'buttonTextColor', 32) &&
+        isOptBool(data, 'showIconOnButton') &&
+        isOptStr(data, 'primaryColor', 32) &&
+        isOptStr(data, 'textColor', 32) &&
+        isOptStr(data, 'cardBgColor', 32) &&
+        (!('bgMode' in data) || data.bgMode in ['solid', 'gradient', 'pattern-tile']) &&
+        isOptStr(data, 'bgColor', 32) &&
+        isOptStr(data, 'bgGradientEnd', 32) &&
+        isOptStr(data, 'tilePattern', 40) &&
+        isOptNum(data, 'tileOpacity', 100) &&
+        data.showBanner is bool &&
+        isOptNoLargeBase64(data, 'bannerImageUrl', 250000) &&
+        isOptList(data, 'additionalBannerUrls', 12) &&
+        (!('bannerHeight' in data) || data.bannerHeight in ['compact', 'standard', 'tall']) &&
+        isOptNum(data, 'bannerOverlayOpacity', 100) &&
+        isOptStr(data, 'displayFont', 60) &&
+        isOptStr(data, 'bodyFont', 60) &&
+        (!('fontSizeScale' in data) || data.fontSizeScale in ['compact', 'standard', 'large']) &&
         hasAuditStamps(data);
     }
 
@@ -873,8 +906,17 @@ service cloud.firestore {
         isStaff() &&
         isValidCataloguePage(incoming(), pageId) &&
         incoming().id == existing().id &&
-        incoming().createdByUid == existing().createdByUid &&
-        incoming().createdAt == existing().createdAt &&
+        (
+          !('createdByUid' in existing()) ||
+          incoming().createdByUid == existing().createdByUid ||
+          isAdmin()
+        ) &&
+        (
+          !('createdAt' in existing()) ||
+          !(existing().createdAt is timestamp) ||
+          incoming().createdAt == existing().createdAt ||
+          isAdmin()
+        ) &&
         incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(pageId);
@@ -908,8 +950,17 @@ service cloud.firestore {
         isStaff() &&
         isValidCatalogueCategory(incoming(), categoryId) &&
         incoming().id == existing().id &&
-        incoming().createdByUid == existing().createdByUid &&
-        incoming().createdAt == existing().createdAt &&
+        (
+          !('createdByUid' in existing()) ||
+          incoming().createdByUid == existing().createdByUid ||
+          (isAdmin() && existing().createdByUid in ['seed_system', 'local_admin', 'system', ''])
+        ) &&
+        (
+          !('createdAt' in existing()) ||
+          !(existing().createdAt is timestamp) ||
+          incoming().createdAt == existing().createdAt ||
+          isAdmin()
+        ) &&
         incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(categoryId);
@@ -943,8 +994,17 @@ service cloud.firestore {
         isStaff() &&
         isValidCatalogueSubcategory(incoming(), subcategoryId) &&
         incoming().id == existing().id &&
-        incoming().createdByUid == existing().createdByUid &&
-        incoming().createdAt == existing().createdAt &&
+        (
+          !('createdByUid' in existing()) ||
+          incoming().createdByUid == existing().createdByUid ||
+          (isAdmin() && existing().createdByUid in ['seed_system', 'local_admin', 'system', ''])
+        ) &&
+        (
+          !('createdAt' in existing()) ||
+          !(existing().createdAt is timestamp) ||
+          incoming().createdAt == existing().createdAt ||
+          isAdmin()
+        ) &&
         incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(subcategoryId);
@@ -978,7 +1038,7 @@ service cloud.firestore {
     function isValidCatalogueItemCore(data, itemId) {
       return (data.id is string && data.id == itemId && isValidId(data.id) && data.pageId is string && isValidId(data.pageId) && data.categoryId is string && isValidId(data.categoryId) && data.subcategoryId is string && isValidId(data.subcategoryId)) &&
         (isStr(data.skuCode, 1, 64) && isStr(data.title, 1, 160) && isStr(data.shortDescription, 0, 400) && isStr(data.detailedDescription, 0, 4000)) &&
-        (isStr(data.mainImageUrl, 0, 250000) && isListMax(data.galleryImages, 12) && isOptStr(data, 'videoPreviewUrl', 2000)) &&
+        (isStr(data.mainImageUrl, 0, 250000) && isNoLargeBase64(data.mainImageUrl) && isListMax(data.galleryImages, 12) && isOptStr(data, 'videoPreviewUrl', 2000)) &&
         (isNum(data.basePrice, 0, 50000000) && isOptNum(data, 'compareAtPrice', 50000000) && isStr(data.unitLabel, 1, 60) && isStr(data.qualityGrade, 0, 80));
     }
 
@@ -1022,8 +1082,17 @@ service cloud.firestore {
         isStaff() &&
         isValidCatalogueItem(incoming(), itemId) &&
         incoming().id == existing().id &&
-        incoming().createdByUid == existing().createdByUid &&
-        incoming().createdAt == existing().createdAt &&
+        (
+          !('createdByUid' in existing()) ||
+          incoming().createdByUid == existing().createdByUid ||
+          (isAdmin() && existing().createdByUid in ['seed_system', 'local_admin', 'system', ''])
+        ) &&
+        (
+          !('createdAt' in existing()) ||
+          !(existing().createdAt is timestamp) ||
+          incoming().createdAt == existing().createdAt ||
+          isAdmin()
+        ) &&
         incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(itemId);

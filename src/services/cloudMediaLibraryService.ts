@@ -487,13 +487,23 @@ export interface WebsiteUsageScanContext {
 }
 
 function normalizeUrlForCompare(raw: string): string {
-  return raw.trim().replace(/\/+$/, '').toLowerCase();
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const parsed = new URL(trimmed);
+      parsed.searchParams.delete('v');
+      return parsed.toString().replace(/\/+$/, '').toLowerCase();
+    }
+  } catch {
+    // Fall back to plain lowercase compare
+  }
+  return trimmed.toLowerCase();
 }
 
 function objectContainsUrl(obj: unknown, needle: string): boolean {
   if (!obj || !needle) return false;
   if (typeof obj === 'string') {
-    return obj.toLowerCase().includes(needle);
+    return normalizeUrlForCompare(obj).includes(needle);
   }
   if (Array.isArray(obj)) {
     return obj.some((item) => objectContainsUrl(item, needle));

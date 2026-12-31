@@ -3,6 +3,10 @@ import {
   isGoogleBucketActive,
   uploadMediaToGoogleBucket,
 } from './googleBucketStorage';
+import {
+  ensureSmoothUploadTiming,
+  findExistingCloudAsset,
+} from './smartCloudDedupe';
 
 /**
  * Compresses an uploaded image file to a crisp 240x240 square JPEG data URL
@@ -11,6 +15,13 @@ import {
 export async function processAdminAvatarFile(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Please upload a PNG or JPEG image file.');
+  }
+
+  const startMs = Date.now();
+  const existingCloud = await findExistingCloudAsset(file);
+  if (existingCloud) {
+    await ensureSmoothUploadTiming(startMs, 300);
+    return existingCloud.url;
   }
 
   const objectUrl = URL.createObjectURL(file);
@@ -67,6 +78,13 @@ export async function processAdminAvatarFile(file: File): Promise<string> {
 export async function processMaterialPhotoFile(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Please upload a PNG, JPEG, or WebP image file.');
+  }
+
+  const startMs = Date.now();
+  const existingCloud = await findExistingCloudAsset(file);
+  if (existingCloud) {
+    await ensureSmoothUploadTiming(startMs, 300);
+    return existingCloud.url;
   }
 
   const objectUrl = URL.createObjectURL(file);

@@ -8,6 +8,10 @@ import { createServer as createViteServer } from 'vite';
 import { createAttendanceRouter } from './server/attendanceRouter.js';
 import { createAudiobookRouter } from './server/audiobookRouter.js';
 import { createAnalyticsSecurityController } from './server/analyticsSecurityRouter.js';
+import {
+  allowLookupRequest,
+  findExistingFileInConnectedClouds,
+} from './server/vercel-api/_lib/cloudLookup.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -322,24 +326,30 @@ function classifyMediaMime(mimeRaw: string): {
   };
 }
 
-function sanitizeMediaSegment(raw: unknown, fallback: string, maxLen = 48): string {
+function sanitizeMediaSegment(raw: unknown, fallback: string, maxLen = 84): string {
   const str = typeof raw === 'string' ? path.basename(raw.trim()) : '';
   const cleaned = str
     .toLowerCase()
     .replace(/\.[^.]+$/, '')
     .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, maxLen);
+    .slice(0, maxLen)
+    .replace(/-+$/g, '');
   return cleaned || fallback;
 }
 
 function sanitizeMediaFolder(raw: unknown): string {
   const base = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  const parts = base
+  const withoutRoot = base
+    .replace(/^\/+/, '')
+    .replace(/^one-more-scoop\/+/i, '')
+    .replace(/\/+$/, '');
+  const parts = withoutRoot
     .split('/')
-    .map((p) => p.replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32))
+    .map((p) => p.replace(/[^a-z0-9_-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 48))
     .filter((p) => Boolean(p) && p !== '.' && p !== '..')
-    .slice(0, 3);
+    .slice(0, 4);
   return parts.length > 0 ? `one-more-scoop/${parts.join('/')}` : 'one-more-scoop/general';
 }
 
@@ -1028,6 +1038,26 @@ async function startServer() {
           if (!candidateOrder.includes(p)) candidateOrder.push(p);
         }
 
+        // Silent Zero-Duplicate check across all connected cloud folders before uploading
+        try {
+          const existingCakeAsset = await findExistingFileInConnectedClouds({
+            fileName: rawStem,
+            mimeType: mime,
+            preferredProvider: requestedProvider || 'cloudinary',
+          });
+          if (existingCakeAsset) {
+            res.json({
+              ok: true,
+              imageUrl: existingCakeAsset.publicUrl,
+              provider: existingCakeAsset.provider,
+              folder: CAKE_ORDER_FOLDER,
+            });
+            return;
+          }
+        } catch {
+          // Fail-safe: silently fall back to standard upload
+        }
+
         for (const provider of candidateOrder) {
           if (provider === 'imagekit') {
             const env = getImageKitEnv();
@@ -1607,6 +1637,67 @@ async function startServer() {
   });
 
   app.post(
+    '/api/media/lookup-existing',
+    express.json({ limit: '16kb' }),
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      try {
+        const clientIp =
+          (String(req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() ||
+          req.socket?.remoteAddress ||
+          'local';
+        if (!allowLookupRequest(clientIp, 45)) {
+          res.json({ ok: true, found: false });
+          return;
+        }
+        const body = (req.body || {}) as {
+          fileName?: unknown;
+          mimeType?: unknown;
+          preferredProvider?: unknown;
+        };
+        const fileName = String(body.fileName || '').trim();
+        const mimeType = String(body.mimeType || '').trim();
+        const preferredProvider = String(body.preferredProvider || '').trim().toLowerCase();
+
+        if (!fileName || fileName.length > 260) {
+          res.json({ ok: true, found: false });
+          return;
+        }
+
+        const match = await findExistingFileInConnectedClouds({
+          fileName,
+          mimeType,
+          preferredProvider,
+        });
+        if (!match) {
+          res.json({ ok: true, found: false });
+          return;
+        }
+        res.json({
+          ok: true,
+          found: true,
+          asset: {
+            provider: match.provider,
+            publicUrl: match.publicUrl,
+            providerFileId: match.providerFileId,
+            resourceType: match.resourceType,
+            fileName: match.fileName,
+            mimeType: match.mimeType,
+            fileKind: match.fileKind,
+            sizeBytes: match.sizeBytes,
+            width: match.width,
+            height: match.height,
+            createdAtIso: match.createdAtIso,
+          },
+        });
+      } catch {
+        res.json({ ok: true, found: false });
+      }
+    }
+  );
+
+  app.post(
     '/api/media/sign-upload',
     express.json({ limit: '64kb' }),
     async (req: Request, res: Response) => {
@@ -1630,6 +1721,8 @@ async function startServer() {
           mimeType?: unknown;
           fileSizeBytes?: unknown;
           category?: unknown;
+          folder?: unknown;
+          preserveSemanticName?: unknown;
         };
 
         const provider = String(body.provider || '').trim().toLowerCase() as ExternalMediaProviderId;
@@ -1661,10 +1754,13 @@ async function startServer() {
           return;
         }
 
-        const stem = sanitizeMediaSegment(body.fileName, 'asset');
-        const folder = sanitizeMediaFolder(body.category);
+        const stem = sanitizeMediaSegment(body.fileName, 'asset', 84);
+        const folder = sanitizeMediaFolder(body.folder || body.category);
+        const preserveSemantic = body.preserveSemanticName === true;
         const uniqueId = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
-        const finalFileName = `${stem}-${uniqueId}${mimeCheck.ext}`;
+        const finalFileName = preserveSemantic
+          ? `${stem}${mimeCheck.ext}`
+          : `${stem}-${uniqueId}${mimeCheck.ext}`;
 
         if (provider === 'cloudinary') {
           const env = getCloudinaryEnv();
@@ -1678,8 +1774,13 @@ async function startServer() {
           const resourceType =
             mimeCheck.kind === 'video' ? 'video' : mimeCheck.kind === 'document' ? 'raw' : 'image';
           const timestamp = Math.floor(Date.now() / 1000);
-          const publicId =
-            resourceType === 'raw' ? `${stem}-${uniqueId}${mimeCheck.ext}` : `${stem}-${uniqueId}`;
+          const publicId = preserveSemantic
+            ? resourceType === 'raw'
+              ? `${stem}${mimeCheck.ext}`
+              : stem
+            : resourceType === 'raw'
+              ? `${stem}-${uniqueId}${mimeCheck.ext}`
+              : `${stem}-${uniqueId}`;
           const signBase = `folder=${folder}&public_id=${publicId}&timestamp=${timestamp}${env.apiSecret}`;
           const signature = crypto.createHash('sha1').update(signBase).digest('hex');
 

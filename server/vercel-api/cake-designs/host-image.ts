@@ -12,6 +12,7 @@ import {
   type VercelRequestLike,
   type VercelResponseLike,
 } from '../_lib/shared.js';
+import { findExistingFileInConnectedClouds } from '../_lib/cloudLookup.js';
 
 const CAKE_ORDER_FOLDER = 'Cake Design Order';
 
@@ -87,6 +88,26 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     // Policy: Customer Cake Order images -> Cloudinary FIRST
     for (const p of ['cloudinary', 'imagekit', 'cloudflare-r2'] as const) {
       if (!candidateOrder.includes(p)) candidateOrder.push(p);
+    }
+
+    // Silent Zero-Duplicate check across all connected cloud folders before uploading
+    try {
+      const existingCakeAsset = await findExistingFileInConnectedClouds({
+        fileName: rawStem,
+        mimeType: mime,
+        preferredProvider: requestedProvider || 'cloudinary',
+      });
+      if (existingCakeAsset) {
+        sendJson(res, 200, {
+          ok: true,
+          imageUrl: existingCakeAsset.publicUrl,
+          provider: existingCakeAsset.provider,
+          folder: CAKE_ORDER_FOLDER,
+        });
+        return;
+      }
+    } catch {
+      // Fail-safe: silently fall back to standard upload
     }
 
     for (const provider of candidateOrder) {

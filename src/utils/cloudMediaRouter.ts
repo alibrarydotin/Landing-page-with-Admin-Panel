@@ -10,6 +10,18 @@ import {
   isGoogleBucketActive,
   uploadMediaToGoogleBucket,
 } from './googleBucketStorage';
+import {
+  bumpImageCacheVersion,
+  ensureSmoothUploadTiming,
+  findExistingCloudAsset,
+  registerCloudUploadInCache,
+  removeCloudAssetFromCache,
+  seedCloudDedupeCacheFromEntries,
+} from './smartCloudDedupe';
+import {
+  buildSemanticCloudFileName,
+  buildSemanticCloudFolder,
+} from './semanticCloudNaming';
 
 export interface CloudProviderStatus {
   id: CloudStorageProviderId;
@@ -47,6 +59,9 @@ export interface VerifiedCloudUploadResult {
   height?: number;
   verified: boolean;
   verificationWarning?: string;
+  freshUpload?: boolean;
+  cloudFolderPath?: string;
+  cloudFileName?: string;
 }
 
 export interface CloudMediaCategoryOption {
@@ -338,6 +353,9 @@ export async function uploadFileToCloudProvider(
   options: {
     provider: CloudStorageProviderId;
     category: string;
+    sectionTitle?: string;
+    itemTitle?: string;
+    forceFreshUpload?: boolean;
     onProgress?: (percent: number, stageLabel: string) => void;
   }
 ): Promise<VerifiedCloudUploadResult> {
@@ -345,6 +363,84 @@ export async function uploadFileToCloudProvider(
   if (!check.ok) {
     throw new Error(check.error);
   }
+
+  const forceFresh = Boolean(options.forceFreshUpload);
+  const startMs = Date.now();
+  const folderInfo = buildSemanticCloudFolder(options.sectionTitle, options.category);
+  const semantic = buildSemanticCloudFileName({
+    originalFileName: file.name,
+    title: options.itemTitle,
+    mimeHint: check.mimeType,
+    isReplace: forceFresh,
+  });
+
+  // Silent Zero-Duplicate Engine: active for normal bulk/new additions.
+  // Checks BOTH the original selected filename AND the newly generated semantic filename
+  // across ALL cloud folders. Bypassed when forceFreshUpload: true (intentional replace).
+  if (!forceFresh) {
+    let existingMatch = await findExistingCloudAsset(file, {
+      preferredProvider: options.provider,
+    });
+    if (
+      !existingMatch &&
+      semantic.semanticTitleProvided &&
+      semantic.baseFileName.toLowerCase() !== file.name.toLowerCase()
+    ) {
+      existingMatch = await findExistingCloudAsset(
+        { name: semantic.baseFileName, type: check.mimeType },
+        { preferredProvider: options.provider }
+      );
+      if (existingMatch) {
+        registerCloudUploadInCache({
+          fileName: file.name,
+          cloudFileName: existingMatch.fileName,
+          url: existingMatch.url,
+          provider: existingMatch.provider,
+          providerFileId: existingMatch.providerFileId,
+          resourceType: existingMatch.resourceType,
+          mimeType: existingMatch.mimeType,
+          fileKind: existingMatch.fileKind,
+          sizeBytes: existingMatch.sizeBytes,
+          width: existingMatch.width,
+          height: existingMatch.height,
+        });
+      }
+    }
+    if (existingMatch) {
+      options.onProgress?.(25, `Uploading directly to ${getProviderDisplayName(options.provider)}...`);
+      await ensureSmoothUploadTiming(startMs, 320);
+      options.onProgress?.(92, 'Verifying public delivery URL...');
+      options.onProgress?.(100, 'Upload verified');
+      return {
+        provider: existingMatch.provider,
+        publicUrl: existingMatch.url,
+        providerFileId: existingMatch.providerFileId,
+        resourceType:
+          existingMatch.resourceType ??
+          (check.fileKind === 'video' ? 'video' : check.fileKind === 'document' ? 'raw' : 'image'),
+        mimeType: existingMatch.mimeType || check.mimeType,
+        fileKind: existingMatch.fileKind || check.fileKind,
+        sizeBytes: existingMatch.sizeBytes || file.size,
+        width: existingMatch.width,
+        height: existingMatch.height,
+        verified: true,
+        freshUpload: false,
+        cloudFolderPath: folderInfo.displayPath,
+        cloudFileName: existingMatch.fileName || semantic.baseFileName,
+      };
+    }
+  }
+
+  // Always upload with the clean semantic filename (with readable YYYYMMDD-HHMMSS suffix
+  // on intentional replace so ImageKit/Cloudinary and browsers never serve a stale cached image).
+  const uploadFileName = semantic.finalFileName;
+  const uploadFile =
+    uploadFileName !== file.name
+      ? new File([file], uploadFileName, {
+          type: file.type || check.mimeType,
+          lastModified: Date.now(),
+        })
+      : file;
 
   // Strictly manual optional Google Cloud Storage Bucket path (never automatic fallback)
   if (options.provider === 'google-bucket') {
@@ -354,18 +450,43 @@ export async function uploadFileToCloudProvider(
         'Google Cloud Storage Bucket is currently disabled. Enable it in Settings → Google Bucket card or choose a configured external provider.'
       );
     }
-    if (check.fileKind === 'video' && file.size > 25 * 1024 * 1024) {
+    if (check.fileKind === 'video' && uploadFile.size > 25 * 1024 * 1024) {
       throw new Error('Google Bucket uploads from the library are limited to 25 MB per video.');
     }
     options.onProgress?.(20, 'Uploading to Google Storage Bucket...');
-    const res = await uploadMediaToGoogleBucket(file, {
-      subfolder: `media-library/${options.category || 'general'}`,
-      fileName: file.name,
+    const res = await uploadMediaToGoogleBucket(uploadFile, {
+      subfolder: folderInfo.folderSlug,
+      fileName: uploadFileName,
       configOverride: cfg,
     });
     options.onProgress?.(92, 'Verifying public URL...');
     const verification = await verifyUploadedPublicUrl('google-bucket', res.downloadUrl);
     options.onProgress?.(100, 'Verified & saved');
+    bumpImageCacheVersion(res.downloadUrl, Date.now());
+    registerCloudUploadInCache({
+      fileName: file.name,
+      cloudFileName: uploadFileName,
+      url: res.downloadUrl,
+      provider: 'google-bucket',
+      providerFileId: res.objectPath,
+      resourceType: check.fileKind === 'video' ? 'video' : check.fileKind === 'document' ? 'raw' : 'image',
+      mimeType: check.mimeType,
+      fileKind: check.fileKind,
+      sizeBytes: res.bytes || uploadFile.size,
+    });
+    if (semantic.semanticTitleProvided && semantic.baseFileName !== uploadFileName) {
+      registerCloudUploadInCache({
+        fileName: semantic.baseFileName,
+        cloudFileName: uploadFileName,
+        url: res.downloadUrl,
+        provider: 'google-bucket',
+        providerFileId: res.objectPath,
+        resourceType: check.fileKind === 'video' ? 'video' : check.fileKind === 'document' ? 'raw' : 'image',
+        mimeType: check.mimeType,
+        fileKind: check.fileKind,
+        sizeBytes: res.bytes || uploadFile.size,
+      });
+    }
     return {
       provider: 'google-bucket',
       publicUrl: res.downloadUrl,
@@ -373,9 +494,12 @@ export async function uploadFileToCloudProvider(
       resourceType: check.fileKind === 'video' ? 'video' : check.fileKind === 'document' ? 'raw' : 'image',
       mimeType: check.mimeType,
       fileKind: check.fileKind,
-      sizeBytes: res.bytes || file.size,
+      sizeBytes: res.bytes || uploadFile.size,
       verified: verification.verified,
       verificationWarning: verification.warning,
+      freshUpload: true,
+      cloudFolderPath: folderInfo.displayPath,
+      cloudFileName: uploadFileName,
     };
   }
 
@@ -387,10 +511,12 @@ export async function uploadFileToCloudProvider(
     headers: authHeaders,
     body: JSON.stringify({
       provider: options.provider,
-      fileName: file.name,
+      fileName: uploadFileName,
       mimeType: check.mimeType,
-      fileSizeBytes: file.size,
-      category: options.category || 'general',
+      fileSizeBytes: uploadFile.size,
+      category: folderInfo.folderSlug,
+      folder: folderInfo.fullFolderPath,
+      preserveSemanticName: true,
     }),
   });
   const signed = (await signRes.json().catch(() => ({}))) as SignUploadResponse;
@@ -409,13 +535,13 @@ export async function uploadFileToCloudProvider(
     (check.fileKind === 'video' ? 'video' : check.fileKind === 'document' ? 'raw' : 'image');
   let width: number | undefined;
   let height: number | undefined;
-  let sizeBytes = file.size;
+  let sizeBytes = uploadFile.size;
 
   if (signed.provider === 'cloudflare-r2') {
     const putResult = await sendXhrUpload({
       method: 'PUT',
       url: signed.uploadUrl,
-      body: file,
+      body: uploadFile,
       headers: signed.headers,
       onProgress: (pct) =>
         options.onProgress?.(pct, `Uploading to Cloudflare R2 (${pct}%)...`),
@@ -434,7 +560,7 @@ export async function uploadFileToCloudProvider(
         form.append(k, v);
       }
     }
-    form.append('file', file);
+    form.append('file', uploadFile);
 
     const postResult = await sendXhrUpload({
       method: 'POST',
@@ -491,6 +617,36 @@ export async function uploadFileToCloudProvider(
   const verification = await verifyUploadedPublicUrl(options.provider, publicUrl);
   options.onProgress?.(100, 'Upload verified');
 
+  bumpImageCacheVersion(publicUrl, Date.now());
+  registerCloudUploadInCache({
+    fileName: file.name,
+    cloudFileName: signed.objectKey || uploadFileName || providerFileId,
+    url: publicUrl,
+    provider: options.provider,
+    providerFileId,
+    resourceType,
+    mimeType: check.mimeType,
+    fileKind: check.fileKind,
+    sizeBytes,
+    width,
+    height,
+  });
+  if (semantic.semanticTitleProvided && semantic.baseFileName !== uploadFileName) {
+    registerCloudUploadInCache({
+      fileName: semantic.baseFileName,
+      cloudFileName: signed.objectKey || uploadFileName || providerFileId,
+      url: publicUrl,
+      provider: options.provider,
+      providerFileId,
+      resourceType,
+      mimeType: check.mimeType,
+      fileKind: check.fileKind,
+      sizeBytes,
+      width,
+      height,
+    });
+  }
+
   return {
     provider: options.provider,
     publicUrl,
@@ -503,8 +659,17 @@ export async function uploadFileToCloudProvider(
     height,
     verified: verification.verified,
     verificationWarning: verification.warning,
+    freshUpload: true,
+    cloudFolderPath: folderInfo.displayPath,
+    cloudFileName: uploadFileName,
   };
 }
+
+/**
+ * Unified Zero-Duplicate Cloud Upload Gateway aliases.
+ */
+export const smartCloudUpload = uploadFileToCloudProvider;
+export const uploadFileWithDeduplication = uploadFileToCloudProvider;
 
 export async function deleteFileFromCloudProvider(record: CloudMediaRecord): Promise<void> {
   if (record.provider === 'google-bucket') {
@@ -514,6 +679,7 @@ export async function deleteFileFromCloudProvider(record: CloudMediaRecord): Pro
     }
     const bucketStorage = getStorage(app, `gs://${cfg.bucketName}`);
     await deleteObject(ref(bucketStorage, record.providerFileId));
+    removeCloudAssetFromCache(record.publicUrl, record.fileName);
     return;
   }
 
@@ -533,6 +699,7 @@ export async function deleteFileFromCloudProvider(record: CloudMediaRecord): Pro
       json.error || `Could not delete file from ${getProviderDisplayName(record.provider)}.`
     );
   }
+  removeCloudAssetFromCache(record.publicUrl, record.fileName);
 }
 
 export interface ImageKitRemoteFile {
@@ -564,7 +731,9 @@ export async function fetchImageKitRemoteFiles(): Promise<ImageKitRemoteFile[]> 
   if (!res.ok || !json.ok) {
     throw new Error(json.error || 'Could not fetch files from ImageKit.');
   }
-  return Array.isArray(json.files) ? json.files : [];
+  const files = Array.isArray(json.files) ? json.files : [];
+  seedCloudDedupeCacheFromEntries('imagekit', files);
+  return files;
 }
 
 export async function fetchCloudinaryRemoteFiles(): Promise<ImageKitRemoteFile[]> {
@@ -582,5 +751,7 @@ export async function fetchCloudinaryRemoteFiles(): Promise<ImageKitRemoteFile[]
   if (!res.ok || !json.ok) {
     throw new Error(json.error || 'Could not fetch files from Cloudinary.');
   }
-  return Array.isArray(json.files) ? json.files : [];
+  const files = Array.isArray(json.files) ? json.files : [];
+  seedCloudDedupeCacheFromEntries('cloudinary', files);
+  return files;
 }

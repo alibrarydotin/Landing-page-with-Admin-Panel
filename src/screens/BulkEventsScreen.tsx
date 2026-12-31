@@ -744,7 +744,11 @@ export function BulkEventsScreen() {
   const processDecorImageFile = async (file: File) => {
     setUploadingDecorPhoto(true);
     try {
-      const cloudUrl = await uploadCatalogueMediaFile(file, 'items');
+      const cloudUrl = await uploadCatalogueMediaFile(file, 'items', {
+        forceFreshUpload: true,
+        sectionTitle: 'Decoration & Party Supplies',
+        itemTitle: decorName.trim() || decorCategory || 'Decoration Item',
+      });
       setDecorImage(cloudUrl);
       showToast('Decoration photo uploaded to ImageKit Cloud ✓');
     } catch (err) {
@@ -839,7 +843,11 @@ export function BulkEventsScreen() {
   const processGiftImageFile = async (file: File, openNewModal = false) => {
     setUploadingGiftPhoto(true);
     try {
-      const cloudUrl = await uploadCatalogueMediaFile(file, 'items');
+      const cloudUrl = await uploadCatalogueMediaFile(file, 'items', {
+        forceFreshUpload: !openNewModal,
+        sectionTitle: 'Gift Hampers & Boxes',
+        itemTitle: openNewModal ? undefined : giftName.trim() || giftCategory || 'Gift Hamper',
+      });
       if (openNewModal) {
         openAddGift(cloudUrl);
         showToast('Gift box photo uploaded to ImageKit Cloud — set Title, MRP & Offer Price to publish!');
@@ -958,7 +966,11 @@ export function BulkEventsScreen() {
     if (!file) return;
     setUploadingEventPhoto(true);
     try {
-      const cloudUrl = await uploadCatalogueMediaFile(file, 'pages');
+      const cloudUrl = await uploadCatalogueMediaFile(file, 'pages', {
+        forceFreshUpload: true,
+        sectionTitle: 'Organized Events Gallery',
+        itemTitle: evtTitle.trim() || evtTag || 'Event Photo',
+      });
       setEvtImage(cloudUrl);
       showToast('Event gallery photo uploaded to ImageKit Cloud ✓');
     } catch (err) {

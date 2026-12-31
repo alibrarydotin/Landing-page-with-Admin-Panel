@@ -1,5 +1,5 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { ScanFace } from 'lucide-react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, ScanFace, Search, X } from 'lucide-react';
 import { ModuleErrorBoundary } from './ErrorBoundary';
 import { ScreenSuspenseFallback } from './ScreenSuspenseFallback';
 import { TeamChatPanel } from './TeamChatPanel';
@@ -7,9 +7,14 @@ import { PageIconDisplay } from './PageIconDisplay';
 import { useAuth } from '../context/AuthContext';
 import { useOms } from '../context/OmsContext';
 import { useTeamChat } from '../context/TeamChatContext';
-import { ModuleId } from '../types/oms';
+import { MasterCataloguePageDoc, ModuleId } from '../types/oms';
 import { resolveSlotLogoInfo } from '../utils/logoResolver';
 import { resolveCustomPages } from '../utils/customPages';
+import {
+  getInitialCatalogueSnapshot,
+  MasterCatalogueSnapshot,
+  subscribeMasterCatalogue,
+} from '../services/masterCatalogueService';
 import { formatSecondsClock } from '../utils/mediaTools';
 
 interface NavItem {
@@ -135,8 +140,18 @@ export function LayoutShell({
   const [outletMenuOpen, setOutletMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileHeaderMenuOpen, setMobileHeaderMenuOpen] = useState(false);
+  const [customPagesExpanded, setCustomPagesExpanded] = useState(false);
+  const [customPageFilter, setCustomPageFilter] = useState('');
+  const [masterCatalogue, setMasterCatalogue] = useState<MasterCatalogueSnapshot>(() =>
+    getInitialCatalogueSnapshot({ publishedOnly: false })
+  );
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const mobileHeaderMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeMasterCatalogue({ publishedOnly: false }, setMasterCatalogue);
+    return unsub;
+  }, []);
 
   const adminDisplayName = userProfile?.displayName || 'Prabhat Kumar Jaiswal';
   const adminInitials = adminDisplayName
@@ -178,12 +193,75 @@ export function LayoutShell({
         allowedModulesForActiveRole.includes('bulk-events')
       : allowedModulesForActiveRole.includes(item.id)
   );
-  const customPagesList = resolveCustomPages(settings);
-  const sidebarCustomPages = customPagesList.filter(
-    (p) => p.published && p.showInAdminSidebar
-  );
+  // Single source of truth: live Master Catalogue pages (pinned sidebar pages first, then all others)
+  const sidebarAllPages = useMemo(() => {
+    const liveMaster = masterCatalogue.pages
+      .filter((p) => p.status !== 'archived')
+      .slice()
+      .sort((a, b) => {
+        const aPin = a.showInAdminSidebar ? 0 : 1;
+        const bPin = b.showInAdminSidebar ? 0 : 1;
+        if (aPin !== bPin) return aPin - bPin;
+        return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      });
+
+    // Include only legacy custom pages that don't yet exist in Master Catalogue
+    const masterIds = new Set(liveMaster.map((p) => p.id));
+    const masterSlugs = new Set(liveMaster.map((p) => p.slug));
+    const legacyExtras = resolveCustomPages(settings)
+      .filter((cp) => cp.published && !masterIds.has(cp.id) && !masterSlugs.has(cp.slug))
+      .map(
+        (cp) =>
+          ({
+            id: cp.id,
+            slug: cp.slug,
+            title: cp.title,
+            buttonLabel: cp.buttonLabel || cp.title,
+            buttonShape: cp.buttonShape,
+            icon: cp.icon,
+            iconSizePx: cp.iconSizePx,
+            showIconOnButton: cp.showIconOnButton,
+            showInAdminSidebar: cp.showInAdminSidebar,
+            status: cp.published ? 'published' : 'draft',
+            sortOrder: 9999,
+          }) as MasterCataloguePageDoc
+      );
+
+    return [...liveMaster, ...legacyExtras];
+  }, [masterCatalogue.pages, settings]);
+
+  const DEFAULT_VISIBLE_STUDIO_PAGES = 7;
+  const totalMasterPages = sidebarAllPages.length;
   const activeCustomPage =
-    customPagesList.find((p) => p.id === selectedCustomPageId) ?? customPagesList[0];
+    sidebarAllPages.find((p) => p.id === selectedCustomPageId || p.slug === selectedCustomPageId) ??
+    sidebarAllPages[0];
+  const activeCustomPageIdx = activeCustomPage
+    ? sidebarAllPages.findIndex((p) => p.id === activeCustomPage.id)
+    : -1;
+
+  // Automatically reveal the expanded section if the user opens a page beyond the first 7
+  useEffect(() => {
+    if (
+      activeModule === 'custom-page' &&
+      activeCustomPageIdx >= DEFAULT_VISIBLE_STUDIO_PAGES
+    ) {
+      setCustomPagesExpanded(true);
+    }
+  }, [activeModule, activeCustomPageIdx]);
+
+  const visibleSidebarCustomPages = useMemo(() => {
+    if (!customPagesExpanded) {
+      return sidebarAllPages.slice(0, DEFAULT_VISIBLE_STUDIO_PAGES);
+    }
+    const q = customPageFilter.trim().toLowerCase();
+    if (!q) return sidebarAllPages;
+    return sidebarAllPages.filter((pg) => {
+      const hay = `${pg.buttonLabel || ''} ${pg.title || ''} ${pg.categoryLabel || ''} ${pg.pageCode || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [sidebarAllPages, customPagesExpanded, customPageFilter]);
+
+  const hiddenStudioPageCount = Math.max(0, totalMasterPages - DEFAULT_VISIBLE_STUDIO_PAGES);
 
   const resolvedAdminLogo = resolveSlotLogoInfo(settings.theme, 'adminSidebar');
   const logoSrc = resolvedAdminLogo.src;
@@ -364,52 +442,125 @@ export function LayoutShell({
             );
           })}
 
-          {sidebarCustomPages.length > 0 &&
+          {sidebarAllPages.length > 0 &&
             (allowedModulesForActiveRole.includes('custom-page') ||
               allowedModulesForActiveRole.includes('page-builder')) && (
               <div className="mt-2 pt-2.5 border-t border-light-on-primary/15 flex flex-col gap-1">
-                <span className="px-gutter-md pb-0.5 block font-label text-[11px] uppercase tracking-[0.14em] text-light-on-primary-container/75">
-                  Custom Studio Pages
-                </span>
-                {sidebarCustomPages.map((pg) => {
-                  const active =
-                    activeModule === 'custom-page' && activeCustomPage?.id === pg.id;
-                  const shapeClass =
-                    pg.buttonShape === 'pill'
-                      ? 'rounded-full'
-                      : pg.buttonShape === 'sharp'
-                        ? 'rounded'
-                        : 'rounded-md';
-                  return (
-                    <button
-                      key={pg.id}
-                      type="button"
-                      onClick={() => {
-                        openCustomPage(pg.id);
-                        setMobileNavOpen(false);
-                      }}
-                      aria-current={active ? 'page' : undefined}
-                      className={`w-full text-left flex items-center justify-between px-gutter-md py-gutter-sm ${shapeClass} font-label text-label-md transition-all duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
-                        active
-                          ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
-                          : 'text-light-on-primary-container hover:bg-light-primary-container hover:translate-x-0.5'
-                      }`}
-                    >
-                      <span className="flex items-center gap-gutter-md min-w-0">
-                        {pg.showIconOnButton && (
-                          <PageIconDisplay
-                            icon={pg.icon}
-                            sizePx={pg.iconSizePx || 18}
-                            filled={active}
-                          />
-                        )}
-                        <span className="truncate whitespace-nowrap">
-                          {pg.buttonLabel || pg.title}
+                <div className="px-gutter-md pb-1 flex items-center justify-between gap-2">
+                  <span className="font-label text-[10.5px] font-semibold uppercase tracking-[0.11em] text-light-on-primary-container/85 whitespace-nowrap">
+                    Custom Studio Pages
+                  </span>
+                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-light-on-primary/12 text-[#F3D79B] font-mono text-[10px] font-semibold tabular-nums leading-none">
+                    {totalMasterPages}
+                  </span>
+                </div>
+
+                {customPagesExpanded && totalMasterPages > 10 && (
+                  <div className="px-gutter-sm pb-1">
+                    <div className="relative">
+                      <Search
+                        className="w-3.5 h-3.5 text-light-on-primary-container/60 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="text"
+                        value={customPageFilter}
+                        onChange={(e) => setCustomPageFilter(e.target.value)}
+                        placeholder={`Filter ${totalMasterPages} pages...`}
+                        aria-label="Filter custom studio pages"
+                        className="w-full pl-8 pr-7 py-1.5 rounded-md bg-black/25 border border-light-on-primary/20 text-[11.5px] text-light-on-primary placeholder:text-light-on-primary-container/55 focus:outline-none focus:border-[#D8B26E]/70 focus:ring-1 focus:ring-[#D8B26E]/40 transition-colors"
+                      />
+                      {customPageFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomPageFilter('')}
+                          aria-label="Clear page filter"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-light-on-primary-container/65 hover:text-light-on-primary cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {visibleSidebarCustomPages.length === 0 ? (
+                  <p className="px-gutter-md py-2 text-[11px] text-light-on-primary-container/65">
+                    No matching studio pages.
+                  </p>
+                ) : (
+                  visibleSidebarCustomPages.map((pg) => {
+                    const active =
+                      activeModule === 'custom-page' && activeCustomPage?.id === pg.id;
+                    const shapeClass =
+                      pg.buttonShape === 'pill'
+                        ? 'rounded-full'
+                        : pg.buttonShape === 'sharp'
+                          ? 'rounded'
+                          : 'rounded-md';
+                    const isDraft = pg.status === 'draft';
+                    return (
+                      <button
+                        key={pg.id}
+                        type="button"
+                        onClick={() => {
+                          openCustomPage(pg.id);
+                          setMobileNavOpen(false);
+                        }}
+                        aria-current={active ? 'page' : undefined}
+                        className={`w-full text-left flex items-center justify-between gap-2 px-gutter-md py-gutter-sm ${shapeClass} font-label text-label-md transition-all duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container ${
+                          active
+                            ? 'bg-light-surface-container-lowest text-light-primary shadow-sm'
+                            : 'text-light-on-primary-container hover:bg-light-primary-container hover:translate-x-0.5'
+                        }`}
+                      >
+                        <span className="flex items-center gap-gutter-md min-w-0">
+                          {pg.showIconOnButton !== false && (
+                            <PageIconDisplay
+                              icon={pg.icon}
+                              sizePx={pg.iconSizePx || 18}
+                              filled={active}
+                            />
+                          )}
+                          <span className="truncate whitespace-nowrap">
+                            {pg.buttonLabel || pg.title}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                  );
-                })}
+                        {isDraft && (
+                          <span className="shrink-0 text-[9.5px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/20 text-[#F3D79B] font-semibold">
+                            Draft
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+
+                {hiddenStudioPageCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomPagesExpanded((prev) => {
+                        const next = !prev;
+                        if (!next) setCustomPageFilter('');
+                        return next;
+                      });
+                    }}
+                    aria-expanded={customPagesExpanded}
+                    className="mt-1 w-full flex items-center justify-center gap-1.5 px-gutter-md py-2 rounded-md border border-[#D8B26E]/30 bg-black/15 hover:bg-black/28 hover:border-[#D8B26E]/55 text-[#F3D79B] font-label text-[11.5px] font-semibold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary-container"
+                  >
+                    <span>
+                      {customPagesExpanded
+                        ? 'Show Less'
+                        : `Show All ${totalMasterPages} Pages`}
+                    </span>
+                    {customPagesExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
               </div>
             )}
         </nav>

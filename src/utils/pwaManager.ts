@@ -49,6 +49,22 @@ export function registerServiceWorker(): void {
   if (!('serviceWorker' in navigator)) return;
   initialized = true;
 
+  if (import.meta.env.DEV) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if (typeof caches !== 'undefined') {
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(keys.filter((k) => k.startsWith('oms-')).map((k) => caches.delete(k)))
+        )
+        .catch(() => {});
+    }
+    return;
+  }
+
   const isLocalhost =
     window.location.hostname === 'localhost' ||
     window.location.hostname === '127.0.0.1' ||

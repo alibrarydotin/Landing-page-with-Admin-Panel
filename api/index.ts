@@ -16,6 +16,7 @@ import mediaVerifyUploadHandler from '../server/vercel-api/media/verify-upload.j
 import mediaDeleteHandler from '../server/vercel-api/media/delete.js';
 import mediaImageKitFilesHandler from '../server/vercel-api/media/imagekit-files.js';
 import mediaCloudinaryFilesHandler from '../server/vercel-api/media/cloudinary-files.js';
+import mediaLookupExistingHandler from '../server/vercel-api/media/lookup-existing.js';
 import cakeDesignsHostImageHandler from '../server/vercel-api/cake-designs/host-image.js';
 import vaultEnvInventoryHandler from '../server/vercel-api/vault/env-inventory.js';
 import vaultFirestoreRulesHandler from '../server/vercel-api/vault/firestore-rules.js';
@@ -98,6 +99,7 @@ function buildApiApp() {
   app.all('/api/media/delete', wrapHandler(mediaDeleteHandler));
   app.all('/api/media/imagekit-files', wrapHandler(mediaImageKitFilesHandler));
   app.all('/api/media/cloudinary-files', wrapHandler(mediaCloudinaryFilesHandler));
+  app.all('/api/media/lookup-existing', wrapHandler(mediaLookupExistingHandler));
   app.all('/api/cake-designs/host-image', wrapHandler(cakeDesignsHostImageHandler));
   app.all('/api/vault/env-inventory', wrapHandler(vaultEnvInventoryHandler));
   app.all('/api/vault/firestore-rules', wrapHandler(vaultFirestoreRulesHandler));

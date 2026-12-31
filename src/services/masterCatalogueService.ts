@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   documentId,
+  getDocFromServer,
   limit,
   orderBy,
   query,
@@ -20,8 +21,14 @@ import {
 } from '../utils/trackedFirestore';
 import { buildInitialSeedEntities } from '../data/masterCatalogueSeed';
 import {
+  bumpImageCacheVersion,
+  stripImageCacheBustParam,
+} from '../utils/smartCloudDedupe';
+import { isCustomCloudImageUrl } from '../utils/catalogueImageFallbacks';
+import {
   auth,
   db,
+  FIRESTORE_DATABASE_ID,
   isPermissionOrSetupError,
   isQuotaExceededError,
   logFirestoreError,
@@ -116,6 +123,10 @@ function ensureCatalogueSignOutHook(): void {
     catalogueCrossTabBound = true;
     subscribeCacheChange('masterCatalogue', () => {
       if (lastCatalogueScope === 'none' && !cachedCatalogueMemory) return;
+      // Immediately reflect any fresher cross-tab localStorage cache without clobbering unsynced edits
+      const localFresh = readLocalCache();
+      cachedCatalogueMemory = localFresh;
+      updateSharedChannelValue(CATALOGUE_SHARED_CHANNEL, localFresh);
       const prevScope = lastCatalogueScope === 'all' ? false : true;
       lastCatalogueFetchAtMs = 0;
       lastCatalogueItemDoc = null;
@@ -125,6 +136,50 @@ function ensureCatalogueSignOutHook(): void {
       void refreshMasterCatalogue({ publishedOnly: prevScope, force: true });
     });
   }
+}
+
+const recentLocalPageSaveMs = new Map<string, number>();
+const recentLocalItemSaveMs = new Map<string, number>();
+
+// Sequential save queue so rapid multi-banner/image updates never race or drop writes.
+let catalogueWriteQueueChain: Promise<void> = Promise.resolve();
+function enqueueCatalogueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = catalogueWriteQueueChain.then(task, task);
+  catalogueWriteQueueChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+function parseIsoMs(iso?: string): number {
+  if (!iso) return 0;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function mergePreservingNewerLocal<T extends { id: string; updatedAtIso?: string }>(
+  cloudList: T[],
+  localList: T[],
+  protectRecentMap?: Map<string, number>
+): T[] {
+  const byId = new Map<string, T>();
+  for (const item of cloudList) {
+    byId.set(item.id, item);
+  }
+  const now = Date.now();
+  for (const local of localList) {
+    const cloud = byId.get(local.id);
+    if (!cloud) continue;
+    const recentAt = protectRecentMap?.get(local.id) ?? 0;
+    const isProtectedRecent = recentAt > 0 && now - recentAt < 30_000;
+    const localMs = parseIsoMs(local.updatedAtIso);
+    const cloudMs = parseIsoMs(cloud.updatedAtIso);
+    if (isProtectedRecent || (localMs > 0 && localMs > cloudMs)) {
+      byId.set(local.id, local);
+    }
+  }
+  return Array.from(byId.values());
 }
 
 function compareBySortOrderThenId<T extends { id: string; sortOrder?: number }>(a: T, b: T): number {
@@ -569,7 +624,13 @@ export function formatCataloguePriceDisplay(item: CatalogueItemDoc): string {
 
 export async function uploadCatalogueMediaFile(
   file: File,
-  folder: 'pages' | 'items' | 'venues' | 'vendors' | 'equipment' = 'items'
+  folder: 'pages' | 'items' | 'venues' | 'vendors' | 'equipment' = 'items',
+  options?: {
+    forceFreshUpload?: boolean;
+    sectionTitle?: string;
+    itemTitle?: string;
+    category?: string;
+  }
 ): Promise<string> {
   const { uploadFileToCloudProvider, validateMediaFileClient } = await import(
     '../utils/cloudMediaRouter'
@@ -578,12 +639,23 @@ export async function uploadCatalogueMediaFile(
   if (!check.ok) {
     throw new Error(check.error);
   }
-  const category =
+  const defaultSection =
     folder === 'pages'
+      ? 'Custom Studio Pages'
+      : folder === 'items'
+      ? 'Service Catalogue'
+      : folder === 'venues'
+      ? 'Venue Directory'
+      : folder === 'vendors'
+      ? 'Vendor Directory'
+      : 'Event Equipment';
+  const category =
+    options?.category ||
+    (folder === 'pages'
       ? 'hero-banners'
       : folder === 'items'
       ? 'products'
-      : 'venues-equipment';
+      : 'venues-equipment');
   // Policy: Video/PDF -> Cloudinary, all catalogue/venue/vendor/equipment images -> ImageKit.
   // NO Base64 fallback to Firestore.
   const targetProvider =
@@ -593,6 +665,9 @@ export async function uploadCatalogueMediaFile(
   const uploaded = await uploadFileToCloudProvider(file, {
     provider: targetProvider,
     category,
+    sectionTitle: options?.sectionTitle || defaultSection,
+    itemTitle: options?.itemTitle,
+    forceFreshUpload: options?.forceFreshUpload,
   });
   return uploaded.publicUrl;
 }
@@ -740,12 +815,31 @@ export async function refreshMasterCatalogue(options?: {
         itemsSnap.docs.length > 0 ? itemsSnap.docs[itemsSnap.docs.length - 1] : null;
       const hasMore = itemsSnap.docs.length === CATALOGUE_ITEMS_PAGE_SIZE;
 
+      const mergedWithLocalNewer = mergePreservingNewerLocal(
+        pagesFromCloud,
+        baseState.pages,
+        recentLocalPageSaveMs
+      );
+      const mergedItemsWithLocalNewer = mergePreservingNewerLocal(
+        itemsFromCloud,
+        baseState.items,
+        recentLocalItemSaveMs
+      );
+      const mergedCatsWithLocalNewer = mergePreservingNewerLocal(
+        catsFromCloud,
+        baseState.categories
+      );
+      const mergedSubsWithLocalNewer = mergePreservingNewerLocal(
+        subsFromCloud,
+        baseState.subcategories
+      );
+
       const nextState: MasterCatalogueSnapshot = mergeWithCanonicalSeed(
         {
-          pages: pagesFromCloud,
-          categories: catsFromCloud,
-          subcategories: subsFromCloud,
-          items: itemsFromCloud,
+          pages: mergedWithLocalNewer.sort(compareBySortOrderThenId),
+          categories: mergedCatsWithLocalNewer.sort(compareBySortOrderThenId),
+          subcategories: mergedSubsWithLocalNewer.sort(compareBySortOrderThenId),
+          items: mergedItemsWithLocalNewer.sort(compareBySortOrderThenId),
         },
         {
           source: pagesFromCloud.length > 0 ? 'firestore' : 'local',
@@ -926,8 +1020,171 @@ function getUid(): string {
   return auth.currentUser?.uid || 'local_admin';
 }
 
-function isValidNonSeedCreator(uid?: string): boolean {
-  return Boolean(uid && uid !== 'seed_system' && uid !== 'local_admin' && uid !== 'system');
+function isValidCreatorString(uid?: unknown): uid is string {
+  return typeof uid === 'string' && uid.trim().length >= 1 && uid.trim().length <= 128;
+}
+
+const CATALOGUE_PAGE_ALLOWED_KEYS = [
+  'id',
+  'slug',
+  'pageCode',
+  'title',
+  'subtitle',
+  'categoryLabel',
+  'pageType',
+  'defaultInteractionMode',
+  'status',
+  'sortOrder',
+  'showInAdminSidebar',
+  'showInStorefrontNav',
+  'showInCatalogueHub',
+  'showBrandLogo',
+  'customHeaderNote',
+  'icon',
+  'iconSizePx',
+  'buttonLabel',
+  'buttonStyle',
+  'buttonShape',
+  'buttonBorderPx',
+  'buttonBgColor',
+  'buttonTextColor',
+  'showIconOnButton',
+  'primaryColor',
+  'textColor',
+  'cardBgColor',
+  'bgMode',
+  'bgColor',
+  'bgGradientEnd',
+  'tilePattern',
+  'tileOpacity',
+  'showBanner',
+  'bannerImageUrl',
+  'additionalBannerUrls',
+  'bannerHeight',
+  'bannerOverlayOpacity',
+  'displayFont',
+  'bodyFont',
+  'fontSizeScale',
+  'legacyCustomPageId',
+  'createdByUid',
+  'updatedByUid',
+  'createdAtIso',
+  'updatedAtIso',
+] as const;
+
+function isFirestoreTimestampLike(val: unknown): boolean {
+  return Boolean(
+    val &&
+      typeof val === 'object' &&
+      (typeof (val as { toMillis?: unknown }).toMillis === 'function' ||
+        typeof (val as { seconds?: unknown }).seconds === 'number')
+  );
+}
+
+function sanitizeCataloguePageForCloud(page: MasterCataloguePageDoc): MasterCataloguePageDoc {
+  const src = page as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of CATALOGUE_PAGE_ALLOWED_KEYS) {
+    if (src[key] !== undefined && src[key] !== null) {
+      out[key] = src[key];
+    }
+  }
+  const clampNum = (v: unknown, min: number, max: number, fallback: number): number => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  };
+  const clampStr = (v: unknown, maxLen: number, fallback = ''): string =>
+    typeof v === 'string' ? v.slice(0, maxLen) : fallback;
+  const pickEnum = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
+    typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+  const asBool = (v: unknown, fallback: boolean): boolean =>
+    typeof v === 'boolean' ? v : fallback;
+
+  out.id = clampStr(out.id, 128, page.id);
+  out.slug = clampStr(out.slug, 120, 'collection') || 'collection';
+  out.pageCode = clampStr(out.pageCode, 20, 'PG') || 'PG';
+  out.title = clampStr(out.title, 120, 'Collection') || 'Collection';
+  out.subtitle = clampStr(out.subtitle, 300, '');
+  out.categoryLabel = clampStr(out.categoryLabel, 100, 'Catalogue') || 'Catalogue';
+  out.pageType = pickEnum(
+    out.pageType,
+    ['retail_menu', 'event_service', 'hybrid_showcase', 'venue_directory'] as const,
+    'event_service'
+  );
+  out.defaultInteractionMode = pickEnum(
+    out.defaultInteractionMode,
+    ['direct_purchase', 'event_enquiry', 'both'] as const,
+    'event_enquiry'
+  );
+  out.status = pickEnum(out.status, ['draft', 'published', 'archived'] as const, 'published');
+  out.sortOrder = clampNum(out.sortOrder, 0, 10000, 0);
+  out.showInAdminSidebar = asBool(out.showInAdminSidebar, true);
+  out.showInStorefrontNav = asBool(out.showInStorefrontNav, false);
+  out.showInCatalogueHub = asBool(out.showInCatalogueHub, true);
+  out.showBrandLogo = asBool(out.showBrandLogo, true);
+  if (typeof out.customHeaderNote === 'string') {
+    out.customHeaderNote = out.customHeaderNote.slice(0, 300);
+  }
+  if (typeof out.legacyCustomPageId === 'string') {
+    out.legacyCustomPageId = out.legacyCustomPageId.slice(0, 128);
+  }
+  const rawIcon = clampStr(out.icon, 160000, 'celebration').trim() || 'celebration';
+  out.icon = /^data:/i.test(rawIcon) && rawIcon.length > 20000 ? 'celebration' : rawIcon;
+  out.iconSizePx = clampNum(out.iconSizePx, 10, 64, 18);
+  out.buttonLabel = clampStr(out.buttonLabel, 80, out.title as string) || (out.title as string);
+  out.buttonStyle = clampStr(out.buttonStyle, 40, 'outline') || 'outline';
+  out.buttonShape = pickEnum(out.buttonShape, ['pill', 'rounded', 'sharp'] as const, 'pill');
+  out.buttonBorderPx = clampNum(out.buttonBorderPx, 1, 4, 1.5);
+  out.buttonBgColor = clampStr(out.buttonBgColor, 32, '#411902');
+  out.buttonTextColor = clampStr(out.buttonTextColor, 32, '#411902');
+  out.showIconOnButton = asBool(out.showIconOnButton, true);
+  out.primaryColor = clampStr(out.primaryColor, 32, '#411902');
+  out.textColor = clampStr(out.textColor, 32, '#1D1B17');
+  out.cardBgColor = clampStr(out.cardBgColor, 32, '#FFFFFF');
+  out.bgMode = pickEnum(out.bgMode, ['solid', 'gradient', 'pattern-tile'] as const, 'pattern-tile');
+  out.bgColor = clampStr(out.bgColor, 32, '#FFF8F0');
+  out.bgGradientEnd = clampStr(out.bgGradientEnd, 32, '#F3E5D5');
+  out.tilePattern = clampStr(out.tilePattern, 40, 'subtle-grid');
+  out.tileOpacity = clampNum(out.tileOpacity, 0, 100, 6);
+  out.showBanner = asBool(out.showBanner, true);
+  out.bannerHeight = pickEnum(out.bannerHeight, ['compact', 'standard', 'tall'] as const, 'standard');
+  out.bannerOverlayOpacity = clampNum(out.bannerOverlayOpacity, 0, 100, 50);
+  out.displayFont = clampStr(out.displayFont, 60, 'Playfair Display');
+  out.bodyFont = clampStr(out.bodyFont, 60, 'Plus Jakarta Sans');
+  out.fontSizeScale = pickEnum(out.fontSizeScale, ['compact', 'standard', 'large'] as const, 'standard');
+  const fallbackIso = new Date().toISOString();
+  const createdIso = typeof out.createdAtIso === 'string' ? out.createdAtIso.trim() : '';
+  const updatedIso = typeof out.updatedAtIso === 'string' ? out.updatedAtIso.trim() : '';
+  out.createdAtIso =
+    createdIso.length >= 10 && createdIso.length <= 40 ? createdIso : fallbackIso;
+  out.updatedAtIso =
+    updatedIso.length >= 10 && updatedIso.length <= 40 ? updatedIso : fallbackIso;
+  if (typeof out.bannerImageUrl === 'string') {
+    const trimmed = out.bannerImageUrl.trim();
+    if (/^data:/i.test(trimmed) && trimmed.length > 20000) {
+      delete out.bannerImageUrl;
+    } else {
+      out.bannerImageUrl = trimmed.slice(0, 250000);
+    }
+  }
+  if (Array.isArray(out.additionalBannerUrls)) {
+    const cleaned = out.additionalBannerUrls
+      .filter(
+        (u): u is string =>
+          typeof u === 'string' &&
+          u.trim().length > 0 &&
+          !(/^data:/i.test(u.trim()) && u.trim().length > 20000)
+      )
+      .map((u) => u.trim().slice(0, 250000))
+      .slice(0, 12);
+    if (cleaned.length > 0) {
+      out.additionalBannerUrls = cleaned;
+    } else {
+      delete out.additionalBannerUrls;
+    }
+  }
+  return out as unknown as MasterCataloguePageDoc;
 }
 
 function isPermissionDeniedError(error: unknown): boolean {
@@ -947,7 +1204,10 @@ async function writeCatalogueDocSafely<T extends { id: string; createdByUid?: st
   uid: string
 ): Promise<void> {
   const refDoc = doc(db, collectionName, cleanDoc.id);
-  const canTryMerge = Boolean(existingLocal && isValidNonSeedCreator(existingLocal.createdByUid));
+
+  // Fast path: merge into existing doc preserving its exact createdByUid (including 'seed_system')
+  // and leaving server-owned createdAt untouched.
+  const canTryMerge = Boolean(existingLocal && isValidCreatorString(existingLocal.createdByUid));
   if (canTryMerge) {
     try {
       await setDoc(
@@ -964,29 +1224,61 @@ async function writeCatalogueDocSafely<T extends { id: string; createdByUid?: st
       if (!isPermissionDeniedError(error)) {
         throw error;
       }
-      // Document may have been deleted remotely or is a seed record; fall back to verified full write.
+      // Fall through to authoritative server read so stale/missing cache fields never block updates.
     }
   }
 
-  const prev = await getDoc(refDoc);
-  const prevData = prev.exists() ? prev.data() : null;
-  const creatorUid =
-    prevData && isValidNonSeedCreator(prevData.createdByUid)
-      ? prevData.createdByUid
-      : uid;
-  const createdAtVal = prevData && prevData.createdAt ? prevData.createdAt : serverTimestamp();
+  // Authoritative read: fetch existing doc from cache first, or directly from server if retry needed.
+  let prevData: Record<string, unknown> | null = null;
+  let prevExists = false;
   try {
+    const prev = await getDoc(refDoc);
+    prevExists = prev.exists();
+    prevData = prevExists ? (prev.data() as Record<string, unknown>) : null;
+  } catch {
+    prevExists = false;
+    prevData = null;
+  }
+
+  const writeWithPrev = async (exists: boolean, data: Record<string, unknown> | null) => {
+    // Always preserve the existing Firestore document's createdByUid & createdAt verbatim
+    // (even when seeded as 'seed_system' / 'local_admin' / 'system') to satisfy immutable-creator rules.
+    const creatorUid =
+      exists && data && isValidCreatorString(data.createdByUid)
+        ? data.createdByUid
+        : uid;
+    const createdAtVal =
+      exists && data && isFirestoreTimestampLike(data.createdAt)
+        ? data.createdAt
+        : serverTimestamp();
     await setDoc(refDoc, {
       ...cleanDoc,
       createdByUid: creatorUid,
       createdAt: createdAtVal,
       updatedAt: serverTimestamp(),
     });
+  };
+
+  try {
+    await writeWithPrev(prevExists, prevData);
+    return;
   } catch (error) {
     if (!isPermissionDeniedError(error)) {
       throw error;
     }
-    // Final fallback: write full document with current UID and fresh timestamps.
+  }
+
+  // Final recovery: read directly from server (bypassing stale IndexedDB cache) once and retry.
+  try {
+    const serverSnap = await getDocFromServer(refDoc);
+    const serverExists = serverSnap.exists();
+    const serverData = serverExists ? (serverSnap.data() as Record<string, unknown>) : null;
+    await writeWithPrev(serverExists, serverData);
+  } catch (serverErr) {
+    if (!isPermissionDeniedError(serverErr)) {
+      throw serverErr;
+    }
+    // Last-resort write with current UID and fresh server timestamps (handles brand-new or legacy repair docs).
     await setDoc(refDoc, {
       ...cleanDoc,
       createdByUid: uid,
@@ -996,60 +1288,120 @@ async function writeCatalogueDocSafely<T extends { id: string; createdByUid?: st
   }
 }
 
-export async function saveCataloguePage(page: MasterCataloguePageDoc): Promise<{ syncedToCloud: boolean }> {
+export async function saveCataloguePage(
+  page: MasterCataloguePageDoc
+): Promise<{ syncedToCloud: boolean; error?: string; updatedAtIso?: string; requiresGoogleSignIn?: boolean }> {
+  const activeUser = auth.currentUser;
   const uid = getUid();
   const nowIso = new Date().toISOString();
+  const cleanBannerUrl =
+    typeof page.bannerImageUrl === 'string'
+      ? stripImageCacheBustParam(page.bannerImageUrl)
+      : page.bannerImageUrl;
+  const cleanAdditionalUrls = Array.isArray(page.additionalBannerUrls)
+    ? page.additionalBannerUrls.map((u) => stripImageCacheBustParam(u)).filter(Boolean)
+    : page.additionalBannerUrls;
   const cleanPage: MasterCataloguePageDoc = stripUndefined({
     ...page,
+    bannerImageUrl: cleanBannerUrl,
+    additionalBannerUrls: cleanAdditionalUrls,
     createdByUid: page.createdByUid || uid,
     updatedByUid: uid,
     createdAtIso: page.createdAtIso || nowIso,
     updatedAtIso: nowIso,
   });
 
+  if (cleanPage.bannerImageUrl) {
+    bumpImageCacheVersion(cleanPage.bannerImageUrl, nowIso);
+  }
+  if (Array.isArray(cleanPage.additionalBannerUrls)) {
+    cleanPage.additionalBannerUrls.forEach((u) => bumpImageCacheVersion(u, nowIso));
+  }
+  recentLocalPageSaveMs.set(cleanPage.id, Date.now());
+
   const local = getWorkingSnapshot();
   const existingLocal = local.pages.find((p) => p.id === cleanPage.id);
   const nextPages = existingLocal
     ? local.pages.map((p) => (p.id === cleanPage.id ? cleanPage : p))
     : [...local.pages, cleanPage];
+  // Immediately overwrite localStorage & in-memory cache so reloads never show stale banner URLs
   emitLocal({ ...local, pages: nextPages.sort(compareBySortOrderThenId) }, true);
 
-  // Build cloud-safe payload (omit empty additionalBannerUrls for compatibility with strict rules)
-  const cloudPayload: MasterCataloguePageDoc = { ...cleanPage };
-  if (
-    Array.isArray(cloudPayload.additionalBannerUrls) &&
-    cloudPayload.additionalBannerUrls.length === 0
-  ) {
-    delete cloudPayload.additionalBannerUrls;
+  if (!activeUser || !activeUser.emailVerified) {
+    return {
+      syncedToCloud: false,
+      requiresGoogleSignIn: true,
+      error: !activeUser
+        ? 'Saved locally for preview. Open your live website in a browser tab and sign in with Google (alibrary.in@gmail.com) to publish changes to Cloud Firestore for all customers.'
+        : 'Your Google/email account is not verified. Please sign in with a verified owner Google account (alibrary.in@gmail.com or hashcracker444@gmail.com).',
+      updatedAtIso: nowIso,
+    };
   }
 
-  try {
-    await writeCatalogueDocSafely('cataloguePages', cloudPayload, existingLocal, uid);
-    lastCatalogueFetchAtMs = Date.now();
-    broadcastCacheChange('masterCatalogue');
-    return { syncedToCloud: true };
-  } catch (error) {
-    // If deployed Firestore rules don't yet list `additionalBannerUrls` in `hasOnly`,
-    // retry without that field so main banner, title, status & all edits STILL sync live!
-    if (
-      isPermissionDeniedError(error) &&
-      Object.prototype.hasOwnProperty.call(cloudPayload, 'additionalBannerUrls')
-    ) {
-      const legacyPayload: MasterCataloguePageDoc = { ...cloudPayload };
-      delete legacyPayload.additionalBannerUrls;
-      try {
-        await writeCatalogueDocSafely('cataloguePages', legacyPayload, existingLocal, uid);
-        lastCatalogueFetchAtMs = Date.now();
-        broadcastCacheChange('masterCatalogue');
-        return { syncedToCloud: true };
-      } catch (retryError) {
-        logFirestoreError(retryError, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
-        return { syncedToCloud: false };
+  // Build strict rule-compliant cloud payload (exact allowed keys + guaranteed defaults + bounded values)
+  const cloudPayload = sanitizeCataloguePageForCloud(cleanPage);
+
+  return enqueueCatalogueWrite(async () => {
+    try {
+      await writeCatalogueDocSafely('cataloguePages', cloudPayload, existingLocal, uid);
+      lastCatalogueFetchAtMs = Date.now();
+      broadcastCacheChange('masterCatalogue');
+      return { syncedToCloud: true, updatedAtIso: nowIso };
+    } catch (error) {
+      const formatSaveErr = (err: unknown): string => {
+        const baseMsg = err instanceof Error ? err.message : 'Firestore write failed.';
+        if (isPermissionDeniedError(err)) {
+          console.warn('cataloguePages permission-denied diagnostics:', {
+            databaseId: FIRESTORE_DATABASE_ID,
+            pageId: cleanPage.id,
+            keys: Object.keys(cloudPayload),
+            authUid: activeUser.uid,
+            email: activeUser.email,
+            createdByUid: cloudPayload.createdByUid,
+            updatedByUid: cloudPayload.updatedByUid,
+            createdAtIsoLen: String(cloudPayload.createdAtIso ?? '').length,
+            updatedAtIsoLen: String(cloudPayload.updatedAtIso ?? '').length,
+            bannerLength: typeof cloudPayload.bannerImageUrl === 'string' ? cloudPayload.bannerImageUrl.length : 0,
+            bannerScheme:
+              typeof cloudPayload.bannerImageUrl === 'string'
+                ? cloudPayload.bannerImageUrl.slice(0, 16)
+                : 'none',
+            hasAdditionalBannerUrls: Array.isArray(cloudPayload.additionalBannerUrls),
+          });
+          return `Missing or insufficient permissions on database "${FIRESTORE_DATABASE_ID}". Copy the latest firestore.rules from API & License Vault and publish them to that exact database (not "(default)").`;
+        }
+        return baseMsg;
+      };
+      // If deployed Firestore rules don't yet list `additionalBannerUrls` in `hasOnly`,
+      // retry without that field so main banner, title, status & all edits STILL sync live!
+      if (
+        isPermissionDeniedError(error) &&
+        Object.prototype.hasOwnProperty.call(cloudPayload, 'additionalBannerUrls')
+      ) {
+        const legacyPayload: MasterCataloguePageDoc = { ...cloudPayload };
+        delete legacyPayload.additionalBannerUrls;
+        try {
+          await writeCatalogueDocSafely('cataloguePages', legacyPayload, existingLocal, uid);
+          lastCatalogueFetchAtMs = Date.now();
+          broadcastCacheChange('masterCatalogue');
+          return { syncedToCloud: true, updatedAtIso: nowIso };
+        } catch (retryError) {
+          logFirestoreError(retryError, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
+          return {
+            syncedToCloud: false,
+            error: formatSaveErr(retryError),
+            updatedAtIso: nowIso,
+          };
+        }
       }
+      logFirestoreError(error, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
+      return {
+        syncedToCloud: false,
+        error: formatSaveErr(error),
+        updatedAtIso: nowIso,
+      };
     }
-    logFirestoreError(error, OperationType.WRITE, `cataloguePages/${cleanPage.id}`);
-    return { syncedToCloud: false };
-  }
+  });
 }
 
 export async function saveCatalogueCategory(
@@ -1115,49 +1467,71 @@ export async function saveCatalogueSubcategory(
 export async function saveCatalogueItem(
   item: CatalogueItemDoc,
   privateMeta?: Partial<CatalogueItemPrivateMetaDoc>
-): Promise<{ syncedToCloud: boolean }> {
+): Promise<{ syncedToCloud: boolean; error?: string; updatedAtIso?: string }> {
   const uid = getUid();
   const nowIso = new Date().toISOString();
+  const cleanGallery = (item.galleryImages || [])
+    .map((u) => stripImageCacheBustParam(u))
+    .filter(Boolean)
+    .slice(0, 12);
+  const cleanMain = stripImageCacheBustParam(item.mainImageUrl || cleanGallery[0] || '').slice(
+    0,
+    3900
+  );
   const cleanItem: CatalogueItemDoc = stripUndefined({
     ...item,
-    galleryImages: (item.galleryImages || []).filter(Boolean).slice(0, 12),
-    mainImageUrl: (item.mainImageUrl || item.galleryImages?.[0] || '').slice(0, 3900),
+    galleryImages: cleanGallery,
+    mainImageUrl: cleanMain,
     createdByUid: item.createdByUid || uid,
     updatedByUid: uid,
     createdAtIso: item.createdAtIso || nowIso,
     updatedAtIso: nowIso,
   });
 
+  if (cleanMain) bumpImageCacheVersion(cleanMain, nowIso);
+  cleanGallery.forEach((u) => bumpImageCacheVersion(u, nowIso));
+  recentLocalItemSaveMs.set(cleanItem.id, Date.now());
+
   const local = getWorkingSnapshot();
   const existingLocal = local.items.find((it) => it.id === cleanItem.id);
   const next = existingLocal
     ? local.items.map((it) => (it.id === cleanItem.id ? cleanItem : it))
     : [...local.items, cleanItem];
-  emitLocal({ ...local, items: next.sort(compareBySortOrderThenId) }, false);
+  emitLocal({ ...local, items: next.sort(compareBySortOrderThenId) }, true);
 
-  try {
-    await writeCatalogueDocSafely('catalogueItems', cleanItem, existingLocal, uid);
+  return enqueueCatalogueWrite(async () => {
+    try {
+      await writeCatalogueDocSafely('catalogueItems', cleanItem, existingLocal, uid);
 
-    if (privateMeta) {
-      const metaDoc: CatalogueItemPrivateMetaDoc = stripUndefined({
-        itemId: cleanItem.id,
-        internalAdminNotes: privateMeta.internalAdminNotes ?? '',
-        costPriceInr: Number(privateMeta.costPriceInr ?? 0),
-        preferredVendorId: privateMeta.preferredVendorId,
-        updatedByUid: uid,
+      if (privateMeta) {
+        const metaDoc: CatalogueItemPrivateMetaDoc = stripUndefined({
+          itemId: cleanItem.id,
+          internalAdminNotes: privateMeta.internalAdminNotes ?? '',
+          costPriceInr: Number(privateMeta.costPriceInr ?? 0),
+          preferredVendorId: privateMeta.preferredVendorId,
+          updatedByUid: uid,
+          updatedAtIso: nowIso,
+        });
+        await setDoc(
+          doc(db, 'catalogueItems', cleanItem.id, 'privateMeta', 'main'),
+          {
+            ...metaDoc,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+      broadcastCacheChange('masterCatalogue');
+      return { syncedToCloud: true, updatedAtIso: nowIso };
+    } catch (error) {
+      logFirestoreError(error, OperationType.WRITE, `catalogueItems/${cleanItem.id}`);
+      return {
+        syncedToCloud: false,
+        error: error instanceof Error ? error.message : 'Firestore write failed.',
         updatedAtIso: nowIso,
-      });
-      await setDoc(doc(db, 'catalogueItems', cleanItem.id, 'privateMeta', 'main'), {
-        ...metaDoc,
-        updatedAt: serverTimestamp(),
-      });
+      };
     }
-    broadcastCacheChange('masterCatalogue');
-    return { syncedToCloud: true };
-  } catch (error) {
-    logFirestoreError(error, OperationType.WRITE, `catalogueItems/${cleanItem.id}`);
-    return { syncedToCloud: false };
-  }
+  });
 }
 
 export async function loadCatalogueItemPrivateMeta(
@@ -1822,4 +2196,83 @@ export function toCustomBuiltPageAdapter(
     items: adaptedItems,
     updatedAtIso: page.updatedAtIso,
   };
+}
+
+/**
+ * Single shared resolver that merges a MasterCataloguePageDoc with any matching
+ * legacy `settings.customPages` record so Storefront Collection Detail, Featured
+ * Collections cards, and Admin Sidebar Custom Studio Pages ALWAYS agree on the
+ * newest banner, gallery extras, and header metadata.
+ */
+export function mergeMasterPageWithCustomOverride(
+  masterPage: MasterCataloguePageDoc,
+  customPages: CustomBuiltPage[]
+): MasterCataloguePageDoc {
+  const matchedCustom = customPages.find(
+    (cp) => cp.id === masterPage.id || cp.slug === masterPage.slug
+  );
+  if (!matchedCustom) return masterPage;
+
+  const masterMs = Date.parse(masterPage.updatedAtIso || '') || 0;
+  const customMs = Date.parse(matchedCustom.updatedAtIso || '') || 0;
+  const customHasNewerTimestamp = customMs > masterMs;
+  const masterMissingBannerButCustomHasCloudUrl =
+    !masterPage.bannerImageUrl?.trim() && isCustomCloudImageUrl(matchedCustom.bannerImageUrl);
+  const customHasMissingExtras =
+    (!masterPage.additionalBannerUrls || masterPage.additionalBannerUrls.length === 0) &&
+    Array.isArray(matchedCustom.additionalBannerUrls) &&
+    matchedCustom.additionalBannerUrls.length > 0;
+
+  if (customHasNewerTimestamp) {
+    return {
+      ...masterPage,
+      title: matchedCustom.title || masterPage.title,
+      subtitle: matchedCustom.subtitle ?? masterPage.subtitle,
+      categoryLabel: matchedCustom.categoryLabel || masterPage.categoryLabel,
+      customHeaderNote: matchedCustom.customHeaderNote ?? masterPage.customHeaderNote,
+      showBrandLogo: matchedCustom.showBrandLogo ?? masterPage.showBrandLogo,
+      showBanner: matchedCustom.showBanner ?? masterPage.showBanner,
+      bannerImageUrl:
+        matchedCustom.bannerImageUrl !== undefined
+          ? stripImageCacheBustParam(matchedCustom.bannerImageUrl)
+          : masterPage.bannerImageUrl,
+      additionalBannerUrls: Array.isArray(matchedCustom.additionalBannerUrls)
+        ? matchedCustom.additionalBannerUrls.map((u) => stripImageCacheBustParam(u)).filter(Boolean)
+        : masterPage.additionalBannerUrls,
+      bannerHeight: matchedCustom.bannerHeight || masterPage.bannerHeight,
+      bannerOverlayOpacity: Number.isFinite(Number(matchedCustom.bannerOverlayOpacity))
+        ? Number(matchedCustom.bannerOverlayOpacity)
+        : masterPage.bannerOverlayOpacity,
+      primaryColor: matchedCustom.primaryColor || masterPage.primaryColor,
+      bgColor: matchedCustom.bgColor || masterPage.bgColor,
+      displayFont: matchedCustom.displayFont || masterPage.displayFont,
+      updatedAtIso: matchedCustom.updatedAtIso || masterPage.updatedAtIso,
+    };
+  }
+
+  if (masterMissingBannerButCustomHasCloudUrl || customHasMissingExtras) {
+    return {
+      ...masterPage,
+      ...(masterMissingBannerButCustomHasCloudUrl
+        ? { bannerImageUrl: stripImageCacheBustParam(matchedCustom.bannerImageUrl) }
+        : {}),
+      ...(customHasMissingExtras
+        ? {
+            additionalBannerUrls: matchedCustom.additionalBannerUrls!
+              .map((u) => stripImageCacheBustParam(u))
+              .filter(Boolean),
+          }
+        : {}),
+    };
+  }
+
+  return masterPage;
+}
+
+export function reconcileMasterPagesWithCustomOverrides(
+  masterPages: MasterCataloguePageDoc[],
+  customPages: CustomBuiltPage[]
+): MasterCataloguePageDoc[] {
+  if (!customPages || customPages.length === 0) return masterPages;
+  return masterPages.map((mp) => mergeMasterPageWithCustomOverride(mp, customPages));
 }

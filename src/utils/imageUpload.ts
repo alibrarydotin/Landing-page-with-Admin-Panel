@@ -3,6 +3,10 @@ import {
   isGoogleBucketActive,
   uploadMediaToGoogleBucket,
 } from './googleBucketStorage';
+import {
+  ensureSmoothUploadTiming,
+  findExistingCloudAsset,
+} from './smartCloudDedupe';
 
 export interface ProcessedImageResult {
   dataUrl: string;
@@ -24,6 +28,7 @@ export interface LightweightOptimizeOptions {
   outputFormat?: 'AUTO' | 'JPEG' | 'PNG';
   uploadSubfolder?: string;
   skipGoogleBucket?: boolean;
+  skipDedupe?: boolean;
 }
 
 const MAX_FILE_SIZE_BYTES = 12 * 1024 * 1024; // 12 MB
@@ -291,6 +296,25 @@ export async function optimizeImageLightweight(
     throw new Error('Invalid image format. Please upload a genuine PNG, JPEG, or WebP file.');
   }
 
+  // Silent Zero-Duplicate Engine: reuse matching cloud asset across ALL folders before encoding/uploading
+  if (!options.skipDedupe) {
+    const startMs = Date.now();
+    const existingCloud = await findExistingCloudAsset(file);
+    if (existingCloud) {
+      await ensureSmoothUploadTiming(startMs, 300);
+      return {
+        dataUrl: existingCloud.url,
+        width: existingCloud.width || options.maxWidth || 960,
+        height: existingCloud.height || options.maxHeight || 720,
+        format: detectedFormat,
+        sizeKb: Math.max(1, Math.round(existingCloud.sizeBytes / 1024)),
+        originalSizeKb: Math.max(1, Math.round(file.size / 1024)),
+        savedPercent: 0,
+        storageProvider: existingCloud.provider === 'google-bucket' ? 'google-bucket' : 'local',
+      };
+    }
+  }
+
   const maxWidth = options.maxWidth ?? 960;
   const maxHeight = options.maxHeight ?? 720;
   const maxTargetBytes = options.maxTargetBytes ?? 220 * 1024;
@@ -456,6 +480,19 @@ export async function validateAndProcessCustomIconFile(file: File): Promise<Proc
     if (file.size > 256 * 1024) {
       throw new Error('SVG icon is too large (max 256 KB).');
     }
+    const startMs = Date.now();
+    const existingSvg = await findExistingCloudAsset(file);
+    if (existingSvg) {
+      await ensureSmoothUploadTiming(startMs, 300);
+      return {
+        dataUrl: existingSvg.url,
+        width: existingSvg.width || 128,
+        height: existingSvg.height || 128,
+        format: 'PNG',
+        sizeKb: Math.max(1, Math.round(existingSvg.sizeBytes / 1024)),
+        storageProvider: existingSvg.provider === 'google-bucket' ? 'google-bucket' : 'local',
+      };
+    }
     const rawText = await file.text();
     const cleaned = rawText
       .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
@@ -563,6 +600,20 @@ export async function validateAndProcessEventVideo(file: File): Promise<Processe
   const extMatch = file.name.match(ALLOWED_VIDEO_EXTS);
   const format = (extMatch?.[1] || file.type.split('/')[1] || 'MP4').toUpperCase();
   const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+
+  // Silent Zero-Duplicate Engine for video uploads across ALL folders
+  const startMs = Date.now();
+  const existingVideo = await findExistingCloudAsset(file, { preferredProvider: 'cloudinary' });
+  if (existingVideo) {
+    await ensureSmoothUploadTiming(startMs, 300);
+    return {
+      videoUrl: existingVideo.url,
+      format,
+      sizeMb: (existingVideo.sizeBytes / (1024 * 1024)).toFixed(2),
+      persistedInStorage: true,
+      storageProvider: existingVideo.provider === 'google-bucket' ? 'google-bucket' : 'local',
+    };
+  }
 
   if (isGoogleBucketActive()) {
     try {
