@@ -692,6 +692,13 @@ export function StorefrontPreviewScreen({
 
           const res = await saveCataloguePage(updatedMaster);
           if (res.syncedToCloud) {
+            updateSettings({
+              ...settings,
+              customPages: nextCustomPages,
+            });
+            void refreshMasterCatalogue({ publishedOnly: false, force: true }).then((fresh) => {
+              setMasterCatalogue(fresh);
+            });
             notify(`Saved to Cloud ✓ — "${updatedCustom.title}" banner published live.`);
             setBannerModalOpen(false);
           } else if (res.requiresGoogleSignIn) {

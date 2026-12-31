@@ -2983,6 +2983,10 @@ export const PageBuilderStudioScreen: React.FC = () => {
             setIsPageDirty(false);
             const res = await saveCataloguePage(toSave);
             if (res.syncedToCloud) {
+              syncSidebarBridge(nextPages);
+              void refreshMasterCatalogue({ publishedOnly: false, force: true }).then((fresh) => {
+                setPages(fresh.pages);
+              });
               setSavedRecently(true);
               setShowBannerStudioModal(false);
               showToast(`Saved to Cloud ✓ — "${toSave.title}" banner published live.`);

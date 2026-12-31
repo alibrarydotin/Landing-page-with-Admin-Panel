@@ -30,6 +30,7 @@ import {
   getInitialCatalogueSnapshot,
   MasterCatalogueSnapshot,
   mergeMasterPageWithCustomOverride,
+  refreshMasterCatalogue,
   saveCataloguePage,
   subscribeMasterCatalogue,
   toCustomBuiltPageAdapter,
@@ -258,6 +259,9 @@ function AdminCustomPageView({
         });
 
         if (res.syncedToCloud) {
+          void refreshMasterCatalogue({ publishedOnly: false, force: true }).then((fresh) => {
+            setMasterSnap(fresh);
+          });
           showToast(`Saved to Cloud ✓ — "${updatedMaster.title}" banner published live.`);
           setBannerModalOpen(false);
         } else if (res.requiresGoogleSignIn) {

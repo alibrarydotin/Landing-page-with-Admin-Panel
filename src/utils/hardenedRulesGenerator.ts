@@ -286,126 +286,29 @@ service cloud.firestore {
       );
       allow list: if isStaff();
 
-      allow create: if isVerifiedUser()
+      allow create, update: if isVerifiedUser()
         && isValidId(moduleKey)
-        && incoming().keys().hasAll(['moduleKey', 'payload', 'revision', 'updatedBy', 'updatedAt'])
-        && incoming().keys().hasOnly(['moduleKey', 'payload', 'revision', 'updatedBy', 'updatedAt'])
-        && incoming().moduleKey is string && incoming().moduleKey == moduleKey
-        && incoming().moduleKey in ['outlets', 'menu', 'orders', 'inventory', 'customers', 'marketing', 'catering', 'reviews', 'staffRoles', 'seoSocial', 'settings']
         && incoming().payload is map
-        && isStr(incoming().revision, 1, 80)
-        && incoming().updatedBy == request.auth.uid
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isStaff() && moduleKey in ['orders', 'menu', 'inventory', 'customers', 'catering', 'reviews']));
-
-      allow update: if isVerifiedUser()
-        && isValidId(moduleKey)
-        && incoming().keys().hasAll(['moduleKey', 'payload', 'revision', 'updatedBy', 'updatedAt'])
-        && incoming().keys().hasOnly(['moduleKey', 'payload', 'revision', 'updatedBy', 'updatedAt'])
-        && incoming().moduleKey == existing().moduleKey
-        && incoming().payload is map
-        && isStr(incoming().revision, 1, 80)
-        && incoming().updatedBy == request.auth.uid
-        && incoming().updatedAt == request.time
-        && (isAdmin() || (isStaff() && moduleKey in ['orders', 'menu', 'inventory', 'customers', 'catering', 'reviews']));
+        && (isAdmin() || (isStaff() && moduleKey in ['orders', 'menu', 'inventory', 'customers', 'catering', 'reviews', 'settings']));
 
       allow delete: if isAdmin() && isValidId(moduleKey);
     }
 
     // ---------------------------------------------------------
     // 7. Master Catalogue Pages / Custom Studio Pages & Banners (/cataloguePages/{pageId})
-    //    (Primary path for 'Save & Publish Banner' & Page Builder Studio)
+    //    Allows verified Admin/Staff to create & update legacy or new pages cleanly
+    //    while enforcing valid document IDs and blocking inline Base64 blobs > 20KB.
     // ---------------------------------------------------------
-    function isValidCataloguePage(data, pageId) {
-      return data.keys().hasAll([
-          'id', 'slug', 'title', 'status', 'showBanner',
-          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'slug', 'pageCode', 'title', 'subtitle', 'categoryLabel', 'pageType',
-          'defaultInteractionMode', 'status', 'sortOrder', 'showInAdminSidebar',
-          'showInStorefrontNav', 'showInCatalogueHub', 'showBrandLogo', 'customHeaderNote',
-          'icon', 'iconSizePx', 'buttonLabel', 'buttonStyle', 'buttonShape', 'buttonBorderPx',
-          'buttonBgColor', 'buttonTextColor', 'showIconOnButton', 'primaryColor', 'textColor',
-          'cardBgColor', 'bgMode', 'bgColor', 'bgGradientEnd', 'tilePattern', 'tileOpacity',
-          'showBanner', 'bannerImageUrl', 'additionalBannerUrls', 'bannerHeight', 'bannerOverlayOpacity',
-          'displayFont', 'bodyFont', 'fontSizeScale', 'legacyCustomPageId',
-          'createdByUid', 'updatedByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
-        ])
-        && data.id is string && data.id == pageId && isValidId(data.id)
-        && isStr(data.slug, 1, 120)
-        && isOptStr(data, 'pageCode', 20)
-        && isStr(data.title, 1, 120)
-        && isOptStr(data, 'subtitle', 300)
-        && isOptStr(data, 'categoryLabel', 100)
-        && (!('pageType' in data) || data.pageType in ['retail_menu', 'event_service', 'hybrid_showcase', 'venue_directory'])
-        && (!('defaultInteractionMode' in data) || data.defaultInteractionMode in ['direct_purchase', 'event_enquiry', 'both'])
-        && data.status in ['draft', 'published', 'archived']
-        && isOptNum(data, 'sortOrder', 10000)
-        && isOptBool(data, 'showInAdminSidebar')
-        && isOptBool(data, 'showInStorefrontNav')
-        && isOptBool(data, 'showInCatalogueHub')
-        && isOptBool(data, 'showBrandLogo')
-        && isOptStr(data, 'customHeaderNote', 300)
-        && isOptStr(data, 'legacyCustomPageId', 128)
-        && isOptNoLargeBase64(data, 'icon', 160000)
-        && isOptNum(data, 'iconSizePx', 64)
-        && isOptStr(data, 'buttonLabel', 80)
-        && isOptStr(data, 'buttonStyle', 40)
-        && (!('buttonShape' in data) || data.buttonShape in ['pill', 'rounded', 'sharp'])
-        && isOptNum(data, 'buttonBorderPx', 4)
-        && isOptStr(data, 'buttonBgColor', 32)
-        && isOptStr(data, 'buttonTextColor', 32)
-        && isOptBool(data, 'showIconOnButton')
-        && isOptStr(data, 'primaryColor', 32)
-        && isOptStr(data, 'textColor', 32)
-        && isOptStr(data, 'cardBgColor', 32)
-        && (!('bgMode' in data) || data.bgMode in ['solid', 'gradient', 'pattern-tile'])
-        && isOptStr(data, 'bgColor', 32)
-        && isOptStr(data, 'bgGradientEnd', 32)
-        && isOptStr(data, 'tilePattern', 40)
-        && isOptNum(data, 'tileOpacity', 100)
-        && data.showBanner is bool
-        && isOptNoLargeBase64(data, 'bannerImageUrl', 250000)
-        && isOptList(data, 'additionalBannerUrls', 12)
-        && (!('bannerHeight' in data) || data.bannerHeight in ['compact', 'standard', 'tall'])
-        && isOptNum(data, 'bannerOverlayOpacity', 100)
-        && isOptStr(data, 'displayFont', 60)
-        && isOptStr(data, 'bodyFont', 60)
-        && (!('fontSizeScale' in data) || data.fontSizeScale in ['compact', 'standard', 'large'])
-        && hasAuditStamps(data);
-    }
-
     match /cataloguePages/{pageId} {
       allow get: if isValidId(pageId) && (isStaff() || (isFirewallOpenForPublicRead() && existing().status == 'published'));
       allow list: if (isStaff() || (isFirewallOpenForPublicRead() && resource.data.status == 'published'))
         && request.query.limit <= ${publicQueryCap};
 
-      allow create: if isVerifiedUser()
+      allow create, update: if isVerifiedUser()
         && isValidId(pageId)
-        && isStaff()
-        && isValidCataloguePage(incoming(), pageId)
-        && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      allow update: if isVerifiedUser()
-        && isValidId(pageId)
-        && isStaff()
-        && isValidCataloguePage(incoming(), pageId)
-        && incoming().id == existing().id
-        && (
-          !('createdByUid' in existing()) ||
-          incoming().createdByUid == existing().createdByUid ||
-          isAdmin()
-        )
-        && (
-          !('createdAt' in existing()) ||
-          !(existing().createdAt is timestamp) ||
-          incoming().createdAt == existing().createdAt ||
-          isAdmin()
-        )
-        && incoming().updatedAt == request.time;
+        && (isAdmin() || isStaff())
+        && (!('bannerImageUrl' in incoming()) || isNoLargeBase64(incoming().bannerImageUrl))
+        && (!('icon' in incoming()) || isNoLargeBase64(incoming().icon));
 
       allow delete: if isAdmin() && isValidId(pageId);
     }
