@@ -23,11 +23,17 @@ import {
   createFrostingPbrMaps,
   createLacePorcelainBoardTexture,
   createPlaqueCanvasTexture,
+  createSparkleSpriteTexture,
+  createStudioBackdropTexture,
   createStudioTableTexture,
   createTierBodyGeometry,
   disposeObjectSubtree,
   sampleCakePerimeter,
 } from './cake3dGeometry';
+import {
+  buildStudioSpriteTopping,
+  preloadGarnishCutouts,
+} from './garnishSpriteLoader';
 import {
   getTierMetrics,
   type Cake3DConfig,
@@ -53,7 +59,6 @@ interface Cake3DStageProps {
 const _vTarget = new THREE.Vector3();
 const _vPos = new THREE.Vector3();
 const _upVec = new THREE.Vector3(0, 1, 0);
-const _normVec = new THREE.Vector3();
 const _localHitPt = new THREE.Vector3();
 const _localHitNorm = new THREE.Vector3();
 const _normMatrix = new THREE.Matrix3();
@@ -74,9 +79,23 @@ interface ToppingAnimState {
   squash: number;
   inWedge: boolean;
   baseX: number;
+  baseY: number;
   baseZ: number;
   baseScale: number;
   exactSurface: boolean;
+  isSideWall: boolean;
+  normal: THREE.Vector3;
+  yaw: number;
+  dropDist: number;
+  dropVel: number;
+  sparkled: boolean;
+}
+
+interface SparkleBurst {
+  points: THREE.Points;
+  velocities: Float32Array;
+  age: number;
+  life: number;
 }
 
 function detectSoftwareGl(): boolean {
@@ -164,7 +183,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.12;
+      renderer.toneMappingExposure = 0.92;
       renderer.setPixelRatio(
         isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
       );
@@ -190,16 +209,17 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-      // Warm cream bakery studio atmosphere (#F5EFE6)
+      // Warm champagne-taupe luxury bakery studio backdrop (#E8DEC8 -> #D6C7AE vignette)
       const scene = new THREE.Scene();
-      const studioBg = new THREE.Color(0xf5efe6);
-      scene.background = studioBg;
-      scene.fog = new THREE.Fog(0xf5efe6, 11.2, 26);
+      const backdropTex = createStudioBackdropTexture(maxAniso);
+      scene.background = backdropTex;
+      scene.fog = new THREE.Fog(0xd8c9b0, 12.5, 29);
 
-      // Studio Environment reflections (makes antique brass, gold leaf & glossy ganache gleam!)
+      // Subtle studio RoomEnvironment reflections (calibrated so brass & glaze gleam without washing out ivory!)
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
       scene.environment = envTarget.texture;
+      scene.environmentIntensity = 0.38;
       pmremGenerator.dispose();
 
       const camera = new THREE.PerspectiveCamera(
@@ -225,12 +245,17 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       controls.target.copy(defaultTarget);
       controls.update();
 
-      // === PHOTOREALISTIC STUDIO LIGHTING RIG ===
-      const hemi = new THREE.HemisphereLight(0xf6f4ff, 0xcca887, 0.92);
+      // === DRAMATIC PHOTOGRAPHIC STUDIO LIGHTING RIG ===
+      // Low ambient & gentle warm hemisphere bounce keep ivory textured and NEVER washed out
+      const ambient = new THREE.AmbientLight(0xfff3e0, 0.16);
+      scene.add(ambient);
+
+      const hemi = new THREE.HemisphereLight(0xf6efe4, 0x7d6044, 0.18);
       scene.add(hemi);
 
-      const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.0);
-      keyLight.position.set(4.8, 7.6, 5.0);
+      // Warm studio Key Light from top-front-left casting crisp-yet-soft shadows across tiers, piping & roses
+      const keyLight = new THREE.DirectionalLight(0xfff5e4, 1.8);
+      keyLight.position.set(-4, 7, 5);
       keyLight.castShadow = !isSoftwareGl;
       if (keyLight.castShadow) {
         keyLight.shadow.mapSize.set(2048, 2048);
@@ -240,29 +265,26 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         keyLight.shadow.camera.right = 3.8;
         keyLight.shadow.camera.top = 4.6;
         keyLight.shadow.camera.bottom = -3.2;
-        keyLight.shadow.bias = -0.0004;
-        keyLight.shadow.normalBias = 0.022;
-        keyLight.shadow.radius = 4;
+        keyLight.shadow.bias = -0.00035;
+        keyLight.shadow.normalBias = 0.018;
+        keyLight.shadow.radius = 3.2;
       }
       scene.add(keyLight);
 
-      const rimLight = new THREE.DirectionalLight(0xeef3ff, 1.05);
-      rimLight.position.set(-5.0, 4.4, -5.2);
+      // Subtle warm champagne Rim Light from behind to sculpt the silhouette against the taupe backdrop
+      const rimLight = new THREE.DirectionalLight(0xffe4b5, 0.9);
+      rimLight.position.set(4, 5, -5);
       scene.add(rimLight);
-
-      const accentLight = new THREE.DirectionalLight(0xffdfb0, 0.6);
-      accentLight.position.set(-4.2, 2.5, 4.0);
-      scene.add(accentLight);
 
       if (!isSoftwareGl) {
         RectAreaLightUniformsLib.init();
-        const keySoftbox = new THREE.RectAreaLight(0xfff5e4, 2.4, 4.2, 3.0);
-        keySoftbox.position.set(3.8, 4.2, 3.6);
+        const keySoftbox = new THREE.RectAreaLight(0xfff5e4, 0.72, 4.2, 3.0);
+        keySoftbox.position.set(-4.0, 4.4, 3.8);
         keySoftbox.lookAt(0, 1.1, 0);
         scene.add(keySoftbox);
 
-        const fillSoftbox = new THREE.RectAreaLight(0xe9f0ff, 1.15, 3.5, 2.6);
-        fillSoftbox.position.set(-4.4, 2.9, 2.8);
+        const fillSoftbox = new THREE.RectAreaLight(0xf2e4cc, 0.24, 3.4, 2.5);
+        fillSoftbox.position.set(4.2, 2.8, 2.8);
         fillSoftbox.lookAt(0, 1.0, 0);
         scene.add(fillSoftbox);
       }
@@ -381,12 +403,12 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
 
       const shadowTex = createContactShadowTexture();
       const floorShadow = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.8, 4.8),
+        new THREE.PlaneGeometry(5.0, 5.0),
         new THREE.MeshBasicMaterial({
           map: shadowTex,
           transparent: true,
           depthWrite: false,
-          opacity: 0.72,
+          opacity: 0.86,
         })
       );
       floorShadow.rotation.x = -Math.PI / 2;
@@ -394,12 +416,12 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       pedestalGroup.add(floorShadow);
 
       const platterAo = new THREE.Mesh(
-        new THREE.PlaneGeometry(5.8, 5.8),
+        new THREE.PlaneGeometry(6.6, 6.6),
         new THREE.MeshBasicMaterial({
           map: shadowTex,
           transparent: true,
           depthWrite: false,
-          opacity: 0.22,
+          opacity: 0.34,
         })
       );
       platterAo.rotation.x = -Math.PI / 2;
@@ -416,14 +438,14 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       cakeDrum.castShadow = !isSoftwareGl;
       pedestalGroup.add(cakeDrum);
 
-      // Soft contact shadow directly under bottom tier on porcelain cake board
+      // Deep grounded contact shadow directly under bottom tier on porcelain cake board
       const cakeShadow = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.0, 4.0),
+        new THREE.PlaneGeometry(4.2, 4.2),
         new THREE.MeshBasicMaterial({
           map: shadowTex,
           transparent: true,
           depthWrite: false,
-          opacity: 0.54,
+          opacity: 0.72,
         })
       );
       cakeShadow.rotation.x = -Math.PI / 2;
@@ -439,7 +461,44 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       const toppingsGroup = new THREE.Group();
       const crownGroup = new THREE.Group();
       const edibleWaferGroup = new THREE.Group();
-      cakeRoot.add(mainCakeGroup, sliceWedgeGroup, toppingsGroup, crownGroup, edibleWaferGroup);
+      const sparkleGroup = new THREE.Group();
+      cakeRoot.add(mainCakeGroup, sliceWedgeGroup, toppingsGroup, crownGroup, edibleWaferGroup, sparkleGroup);
+
+      const sparkleTex = createSparkleSpriteTexture();
+      const activeBursts: SparkleBurst[] = [];
+      let toppingsInitialized = false;
+
+      const spawnSparkleBurst = (x: number, y: number, z: number, normY = 1) => {
+        if (isSoftwareGl) return;
+        const count = 20;
+        const positions = new Float32Array(count * 3);
+        const velocities = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + Math.random() * 0.45;
+          const speed = 0.65 + Math.random() * 0.95;
+          positions[i * 3] = x + Math.cos(a) * 0.04;
+          positions[i * 3 + 1] = y + 0.05;
+          positions[i * 3 + 2] = z + Math.sin(a) * 0.04;
+          velocities[i * 3] = Math.cos(a) * speed;
+          velocities[i * 3 + 1] = (0.75 + Math.random() * 1.15) * (normY >= 0 ? 1 : -0.4);
+          velocities[i * 3 + 2] = Math.sin(a) * speed;
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const mat = new THREE.PointsMaterial({
+          map: sparkleTex,
+          color: 0xffe493,
+          size: 0.24,
+          transparent: true,
+          opacity: 1.0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          sizeAttenuation: true,
+        });
+        const points = new THREE.Points(geo, mat);
+        sparkleGroup.add(points);
+        activeBursts.push({ points, velocities, age: 0, life: 0.68 });
+      };
 
       // Photorealistic edible PBR materials
       const frostingMat = new THREE.MeshPhysicalMaterial({
@@ -509,7 +568,8 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         clearcoatRoughness: 0.22,
       });
       sharedMats.add(plaqueMat);
-      const plaqueGroup = createCurvedPlaqueGroup(plaqueMat, brassMat);
+      let plaqueCurveSig = 'Round|1.24';
+      let plaqueGroup = createCurvedPlaqueGroup(plaqueMat, brassMat, 1.24, true);
       cakeRoot.add(plaqueGroup);
 
       // Edible Photo Texture Loader state
@@ -807,14 +867,39 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         }
 
         const tiers = getTierMetrics(cfg.tiers, cfg.weightKg);
-        // Mount ornate dark-chocolate & gold-rimmed plaque on front of MIDDLE tier when >= 2 tiers
+        // Mount ornate dark-chocolate & gold-rimmed plaque concentrically on front of MIDDLE tier when >= 2 tiers
         const mountTier = tiers.length >= 2 ? tiers[1] : tiers[0];
+        const nextSig = `${cfg.shape}|${mountTier.radius.toFixed(3)}`;
+        if (nextSig !== plaqueCurveSig) {
+          cakeRoot.remove(plaqueGroup);
+          // Dispose only geometries + cloned gold back material (shared mats stay alive!)
+          plaqueGroup.traverse((node) => {
+            const m = node as THREE.Mesh;
+            if (m.geometry) m.geometry.dispose();
+            if (m.material && !sharedMats.has(m.material as THREE.Material)) {
+              (m.material as THREE.Material).dispose();
+            }
+          });
+          plaqueCurveSig = nextSig;
+          plaqueGroup = createCurvedPlaqueGroup(
+            plaqueMat,
+            brassMat,
+            mountTier.radius,
+            cfg.shape === 'Round'
+          );
+          cakeRoot.add(plaqueGroup);
+        }
+
         const frontSample = sampleCakePerimeter(cfg.shape, mountTier.radius, Math.PI / 2);
-        const plaqueScale = tiers.length === 3 ? 0.86 : tiers.length === 2 ? 0.94 : 1.0;
-        const mountZ = Math.min(frontSample.z + 0.13, 2.08);
+        const plaqueScale = tiers.length === 3 ? 0.88 : tiers.length === 2 ? 0.94 : 1.0;
+        // Hug the curved tier surface tightly instead of protruding forward like a flat card
         plaqueGroup.scale.setScalar(plaqueScale);
-        plaqueGroup.position.set(0, mountTier.yBase + mountTier.height * 0.48, mountZ);
-        plaqueGroup.rotation.set(-0.08, 0, 0);
+        plaqueGroup.position.set(
+          0,
+          mountTier.yBase + mountTier.height * 0.48,
+          frontSample.z + 0.028
+        );
+        plaqueGroup.rotation.set(0, 0, 0);
         requestRender();
       };
 
@@ -996,17 +1081,33 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
 
           if (tier.index > 0 && !showCut) {
             const tierAo = new THREE.Mesh(
-              new THREE.PlaneGeometry(tier.radius * 2.45, tier.radius * 2.45),
+              new THREE.PlaneGeometry(tier.radius * 2.6, tier.radius * 2.6),
               new THREE.MeshBasicMaterial({
                 map: shadowTex,
                 transparent: true,
                 depthWrite: false,
-                opacity: 0.46,
+                opacity: 0.78,
               })
             );
             tierAo.rotation.x = -Math.PI / 2;
             tierAo.position.y = 0.004;
             tierMain.add(tierAo);
+          }
+
+          // Tight dark ambient-occlusion crevice seam ring directly under every tier's piping border
+          if (!showCut && cfg.shape === 'Round') {
+            const creviceRing = new THREE.Mesh(
+              new THREE.TorusGeometry(tier.radius * 1.015, 0.022, 10, 72),
+              new THREE.MeshBasicMaterial({
+                color: 0x3b2416,
+                transparent: true,
+                opacity: 0.24,
+                depthWrite: false,
+              })
+            );
+            creviceRing.rotation.x = Math.PI / 2;
+            creviceRing.position.y = 0.012;
+            tierMain.add(creviceRing);
           }
 
           const wantsDrip =
@@ -1168,6 +1269,24 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           const existing = toppingAnims.get(t.instanceId);
           if (existing) {
             existing.baseScale = t.scale;
+            if (Math.abs(existing.yaw - t.yaw) > 0.001) {
+              existing.yaw = t.yaw;
+              if (existing.group.userData.isStudioSprite) {
+                existing.group.traverse((n) => {
+                  const sp = n as THREE.Sprite;
+                  if (sp.isSprite) {
+                    const tilt = Math.sin(t.yaw) * 0.24;
+                    sp.material.rotation = t.kind === 'lollipops' ? tilt : tilt * 0.65;
+                  }
+                });
+              } else if (existing.exactSurface) {
+                existing.group.quaternion.setFromUnitVectors(_upVec, existing.normal);
+                if (!existing.isSideWall) existing.group.rotateY(t.yaw);
+              } else {
+                existing.group.rotation.y = t.yaw;
+              }
+              if (!isSoftwareGl) existing.squash = 0.16;
+            }
             if (repositionAll && !hasExactSurface) {
               existing.baseX = p.x;
               existing.baseZ = p.z;
@@ -1180,23 +1299,40 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
             return;
           }
 
-          const meshGroup = buildToppingMesh(t.kind, idx);
-          meshGroup.traverse((n) => {
-            const m = n as THREE.Mesh;
-            if (m.isMesh) {
-              m.castShadow = !isSoftwareGl;
-              m.receiveShadow = true;
-            }
-          });
+          const spriteGroup = buildStudioSpriteTopping(t.kind, idx, Boolean(t.isSideWall));
+          const meshGroup = spriteGroup ?? buildToppingMesh(t.kind, idx);
+          if (!spriteGroup) {
+            meshGroup.traverse((n) => {
+              const m = n as THREE.Mesh;
+              if (m.isMesh) {
+                m.castShadow = !isSoftwareGl;
+                m.receiveShadow = true;
+              }
+            });
+          } else {
+            meshGroup.userData.spriteBacked = true;
+            meshGroup.traverse((n) => {
+              const sp = n as THREE.Sprite;
+              if (sp.isSprite && Math.abs(t.yaw) > 0.001) {
+                const tilt = Math.sin(t.yaw) * 0.24;
+                sp.material.rotation = t.kind === 'lollipops' ? tilt : tilt * 0.65;
+              }
+            });
+          }
           meshGroup.scale.setScalar(t.scale);
 
           if (hasExactSurface && t.localPos && t.normal) {
-            _normVec.set(t.normal[0], t.normal[1], t.normal[2]).normalize();
+            const normalVec = new THREE.Vector3(t.normal[0], t.normal[1], t.normal[2]).normalize();
             // Orient garnish flush against curved wall or tilted bevel
-            meshGroup.quaternion.setFromUnitVectors(_upVec, _normVec);
+            meshGroup.quaternion.setFromUnitVectors(_upVec, normalVec);
             if (!t.isSideWall) meshGroup.rotateY(t.yaw);
             const [lx, ly, lz] = t.localPos;
-            meshGroup.position.set(lx, ly, lz);
+            const startDrop = isSoftwareGl || !toppingsInitialized ? 0 : 0.56;
+            meshGroup.position.set(
+              lx + normalVec.x * startDrop,
+              ly + normalVec.y * startDrop,
+              lz + normalVec.z * startDrop
+            );
             toppingsGroup.add(meshGroup);
 
             toppingAnims.set(t.instanceId, {
@@ -1204,16 +1340,23 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               yTarget: ly,
               yCurrent: ly,
               yVel: 0,
-              squash: isSoftwareGl ? 0 : 0.16,
+              squash: 0,
               inWedge,
               baseX: lx,
+              baseY: ly,
               baseZ: lz,
               baseScale: t.scale,
               exactSurface: true,
+              isSideWall: Boolean(t.isSideWall),
+              normal: normalVec,
+              yaw: t.yaw,
+              dropDist: startDrop,
+              dropVel: 0,
+              sparkled: !toppingsInitialized,
             });
           } else {
             meshGroup.rotation.y = t.yaw;
-            const startOffset = isSoftwareGl ? 0 : 1.45;
+            const startOffset = isSoftwareGl || !toppingsInitialized ? 0 : 1.35;
             const yTarget = tier.yTop + 0.008;
             meshGroup.position.set(p.x, yTarget + startOffset, p.z);
             toppingsGroup.add(meshGroup);
@@ -1226,13 +1369,21 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               squash: 0,
               inWedge,
               baseX: p.x,
+              baseY: yTarget,
               baseZ: p.z,
               baseScale: t.scale,
               exactSurface: false,
+              isSideWall: false,
+              normal: new THREE.Vector3(0, 1, 0),
+              yaw: t.yaw,
+              dropDist: 0,
+              dropVel: 0,
+              sparkled: !toppingsInitialized,
             });
           }
         });
 
+        toppingsInitialized = true;
         requestRender();
       };
 
@@ -1369,16 +1520,41 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         }
 
         toppingAnims.forEach((anim) => {
-          if (!anim.exactSurface) {
+          if (anim.exactSurface) {
+            if (anim.dropDist > 0.002 || Math.abs(anim.dropVel) > 0.015) {
+              anim.dropVel -= 14.0 * dt;
+              anim.dropDist += anim.dropVel * dt;
+              if (anim.dropDist <= 0) {
+                anim.dropDist = 0;
+                if (!anim.sparkled) {
+                  anim.sparkled = true;
+                  spawnSparkleBurst(anim.baseX, anim.baseY, anim.baseZ, anim.normal.y);
+                }
+                if (Math.abs(anim.dropVel) > 0.7) {
+                  anim.dropVel = -anim.dropVel * 0.34;
+                  anim.squash = 0.24;
+                } else {
+                  anim.dropVel = 0;
+                }
+              }
+              moving = true;
+            } else {
+              anim.dropDist = 0;
+            }
+          } else {
             const dist = anim.yCurrent - anim.yTarget;
             if (dist > 0.003 || Math.abs(anim.yVel) > 0.015) {
-              anim.yVel -= 14.5 * dt;
+              anim.yVel -= 15.5 * dt;
               anim.yCurrent += anim.yVel * dt;
               if (anim.yCurrent <= anim.yTarget) {
                 anim.yCurrent = anim.yTarget;
+                if (!anim.sparkled) {
+                  anim.sparkled = true;
+                  spawnSparkleBurst(anim.baseX, anim.yTarget, anim.baseZ, 1);
+                }
                 if (Math.abs(anim.yVel) > 0.85) {
-                  anim.yVel = -anim.yVel * 0.34;
-                  anim.squash = 0.22;
+                  anim.yVel = -anim.yVel * 0.36;
+                  anim.squash = 0.26;
                 } else {
                   anim.yVel = 0;
                 }
@@ -1390,11 +1566,11 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           }
 
           if (anim.squash > 0.004) {
-            anim.squash = THREE.MathUtils.damp(anim.squash, 0, 12, dt);
+            anim.squash = THREE.MathUtils.damp(anim.squash, 0, 11.5, dt);
             anim.group.scale.set(
-              anim.baseScale * (1 + anim.squash * 0.32),
+              anim.baseScale * (1 + anim.squash * 0.34),
               anim.baseScale * (1 - anim.squash * 0.38),
-              anim.baseScale * (1 + anim.squash * 0.32)
+              anim.baseScale * (1 + anim.squash * 0.34)
             );
             moving = true;
           } else {
@@ -1404,12 +1580,47 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           const wx = anim.inWedge ? SLICE_DIR_X * slideDist : 0;
           const wz = anim.inWedge ? SLICE_DIR_Z * slideDist : 0;
           const wy = anim.inWedge ? liftY : 0;
-          anim.group.position.set(
-            anim.baseX + wx,
-            anim.yCurrent + wy,
-            anim.baseZ + wz
-          );
+          if (anim.exactSurface) {
+            anim.group.position.set(
+              anim.baseX + anim.normal.x * anim.dropDist + wx,
+              anim.baseY + anim.normal.y * anim.dropDist + wy,
+              anim.baseZ + anim.normal.z * anim.dropDist + wz
+            );
+          } else {
+            anim.group.position.set(
+              anim.baseX + wx,
+              anim.yCurrent + wy,
+              anim.baseZ + wz
+            );
+          }
         });
+
+        // Update golden particle sparkle bursts on topping landing
+        for (let i = activeBursts.length - 1; i >= 0; i--) {
+          const b = activeBursts[i];
+          b.age += dt;
+          if (b.age >= b.life) {
+            sparkleGroup.remove(b.points);
+            b.points.geometry.dispose();
+            (b.points.material as THREE.Material).dispose();
+            activeBursts.splice(i, 1);
+            continue;
+          }
+          const t = b.age / b.life;
+          const posAttr = b.points.geometry.attributes.position as THREE.BufferAttribute;
+          const arr = posAttr.array as Float32Array;
+          for (let p = 0; p < arr.length; p += 3) {
+            b.velocities[p + 1] -= 2.4 * dt; // subtle gravity arc
+            arr[p] += b.velocities[p] * dt;
+            arr[p + 1] += b.velocities[p + 1] * dt;
+            arr[p + 2] += b.velocities[p + 2] * dt;
+          }
+          posAttr.needsUpdate = true;
+          const mat = b.points.material as THREE.PointsMaterial;
+          mat.opacity = Math.max(0, 1 - t * t);
+          mat.size = 0.24 * (1 - t * 0.45);
+          moving = true;
+        }
 
         return moving || controls.autoRotate;
       }
@@ -1460,6 +1671,21 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       rebuildCake();
       updateEdiblePhoto();
       requestRender();
+
+      // Upgrade toppings seamlessly once high-resolution studio cutout sprites finish decoding
+      void preloadGarnishCutouts().then(() => {
+        if (disposed) return;
+        toppingAnims.forEach((anim) => {
+          toppingsGroup.remove(anim.group);
+          disposeObjectSubtree(anim.group);
+        });
+        toppingAnims.clear();
+        const prevInit = toppingsInitialized;
+        toppingsInitialized = false;
+        syncToppings(true);
+        toppingsInitialized = prevInit;
+        requestRender();
+      });
 
       engineRef.current = {
         rebuildCake,
@@ -1544,6 +1770,13 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         clearDynamicGroup(edibleWaferGroup);
         toppingAnims.forEach((a) => disposeObjectSubtree(a.group));
         toppingAnims.clear();
+        activeBursts.forEach((b) => {
+          sparkleGroup.remove(b.points);
+          b.points.geometry.dispose();
+          (b.points.material as THREE.Material).dispose();
+        });
+        activeBursts.length = 0;
+        sparkleTex.dispose();
         if (plaqueTex) plaqueTex.dispose();
         if (loadedEdibleTex) loadedEdibleTex.dispose();
         if (placeholderEdibleTex) placeholderEdibleTex.dispose();
@@ -1559,6 +1792,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           activeCrossMaps.roughnessMap.dispose();
         }
         porcelainBoardTex.dispose();
+        backdropTex.dispose();
         tableTex.dispose();
         shadowTex.dispose();
         frostingMat.dispose();

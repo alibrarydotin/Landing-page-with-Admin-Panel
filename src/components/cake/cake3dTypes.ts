@@ -9,7 +9,8 @@ export type ToppingKind =
   | 'berries'
   | 'ferrero'
   | 'sugar-pearls'
-  | 'choco-shards';
+  | 'choco-shards'
+  | 'lollipops';
 
 export type ToppingSizePreset = 'S' | 'M' | 'L';
 
@@ -311,6 +312,15 @@ export const TOPPING_CATALOG_3D: ToppingCatalogItem[] = [
     swatch: '#3B1E12',
     accent: '#8B5A3C',
     description: 'Hand-rolled dark couverture bark curls',
+  },
+  {
+    id: 'lollipops',
+    label: 'Swirl Lollipops',
+    shortLabel: 'Lollipops',
+    price: 105,
+    swatch: '#C62839',
+    accent: '#FFF6E8',
+    description: 'Glossy striped spiral candy pops',
   },
 ];
 

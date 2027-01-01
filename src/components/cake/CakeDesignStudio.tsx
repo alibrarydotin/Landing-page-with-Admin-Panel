@@ -3,18 +3,24 @@ import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   Bookmark,
+  Camera,
   Check,
   Crown,
+  Expand,
   ImagePlus,
   Layers,
+  Loader2,
   Lock,
   Minus,
   MousePointerClick,
+  Orbit,
   Palette,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
+  RotateCw,
   Scissors,
   Sparkles,
   Trash2,
@@ -37,6 +43,8 @@ import {
   findExistingCloudAsset,
   registerCloudUploadInCache,
 } from '../../utils/smartCloudDedupe';
+import { smartCloudUpload } from '../../utils/cloudMediaRouter';
+import { GARNISH_SPRITE_URLS } from './garnishSpriteLoader';
 import {
   DRIP_PLACEMENT_OPTIONS,
   DRIP_STYLE_OPTIONS,
@@ -348,20 +356,20 @@ export function CakeDesignStudio({
     useState<EdiblePhotoPlacement>('none');
   const [uploadingEdible, setUploadingEdible] = useState(false);
 
-  // Interactive Game-Drop & Raycast 3D Toppings — curated hero floral & curl cluster
+  // Interactive Game-Drop & Raycast 3D Toppings — curated hero floral & curl cluster (balanced for 2.5x 16-petal roses)
   const [placedToppings, setPlacedToppings] = useState<PlacedTopping3D[]>(() => {
     const t0 = Date.now();
     return [
-      // Top crown (tier 2) — lush ivory & champagne Kannauj roses + rolled chocolate curls
+      // Top crown (tier 2) — full lush bouquet of ivory & champagne 16-petal roses + dark chocolate curls
       {
         instanceId: 'hero-rose-t2-a',
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 2,
-        angle: 1.25,
-        radiusFrac: 0.28,
+        angle: 1.52,
+        radiusFrac: 0.24,
         yaw: 0.4,
-        scale: 1.05,
+        scale: 0.86,
         sizePreset: 'M',
         addedAtMs: t0 - 1100,
       },
@@ -370,10 +378,10 @@ export function CakeDesignStudio({
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 2,
-        angle: 2.38,
-        radiusFrac: 0.42,
+        angle: 2.95,
+        radiusFrac: 0.44,
         yaw: 1.8,
-        scale: 0.92,
+        scale: 0.78,
         sizePreset: 'M',
         addedAtMs: t0 - 1050,
       },
@@ -382,10 +390,10 @@ export function CakeDesignStudio({
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 2,
-        angle: -0.25,
-        radiusFrac: 0.36,
+        angle: -0.45,
+        radiusFrac: 0.42,
         yaw: 3.1,
-        scale: 0.94,
+        scale: 0.78,
         sizePreset: 'M',
         addedAtMs: t0 - 1000,
       },
@@ -394,10 +402,10 @@ export function CakeDesignStudio({
         kind: 'choco-shards',
         label: 'Chocolate Curls',
         tierIndex: 2,
-        angle: 0.52,
-        radiusFrac: 0.56,
+        angle: 0.56,
+        radiusFrac: 0.64,
         yaw: 0.9,
-        scale: 0.88,
+        scale: 0.72,
         sizePreset: 'M',
         addedAtMs: t0 - 950,
       },
@@ -406,10 +414,10 @@ export function CakeDesignStudio({
         kind: 'choco-shards',
         label: 'Chocolate Curls',
         tierIndex: 2,
-        angle: -1.65,
-        radiusFrac: 0.48,
+        angle: -1.78,
+        radiusFrac: 0.58,
         yaw: 2.5,
-        scale: 0.9,
+        scale: 0.74,
         sizePreset: 'M',
         addedAtMs: t0 - 900,
       },
@@ -418,23 +426,23 @@ export function CakeDesignStudio({
         kind: 'gold-leaf',
         label: '24K Gold Leaf',
         tierIndex: 2,
-        angle: 1.82,
-        radiusFrac: 0.58,
+        angle: 2.1,
+        radiusFrac: 0.7,
         yaw: 1.2,
-        scale: 0.96,
+        scale: 0.8,
         sizePreset: 'M',
         addedAtMs: t0 - 850,
       },
-      // Middle tier ledge (tier 1) — framing left/right shoulders away from the front plaque
+      // Middle tier ledge (tier 1) — sculptural shoulder accents framing the curved front plaque
       {
         instanceId: 'hero-rose-t1-a',
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 1,
-        angle: 0.56,
-        radiusFrac: 0.83,
+        angle: 0.46,
+        radiusFrac: 0.85,
         yaw: 0.6,
-        scale: 0.88,
+        scale: 0.6,
         sizePreset: 'M',
         addedAtMs: t0 - 800,
       },
@@ -443,10 +451,10 @@ export function CakeDesignStudio({
         kind: 'choco-shards',
         label: 'Chocolate Curls',
         tierIndex: 1,
-        angle: 0.92,
-        radiusFrac: 0.84,
+        angle: 0.86,
+        radiusFrac: 0.87,
         yaw: 1.7,
-        scale: 0.82,
+        scale: 0.58,
         sizePreset: 'M',
         addedAtMs: t0 - 750,
       },
@@ -455,10 +463,10 @@ export function CakeDesignStudio({
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 1,
-        angle: 2.42,
-        radiusFrac: 0.83,
+        angle: 2.58,
+        radiusFrac: 0.85,
         yaw: 2.4,
-        scale: 0.84,
+        scale: 0.58,
         sizePreset: 'M',
         addedAtMs: t0 - 700,
       },
@@ -467,23 +475,23 @@ export function CakeDesignStudio({
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 1,
-        angle: -0.78,
-        radiusFrac: 0.83,
+        angle: -0.92,
+        radiusFrac: 0.85,
         yaw: 3.8,
-        scale: 0.82,
+        scale: 0.58,
         sizePreset: 'M',
         addedAtMs: t0 - 650,
       },
-      // Bottom tier ledge (tier 0) — balanced foreground accents
+      // Bottom tier ledge (tier 0) — lush foreground accents grounding the tier silhouette
       {
         instanceId: 'hero-rose-t0-a',
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 0,
-        angle: 2.12,
-        radiusFrac: 0.86,
+        angle: 2.18,
+        radiusFrac: 0.87,
         yaw: 1.1,
-        scale: 0.94,
+        scale: 0.62,
         sizePreset: 'M',
         addedAtMs: t0 - 600,
       },
@@ -492,10 +500,10 @@ export function CakeDesignStudio({
         kind: 'choco-shards',
         label: 'Chocolate Curls',
         tierIndex: 0,
-        angle: 1.82,
-        radiusFrac: 0.87,
+        angle: 1.78,
+        radiusFrac: 0.88,
         yaw: 0.4,
-        scale: 0.86,
+        scale: 0.6,
         sizePreset: 'M',
         addedAtMs: t0 - 550,
       },
@@ -504,10 +512,10 @@ export function CakeDesignStudio({
         kind: 'roses',
         label: 'Kannauj Roses',
         tierIndex: 0,
-        angle: 0.86,
-        radiusFrac: 0.86,
+        angle: 0.82,
+        radiusFrac: 0.87,
         yaw: 2.9,
-        scale: 0.92,
+        scale: 0.62,
         sizePreset: 'M',
         addedAtMs: t0 - 500,
       },
@@ -520,6 +528,18 @@ export function CakeDesignStudio({
   const [referenceImageUrl, setReferenceImageUrl] = useState('');
   const [referenceImageName, setReferenceImageName] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
+
+  // Hybrid Live Photorealistic AI Studio Photo Renderer state
+  const [stageViewMode, setStageViewMode] = useState<'3d' | 'photo'>('3d');
+  const [aiRenderBusy, setAiRenderBusy] = useState(false);
+  const [aiRenderUploading, setAiRenderUploading] = useState(false);
+  const [aiRenderError, setAiRenderError] = useState<string | null>(null);
+  const [aiRenderDataUrl, setAiRenderDataUrl] = useState('');
+  const [aiRenderCloudUrl, setAiRenderCloudUrl] = useState('');
+  const [aiRenderSummary, setAiRenderSummary] = useState('');
+  const [aiRenderLightbox, setAiRenderLightbox] = useState(false);
+  const renderAbortRef = useRef<AbortController | null>(null);
+
   const [dietaryPreference, setDietaryPreference] = useState('100% Pure Veg · Eggless');
   const [eventDate, setEventDate] = useState<string>(() => {
     const d = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
@@ -533,6 +553,12 @@ export function CakeDesignStudio({
   const [mySubmittedDesigns, setMySubmittedDesigns] = useState<LockedCakeDesign[]>(() =>
     mode === 'storefront' ? readSavedCustomerCakeDesigns() : []
   );
+
+  useEffect(() => {
+    return () => {
+      renderAbortRef.current?.abort();
+    };
+  }, []);
 
   // Sync topping target tier when tier count changes
   useEffect(() => {
@@ -915,6 +941,19 @@ export function CakeDesignStudio({
     onNotify?.(`Scattered ${count} ${meta.shortLabel} across the crown!`);
   };
 
+  const handleRotateLastTopping = () => {
+    setPlacedToppings((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.slice();
+      const last = next[next.length - 1];
+      next[next.length - 1] = {
+        ...last,
+        yaw: (last.yaw + Math.PI / 4) % (Math.PI * 2),
+      };
+      return next;
+    });
+  };
+
   const handleUndoTopping = () => {
     setPlacedToppings((prev) => prev.slice(0, -1));
   };
@@ -1040,7 +1079,146 @@ export function CakeDesignStudio({
     }
   };
 
-  // Capture crisp 3D snapshot & lock / push to Cart or Admin Desk
+  const dataUrlToImageFile = (dataUrl: string, fileName: string): File => {
+    const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    const mime = match ? match[1] : 'image/png';
+    const b64 = match ? match[2] : dataUrl;
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new File([bytes], fileName, { type: mime, lastModified: Date.now() });
+  };
+
+  const uploadAiRenderViaCloud = async (dataUrl: string, safeStem: string): Promise<string | null> => {
+    const ext = dataUrl.startsWith('data:image/jpeg')
+      ? 'jpg'
+      : dataUrl.startsWith('data:image/webp')
+        ? 'webp'
+        : 'png';
+    const fileName = `${safeStem}-${Date.now().toString(36)}.${ext}`;
+    const rawFile = dataUrlToImageFile(dataUrl, fileName);
+
+    // 1. Primary path: smartCloudUpload (works directly for authenticated staff/admins)
+    if (mode === 'admin') {
+      try {
+        const res = await smartCloudUpload(rawFile, {
+          provider: 'cloudinary',
+          category: 'cake-orders',
+          sectionTitle: 'Cake Orders',
+          itemTitle: safeStem,
+          forceFreshUpload: true,
+        });
+        if (res.publicUrl && res.publicUrl.startsWith('https://')) {
+          return res.publicUrl;
+        }
+      } catch {
+        // Fall through gracefully to storefront-compatible server hosting route
+      }
+    }
+
+    // 2. Storefront & fallback path: upload via optimized cloud hosting endpoint
+    const hosted = await uploadCakeImageToCloud(rawFile);
+    return hosted?.url || null;
+  };
+
+  const handleRenderRealPhoto = async () => {
+    if (aiRenderBusy) return;
+    renderAbortRef.current?.abort();
+    const controller = new AbortController();
+    renderAbortRef.current = controller;
+
+    setAiRenderBusy(true);
+    setAiRenderError(null);
+
+    const groupedToppings = Array.from(
+      placedToppings.reduce<Map<string, number>>((acc, t) => {
+        acc.set(t.label, (acc.get(t.label) || 0) + 1);
+        return acc;
+      }, new Map())
+    ).map(([label, count]) => ({ label, count }));
+
+    try {
+      const res = await fetch('/api/cake-studio/render-photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          title: title.trim() || `${activePaletteLabel} Custom Cake`,
+          occasion,
+          shape,
+          tiers,
+          weightKg,
+          paletteLabel: activePaletteLabel,
+          surfaceFinish,
+          frostingColorHex,
+          accentColorHex,
+          pipingColorHex,
+          dripPlacement,
+          dripStyle,
+          topBorderStyle,
+          bottomBorderStyle,
+          sideWrap,
+          crownTopper,
+          candleNumber,
+          inscriptionText: inscriptionText.trim(),
+          inscriptionStyle,
+          spongeLabel: selectedBaseMat?.name || 'Vanilla Bean Sponge',
+          fillingLabel: selectedFillingMat?.name || 'Silky Truffle Cream',
+          dietaryPreference,
+          toppings: groupedToppings,
+          aspectRatio: '1:1',
+        }),
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        imageDataUrl?: string;
+        summary?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !json.ok || !json.imageDataUrl) {
+        throw new Error(json.error || 'Could not render bakery studio photo. Please try again.');
+      }
+
+      setAiRenderDataUrl(json.imageDataUrl);
+      setAiRenderSummary(json.summary || `${tiers}-Tier ${shape} · ${weightKg} kg`);
+      setStageViewMode('photo');
+      setShowDragHint(false);
+      onNotify?.('Studio photograph rendered — syncing to order cloud...');
+
+      // Auto-upload final render so Cart, POS, & A4 PDF carry the permanent cloud photo URL
+      setAiRenderUploading(true);
+      const safeStem = (title.trim() || `custom-${tiers}tier-${shape}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'studio-cake';
+
+      const cloudUrl = await uploadAiRenderViaCloud(json.imageDataUrl, `real-cake-${safeStem}`);
+      if (cloudUrl) {
+        setAiRenderCloudUrl(cloudUrl);
+        setReferenceImageUrl(cloudUrl);
+        setReferenceImageName(`${safeStem}-studio-photo.jpg`);
+        onNotify?.('Real studio photo ready & attached to your order!');
+      } else {
+        setReferenceImageUrl(json.imageDataUrl);
+        setReferenceImageName(`${safeStem}-studio-photo.png`);
+      }
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      const msg = err instanceof Error ? err.message : 'Could not render studio photograph.';
+      setAiRenderError(msg);
+      onNotify?.(msg);
+    } finally {
+      setAiRenderBusy(false);
+      setAiRenderUploading(false);
+    }
+  };
+
+  // Capture crisp 3D snapshot (or prefer rendered real studio photo!) & lock / push to Cart or Admin Desk
   const handleAddToCartOrLock = () => {
     if (mode === 'admin') {
       const digits = guestPhone.replace(/\D/g, '');
@@ -1051,7 +1229,11 @@ export function CakeDesignStudio({
       }
     }
 
-    const snapshot = stageRef.current?.captureSnapshot() || undefined;
+    const approvedStudioPhoto = aiRenderCloudUrl || aiRenderDataUrl || '';
+    const snapshot =
+      (stageViewMode === 'photo' && approvedStudioPhoto)
+        ? approvedStudioPhoto
+        : stageRef.current?.captureSnapshot() || approvedStudioPhoto || undefined;
     const codeSuffix = String(Math.floor(1000 + Math.random() * 9000));
     const lockCode = `#OMS-CAKE-${codeSuffix}`;
     const baseMat = selectedMaterials.find((m) => m.category === 'base');
@@ -1114,9 +1296,11 @@ export function CakeDesignStudio({
       garnishScatter: placedToppings.length > 0 ? 'Edible Petals' : 'None',
       inscriptionText: inscriptionText.trim() || 'Happy Birthday!',
       inscriptionStyle,
-      referenceImageUrl: referenceImageUrl.trim() || snapshot || '',
-      referenceImageName: referenceImageName || (snapshot ? `3d-cake-${codeSuffix}.jpg` : undefined),
-      snapshotDataUrl: snapshot,
+      referenceImageUrl: aiRenderCloudUrl || referenceImageUrl.trim() || aiRenderDataUrl || snapshot || '',
+      referenceImageName:
+        referenceImageName ||
+        (approvedStudioPhoto ? `studio-cake-${codeSuffix}.jpg` : snapshot ? `3d-cake-${codeSuffix}.jpg` : undefined),
+      snapshotDataUrl: approvedStudioPhoto || snapshot,
       toppings3D: placedToppings.map((t) => ({
         id: t.kind,
         label: t.label,
@@ -1202,18 +1386,86 @@ export function CakeDesignStudio({
         {/* === 360° LIVE 3D CAKE STAGE === */}
         <section
           aria-label="360 degree live 3D cake stage"
-          className="relative h-[42%] md:h-full w-full shrink-0 bg-[#F5EFE6] border-b md:border-b-0 md:border-r border-[#DECBB8] overflow-hidden"
+          className="relative h-[42%] md:h-full w-full shrink-0 bg-[#E2D6BF] border-b md:border-b-0 md:border-r border-[#C9B79B] overflow-hidden"
         >
           <Cake3DStage
             ref={stageRef}
             config={cake3DConfig}
-            autoRotate={autoRotate}
+            autoRotate={autoRotate && stageViewMode === '3d'}
             onSpinChange={setAutoRotate}
             onInteract={() => setShowDragHint(false)}
             onPlaceAtSurface={handlePlaceAtSurface}
+            className={stageViewMode === 'photo' ? 'opacity-0 pointer-events-none' : 'opacity-100 transition-opacity duration-300'}
           />
 
-          {/* Top-Left Floating Price & Weight Readout (no backdrop-blur over WebGL) */}
+          {/* Photorealistic AI DSLR Studio Photo Layer */}
+          {(aiRenderDataUrl || aiRenderCloudUrl) && (
+            <div
+              className={`absolute inset-0 z-[5] bg-[#DDD2BE] flex items-center justify-center transition-opacity duration-300 ${
+                stageViewMode === 'photo'
+                  ? 'opacity-100 pointer-events-auto'
+                  : 'opacity-0 pointer-events-none'
+              }`}
+            >
+              <img
+                src={aiRenderCloudUrl || aiRenderDataUrl}
+                alt={`Real studio photograph of ${title || activePaletteLabel}`}
+                referrerPolicy="no-referrer"
+                onClick={() => setAiRenderLightbox(true)}
+                className="w-full h-full object-contain cursor-zoom-in select-none"
+              />
+              {/* Subtle bottom scrim so toggle stays crisp */}
+              <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/45 via-black/15 to-transparent pointer-events-none" />
+              <button
+                type="button"
+                onClick={() => setAiRenderLightbox(true)}
+                title="Inspect full studio photograph"
+                aria-label="Inspect full studio photograph"
+                className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/80 text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Expand className="w-3.5 h-3.5 shrink-0" />
+                <span>Inspect</span>
+              </button>
+              <div className="hidden sm:flex absolute bottom-14 left-3 z-10 pointer-events-none items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/55 text-[#FBE6B4] text-[10.5px] font-medium">
+                {aiRenderUploading ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    <span>Saving studio photo to order...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3 h-3 text-[#F5D8A8] shrink-0" />
+                    <span>{aiRenderCloudUrl ? 'Attached to order' : 'Ready to order'}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Developing Studio Photograph Loading Overlay */}
+          {aiRenderBusy && (
+            <div className="absolute inset-0 z-20 bg-[#231207]/75 flex flex-col items-center justify-center p-6 text-center">
+              <div className="w-12 h-12 rounded-full border-2 border-[#D4AF37]/40 border-t-[#F5D8A8] animate-spin mb-3" />
+              <p className="font-serif text-base md:text-lg font-bold text-[#FFF6E5]">
+                Developing DSLR Studio Photo...
+              </p>
+              <p className="text-xs text-[#E8D5B5]/90 mt-1 max-w-xs">
+                Lighting your {tiers}-tier {shape.toLowerCase()} cake with {surfaceFinish.toLowerCase()} and antique brass stand
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  renderAbortRef.current?.abort();
+                  setAiRenderBusy(false);
+                }}
+                className="mt-4 px-3.5 py-1.5 rounded-full border border-[#E8D5B5]/40 text-[#FFF6E5] text-[11px] font-semibold hover:bg-white/10 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {/* Top-Left Floating Price & Weight Readout */}
           <div className="absolute top-3 left-3 z-10 pointer-events-none flex flex-col gap-1">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 border border-[#DECBB8] shadow-sm">
               <span className="text-sm md:text-base font-bold font-mono tabular-nums text-[#2C150D]">
@@ -1231,48 +1483,116 @@ export function CakeDesignStudio({
             )}
           </div>
 
-          {/* Top-Right Compact Stage Controls (+ / - zoom, Spin, Reset) */}
+          {/* Top-Right Compact Stage Controls + Prominent Gold "Render Real Photo" Button */}
           <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => stageRef.current?.zoomBy(-0.75)}
-              title="Zoom in"
-              aria-label="Zoom in"
-              className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer"
+              disabled={aiRenderBusy}
+              onClick={() => void handleRenderRealPhoto()}
+              title="Generate a real DSLR bakery studio photograph of your exact custom cake"
+              aria-label={aiRenderDataUrl ? 'Re-render Real Studio Photo' : 'Render Real Photo'}
+              className="h-9 px-3 sm:px-3.5 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#E8C868] to-[#B8860B] hover:brightness-105 disabled:opacity-65 text-[#231207] border border-[#8E6507]/50 shadow-md inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4" />
+              {aiRenderBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : aiRenderDataUrl ? (
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden xs:inline sm:inline">
+                {aiRenderDataUrl ? 'Re-render Photo' : 'Render Real Photo'}
+              </span>
+              <span className="inline xs:hidden sm:hidden">
+                {aiRenderDataUrl ? 'Re-render' : 'Real Photo'}
+              </span>
             </button>
-            <button
-              type="button"
-              onClick={() => stageRef.current?.zoomBy(0.75)}
-              title="Zoom out"
-              aria-label="Zoom out"
-              className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer"
-            >
-              <Minus className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setAutoRotate((prev) => !prev)}
-              title={autoRotate ? 'Pause turntable' : 'Spin turntable'}
-              aria-label={autoRotate ? 'Pause turntable' : 'Spin turntable'}
-              className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer"
-            >
-              {autoRotate ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => stageRef.current?.resetCamera()}
-              title="Reset view"
-              aria-label="Reset view"
-              className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
+            {stageViewMode === '3d' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => stageRef.current?.zoomBy(-0.75)}
+                  title="Zoom in"
+                  aria-label="Zoom in"
+                  className="hidden sm:flex w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stageRef.current?.zoomBy(0.75)}
+                  title="Zoom out"
+                  aria-label="Zoom out"
+                  className="hidden sm:flex w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoRotate((prev) => !prev)}
+                  title={autoRotate ? 'Pause turntable' : 'Spin turntable'}
+                  aria-label={autoRotate ? 'Pause turntable' : 'Spin turntable'}
+                  className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                >
+                  {autoRotate ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stageRef.current?.resetCamera()}
+                  title="Reset view"
+                  aria-label="Reset view"
+                  className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
           </div>
 
-          {/* Bottom-Left Tap-to-Place Active Indicator OR 360° Drag Hint */}
-          {tapToPlaceActive ? (
+          {/* Inline Error Banner if AI Render fails */}
+          {aiRenderError && !aiRenderBusy && (
+            <div className="absolute top-14 inset-x-3 z-20 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#4A1215]/95 border border-[#F87171]/40 text-[#FEE2E2] text-[11px] shadow-md">
+              <span className="min-w-0 break-words">{aiRenderError}</span>
+              <button
+                type="button"
+                onClick={() => setAiRenderError(null)}
+                aria-label="Dismiss render error"
+                className="p-1 rounded-full hover:bg-white/10 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Bottom-Left: 360° Interactive ↔ Real Studio Photo Toggle (once rendered) OR Hint */}
+          {aiRenderDataUrl || aiRenderCloudUrl ? (
+            <div className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#2C150D]/90 border border-[#C98A1A]/50 shadow-md">
+              <button
+                type="button"
+                onClick={() => setStageViewMode('3d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  stageViewMode === '3d'
+                    ? 'bg-[#FFFDF9] text-[#2C150D] shadow-sm'
+                    : 'text-[#F5D8A8] hover:text-white'
+                }`}
+              >
+                <Orbit className="w-3 h-3 shrink-0" />
+                <span>360° View</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStageViewMode('photo')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  stageViewMode === 'photo'
+                    ? 'bg-gradient-to-r from-[#D4AF37] to-[#E8C868] text-[#231207] shadow-sm'
+                    : 'text-[#F5D8A8] hover:text-white'
+                }`}
+              >
+                <Camera className="w-3 h-3 shrink-0" />
+                <span>Real Photo</span>
+              </button>
+            </div>
+          ) : tapToPlaceActive ? (
             <div className="absolute bottom-3 left-3 z-10 pointer-events-none">
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#C98A1A] text-[#2C150D] text-[11px] font-bold shadow-md">
                 <MousePointerClick className="w-3.5 h-3.5 shrink-0" />
@@ -1290,34 +1610,36 @@ export function CakeDesignStudio({
             )
           )}
 
-          {/* Bottom-Right Slice View Toggle */}
-          <div className="absolute bottom-3 right-3 z-10">
-            <button
-              type="button"
-              onClick={() => {
-                setSliceOpen((prev) => {
-                  const next = !prev;
-                  onNotify?.(
-                    next
-                      ? `Slice opened — showing ${selectedBaseMat?.name || 'Sponge'} & ${selectedFillingMat?.name || 'Cream'} layers`
-                      : 'Slice sealed cleanly'
-                  );
-                  return next;
-                });
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border shadow-md active:scale-95 transition-all cursor-pointer whitespace-nowrap ${
-                sliceOpen
-                  ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10]'
-                  : 'bg-[#2C150D] text-[#FBE6B4] border-[#C98A1A]/70 hover:bg-[#3F2014]'
-              }`}
-            >
-              <Scissors className="w-3.5 h-3.5 shrink-0" />
-              <span>{sliceOpen ? 'Close Slice' : 'Slice View'}</span>
-              <span className="hidden sm:inline opacity-80">
-                {sliceOpen ? '· Full 360°' : '(Inside Layers)'}
-              </span>
-            </button>
-          </div>
+          {/* Bottom-Right Slice View Toggle (when viewing 360° stage) */}
+          {stageViewMode === '3d' && (
+            <div className="absolute bottom-3 right-3 z-10">
+              <button
+                type="button"
+                onClick={() => {
+                  setSliceOpen((prev) => {
+                    const next = !prev;
+                    onNotify?.(
+                      next
+                        ? `Slice opened — showing ${selectedBaseMat?.name || 'Sponge'} & ${selectedFillingMat?.name || 'Cream'} layers`
+                        : 'Slice sealed cleanly'
+                    );
+                    return next;
+                  });
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border shadow-md active:scale-95 transition-all cursor-pointer whitespace-nowrap ${
+                  sliceOpen
+                    ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10]'
+                    : 'bg-[#2C150D] text-[#FBE6B4] border-[#C98A1A]/70 hover:bg-[#3F2014]'
+                }`}
+              >
+                <Scissors className="w-3.5 h-3.5 shrink-0" />
+                <span>{sliceOpen ? 'Close Slice' : 'Slice View'}</span>
+                <span className="hidden sm:inline opacity-80">
+                  {sliceOpen ? '· Full 360°' : '(Inside Layers)'}
+                </span>
+              </button>
+            </div>
+          )}
         </section>
 
         {/* === GAME-STYLE 5-TAB TOOL DOCK === */}
@@ -1915,8 +2237,8 @@ export function CakeDesignStudio({
                   </span>
                 </button>
 
-                {/* Size Scale S / M / L + Quick Undo / Clear */}
-                <div className="flex items-center justify-between gap-2">
+                {/* Size Scale S / M / L + Rotate Topping + Undo / Clear */}
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#FAF5EE] border border-[#EADDCB]">
                     <span className="text-[10.5px] font-semibold text-[#7A6154] px-1.5">
                       Size:
@@ -1926,7 +2248,7 @@ export function CakeDesignStudio({
                         key={sz}
                         type="button"
                         onClick={() => setBrushSize(sz)}
-                        className={`w-8 h-7 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        className={`w-7 h-7 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                           brushSize === sz
                             ? 'bg-[#2C150D] text-[#FBE6B4]'
                             : 'text-[#6E5447] hover:text-[#2C150D]'
@@ -1936,12 +2258,22 @@ export function CakeDesignStudio({
                       </button>
                     ))}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={placedToppings.length === 0}
+                      onClick={handleRotateLastTopping}
+                      title="Rotate last placed topping by 45°"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] disabled:opacity-40 cursor-pointer active:scale-[0.96]"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      Rotate
+                    </button>
                     <button
                       type="button"
                       disabled={placedToppings.length === 0}
                       onClick={handleUndoTopping}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] disabled:opacity-40 cursor-pointer"
                     >
                       <Undo2 className="w-3.5 h-3.5" />
                       Undo
@@ -1950,7 +2282,7 @@ export function CakeDesignStudio({
                       type="button"
                       disabled={placedToppings.length === 0}
                       onClick={handleClearToppings}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#A5374F] disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#A5374F] disabled:opacity-40 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Clear
@@ -2016,29 +2348,46 @@ export function CakeDesignStudio({
                   {TOPPING_CATALOG_3D.map((item) => {
                     const count = toppingCounts[item.id] || 0;
                     const isSelectedBrush = selectedBrush === item.id;
+                    const spriteThumbUrl = GARNISH_SPRITE_URLS[item.id];
                     return (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => handleDropTopping(item.id)}
-                        className={`relative min-h-[64px] px-3 py-2.5 rounded-xl border flex items-center gap-2.5 text-left active:scale-[0.96] transition-all cursor-pointer ${
+                        className={`relative min-h-[66px] px-2.5 py-2 rounded-xl border flex items-center gap-2.5 text-left active:scale-[0.96] transition-all cursor-pointer ${
                           isSelectedBrush
                             ? 'border-[#C98A1A] bg-[#FFF6E5] ring-1 ring-[#C98A1A]/50'
                             : 'border-[#DECBB8] bg-[#FAF5EE] hover:border-[#C98A1A]'
                         }`}
                       >
-                        <span
-                          className="w-8 h-8 rounded-full border border-black/10 shrink-0 flex items-center justify-center shadow-inner"
-                          style={{
-                            background: `radial-gradient(circle at 35% 35%, ${item.accent}, ${item.swatch})`,
-                          }}
-                        >
-                          {tapToPlaceActive && isSelectedBrush ? (
-                            <Check className="w-3.5 h-3.5 text-white drop-shadow" />
-                          ) : (
-                            <Plus className="w-3.5 h-3.5 text-white drop-shadow" />
-                          )}
-                        </span>
+                        {spriteThumbUrl ? (
+                          <span className="relative w-11 h-11 rounded-xl bg-white border border-[#E5D5C0] shrink-0 flex items-center justify-center overflow-hidden shadow-xs">
+                            <img
+                              src={spriteThumbUrl}
+                              alt={item.label}
+                              referrerPolicy="no-referrer"
+                              className="w-9 h-9 object-contain"
+                            />
+                            {tapToPlaceActive && isSelectedBrush && (
+                              <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#C98A1A] text-white flex items-center justify-center shadow">
+                                <Check className="w-2.5 h-2.5" />
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span
+                            className="w-10 h-10 rounded-xl border border-black/10 shrink-0 flex items-center justify-center shadow-inner"
+                            style={{
+                              background: `radial-gradient(circle at 35% 35%, ${item.accent}, ${item.swatch})`,
+                            }}
+                          >
+                            {tapToPlaceActive && isSelectedBrush ? (
+                              <Check className="w-3.5 h-3.5 text-white drop-shadow" />
+                            ) : (
+                              <Plus className="w-3.5 h-3.5 text-white drop-shadow" />
+                            )}
+                          </span>
+                        )}
                         <div className="min-w-0 flex-1">
                           <span className="block text-xs font-bold text-[#2C150D] truncate">
                             {item.shortLabel}
@@ -2585,6 +2934,75 @@ export function CakeDesignStudio({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Fullscreen Lightbox for Real Studio Photograph */}
+      {aiRenderLightbox &&
+        (aiRenderCloudUrl || aiRenderDataUrl) &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Real bakery studio photograph preview"
+            onClick={() => setAiRenderLightbox(false)}
+            className="fixed inset-0 z-[130] bg-black/85 flex items-center justify-center p-4 sm:p-6"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl max-h-[92vh] rounded-2xl bg-[#FFFDF9] border border-[#DECBB8] overflow-hidden shadow-2xl flex flex-col"
+            >
+              <div className="relative bg-[#DDD2BE] flex-1 min-h-[300px] max-h-[72vh] flex items-center justify-center overflow-hidden">
+                <img
+                  src={aiRenderCloudUrl || aiRenderDataUrl}
+                  alt={aiRenderSummary || title || 'Real studio cake photo'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+                <button
+                  type="button"
+                  onClick={() => setAiRenderLightbox(false)}
+                  aria-label="Close studio photo preview"
+                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-[#FAF5EE] border-t border-[#EADDCB]">
+                <div className="min-w-0">
+                  <p className="font-serif text-sm font-bold text-[#2C150D] truncate">
+                    {title || activePaletteLabel}
+                  </p>
+                  <p className="text-[11px] text-[#7A6154] truncate">
+                    {aiRenderSummary || summaryLine}
+                    {aiRenderCloudUrl ? ' · Saved to cloud order' : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={aiRenderBusy}
+                    onClick={() => {
+                      setAiRenderLightbox(false);
+                      void handleRenderRealPhoto();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E8C868] text-[#231207] text-xs font-bold cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Re-render</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiRenderLightbox(false)}
+                    className="px-3.5 py-1.5 rounded-full border border-[#DECBB8] bg-white text-[#2C150D] text-xs font-semibold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
             </div>
           </div>,

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { createAttendanceRouter } from './server/attendanceRouter.js';
 import { createAudiobookRouter } from './server/audiobookRouter.js';
+import { createCakeStudioRouter } from './server/cakeStudioRouter.js';
 import { createAnalyticsSecurityController } from './server/analyticsSecurityRouter.js';
 import {
   allowLookupRequest,
@@ -2403,6 +2404,9 @@ async function startServer() {
 
   // AI Hindi & English Audio Book Narrator translation API (server-side Gemini)
   app.use('/api/audiobook', createAudiobookRouter());
+
+  // Hybrid 3D Cake Studio live photorealistic DSLR photo renderer (server-side Gemini)
+  app.use('/api/cake-studio', createCakeStudioRouter());
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
