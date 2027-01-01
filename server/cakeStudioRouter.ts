@@ -8,8 +8,29 @@ const ipBuckets = new Map<string, number[]>();
 let geminiClient: GoogleGenAI | null = null;
 let cachedApiKey = '';
 
+function getEnvCaseInsensitive(canonicalName: string): string {
+  const exact = (process.env[canonicalName] || '').trim();
+  if (exact) return exact;
+  const target = canonicalName.toLowerCase();
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.toLowerCase() === target && typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return '';
+}
+
 function getConfiguredGeminiKey(): string {
-  return (process.env.GEMINI_API_KEY || '').trim();
+  return (
+    getEnvCaseInsensitive('GEMINI_API_KEY') ||
+    getEnvCaseInsensitive('VITE_GEMINI_API_KEY') ||
+    getEnvCaseInsensitive('GOOGLE_GENAI_API_KEY') ||
+    getEnvCaseInsensitive('GOOGLE_API_KEY')
+  );
+}
+
+function getGeminiImageModel(): string {
+  return (process.env.GEMINI_IMAGE_MODEL || '').trim() || 'gemini-3.1-flash-lite-image';
 }
 
 function getGeminiClient(): GoogleGenAI | null {
@@ -248,6 +269,15 @@ function buildBakeryPhotoPrompt(body: CakeRenderBody): { prompt: string; summary
 export function createCakeStudioRouter(): Router {
   const router = express.Router();
 
+  router.get('/status', (_req: Request, res: Response) => {
+    const key = getConfiguredGeminiKey();
+    res.json({
+      ok: true,
+      configured: Boolean(key),
+      model: getGeminiImageModel(),
+    });
+  });
+
   router.post(
     '/render-photo',
     express.json({ limit: '64kb' }),
@@ -270,7 +300,7 @@ export function createCakeStudioRouter(): Router {
       if (!ai) {
         res.status(503).json({
           ok: false,
-          error: 'Gemini API key is not configured on the server. Please check GEMINI_API_KEY in Settings > Secrets.',
+          error: 'Gemini API key is not configured on the server. Please select or add GEMINI_API_KEY in Settings > Secrets.',
         });
         return;
       }
@@ -281,8 +311,7 @@ export function createCakeStudioRouter(): Router {
         body.aspectRatio === '4:3' || body.aspectRatio === '1:1' || body.aspectRatio === '3:4'
           ? body.aspectRatio
           : '1:1';
-      const configuredModel = (process.env.GEMINI_IMAGE_MODEL || '').trim();
-      const model = configuredModel || 'gemini-2.5-flash-image';
+      const model = getGeminiImageModel();
 
       try {
         const interaction = await ai.interactions.create({
