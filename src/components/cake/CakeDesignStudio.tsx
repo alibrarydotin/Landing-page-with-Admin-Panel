@@ -152,8 +152,9 @@ const FROSTING_SWATCHES = [
 ];
 
 const ACCENT_SWATCHES = [
-  { name: 'Royal Gold', hex: '#C98A1A' },
-  { name: 'Dark Cocoa', hex: '#411902' },
+  { name: 'Dark Ganache', hex: '#2B140C' },
+  { name: 'Milk Chocolate', hex: '#5C3317' },
+  { name: 'Royal Gold', hex: '#D4AF37' },
   { name: 'Ruby Berry', hex: '#A5374F' },
   { name: 'Sapphire', hex: '#1D4ED8' },
   { name: 'Emerald', hex: '#236B46' },

@@ -523,10 +523,12 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
 
       const dripMat = new THREE.MeshPhysicalMaterial({
         color: new THREE.Color(configRef.current.accentColorHex),
-        roughness: 0.14,
-        metalness: 0.06,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.1,
+        roughness: 0.1,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        reflectivity: 1.0,
+        envMapIntensity: 1.35,
       });
 
       const pipingMat = new THREE.MeshPhysicalMaterial({
@@ -781,7 +783,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       // Ultra-fast <1ms color update path (zero canvas regeneration, zero shader recompile)
       const updateColorsInstant = () => {
         const cfg = configRef.current;
-        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd9b34a : cfg.accentColorHex);
+        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd4af37 : cfg.accentColorHex);
         ribbonMat.color.set(cfg.accentColorHex);
 
         const isGoldPipe =
@@ -810,7 +812,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
 
       const updateMaterials = () => {
         const cfg = configRef.current;
-        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd9b34a : cfg.accentColorHex);
+        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd4af37 : cfg.accentColorHex);
         ribbonMat.color.set(cfg.accentColorHex);
 
         const isGoldPipe =
@@ -935,23 +937,28 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           frostingMat.normalScale.set(1.42, 1.42);
         }
 
-        // Drip style PBR calibration
+        // Drip style PBR calibration: silky liquid ganache vs molten champagne gold
         if (cfg.dripStyle === 'Metallic Ribbon') {
-          dripMat.color.set(0xd9b34a);
+          dripMat.color.set(0xd4af37);
           dripMat.metalness = 0.94;
-          dripMat.roughness = 0.17;
-          dripMat.clearcoat = 0.62;
-          dripMat.clearcoatRoughness = 0.14;
-        } else if (cfg.dripStyle === 'Thick Ganache') {
-          dripMat.metalness = 0.04;
-          dripMat.roughness = 0.18;
-          dripMat.clearcoat = 0.88;
-          dripMat.clearcoatRoughness = 0.12;
-        } else {
-          dripMat.metalness = 0.05;
           dripMat.roughness = 0.14;
-          dripMat.clearcoat = 0.92;
-          dripMat.clearcoatRoughness = 0.09;
+          dripMat.clearcoat = 0.6;
+          dripMat.clearcoatRoughness = 0.08;
+          dripMat.envMapIntensity = 1.45;
+        } else if (cfg.dripStyle === 'Thick Ganache') {
+          dripMat.color.set(cfg.accentColorHex);
+          dripMat.metalness = 0.04;
+          dripMat.roughness = 0.1;
+          dripMat.clearcoat = 1.0;
+          dripMat.clearcoatRoughness = 0.04;
+          dripMat.envMapIntensity = 1.35;
+        } else {
+          dripMat.color.set(cfg.accentColorHex);
+          dripMat.metalness = 0.04;
+          dripMat.roughness = 0.1;
+          dripMat.clearcoat = 1.0;
+          dripMat.clearcoatRoughness = 0.04;
+          dripMat.envMapIntensity = 1.35;
         }
 
         updateCrossSection();
@@ -1960,12 +1967,13 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       config.pipingColorHex,
     ]);
 
-    // Finish / side-wrap changes (cached once per surface finish + wrap)
+    // Finish / side-wrap / drip-style changes (cached once per surface finish + wrap)
     useEffect(() => {
       engineRef.current?.updateColorsAndFinish();
     }, [
       config.surfaceFinish,
       config.sideWrap,
+      config.dripStyle,
     ]);
 
     // Cross-section interior maps only rebuild when sponge or filling flavor changes

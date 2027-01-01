@@ -1748,72 +1748,239 @@ export function buildTierDripGroup(
   const group = new THREE.Group();
   const isMetallic = dripStyle === 'Metallic Ribbon';
   const isThick = dripStyle === 'Thick Ganache';
+  const isSliced = skipStart !== undefined && skipEnd !== undefined;
 
-  const poolRadius = radius * 1.008;
-  const collarY = height - 0.012;
-  const segs = 72;
-  const ringPts: THREE.Vector3[] = [];
-  const tubeR = isMetallic ? 0.036 : isThick ? 0.068 : 0.052;
+  const isInSkipZone = (theta: number, pad = 0.035): boolean => {
+    if (!isSliced || skipStart === undefined || skipEnd === undefined) return false;
+    const norm = (((theta - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const span = (((skipEnd - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    return norm > pad && norm < span - pad;
+  };
 
-  for (let i = 0; i <= segs; i++) {
-    const theta = (i / segs) * Math.PI * 2;
-    if (skipStart !== undefined && skipEnd !== undefined) {
-      const norm = (((theta - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      const span = (((skipEnd - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      if (norm > 0.025 && norm < span - 0.025) {
-        if (ringPts.length > 2) {
-          const curve = new THREE.CatmullRomCurve3(ringPts);
-          group.add(
-            new THREE.Mesh(
-              new THREE.TubeGeometry(curve, Math.max(12, ringPts.length), tubeR, 10, false),
-              dripMaterial
-            )
-          );
-        }
-        ringPts.length = 0;
-        continue;
+  // Match tier body bevel & subtle artisanal swell from createTierBodyGeometry
+  const tierBevel =
+    shape === 'Round' && !isSliced
+      ? Math.min(0.085, height * 0.095)
+      : !isSliced
+        ? Math.min(0.072, height * 0.082)
+        : 0;
+
+  // Multi-harmonic organic wave used for both the pouring skirt and varied drip lengths (18%–62%)
+  const sampleDripWave = (theta: number): number => {
+    const h =
+      0.5 +
+      0.24 * Math.sin(theta * 3 + 0.45) +
+      0.16 * Math.cos(theta * 5 + 1.4) +
+      0.1 * Math.sin(theta * 7 + 2.65);
+    return Math.max(0, Math.min(1, h));
+  };
+
+  const poolLipOverhang = isMetallic ? 0.014 : isThick ? 0.022 : 0.017;
+  const poolThickness = isMetallic ? 0.03 : isThick ? 0.044 : 0.038;
+  const skirtDrop = isMetallic ? 0.055 : isThick ? 0.092 : 0.076;
+
+  // === 1. SEAMLESS BEVELED TOP GANACHE POOL CAP ===
+  if (shape === 'Round' && !isSliced) {
+    // High-resolution LatheGeometry pool flowing flush across the top crown and curving over the bevel
+    const outerLipR = radius + poolLipOverhang;
+    const poolTopY = height + poolThickness;
+    const lipCenterY = height - tierBevel * 0.25;
+    const skirtBottomY = Math.max(height * 0.65, height - tierBevel - skirtDrop);
+
+    const pts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, poolTopY),
+      new THREE.Vector2(radius * 0.46, poolTopY - 0.002),
+      new THREE.Vector2(radius - tierBevel * 0.92, poolTopY - 0.005),
+    ];
+
+    // Lush rounded pouring shoulder rolling smoothly over the cake top edge
+    const shoulderSteps = 10;
+    for (let i = 0; i <= shoulderSteps; i++) {
+      const a = (i / shoulderSteps) * (Math.PI / 2);
+      const rStart = radius - tierBevel * 0.92;
+      const rx = outerLipR - rStart;
+      const ry = poolTopY - 0.005 - lipCenterY;
+      pts.push(
+        new THREE.Vector2(
+          rStart + Math.sin(a) * rx,
+          lipCenterY + Math.cos(a) * ry
+        )
+      );
+    }
+
+    // Smooth vertical pouring apron clinging to radius + 0.008 with subtle rounded bottom tuck
+    const apronMidY = (lipCenterY + skirtBottomY) * 0.5;
+    pts.push(new THREE.Vector2(outerLipR - 0.003, apronMidY));
+    pts.push(new THREE.Vector2(radius + 0.009, skirtBottomY + 0.016));
+    pts.push(new THREE.Vector2(radius + 0.001, skirtBottomY + 0.004));
+    // Tucked inside cake wall so bottom edge is watertight with zero gap
+    pts.push(new THREE.Vector2(radius * 0.985, skirtBottomY));
+
+    const capGeo = new THREE.LatheGeometry(pts, 96);
+
+    // Gently undulate the lower apron edge so the pool flows seamlessly into the varied drip streams
+    const pos = capGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const dist = Math.hypot(x, z);
+      if (dist > radius * 0.94 && y < lipCenterY) {
+        const theta = Math.atan2(z, x);
+        const dropFactor = Math.max(0, Math.min(1, (lipCenterY - y) / Math.max(0.01, lipCenterY - skirtBottomY)));
+        const apronWave = (sampleDripWave(theta) - 0.35) * (isThick ? 0.048 : 0.036);
+        pos.setY(i, y - apronWave * dropFactor);
       }
     }
-    const p = sampleCakePerimeter(shape, poolRadius, theta);
-    ringPts.push(new THREE.Vector3(p.x, collarY - Math.sin(theta * 5) * 0.006, p.z));
-  }
+    pos.needsUpdate = true;
+    capGeo.computeVertexNormals();
 
-  if (ringPts.length > 2) {
-    const isClosed = skipStart === undefined;
-    const curve = new THREE.CatmullRomCurve3(ringPts, isClosed);
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 80, tubeR, 10, isClosed), dripMaterial));
-  }
+    const capMesh = new THREE.Mesh(capGeo, dripMaterial);
+    capMesh.name = 'ganache-pool-cap';
+    capMesh.castShadow = true;
+    capMesh.receiveShadow = true;
+    group.add(capMesh);
+  } else {
+    // Heart, Square, Hexagon, or Sliced Round: solid beveled footprint cap sitting flush on top
+    const angleStart = isSliced && skipEnd !== undefined ? skipEnd : 0;
+    const angleSweep =
+      isSliced && skipStart !== undefined && skipEnd !== undefined
+        ? Math.PI * 2 - ((((skipEnd - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2))
+        : Math.PI * 2;
 
-  const rScale = isThick ? 1.24 : isMetallic ? 0.78 : 1.0;
-  const dripProfile = [
-    new THREE.Vector2(0.001, 0.0),
-    new THREE.Vector2(0.068 * rScale, -0.02),
-    new THREE.Vector2(0.044 * rScale, -0.18),
-    new THREE.Vector2(0.036 * rScale, -0.46),
-    new THREE.Vector2(0.056 * rScale, -0.78),
-    new THREE.Vector2(0.066 * rScale, -0.9),
-    new THREE.Vector2(0.046 * rScale, -0.97),
-    new THREE.Vector2(0.001, -1.0),
-  ];
-  const dripGeo = new THREE.LatheGeometry(dripProfile, 14);
-  const count = isThick ? 30 : 28;
-  for (let i = 0; i < count; i++) {
-    const theta = (i / count) * Math.PI * 2 + Math.sin(i * 1.7) * 0.045;
-    if (skipStart !== undefined && skipEnd !== undefined) {
-      const norm = (((theta - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      const span = (((skipEnd - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      if (norm > 0.025 && norm < span - 0.025) continue;
+    const capBevel = isSliced ? 0.008 : isThick ? 0.032 : isMetallic ? 0.022 : 0.026;
+    const capRadius = isSliced
+      ? radius + 0.004
+      : Math.max(0.15, radius + poolLipOverhang - capBevel * 0.72);
+    const footShape = buildCakeFootprintShape(shape, capRadius, angleStart, angleSweep, 96);
+    const capGeo = new THREE.ExtrudeGeometry(footShape, {
+      depth: isSliced ? poolThickness : Math.max(0.014, poolThickness - capBevel * 0.65),
+      bevelEnabled: true,
+      bevelThickness: capBevel,
+      bevelSize: isSliced ? 0.004 : capBevel * 0.78,
+      bevelSegments: 8,
+      curveSegments: 32,
+    });
+    capGeo.rotateX(-Math.PI / 2);
+    // Offset cleanly above cake crown to eliminate any coplanar Z-fighting
+    capGeo.translate(0, isSliced ? height + 0.004 : height - capBevel * 0.28, 0);
+    capGeo.computeVertexNormals();
+
+    const capMesh = new THREE.Mesh(capGeo, dripMaterial);
+    capMesh.name = 'ganache-pool-cap';
+    capMesh.castShadow = true;
+    capMesh.receiveShadow = true;
+    group.add(capMesh);
+
+    // Smooth glossy lip collar hugging the outer rim so vertical rivulets merge effortlessly into the cap
+    const collarSegs = 88;
+    const collarR = isThick ? 0.038 : isMetallic ? 0.024 : 0.031;
+    const collarPts: THREE.Vector3[] = [];
+    const flushCollar = (closed: boolean) => {
+      if (collarPts.length > 2) {
+        const curve = new THREE.CatmullRomCurve3(collarPts, closed);
+        const tubeGeo = new THREE.TubeGeometry(curve, Math.max(24, collarPts.length), collarR, 14, closed);
+        const tubeMesh = new THREE.Mesh(tubeGeo, dripMaterial);
+        tubeMesh.receiveShadow = true;
+        group.add(tubeMesh);
+      }
+      collarPts.length = 0;
+    };
+
+    for (let i = 0; i <= collarSegs; i++) {
+      const theta = (i / collarSegs) * Math.PI * 2;
+      if (isInSkipZone(theta, 0.04)) {
+        flushCollar(false);
+        continue;
+      }
+      const p = sampleCakePerimeter(shape, radius + 0.006, theta);
+      const yWave = (sampleDripWave(theta) - 0.5) * 0.012;
+      collarPts.push(new THREE.Vector3(p.x, height - 0.006 + yWave, p.z));
     }
-    const wave = Math.sin(i * 2.4 + 0.6) * 0.35 + Math.cos(i * 1.3 + 2.1) * 0.25 + 0.5;
-    const dripLen = Math.min(height * 0.68, 0.14 + Math.max(0.05, wave) * 0.42);
-    const widthJitter = 0.85 + (i % 4) * 0.1;
-    const p = sampleCakePerimeter(shape, radius * 1.006, theta);
-    const drop = new THREE.Mesh(dripGeo, dripMaterial);
-    drop.scale.set(widthJitter, dripLen, 0.56);
-    drop.position.set(p.x + p.nx * 0.012, height - 0.005, p.z + p.nz * 0.012);
-    drop.rotation.y = -Math.atan2(p.nz, p.nx) + Math.PI / 2;
-    group.add(drop);
+    flushCollar(!isSliced);
   }
+
+  // === 2. SMOOTH VARIED-LENGTH TEARDROP RIVULETS (26–30 STREAMS) ===
+  const count = isThick ? 30 : isMetallic ? 26 : 28;
+  const radiusScale = Math.max(0.74, Math.min(1.18, radius / 1.15));
+  const baseStreamR = (isThick ? 0.035 : isMetallic ? 0.021 : 0.028) * radiusScale;
+
+  // Shared high-segment geometries for silky softbox specular reflections & low GC overhead
+  const neckProfile = [
+    new THREE.Vector2(0.001, 0.52),
+    new THREE.Vector2(2.05, 0.52),
+    new THREE.Vector2(1.62, 0.24),
+    new THREE.Vector2(1.24, -0.05),
+    new THREE.Vector2(1.04, -0.32),
+    new THREE.Vector2(0.98, -0.52),
+    new THREE.Vector2(0.001, -0.52),
+  ];
+  const neckGeo = new THREE.LatheGeometry(neckProfile, 22);
+  const shaftGeo = new THREE.CylinderGeometry(0.98, 1.04, 1.0, 22, 1, false);
+  const bulbGeo = new THREE.SphereGeometry(1.0, 22, 18);
+
+  const wallOffset = 0.008;
+  const streamStartY = height - Math.min(tierBevel * 0.42, 0.026);
+
+  for (let i = 0; i < count; i++) {
+    // Organic non-uniform perimeter spacing
+    const theta = (i / count) * Math.PI * 2 + Math.sin(i * 2.31 + 0.7) * 0.028;
+    if (isInSkipZone(theta, 0.055)) continue;
+
+    // Smooth harmonic variation between 18% and 62% of tier height
+    const w = sampleDripWave(theta);
+    const localJitter = 0.06 * Math.sin(i * 3.7 + 1.1);
+    const dripRatio = Math.max(0.18, Math.min(0.62, 0.18 + w * 0.44 + localJitter));
+    const totalLen = Math.max(0.14, height * dripRatio);
+
+    // Subtle organic thickness variance: longer drops pool slightly plumper at the tip
+    const thickFactor = 0.86 + (i % 3) * 0.09 + w * 0.12;
+    const streamR = baseStreamR * thickFactor;
+    const bulbRx = streamR * 1.24;
+    const bulbRy = streamR * 1.38;
+    const bulbRz = streamR * 1.08;
+
+    const neckH = Math.min(totalLen * 0.38, streamR * 2.9);
+    const shaftLen = Math.max(0.04, totalLen - bulbRy * 0.55);
+    const bulbY = streamStartY - shaftLen;
+
+    // Hug the cake wall cleanly (radius + 0.008) with outward normal orientation
+    const p = sampleCakePerimeter(shape, radius, theta);
+    const streamX = p.x + p.nx * wallOffset;
+    const streamZ = p.z + p.nz * wallOffset;
+    const yaw = -Math.atan2(p.nz, p.nx) + Math.PI / 2;
+
+    const rivulet = new THREE.Group();
+    rivulet.position.set(streamX, 0, streamZ);
+    rivulet.rotation.y = yaw;
+
+    // Concave flared pouring neck tucked cleanly into the top ganache lip
+    const neckMesh = new THREE.Mesh(neckGeo, dripMaterial);
+    neckMesh.scale.set(streamR, neckH, streamR * 0.88);
+    neckMesh.position.set(0, streamStartY - neckH * 0.38, 0);
+    neckMesh.castShadow = true;
+    neckMesh.receiveShadow = true;
+    rivulet.add(neckMesh);
+
+    // Rounded vertical cylindrical drip column hugging the wall
+    const shaftMesh = new THREE.Mesh(shaftGeo, dripMaterial);
+    shaftMesh.scale.set(streamR, shaftLen, streamR * 0.88);
+    shaftMesh.position.set(0, streamStartY - shaftLen * 0.5, 0);
+    shaftMesh.castShadow = true;
+    shaftMesh.receiveShadow = true;
+    rivulet.add(shaftMesh);
+
+    // Plump, glossy spherical teardrop bulb catching softbox studio reflections
+    const bulbMesh = new THREE.Mesh(bulbGeo, dripMaterial);
+    bulbMesh.scale.set(bulbRx, bulbRy, bulbRz);
+    bulbMesh.position.set(0, bulbY, streamR * 0.1);
+    bulbMesh.castShadow = true;
+    bulbMesh.receiveShadow = true;
+    rivulet.add(bulbMesh);
+
+    group.add(rivulet);
+  }
+
   return group;
 }
 
