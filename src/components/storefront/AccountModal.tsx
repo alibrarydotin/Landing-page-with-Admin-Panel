@@ -57,10 +57,14 @@ import {
 import {
   deleteUserExhibitionPass,
   encodeExhibitionQrPayload,
+  expirePassOtpInCloud,
+  GATE_OTP_TTL_MS,
+  getPassOtpRemainingMs,
   isPassOtpActive,
   isPassStatusCheckedIn,
   isPassStatusConfirmed,
   isPassVerifiedFlagActive,
+  markOtpKeyExpired,
   readStoredMyPassIds,
   subscribeUserExhibitionPasses,
 } from '../../services/exhibitionPassService';
@@ -215,6 +219,7 @@ export function AccountModal({
   const wasOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);
   const zoomCakeRef = useRef(zoomCake);
+  const expiredOtpCleanupKeysRef = useRef<Set<string>>(new Set());
   onCloseRef.current = onClose;
   zoomCakeRef.current = zoomCake;
 
@@ -366,6 +371,35 @@ export function AccountModal({
     const t = window.setInterval(() => setLiveFlagTickMs(Date.now()), 30_000);
     return () => window.clearInterval(t);
   }, [open]);
+
+  const hasRequestedGateOtp = useMemo(
+    () => myExhibitionPasses.some((p) => p.scanStatus === 'otp_requested' && (p.activeOtp || p.gateOtp)),
+    [myExhibitionPasses]
+  );
+
+  // Synced 250ms countdown tick & automatic 18s expiry cleanup driven strictly by Firestore otpExpiresAt
+  useEffect(() => {
+    if (!open || !hasRequestedGateOtp) return;
+    const syncAndExpire = () => {
+      const now = Date.now();
+      setLiveFlagTickMs(now);
+      myExhibitionPasses.forEach((p) => {
+        if (p.scanStatus !== 'otp_requested') return;
+        const code = p.activeOtp || p.gateOtp;
+        if (!code) return;
+        if (isPassOtpActive(p, now)) return;
+        const staleKey = `${p.passId}:${code}:${p.otpGeneratedAtMs || ''}:${p.otpExpiresAt || ''}`;
+        markOtpKeyExpired(staleKey);
+        if (!expiredOtpCleanupKeysRef.current.has(staleKey)) {
+          expiredOtpCleanupKeysRef.current.add(staleKey);
+          void expirePassOtpInCloud(p.passId, myExhibitionPasses);
+        }
+      });
+    };
+    syncAndExpire();
+    const intervalId = window.setInterval(syncAndExpire, 250);
+    return () => window.clearInterval(intervalId);
+  }, [open, hasRequestedGateOtp, myExhibitionPasses]);
 
   useEffect(() => {
     if (!open) return;
@@ -1209,6 +1243,15 @@ export function AccountModal({
                 myExhibitionPasses.map((pass) => {
                   const flagActive = isPassVerifiedFlagActive(pass, liveFlagTickMs);
                   const otpLive = isPassOtpActive(pass, liveFlagTickMs);
+                  const otpCode = pass.activeOtp || pass.gateOtp || '';
+                  const otpRemainingMs = otpLive ? getPassOtpRemainingMs(pass, liveFlagTickMs) : 0;
+                  const otpRemainingSec =
+                    otpRemainingMs <= 0 ? 0 : Math.min(18, Math.ceil(otpRemainingMs / 1000));
+                  const otpProgressPct = Math.max(
+                    0,
+                    Math.min(100, (otpRemainingMs / GATE_OTP_TTL_MS) * 100)
+                  );
+                  const otpUrgent = otpRemainingSec <= 5;
                   const organizerConfirmed =
                     isPassStatusConfirmed(pass.status) || isPassStatusCheckedIn(pass.status);
                   const checkedIn = isPassStatusCheckedIn(pass.status) || pass.scanStatus === 'verified';
@@ -1285,7 +1328,7 @@ export function AccountModal({
                         )}
 
                         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
-                          <div className="flex flex-col items-center gap-2 shrink-0 w-full sm:w-auto">
+                          <div className="flex flex-col items-center gap-2.5 shrink-0 w-full sm:w-[248px]">
                             <ExhibitionQrCode
                               value={encodeExhibitionQrPayload(pass)}
                               qrDataUrl={pass.qrDataUrl}
@@ -1296,30 +1339,66 @@ export function AccountModal({
                               <QrCode className="w-3.5 h-3.5 text-[#A5374F]" />
                               <span>{pass.passId}</span>
                             </span>
-                            {otpLive && (
-                              <div className="w-full max-w-[260px] rounded-xl bg-gradient-to-br from-emerald-50 via-[#FFF8E1] to-amber-50 border-2 border-emerald-500 p-3 text-center shadow-[0_0_22px_rgba(16,185,129,0.28)]">
-                                <p className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-emerald-800 flex items-center justify-center gap-1.5">
-                                  <KeyRound className="w-3.5 h-3.5 text-amber-600" />
-                                  <span>Live Gate OTP</span>
-                                </p>
-                                <p className="font-mono text-2xl font-bold tracking-[0.35em] text-[#1D1B17] mt-1 tabular-nums select-all">
-                                  {pass.activeOtp}
-                                </p>
-                                <p className="text-[10.5px] text-emerald-900/90 mt-1 leading-snug">
-                                  Share this 6-digit OTP with the Exhibition Gate Admin to confirm entry
-                                </p>
-                              </div>
-                            )}
-                          </div>
 
-                          <div className="flex-1 w-full min-w-0 flex flex-col gap-3">
-                            {!otpLive && (
-                              <div className="rounded-xl bg-[#FAF6F0] border border-[#E6D7C8] px-3.5 py-2.5 text-xs text-[#52443D]">
+                            {/* Inline Gate Verification State Directly Below QR Code (PC & Mobile Sync) */}
+                            {otpLive ? (
+                              <div className="w-full max-w-[300px] sm:max-w-none rounded-2xl bg-gradient-to-b from-[#FFF9EE] via-[#FFF4DD] to-[#F7E6C4] border-2 border-[#C98E40] p-3.5 shadow-[0_8px_24px_rgba(160,104,28,0.16)] transition-all duration-300">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[#7A4B1A]">
+                                    <KeyRound className="w-3 h-3 shrink-0 text-[#B87A24]" />
+                                    <span>Live Gate OTP</span>
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold tabular-nums border transition-colors ${
+                                      otpUrgent
+                                        ? 'bg-red-100 border-red-300 text-red-700'
+                                        : 'bg-[#411902] border-[#C98E40]/60 text-[#F5D8A8]'
+                                    }`}
+                                  >
+                                    <Clock className="w-2.5 h-2.5 shrink-0" />
+                                    <span>{otpRemainingSec}s</span>
+                                  </span>
+                                </div>
+
+                                <p className="mt-2.5 text-center font-mono text-[26px] leading-none font-extrabold text-[#2C160C] tabular-nums tracking-[0.12em] select-all">
+                                  {otpCode.split('').join(' ')}
+                                </p>
+
+                                <div className="mt-3 space-y-1.5">
+                                  <div className="w-full h-1.5 rounded-full bg-[#C98E40]/20 overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-200 ease-linear ${
+                                        otpUrgent
+                                          ? 'bg-gradient-to-r from-[#C2410C] to-[#DC2626]'
+                                          : 'bg-gradient-to-r from-[#B87A24] via-[#D4A359] to-[#E6B980]'
+                                      }`}
+                                      style={{ width: `${otpProgressPct}%` }}
+                                    />
+                                  </div>
+                                  <p
+                                    className={`text-center text-[10.5px] font-semibold leading-tight transition-colors ${
+                                      otpUrgent ? 'text-[#B91C1C]' : 'text-[#6D471F]'
+                                    }`}
+                                  >
+                                    Valid for 18s • Read to Gate Admin
+                                  </p>
+                                </div>
+                              </div>
+                            ) : checkedIn || flagActive ? (
+                              <div className="w-full max-w-[300px] sm:max-w-none rounded-xl bg-emerald-50 border border-emerald-300 px-3.5 py-2.5 flex items-center justify-center gap-1.5 text-xs font-bold text-[#1E6B43] shadow-xs transition-all duration-300">
+                                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                                <span>Entry Verified</span>
+                              </div>
+                            ) : (
+                              <div className="w-full max-w-[300px] sm:max-w-none rounded-xl bg-[#FAF6F0] border border-[#E6D7C8] px-3.5 py-2.5 text-center text-[11.5px] leading-relaxed text-[#52443D] transition-all duration-300">
                                 Show this QR code at the exhibition gate. Once scanned by our team,
                                 your live <strong>6-digit numeric OTP</strong> will appear right
                                 below your QR automatically.
                               </div>
                             )}
+                          </div>
+
+                          <div className="flex-1 w-full min-w-0 flex flex-col gap-3">
 
                             <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
                               <div>
