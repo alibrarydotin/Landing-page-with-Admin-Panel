@@ -1509,6 +1509,8 @@ export interface LockedCakeDesign {
   inscriptionStyle: 'Royal Script' | 'Classic Serif' | 'Modern Clean';
   referenceImageUrl?: string;
   referenceImageName?: string;
+  snapshotDataUrl?: string;
+  toppings3D?: Array<{ id: string; label: string; tierIndex: number }>;
   dietaryPreference: string;
   eventDate: string;
   eventSlot: string;

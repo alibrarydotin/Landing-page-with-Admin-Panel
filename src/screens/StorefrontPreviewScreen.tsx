@@ -977,19 +977,30 @@ export function StorefrontPreviewScreen({
       .map((m) => `${m.name} (${m.brandName})`)
       .slice(0, 4)
       .join(' · ');
+    const toppings3DSummary =
+      design.toppings3D && design.toppings3D.length > 0
+        ? Object.entries(
+            design.toppings3D.reduce<Record<string, number>>((acc, t) => {
+              acc[t.label] = (acc[t.label] || 0) + 1;
+              return acc;
+            }, {})
+          )
+            .map(([label, count]) => `${count}× ${label}`)
+            .join(', ')
+        : '';
     handleAddConfiguredCartItem({
       cartItemId: `custom-cake::${design.lockCode}`,
       menuItemId: `cake-${design.lockCode}`,
-      name: `Custom Cake · ${design.title}`,
+      name: `Custom 3D Cake · ${design.title}`,
       category: 'Bespoke Cakes',
-      image: design.referenceImageUrl,
+      image: design.snapshotDataUrl || design.referenceImageUrl,
       basePrice: design.estimatedTotal,
       selectedVariant: {
         label: `${design.weightKg}kg · ${design.tiers}-Tier · ${design.shape}`,
         priceDelta: 0,
       },
       selectedAddons: [],
-      giftNote: `Name: "${design.inscriptionText}" (${design.inscriptionStyle}) · Frosting: ${design.frostingColorHex.toUpperCase()} · Top Accent: ${(design.topAccentColorHex || design.accentColorHex).toUpperCase()} · Bottom Pipe: ${(design.bottomAccentColorHex || design.accentColorHex).toUpperCase()} · Drip: ${design.dripPlacement || 'Top Tier Only'} (${design.dripStyle || 'Classic Glossy'}) · Top Crown: ${design.topBorderStyle || 'Pearls'} · Bottom Border: ${design.bottomBorderStyle || 'Pearl Beading'} · Texture: ${design.sideTexture || 'Smooth Velvet'} · Finish: ${design.surfaceFinish || 'Matte Satin'} · Garnish: ${design.garnishScatter || 'None'} · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
+      giftNote: `Name: "${design.inscriptionText}" (${design.inscriptionStyle}) · Frosting: ${design.frostingColorHex.toUpperCase()} · Top Accent: ${(design.topAccentColorHex || design.accentColorHex).toUpperCase()} · Bottom Pipe: ${(design.bottomAccentColorHex || design.accentColorHex).toUpperCase()} · Drip: ${design.dripPlacement || 'Top Tier Only'} (${design.dripStyle || 'Classic Glossy'}) · Top Crown: ${design.topBorderStyle || 'Pearls'} · Bottom Border: ${design.bottomBorderStyle || 'Pearl Beading'} · Texture: ${design.sideTexture || 'Smooth Velvet'} · Finish: ${design.surfaceFinish || 'Matte Satin'}${toppings3DSummary ? ` · 3D Toppings: ${toppings3DSummary}` : ''} · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
       qty: 1,
       unitPrice: design.estimatedTotal,
       kind: 'custom-cake',
@@ -1990,19 +2001,21 @@ export function StorefrontPreviewScreen({
         ) : null}
       </main>
 
-      <StorefrontFooter
-        settings={settings}
-        outlets={outlets}
-        seoSocial={seoSocial}
-        onNavigateRoute={navigateRoute}
-        onNavigateSection={(sec) => {
-          setStorefrontSection(sec);
-          navigateRoute(mapLegacySectionToRoute(sec));
-        }}
-        onJumpToMap={() => navigateRoute('contact')}
-        onOpenAccount={() => setAccountOpen(true)}
-        onBrandCopyrightTap={handleFooterBrandTap}
-      />
+      {activeRoute !== 'cake-studio' && (
+        <StorefrontFooter
+          settings={settings}
+          outlets={outlets}
+          seoSocial={seoSocial}
+          onNavigateRoute={navigateRoute}
+          onNavigateSection={(sec) => {
+            setStorefrontSection(sec);
+            navigateRoute(mapLegacySectionToRoute(sec));
+          }}
+          onJumpToMap={() => navigateRoute('contact')}
+          onOpenAccount={() => setAccountOpen(true)}
+          onBrandCopyrightTap={handleFooterBrandTap}
+        />
+      )}
 
       {/* Global Overlays */}
       <ProductModal

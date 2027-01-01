@@ -4671,7 +4671,7 @@ export function BulkEventsScreen() {
                   const file = e.dataTransfer?.files?.[0];
                   if (file) await processDecorImageFile(file);
                 }}
-                className={`rounded-lg border-2 border-dashed p-3 flex flex-wrap items-center gap-gutter-md transition-colors ${
+                className={`rounded-lg border-2 border-dashed p-3 flex flex-col sm:flex-row sm:items-center gap-gutter-md w-full min-w-0 transition-colors ${
                   isDraggingDecorPhoto
                     ? 'border-light-primary bg-light-secondary-container/35'
                     : 'border-light-outline-variant bg-light-surface-container-low/60'
@@ -4686,12 +4686,12 @@ export function BulkEventsScreen() {
                     </div>
                   )}
                 </div>
-                <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
+                <div className="flex flex-col gap-1.5 w-full sm:flex-1 min-w-0 max-w-full">
                   <button
                     type="button"
                     disabled={uploadingDecorPhoto}
                     onClick={() => decorFileRef.current?.click()}
-                    className="self-start px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer disabled:opacity-60"
+                    className="self-start max-w-full px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm cursor-pointer disabled:opacity-60"
                   >
                     {uploadingDecorPhoto
                       ? 'Uploading to ImageKit Cloud...'
@@ -4701,7 +4701,7 @@ export function BulkEventsScreen() {
                           ? 'Drag & Drop or Change Photo'
                           : 'Drag & Drop or Upload PNG / JPEG'}
                   </button>
-                  <span className="text-[10px] text-light-on-surface-variant">
+                  <span className="text-[10px] text-light-on-surface-variant break-words">
                     PC Drag &amp; Drop uploads directly to ImageKit Cloud (HTTPS URL saved).
                   </span>
                   <div className="flex flex-wrap gap-1">

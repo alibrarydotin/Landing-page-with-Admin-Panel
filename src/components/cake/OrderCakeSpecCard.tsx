@@ -98,17 +98,17 @@ export function OrderCakeSpecCard({
         } flex flex-col gap-2.5`}
       >
         <div className="flex items-start gap-2.5">
-          {spec.referenceImageUrl ? (
+          {(spec.snapshotDataUrl || spec.referenceImageUrl) ? (
             <button
               type="button"
               onClick={() => setZoomOpen(true)}
-              title="Click to inspect full uploaded cake photo"
-              className={`relative rounded-lg overflow-hidden border border-[#D7C2B9] bg-white shrink-0 group cursor-pointer ${
+              title="Click to inspect full cake preview"
+              className={`relative rounded-lg overflow-hidden border border-[#D7C2B9] bg-[#f6ede1] shrink-0 group cursor-pointer ${
                 compact ? 'w-16 h-16' : 'w-20 h-20'
               }`}
             >
               <img
-                src={spec.referenceImageUrl}
+                src={spec.snapshotDataUrl || spec.referenceImageUrl}
                 alt={spec.title}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
@@ -134,13 +134,13 @@ export function OrderCakeSpecCard({
                 <Sparkles className="w-2.5 h-2.5" />
                 {spec.lockCode}
               </span>
-              {spec.referenceImageUrl && (
+              {(spec.snapshotDataUrl || spec.referenceImageUrl) && (
                 <button
                   type="button"
                   onClick={() => setZoomOpen(true)}
                   className="text-[10.5px] font-semibold text-[#A5374F] hover:underline cursor-pointer"
                 >
-                  View Photo
+                  View Preview
                 </button>
               )}
             </div>
@@ -221,6 +221,22 @@ export function OrderCakeSpecCard({
             <strong className="text-[#411902]">Garnish:</strong> {spec.garnishScatter || 'None'}
           </p>
         </div>
+
+        {spec.toppings3D && spec.toppings3D.length > 0 && (
+          <div className="rounded-lg bg-white border border-[#E6D5C3] px-2.5 py-2 text-[10.5px] text-[#52443D]">
+            <strong className="text-[#411902]">3D Dropped Toppings ({spec.toppings3D.length}): </strong>
+            <span>
+              {Object.entries(
+                spec.toppings3D.reduce<Record<string, number>>((acc, t) => {
+                  acc[t.label] = (acc[t.label] || 0) + 1;
+                  return acc;
+                }, {})
+              )
+                .map(([label, count]) => `${count}× ${label}`)
+                .join(' · ')}
+            </span>
+          </div>
+        )}
 
         {!compact && spec.materialsSnapshot && spec.materialsSnapshot.length > 0 && (
           <div className="rounded-lg bg-white border border-[#E6D5C3] px-2.5 py-2 text-[10.5px] text-[#52443D]">
@@ -303,7 +319,7 @@ export function OrderCakeSpecCard({
             >
               <div className="relative h-[52vh] max-h-[480px] bg-[#F9F3EB] shrink-0">
                 <img
-                  src={spec.referenceImageUrl}
+                  src={spec.snapshotDataUrl || spec.referenceImageUrl}
                   alt={spec.title}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
