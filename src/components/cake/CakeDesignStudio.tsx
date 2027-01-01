@@ -1549,18 +1549,38 @@ export function CakeDesignStudio({
             )}
           </div>
 
-          {/* Inline Error Banner if AI Render fails */}
+          {/* Inline Notice Banner if AI Render hits quota or fails */}
           {aiRenderError && !aiRenderBusy && (
-            <div className="absolute top-14 inset-x-3 z-20 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#4A1215]/95 border border-[#F87171]/40 text-[#FEE2E2] text-[11px] shadow-md">
-              <span className="min-w-0 break-words">{aiRenderError}</span>
-              <button
-                type="button"
-                onClick={() => setAiRenderError(null)}
-                aria-label="Dismiss render error"
-                className="p-1 rounded-full hover:bg-white/10 shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            <div className="absolute top-14 inset-x-3 z-20 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#2C150D]/95 border border-[#D4AF37]/50 text-[#FFF5E4] text-[11px] shadow-md">
+              <span className="min-w-0 flex-1 break-words leading-snug">{aiRenderError}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const snap = stageRef.current?.captureSnapshot();
+                    if (snap) {
+                      setAiRenderCloudUrl('');
+                      setAiRenderDataUrl(snap);
+                      setAiRenderSummary(`${tiers}-Tier ${shape} · ${weightKg} kg (3D Studio Capture)`);
+                      setReferenceImageUrl(snap);
+                      setStageViewMode('photo');
+                      setAiRenderError(null);
+                      onNotify?.('Captured 3D studio snapshot for your order preview!');
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E8C868] text-[#231207] text-[10.5px] font-bold cursor-pointer whitespace-nowrap"
+                >
+                  Use 3D Snapshot
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiRenderError(null)}
+                  aria-label="Dismiss render notice"
+                  className="p-1 rounded-full hover:bg-white/10 shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
 

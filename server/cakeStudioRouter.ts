@@ -369,33 +369,41 @@ export function createCakeStudioRouter(): Router {
           (err as { status?: number; code?: number })?.code ||
           500;
 
-        console.error('[cake-studio/render-photo] Gemini error:', status, message);
-
-        if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(message)) {
+        if (status === 429 || /RESOURCE_EXHAUSTED|quota|limit:\s*0/i.test(message)) {
+          console.warn('[cake-studio/render-photo] Gemini quota limit:', status, message);
+          const isZeroFreeTier = /limit:\s*0|free\s*tier/i.test(message);
           res.status(429).json({
             ok: false,
-            error:
-              'Image generation quota reached for the current API key. You can switch to a billing-enabled key in Settings > Secrets.',
+            code: isZeroFreeTier ? 'FREE_TIER_LIMIT' : 'RATE_LIMIT',
+            error: isZeroFreeTier
+              ? `Your current Gemini API key is on the Free Tier (0 image quota for ${model}). Attach a billing-enabled key in Settings > Secrets or upgrade your tier to enable live studio photo rendering.`
+              : 'Image generation quota reached for the current API key. Please wait a moment or switch to a billing-enabled key in Settings > Secrets.',
           });
           return;
         }
         if (status === 403 || status === 401 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(message)) {
+          console.warn('[cake-studio/render-photo] Gemini auth error:', status, message);
           res.status(403).json({
             ok: false,
+            code: 'AUTH_ERROR',
             error:
               'The configured Gemini API key does not have access to image generation. Please check GEMINI_API_KEY in Settings > Secrets.',
           });
           return;
         }
         if (status === 404 || /NOT_FOUND|not found/i.test(message)) {
+          console.warn('[cake-studio/render-photo] Gemini model not found:', status, message);
           res.status(404).json({
             ok: false,
+            code: 'MODEL_NOT_FOUND',
             error: `Image model "${model}" was not found for this API key. Please check Settings > Secrets.`,
           });
           return;
         }
+        console.error('[cake-studio/render-photo] Unexpected Gemini error:', status, message);
         res.status(502).json({
           ok: false,
+          code: 'UPSTREAM_ERROR',
           error: 'Could not render the studio photograph right now. Please try again.',
         });
       }
