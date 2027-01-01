@@ -39,6 +39,11 @@ import { resolveCustomPages } from '../../utils/customPages';
 import { getServiceControlByRoute } from '../../utils/serviceControls';
 import { getButtonInlineStyle, getHeaderStyles } from '../../utils/themeEffects';
 import { resolveAppBranding, resolveBrandCircleIconCandidates } from '../../utils/appBranding';
+import {
+  DARK_ESPRESSO_STATUS_BAR_COLOR,
+  DEFAULT_LIGHT_STATUS_BAR_COLOR,
+  setNativeStatusBarColor,
+} from '../../utils/statusBarTheme';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 
 interface StorefrontHeaderProps {
@@ -139,6 +144,9 @@ export function StorefrontHeader({
   onBackToThemeSettings,
 }: StorefrontHeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [drawerMounted, setDrawerMounted] = useState(false);
+  const [drawerVisible, setDrawerVisible] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -169,6 +177,51 @@ export function StorefrontHeader({
     storefrontAccount?.name?.trim().split(' ')[0] ||
     customerName?.trim().split(' ')[0] ||
     '';
+
+  // Smooth GPU slide-in / slide-out drawer lifecycle
+  useEffect(() => {
+    if (mobileMenuOpen) {
+      setDrawerMounted(true);
+      let innerRaf = 0;
+      const outerRaf = window.requestAnimationFrame(() => {
+        innerRaf = window.requestAnimationFrame(() => {
+          setDrawerVisible(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(outerRaf);
+        if (innerRaf) window.cancelAnimationFrame(innerRaf);
+      };
+    }
+    setDrawerVisible(false);
+    const timer = window.setTimeout(() => setDrawerMounted(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [mobileMenuOpen]);
+
+  // Sync Android theme-color & iOS status bar style dynamically
+  useEffect(() => {
+    if (mobileMenuOpen) {
+      setNativeStatusBarColor(DARK_ESPRESSO_STATUS_BAR_COLOR, 'black-translucent');
+    } else {
+      setNativeStatusBarColor(DEFAULT_LIGHT_STATUS_BAR_COLOR, 'default');
+    }
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      setNativeStatusBarColor(DEFAULT_LIGHT_STATUS_BAR_COLOR, 'default');
+    };
+  }, []);
+
+  // Subtle shadow on sticky top header when scrolled
+  useEffect(() => {
+    const onScroll = () => {
+      setIsScrolled(window.scrollY > 8);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -213,7 +266,12 @@ export function StorefrontHeader({
 
   return (
     <>
-    <header className={headerStyles.wrapperClass} style={headerStyles.inlineStyle}>
+    <header
+      className={`${headerStyles.wrapperClass} ${
+        isScrolled ? 'shadow-[0_4px_20px_-6px_rgba(44,24,16,0.14)]' : 'shadow-none'
+      }`}
+      style={headerStyles.inlineStyle}
+    >
       {/* ============================================================
           MOBILE TOP HEADER (< 768px) — COMPACT NATIVE APP BAR
           ============================================================ */}
@@ -569,23 +627,31 @@ export function StorefrontHeader({
       </div>
     </header>
 
-    {/* Full-Height Mobile / Tablet Slide-Over Drawer (prevents double scrollbars & z-index overlap) */}
-    {mobileMenuOpen && (
+    {/* Full-Height Mobile / Tablet Slide-Over Drawer (smooth GPU slide-in / slide-out) */}
+    {drawerMounted && (
       <div
-        className="lg:hidden fixed inset-0 z-[100] flex justify-end"
+        className={`lg:hidden fixed inset-0 z-[100] flex justify-end ${
+          drawerVisible ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
         role="dialog"
         aria-modal="true"
         aria-label="Mobile navigation menu"
       >
-        {/* Backdrop */}
+        {/* Smooth Fading Backdrop */}
         <div
-          className="absolute inset-0 bg-black/45 backdrop-blur-xs"
+          className={`absolute inset-0 bg-black/45 backdrop-blur-[2px] transition-opacity duration-300 ease-out ${
+            drawerVisible ? 'opacity-100' : 'opacity-0'
+          }`}
           onClick={() => setMobileMenuOpen(false)}
           aria-hidden="true"
         />
 
         {/* Slide-Over Panel */}
-        <div className="relative z-10 w-[82%] max-w-[310px] h-full bg-[#FDF9F3] border-l border-[#E6D5C3] shadow-2xl flex flex-col">
+        <div
+          className={`relative z-10 w-[82%] max-w-[310px] h-full bg-[#FDF9F3] border-l border-[#E6D5C3] shadow-2xl flex flex-col transform-gpu will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            drawerVisible ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
           {/* Compact Pinned Royal Velvet Brand Bar */}
           <div className="relative overflow-hidden bg-gradient-to-br from-[#2B0E14] via-[#3D151D] to-[#230B10] text-[#FAF3E8] px-3.5 pb-2.5 shrink-0 oms-safe-top">
             <div

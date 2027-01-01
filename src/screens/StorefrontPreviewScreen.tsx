@@ -1396,8 +1396,8 @@ export function StorefrontPreviewScreen({
     <div
       className={
         isPublic
-          ? `min-h-screen w-full overflow-x-hidden flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
-          : `rounded-none md:rounded-2xl border-0 md:border md:border-[#D7C2B9]/80 shadow-none md:shadow-sm overflow-x-hidden flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
+          ? `min-h-screen w-full overflow-x-clip flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
+          : `rounded-none md:rounded-2xl border-0 md:border md:border-[#D7C2B9]/80 shadow-none md:shadow-sm overflow-x-clip flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
       }
       style={rootStyle}
     >

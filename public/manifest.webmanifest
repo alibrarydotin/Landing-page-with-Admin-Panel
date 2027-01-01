@@ -7,8 +7,8 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "theme_color": "#24262e",
-  "background_color": "#24262e",
+  "theme_color": "#FFFFFF",
+  "background_color": "#FFFFFF",
   "categories": ["books", "food", "lifestyle", "shopping"],
   "icons": [
     {
