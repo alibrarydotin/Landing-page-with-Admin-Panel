@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   BookOpen,
   Building2,
   CakeSlice,
@@ -14,6 +15,7 @@ import {
   IceCreamCone,
   LayoutGrid,
   MapPin,
+  PackageCheck,
   PhoneCall,
   ShoppingBag,
   Sparkles,
@@ -836,6 +838,81 @@ export function StorefrontHeader({
               );
             })}
 
+            {/* Company & More Full-Width Navigation Rows */}
+            <div className="pt-3 mt-2 border-t border-[#E6D5C3]/70 space-y-0.5">
+              <p className="px-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#8A7265]">
+                Company &amp; More
+              </p>
+              {[
+                {
+                  route: 'about' as StorefrontRoute,
+                  label: 'About & Careers',
+                  subtitle: 'Our story, VIP leadership & hiring',
+                  icon: Building2,
+                },
+                {
+                  route: 'tracking' as StorefrontRoute,
+                  label: 'Track Order',
+                  subtitle: 'Live order status & updates',
+                  icon: PackageCheck,
+                },
+                {
+                  route: 'certifications' as StorefrontRoute,
+                  label: 'FSSAI & Awards',
+                  subtitle: 'Hygiene certificates & trust',
+                  icon: Award,
+                },
+              ].map((item) => {
+                const active = activeRoute === item.route;
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.route}
+                    type="button"
+                    onClick={() => handleNav(item.route)}
+                    className={`w-full py-2 px-2.5 rounded-xl flex items-center justify-between gap-2 transition-colors cursor-pointer text-left ${
+                      active
+                        ? 'bg-[#3B1D14] text-white shadow-xs'
+                        : 'text-[#2C1810] hover:bg-[#F5E9DC]/70'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <span
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          active
+                            ? 'bg-white/15 text-[#F5D8A8]'
+                            : 'bg-[#F5E9DC] text-[#5C3A2E]'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={`block font-semibold text-[14px] leading-tight truncate ${
+                            active ? 'text-white' : 'text-[#2C1810]'
+                          }`}
+                        >
+                          {item.label}
+                        </span>
+                        <span
+                          className={`block text-[10.5px] leading-snug truncate mt-0.5 ${
+                            active ? 'text-white/75' : 'text-[#8A7265]'
+                          }`}
+                        >
+                          {item.subtitle}
+                        </span>
+                      </span>
+                    </span>
+                    <ChevronRight
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? 'text-[#F5D8A8]' : 'text-[#B59D8F]'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Featured Showcase Cards */}
             <div className="pt-3 mt-2 border-t border-[#E6D5C3]/70 space-y-2 pb-1">
               <p className="px-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#8A7265]">
@@ -937,29 +1014,6 @@ export function StorefrontHeader({
                   Theme Settings
                 </button>
               )}
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleNav('about')}
-                  className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
-                >
-                  About &amp; Careers
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNav('tracking')}
-                  className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
-                >
-                  Track Order
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleNav('certifications')}
-                  className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
-                >
-                  FSSAI &amp; Awards
-                </button>
-              </div>
               <p className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#8A7265] text-center">
                 Open Daily · Renukoot
               </p>
