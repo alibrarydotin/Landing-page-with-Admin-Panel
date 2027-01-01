@@ -146,7 +146,9 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
     const engineRef = useRef<{
       rebuildCake: () => void;
       updatePlaque: () => void;
+      updateColorsInstant: () => void;
       updateColorsAndFinish: () => void;
+      updateCrossSection: () => void;
       syncToppings: () => void;
       updateEdiblePhoto: () => void;
       updateCrownTopper: () => void;
@@ -228,8 +230,15 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         0.1,
         60
       );
-      const defaultCamPos = new THREE.Vector3(0.55, 3.45, 7.65);
-      const defaultTarget = new THREE.Vector3(0, 1.15, 0);
+      const isInitialCompact =
+        container.clientWidth < 680 ||
+        container.clientWidth / Math.max(1, container.clientHeight) < 1.38;
+      const defaultCamPos = new THREE.Vector3(
+        isInitialCompact ? 0.45 : 0.55,
+        isInitialCompact ? 3.1 : 3.35,
+        isInitialCompact ? 9.85 : 8.05
+      );
+      const defaultTarget = new THREE.Vector3(0, isInitialCompact ? 0.88 : 0.96, 0);
       camera.position.copy(defaultCamPos);
 
       const controls = new OrbitControls(camera, renderer.domElement);
@@ -237,7 +246,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       controls.enableDamping = !isSoftwareGl;
       controls.dampingFactor = 0.065;
       controls.minDistance = 2.6;
-      controls.maxDistance = 10.8;
+      controls.maxDistance = 13.8;
       controls.minPolarAngle = 0.16;
       controls.maxPolarAngle = Math.PI * 0.488;
       controls.autoRotate = !isSoftwareGl && autoRotateRef.current;
@@ -600,17 +609,38 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       let stackPopScale = 1;
       let stackPopVel = 0;
       let builtGeometrySignature = '';
+      let activeFrostKey = '';
       let activeFrostMaps: {
         map: THREE.CanvasTexture | null;
         bumpMap: THREE.CanvasTexture;
         normalMap: THREE.CanvasTexture;
         roughnessMap: THREE.CanvasTexture;
       } | null = null;
+      const frostMapsCache = new Map<
+        string,
+        {
+          map: THREE.CanvasTexture | null;
+          bumpMap: THREE.CanvasTexture;
+          normalMap: THREE.CanvasTexture;
+          roughnessMap: THREE.CanvasTexture;
+        }
+      >();
+      let activeCrossKey = '';
       let activeCrossMaps: {
         map: THREE.CanvasTexture;
         bumpMap: THREE.CanvasTexture;
         roughnessMap: THREE.CanvasTexture;
       } | null = null;
+      const crossMapsCache = new Map<
+        string,
+        {
+          map: THREE.CanvasTexture;
+          bumpMap: THREE.CanvasTexture;
+          roughnessMap: THREE.CanvasTexture;
+        }
+      >();
+      const _whiteColor = new THREE.Color(0xffffff);
+      let userHasInteracted = false;
       const toppingAnims = new Map<string, ToppingAnimState>();
       let camGoalPos: THREE.Vector3 | null = null;
       let camGoalTarget: THREE.Vector3 | null = null;
@@ -697,9 +727,61 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         }
       };
 
-      const updateMaterials = () => {
+      const disposeFrostEntry = (entry: {
+        map: THREE.CanvasTexture | null;
+        bumpMap: THREE.CanvasTexture;
+        normalMap: THREE.CanvasTexture;
+        roughnessMap: THREE.CanvasTexture;
+      }) => {
+        if (entry.map) entry.map.dispose();
+        entry.bumpMap.dispose();
+        entry.normalMap.dispose();
+        entry.roughnessMap.dispose();
+      };
+
+      const disposeCrossEntry = (entry: {
+        map: THREE.CanvasTexture;
+        bumpMap: THREE.CanvasTexture;
+        roughnessMap: THREE.CanvasTexture;
+      }) => {
+        entry.map.dispose();
+        entry.bumpMap.dispose();
+        entry.roughnessMap.dispose();
+      };
+
+      const updateCrossSection = () => {
         const cfg = configRef.current;
-        dripMat.color.set(cfg.accentColorHex);
+        const key = `${cfg.spongeColorHex}::${cfg.fillingColorHex}::${cfg.frostingColorHex}`;
+        if (key === activeCrossKey && activeCrossMaps) return;
+        let entry = crossMapsCache.get(key);
+        if (!entry) {
+          if (crossMapsCache.size >= 10) {
+            const oldestKey = crossMapsCache.keys().next().value;
+            if (oldestKey) {
+              const old = crossMapsCache.get(oldestKey);
+              if (old) disposeCrossEntry(old);
+              crossMapsCache.delete(oldestKey);
+            }
+          }
+          entry = createCakeCrossSectionMaps(
+            cfg.spongeColorHex,
+            cfg.fillingColorHex,
+            cfg.frostingColorHex,
+            maxAniso
+          );
+          crossMapsCache.set(key, entry);
+        }
+        activeCrossKey = key;
+        activeCrossMaps = entry;
+        cutFaceMat.map = entry.map;
+        cutFaceMat.bumpMap = entry.bumpMap;
+        cutFaceMat.roughnessMap = entry.roughnessMap;
+      };
+
+      // Ultra-fast <1ms color update path (zero canvas regeneration, zero shader recompile)
+      const updateColorsInstant = () => {
+        const cfg = configRef.current;
+        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd9b34a : cfg.accentColorHex);
         ribbonMat.color.set(cfg.accentColorHex);
 
         const isGoldPipe =
@@ -711,28 +793,71 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         pipingMat.roughness = isGoldPipe ? 0.2 : 0.4;
         pipingMat.clearcoat = isGoldPipe ? 0.45 : 0.18;
 
-        // Synthesize paired high-resolution procedural PBR maps (map, bumpMap, normalMap, roughnessMap)
-        if (activeFrostMaps) {
-          if (activeFrostMaps.map) activeFrostMaps.map.dispose();
-          activeFrostMaps.bumpMap.dispose();
-          activeFrostMaps.normalMap.dispose();
-          activeFrostMaps.roughnessMap.dispose();
-          activeFrostMaps = null;
+        if (cfg.surfaceFinish === 'Artisanal Marble Ombre') {
+          updateMaterials();
+          return;
         }
-        activeFrostMaps = createFrostingPbrMaps(
-          cfg.surfaceFinish,
-          cfg.sideWrap,
-          maxAniso,
-          cfg.frostingColorHex,
-          cfg.accentColorHex
-        );
 
-        frostingMat.map = activeFrostMaps.map;
-        frostingMat.bumpMap = activeFrostMaps.bumpMap;
-        frostingMat.normalMap = activeFrostMaps.normalMap;
-        frostingMat.roughnessMap = activeFrostMaps.roughnessMap;
-        // roughness scalar MUST be 1.0 so roughnessMap encodes exact physical roughness directly
-        frostingMat.roughness = 1.0;
+        frostingMat.color.set(cfg.frostingColorHex);
+        if (cfg.surfaceFinish === 'Velvet Matte Cocoa') {
+          frostingMat.sheenColor.set(cfg.frostingColorHex).lerp(_whiteColor, 0.26);
+        }
+        if (cfg.sliceOpen) {
+          updateCrossSection();
+        }
+        requestRender();
+      };
+
+      const updateMaterials = () => {
+        const cfg = configRef.current;
+        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd9b34a : cfg.accentColorHex);
+        ribbonMat.color.set(cfg.accentColorHex);
+
+        const isGoldPipe =
+          cfg.topBorderStyle === 'Twisted Gold Rope' ||
+          cfg.bottomBorderStyle === 'Twisted Gold Rope' ||
+          /d4af37|c98a1a|e3b958|d8a133|f5d8a8/i.test(cfg.pipingColorHex);
+        pipingMat.color.set(cfg.pipingColorHex || cfg.accentColorHex);
+        pipingMat.metalness = isGoldPipe ? 0.9 : 0.06;
+        pipingMat.roughness = isGoldPipe ? 0.2 : 0.4;
+        pipingMat.clearcoat = isGoldPipe ? 0.45 : 0.18;
+
+        // Cache PBR maps per (surfaceFinish, sideWrap); only include colors for two-tone Marble Ombre
+        const frostKey =
+          cfg.surfaceFinish === 'Artisanal Marble Ombre'
+            ? `${cfg.surfaceFinish}::${cfg.sideWrap}::${cfg.frostingColorHex}::${cfg.accentColorHex}`
+            : `${cfg.surfaceFinish}::${cfg.sideWrap}`;
+
+        if (frostKey !== activeFrostKey || !activeFrostMaps) {
+          let cached = frostMapsCache.get(frostKey);
+          if (!cached) {
+            if (frostMapsCache.size >= 16) {
+              const oldestKey = frostMapsCache.keys().next().value;
+              if (oldestKey) {
+                const old = frostMapsCache.get(oldestKey);
+                if (old) disposeFrostEntry(old);
+                frostMapsCache.delete(oldestKey);
+              }
+            }
+            cached = createFrostingPbrMaps(
+              cfg.surfaceFinish,
+              cfg.sideWrap,
+              maxAniso,
+              cfg.frostingColorHex,
+              cfg.accentColorHex
+            );
+            frostMapsCache.set(frostKey, cached);
+          }
+          activeFrostKey = frostKey;
+          activeFrostMaps = cached;
+          frostingMat.map = cached.map;
+          frostingMat.bumpMap = cached.bumpMap;
+          frostingMat.normalMap = cached.normalMap;
+          frostingMat.roughnessMap = cached.roughnessMap;
+          // roughness scalar MUST be 1.0 so roughnessMap encodes exact physical roughness directly
+          frostingMat.roughness = 1.0;
+          frostingMat.needsUpdate = true;
+        }
 
         if (cfg.surfaceFinish === 'Artisanal Marble Ombre') {
           frostingMat.color.set(0xffffff);
@@ -780,7 +905,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           frostingMat.sheenRoughness = 0.78;
           frostingMat.sheenColor
             .set(cfg.frostingColorHex)
-            .lerp(new THREE.Color(0xffffff), 0.26);
+            .lerp(_whiteColor, 0.26);
           frostingMat.bumpScale = 0.04;
           frostingMat.normalScale.set(0.95, 0.95);
         } else if (cfg.surfaceFinish === 'Pearlescent Shimmer') {
@@ -829,24 +954,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           dripMat.clearcoatRoughness = 0.09;
         }
 
-        frostingMat.needsUpdate = true;
-
-        if (activeCrossMaps) {
-          activeCrossMaps.map.dispose();
-          activeCrossMaps.bumpMap.dispose();
-          activeCrossMaps.roughnessMap.dispose();
-          activeCrossMaps = null;
-        }
-        activeCrossMaps = createCakeCrossSectionMaps(
-          cfg.spongeColorHex,
-          cfg.fillingColorHex,
-          cfg.frostingColorHex,
-          maxAniso
-        );
-        cutFaceMat.map = activeCrossMaps.map;
-        cutFaceMat.bumpMap = activeCrossMaps.bumpMap;
-        cutFaceMat.roughnessMap = activeCrossMaps.roughnessMap;
-        cutFaceMat.needsUpdate = true;
+        updateCrossSection();
       };
 
       const updatePlaque = () => {
@@ -1069,8 +1177,13 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         }
 
         const totalHeight = tiers[tiers.length - 1].yTop;
-        defaultTarget.set(0, totalHeight * 0.48 + 0.06, 0);
+        // Center vertically between pedestal stand foot (-1.16) and top rose crown (+~0.68)
+        defaultTarget.set(0, Math.max(0.45, (totalHeight - 0.55) * 0.46), 0);
         if (camGoalTarget) camGoalTarget.copy(defaultTarget);
+        if (!userHasInteracted) {
+          controls.target.copy(defaultTarget);
+          controls.update();
+        }
 
         tiers.forEach((tier) => {
           const tierMain = new THREE.Group();
@@ -1439,6 +1552,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       renderer.domElement.addEventListener('pointerup', onPointerUp);
 
       const onControlStart = () => {
+        userHasInteracted = true;
         camGoalPos = null;
         camGoalTarget = null;
         if (autoRotateRef.current) {
@@ -1658,9 +1772,23 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         if (disposed || !container) return;
         const w = Math.max(1, container.clientWidth);
         const h = Math.max(1, container.clientHeight);
-        camera.aspect = w / h;
-        camera.fov = w / h < 1.05 ? 40 : 33;
+        const aspect = w / h;
+        const isCompact = w < 680 || aspect < 1.38;
+        camera.aspect = aspect;
+        camera.fov = isCompact ? 41 : 33;
         camera.updateProjectionMatrix();
+
+        // Pull default camera back cleanly on mobile so the full 3-tier cake + antique-brass stand fit inside top 42% frame
+        defaultCamPos.set(
+          isCompact ? 0.45 : 0.55,
+          isCompact ? 3.1 : 3.35,
+          isCompact ? 9.85 : 8.05
+        );
+        if (!userHasInteracted) {
+          camera.position.copy(defaultCamPos);
+          controls.target.copy(defaultTarget);
+          controls.update();
+        }
         renderer.setSize(w, h, false);
         requestRender();
       };
@@ -1690,9 +1818,13 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       engineRef.current = {
         rebuildCake,
         updatePlaque,
+        updateColorsInstant,
         updateColorsAndFinish: () => {
           updateMaterials();
-          updatePlaque();
+          requestRender();
+        },
+        updateCrossSection: () => {
+          updateCrossSection();
           requestRender();
         },
         syncToppings: () => syncToppings(false),
@@ -1780,17 +1912,12 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         if (plaqueTex) plaqueTex.dispose();
         if (loadedEdibleTex) loadedEdibleTex.dispose();
         if (placeholderEdibleTex) placeholderEdibleTex.dispose();
-        if (activeFrostMaps) {
-          if (activeFrostMaps.map) activeFrostMaps.map.dispose();
-          activeFrostMaps.bumpMap.dispose();
-          activeFrostMaps.normalMap.dispose();
-          activeFrostMaps.roughnessMap.dispose();
-        }
-        if (activeCrossMaps) {
-          activeCrossMaps.map.dispose();
-          activeCrossMaps.bumpMap.dispose();
-          activeCrossMaps.roughnessMap.dispose();
-        }
+        frostMapsCache.forEach((entry) => disposeFrostEntry(entry));
+        frostMapsCache.clear();
+        activeFrostMaps = null;
+        crossMapsCache.forEach((entry) => disposeCrossEntry(entry));
+        crossMapsCache.clear();
+        activeCrossMaps = null;
         porcelainBoardTex.dispose();
         backdropTex.dispose();
         tableTex.dispose();
@@ -1824,14 +1951,27 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       config.sideWrap,
     ]);
 
+    // Instant 0ms color changes via direct Three.js material.color.set(hex)
     useEffect(() => {
-      engineRef.current?.updateColorsAndFinish();
+      engineRef.current?.updateColorsInstant();
     }, [
       config.frostingColorHex,
       config.accentColorHex,
       config.pipingColorHex,
+    ]);
+
+    // Finish / side-wrap changes (cached once per surface finish + wrap)
+    useEffect(() => {
+      engineRef.current?.updateColorsAndFinish();
+    }, [
       config.surfaceFinish,
       config.sideWrap,
+    ]);
+
+    // Cross-section interior maps only rebuild when sponge or filling flavor changes
+    useEffect(() => {
+      engineRef.current?.updateCrossSection();
+    }, [
       config.spongeColorHex,
       config.fillingColorHex,
     ]);
