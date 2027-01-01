@@ -4,10 +4,12 @@ import {
   ArrowRight,
   Bookmark,
   Check,
-  Droplets,
+  Crown,
+  ImagePlus,
   Layers,
   Lock,
   Minus,
+  MousePointerClick,
   Palette,
   Pause,
   Play,
@@ -16,9 +18,9 @@ import {
   Scissors,
   Sparkles,
   Trash2,
-  Type,
   Undo2,
   UploadCloud,
+  Wand2,
   X,
 } from 'lucide-react';
 import { ImageUrlInputBar } from '../common/ImageUrlInputBar';
@@ -36,12 +38,8 @@ import {
   registerCloudUploadInCache,
 } from '../../utils/smartCloudDedupe';
 import {
-  BOTTOM_BORDER_OPTIONS,
   DRIP_PLACEMENT_OPTIONS,
   DRIP_STYLE_OPTIONS,
-  SIDE_TEXTURE_OPTIONS,
-  SURFACE_FINISH_OPTIONS,
-  TOP_BORDER_OPTIONS,
   deleteSavedCustomerCakeDesign,
   readSavedCustomerCakeDesigns,
   upsertSavedCustomerCakeDesign,
@@ -54,16 +52,28 @@ import {
 } from '../../utils/customerCakeStorage';
 import { Cake3DStage, type Cake3DStageHandle } from './Cake3DStage';
 import {
+  CROWN_TOPPER_OPTIONS,
+  PIPING_BORDER_PRO_OPTIONS,
+  SIDE_WRAP_OPTIONS,
   SIGNATURE_PALETTES_3D,
+  SURFACE_FINISH_PRO_OPTIONS,
   TOPPING_CATALOG_3D,
   TOPPING_MAP_3D,
+  TOPPING_SCALE_MAP,
   inferFillingColor,
   inferSpongeColor,
   type Cake3DConfig,
   type CakeInscriptionStyle3D,
   type CakeShape3D,
+  type CrownTopperKind,
+  type EdiblePhotoPlacement,
+  type PipingBorderPro,
   type PlacedTopping3D,
+  type SideWrapStyle,
+  type SurfaceFinishPro,
+  type SurfacePlacementHit,
   type ToppingKind,
+  type ToppingSizePreset,
 } from './cake3dTypes';
 import { CakeShapeIcon } from './CakeBlueprintPreview';
 
@@ -88,7 +98,7 @@ interface CakeDesignStudioProps {
   defaultMediaProvider?: string;
 }
 
-type StudioTabId = 'shape' | 'colors' | 'drip' | 'toppings' | 'plaque';
+type StudioTabId = 'shape' | 'colors' | 'piping' | 'place' | 'toppers';
 
 const STUDIO_TABS: Array<{
   id: StudioTabId;
@@ -96,11 +106,11 @@ const STUDIO_TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'shape', shortLabel: 'Shape', label: 'Shape & Tiers', icon: Layers },
-  { id: 'colors', shortLabel: 'Colors', label: '3D Colors', icon: Palette },
-  { id: 'drip', shortLabel: 'Drip', label: 'Drip & Cream', icon: Droplets },
-  { id: 'toppings', shortLabel: 'Toppings', label: '3D Toppings', icon: Sparkles },
-  { id: 'plaque', shortLabel: 'Plaque', label: 'Plaque & Flavor', icon: Type },
+  { id: 'shape', shortLabel: 'Shape', label: 'Shape & Finish', icon: Layers },
+  { id: 'colors', shortLabel: 'Colors', label: 'Colors & Drip', icon: Palette },
+  { id: 'piping', shortLabel: 'Piping', label: 'Piping & Wraps', icon: Wand2 },
+  { id: 'place', shortLabel: 'Place 3D', label: 'Tap-to-Place 3D', icon: Sparkles },
+  { id: 'toppers', shortLabel: 'Toppers', label: 'Toppers & Plaque', icon: Crown },
 ];
 
 const WEIGHT_OPTIONS = [0.5, 1, 1.5, 2, 3, 5];
@@ -142,15 +152,98 @@ const ACCENT_SWATCHES = [
   { name: 'Champagne', hex: '#F5D8A8' },
 ];
 
+const PIPING_SWATCHES = [
+  { name: '24K Gold', hex: '#D4AF37' },
+  { name: 'Ivory Cream', hex: '#FAF4E8' },
+  { name: 'Rose Blush', hex: '#EFA4B8' },
+  { name: 'Dark Cocoa', hex: '#4A2511' },
+  { name: 'Ruby Accent', hex: '#A5374F' },
+  { name: 'Pistachio', hex: '#98B476' },
+  { name: 'Champagne', hex: '#F5D8A8' },
+];
+
 const INSCRIPTION_STYLES: CakeInscriptionStyle3D[] = [
   'Royal Script',
   'Classic Serif',
   'Modern Clean',
 ];
 
+const EDIBLE_PLACEMENT_OPTIONS: Array<{ id: EdiblePhotoPlacement; label: string }> = [
+  { id: 'none', label: 'Hidden' },
+  { id: 'top-circle', label: 'Top Circle' },
+  { id: 'top-rect', label: 'Top Sheet' },
+  { id: 'front-plaque', label: 'Front Plaque' },
+];
+
 const BASE_RATE_PER_KG = 1150;
 const EXTRA_TIER_FEE = 320;
-const MAX_TOPPINGS = 24;
+const MAX_TOPPINGS = 32;
+
+function mapSurfaceFinishLegacy(fin: SurfaceFinishPro): CakeSurfaceFinish {
+  if (fin === 'Pearlescent Shimmer' || fin === 'Glossy Mirror Glaze') return 'Pearl Lustre';
+  return 'Matte Satin';
+}
+
+function getSurfaceTexturePreviewStyle(
+  id: SurfaceFinishPro,
+  primaryHex: string,
+  accentHex: string
+): React.CSSProperties {
+  switch (id) {
+    case 'Smooth Royal Fondant':
+      return {
+        backgroundImage: `radial-gradient(circle at 30% 28%, rgba(255,255,255,0.65), rgba(255,255,255,0.08) 52%, rgba(0,0,0,0.16) 100%)`,
+        backgroundColor: primaryHex,
+      };
+    case 'Rustic Buttercream Swirls':
+      return {
+        backgroundImage: `repeating-linear-gradient(180deg, rgba(255,255,255,0.52) 0px, rgba(255,255,255,0.08) 3px, rgba(44,21,13,0.18) 5px, rgba(255,255,255,0.4) 7px)`,
+        backgroundColor: primaryHex,
+      };
+    case 'Cream Swirl Rosettes':
+      return {
+        backgroundImage: `radial-gradient(circle at 30% 34%, rgba(255,255,255,0.82) 1px, rgba(44,21,13,0.22) 3px, rgba(255,255,255,0.55) 5px, rgba(44,21,13,0.18) 7px, transparent 8px), radial-gradient(circle at 72% 68%, rgba(255,255,255,0.8) 1px, rgba(44,21,13,0.22) 3px, rgba(255,255,255,0.52) 5px, rgba(44,21,13,0.18) 7px, transparent 8px), radial-gradient(circle at 75% 28%, rgba(255,255,255,0.72) 1px, rgba(44,21,13,0.2) 3px, transparent 6px)`,
+        backgroundColor: primaryHex,
+      };
+    case 'Glossy Mirror Glaze':
+      return {
+        backgroundImage: `linear-gradient(132deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.42) 24%, rgba(255,255,255,0.0) 44%, rgba(0,0,0,0.22) 72%, rgba(255,255,255,0.5) 100%)`,
+        backgroundColor: primaryHex,
+      };
+    case 'Velvet Matte Cocoa':
+      return {
+        backgroundImage: `radial-gradient(rgba(44,21,13,0.22) 0.9px, transparent 0.9px), radial-gradient(rgba(255,255,255,0.22) 0.8px, transparent 0.8px)`,
+        backgroundSize: '4px 4px',
+        backgroundPosition: '0 0, 2px 2px',
+        backgroundColor: primaryHex,
+      };
+    case 'Artisanal Marble Ombre':
+      return {
+        backgroundImage: `linear-gradient(180deg, ${primaryHex} 0%, ${primaryHex} 32%, ${accentHex} 100%)`,
+      };
+    default:
+      return { backgroundColor: primaryHex };
+  }
+}
+
+function mapTopBorderLegacy(b: PipingBorderPro): CakeTopBorderStyle {
+  if (b === 'None') return 'None';
+  if (b === 'Pearl Beading') return 'Pearls';
+  return 'Swirl Rosettes';
+}
+
+function mapBottomBorderLegacy(b: PipingBorderPro): CakeBottomBorderStyle {
+  if (b === 'None') return 'None';
+  if (b === 'Shell Border') return 'Shell Border';
+  if (b === 'Ruffle Trim') return 'Ruffle Trim';
+  return 'Pearl Beading';
+}
+
+function mapSideTextureLegacy(wrap: SideWrapStyle, fin: SurfaceFinishPro): CakeSideTexture {
+  if (wrap === 'quilted-gold-studs') return 'Quilted Diamond';
+  if (fin === 'Rustic Buttercream Swirls') return 'Rustic Palette';
+  return 'Smooth Velvet';
+}
 
 export function CakeDesignStudio({
   mode,
@@ -170,6 +263,7 @@ export function CakeDesignStudio({
 }: CakeDesignStudioProps) {
   const stageRef = useRef<Cake3DStageHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const edibleInputRef = useRef<HTMLInputElement | null>(null);
 
   const availableMaterials = useMemo(
     () => materials.filter((m) => m.available),
@@ -202,17 +296,20 @@ export function CakeDesignStudio({
   const [activeTab, setActiveTab] = useState<StudioTabId>('shape');
   const [autoRotate, setAutoRotate] = useState(true);
   const [sliceOpen, setSliceOpen] = useState(false);
-  const [targetToppingTier, setTargetToppingTier] = useState<number>(1);
+  const [targetToppingTier, setTargetToppingTier] = useState<number>(2);
+  const [selectedBrush, setSelectedBrush] = useState<ToppingKind>('roses');
+  const [brushSize, setBrushSize] = useState<ToppingSizePreset>('M');
+  const [tapToPlaceActive, setTapToPlaceActive] = useState(false);
   const [showGalleryDrawer, setShowGalleryDrawer] = useState(false);
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
   const [showDragHint, setShowDragHint] = useState(true);
 
-  // Core Cake State
-  const [title, setTitle] = useState('Signature Royal Cake');
+  // Core Cake State — Royal Hero Preset ("Ivory & Gold 3-Tier Signature")
+  const [title, setTitle] = useState('Ivory & Gold 3-Tier Signature');
   const [occasion, setOccasion] = useState(OCCASIONS[0]);
   const [weightKg, setWeightKg] = useState<number>(1.5);
   const [shape, setShape] = useState<CakeShape3D>('Round');
-  const [tiers, setTiers] = useState<1 | 2 | 3>(2);
+  const [tiers, setTiers] = useState<1 | 2 | 3>(3);
   const [activePaletteLabel, setActivePaletteLabel] = useState('Ivory & Gold');
 
   const [baseId, setBaseId] = useState<string>(
@@ -233,41 +330,189 @@ export function CakeDesignStudio({
 
   const [frostingColorHex, setFrostingColorHex] = useState(SIGNATURE_PALETTES_3D[0].frost);
   const [accentColorHex, setAccentColorHex] = useState(SIGNATURE_PALETTES_3D[0].accent);
-  const [topAccentColorHex, setTopAccentColorHex] = useState(SIGNATURE_PALETTES_3D[0].piping);
-  const [bottomAccentColorHex, setBottomAccentColorHex] = useState(SIGNATURE_PALETTES_3D[0].piping);
+  const [pipingColorHex, setPipingColorHex] = useState(SIGNATURE_PALETTES_3D[0].piping);
 
-  const [dripPlacement, setDripPlacement] = useState<CakeDripPlacement>('All Tiers');
+  const [dripPlacement, setDripPlacement] = useState<CakeDripPlacement>('None');
   const [dripStyle, setDripStyle] = useState<CakeDripStyle>('Classic Glossy');
-  const [topBorderStyle, setTopBorderStyle] = useState<CakeTopBorderStyle>('Pearls');
-  const [bottomBorderStyle, setBottomBorderStyle] = useState<CakeBottomBorderStyle>('Pearl Beading');
-  const [sideTexture, setSideTexture] = useState<CakeSideTexture>('Smooth Velvet');
-  const [surfaceFinish, setSurfaceFinish] = useState<CakeSurfaceFinish>('Matte Satin');
+  const [topBorderStyle, setTopBorderStyle] = useState<PipingBorderPro>('None');
+  const [bottomBorderStyle, setBottomBorderStyle] = useState<PipingBorderPro>('Shell Border');
+  const [surfaceFinish, setSurfaceFinish] = useState<SurfaceFinishPro>('Rustic Buttercream Swirls');
+  const [sideWrap, setSideWrap] = useState<SideWrapStyle>('gold-leaf-wrap');
 
-  // Interactive Game-Drop 3D Toppings
-  const [placedToppings, setPlacedToppings] = useState<PlacedTopping3D[]>(() => [
-    {
-      instanceId: 'init-rose-1',
-      kind: 'roses',
-      label: 'Kannauj Roses',
-      tierIndex: 1,
-      angle: 0.4,
-      radiusFrac: 0.42,
-      yaw: 0.5,
-      scale: 1,
-      addedAtMs: Date.now() - 1000,
-    },
-    {
-      instanceId: 'init-gold-1',
-      kind: 'gold-leaf',
-      label: '24K Gold Leaf',
-      tierIndex: 1,
-      angle: 2.35,
-      radiusFrac: 0.36,
-      yaw: 1.2,
-      scale: 1,
-      addedAtMs: Date.now() - 900,
-    },
-  ]);
+  // Grand Crown Topper & Edible Photo State
+  const [crownTopper, setCrownTopper] = useState<CrownTopperKind>('none');
+  const [candleNumber, setCandleNumber] = useState<number>(25);
+  const [ediblePhotoUrl, setEdiblePhotoUrl] = useState('');
+  const [ediblePhotoName, setEdiblePhotoName] = useState('');
+  const [ediblePhotoPlacement, setEdiblePhotoPlacement] =
+    useState<EdiblePhotoPlacement>('none');
+  const [uploadingEdible, setUploadingEdible] = useState(false);
+
+  // Interactive Game-Drop & Raycast 3D Toppings — curated hero floral & curl cluster
+  const [placedToppings, setPlacedToppings] = useState<PlacedTopping3D[]>(() => {
+    const t0 = Date.now();
+    return [
+      // Top crown (tier 2) — lush ivory & champagne Kannauj roses + rolled chocolate curls
+      {
+        instanceId: 'hero-rose-t2-a',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 2,
+        angle: 1.25,
+        radiusFrac: 0.28,
+        yaw: 0.4,
+        scale: 1.05,
+        sizePreset: 'M',
+        addedAtMs: t0 - 1100,
+      },
+      {
+        instanceId: 'hero-rose-t2-b',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 2,
+        angle: 2.38,
+        radiusFrac: 0.42,
+        yaw: 1.8,
+        scale: 0.92,
+        sizePreset: 'M',
+        addedAtMs: t0 - 1050,
+      },
+      {
+        instanceId: 'hero-rose-t2-c',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 2,
+        angle: -0.25,
+        radiusFrac: 0.36,
+        yaw: 3.1,
+        scale: 0.94,
+        sizePreset: 'M',
+        addedAtMs: t0 - 1000,
+      },
+      {
+        instanceId: 'hero-curl-t2-a',
+        kind: 'choco-shards',
+        label: 'Chocolate Curls',
+        tierIndex: 2,
+        angle: 0.52,
+        radiusFrac: 0.56,
+        yaw: 0.9,
+        scale: 0.88,
+        sizePreset: 'M',
+        addedAtMs: t0 - 950,
+      },
+      {
+        instanceId: 'hero-curl-t2-b',
+        kind: 'choco-shards',
+        label: 'Chocolate Curls',
+        tierIndex: 2,
+        angle: -1.65,
+        radiusFrac: 0.48,
+        yaw: 2.5,
+        scale: 0.9,
+        sizePreset: 'M',
+        addedAtMs: t0 - 900,
+      },
+      {
+        instanceId: 'hero-gold-t2-a',
+        kind: 'gold-leaf',
+        label: '24K Gold Leaf',
+        tierIndex: 2,
+        angle: 1.82,
+        radiusFrac: 0.58,
+        yaw: 1.2,
+        scale: 0.96,
+        sizePreset: 'M',
+        addedAtMs: t0 - 850,
+      },
+      // Middle tier ledge (tier 1) — framing left/right shoulders away from the front plaque
+      {
+        instanceId: 'hero-rose-t1-a',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 1,
+        angle: 0.56,
+        radiusFrac: 0.83,
+        yaw: 0.6,
+        scale: 0.88,
+        sizePreset: 'M',
+        addedAtMs: t0 - 800,
+      },
+      {
+        instanceId: 'hero-curl-t1-a',
+        kind: 'choco-shards',
+        label: 'Chocolate Curls',
+        tierIndex: 1,
+        angle: 0.92,
+        radiusFrac: 0.84,
+        yaw: 1.7,
+        scale: 0.82,
+        sizePreset: 'M',
+        addedAtMs: t0 - 750,
+      },
+      {
+        instanceId: 'hero-rose-t1-b',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 1,
+        angle: 2.42,
+        radiusFrac: 0.83,
+        yaw: 2.4,
+        scale: 0.84,
+        sizePreset: 'M',
+        addedAtMs: t0 - 700,
+      },
+      {
+        instanceId: 'hero-rose-t1-c',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 1,
+        angle: -0.78,
+        radiusFrac: 0.83,
+        yaw: 3.8,
+        scale: 0.82,
+        sizePreset: 'M',
+        addedAtMs: t0 - 650,
+      },
+      // Bottom tier ledge (tier 0) — balanced foreground accents
+      {
+        instanceId: 'hero-rose-t0-a',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 0,
+        angle: 2.12,
+        radiusFrac: 0.86,
+        yaw: 1.1,
+        scale: 0.94,
+        sizePreset: 'M',
+        addedAtMs: t0 - 600,
+      },
+      {
+        instanceId: 'hero-curl-t0-a',
+        kind: 'choco-shards',
+        label: 'Chocolate Curls',
+        tierIndex: 0,
+        angle: 1.82,
+        radiusFrac: 0.87,
+        yaw: 0.4,
+        scale: 0.86,
+        sizePreset: 'M',
+        addedAtMs: t0 - 550,
+      },
+      {
+        instanceId: 'hero-rose-t0-b',
+        kind: 'roses',
+        label: 'Kannauj Roses',
+        tierIndex: 0,
+        angle: 0.86,
+        radiusFrac: 0.86,
+        yaw: 2.9,
+        scale: 0.92,
+        sizePreset: 'M',
+        addedAtMs: t0 - 500,
+      },
+    ];
+  });
 
   // Plaque & Order Details
   const [inscriptionText, setInscriptionText] = useState('Happy Birthday!');
@@ -302,8 +547,7 @@ export function CakeDesignStudio({
     setShape(ex.shape);
     setFrostingColorHex(ex.frostingColorHex);
     setAccentColorHex(ex.accentColorHex);
-    setTopAccentColorHex(ex.accentColorHex);
-    setBottomAccentColorHex(ex.accentColorHex);
+    setPipingColorHex(ex.accentColorHex);
     setActivePaletteLabel('Custom Preset');
     if (ex.recommendedBaseId && availableMaterials.some((m) => m.id === ex.recommendedBaseId)) {
       setBaseId(ex.recommendedBaseId);
@@ -335,14 +579,67 @@ export function CakeDesignStudio({
     setTiers(saved.tiers);
     setFrostingColorHex(saved.frostingColorHex);
     setAccentColorHex(saved.accentColorHex);
-    setTopAccentColorHex(saved.topAccentColorHex || saved.accentColorHex);
-    setBottomAccentColorHex(saved.bottomAccentColorHex || saved.accentColorHex);
+    setPipingColorHex(saved.pipingColorHex || saved.topAccentColorHex || saved.accentColorHex);
     setDripPlacement(saved.dripPlacement || 'All Tiers');
     setDripStyle(saved.dripStyle || 'Classic Glossy');
-    setTopBorderStyle(saved.topBorderStyle || 'Pearls');
-    setBottomBorderStyle(saved.bottomBorderStyle || 'Pearl Beading');
-    setSideTexture(saved.sideTexture || 'Smooth Velvet');
-    setSurfaceFinish(saved.surfaceFinish || 'Matte Satin');
+
+    if (
+      saved.topBorderPro &&
+      PIPING_BORDER_PRO_OPTIONS.some((o) => o.id === saved.topBorderPro)
+    ) {
+      setTopBorderStyle(saved.topBorderPro as PipingBorderPro);
+    } else if (saved.topBorderStyle === 'None') {
+      setTopBorderStyle('None');
+    } else {
+      setTopBorderStyle('Pearl Beading');
+    }
+
+    if (
+      saved.bottomBorderPro &&
+      PIPING_BORDER_PRO_OPTIONS.some((o) => o.id === saved.bottomBorderPro)
+    ) {
+      setBottomBorderStyle(saved.bottomBorderPro as PipingBorderPro);
+    } else if (saved.bottomBorderStyle === 'Shell Border' || saved.bottomBorderStyle === 'Ruffle Trim' || saved.bottomBorderStyle === 'None') {
+      setBottomBorderStyle(saved.bottomBorderStyle);
+    } else {
+      setBottomBorderStyle('Pearl Beading');
+    }
+
+    if (
+      saved.surfaceFinishPro &&
+      SURFACE_FINISH_PRO_OPTIONS.some((o) => o.id === saved.surfaceFinishPro)
+    ) {
+      setSurfaceFinish(saved.surfaceFinishPro as SurfaceFinishPro);
+    } else if (saved.surfaceFinish === 'Pearl Lustre') {
+      setSurfaceFinish('Pearlescent Shimmer');
+    } else {
+      setSurfaceFinish('Smooth Royal Fondant');
+    }
+
+    if (
+      saved.sideWrapStyle &&
+      SIDE_WRAP_OPTIONS.some((o) => o.id === saved.sideWrapStyle)
+    ) {
+      setSideWrap(saved.sideWrapStyle as SideWrapStyle);
+    } else {
+      setSideWrap('clean');
+    }
+
+    if (
+      saved.crownTopperKind &&
+      CROWN_TOPPER_OPTIONS.some((o) => o.id === saved.crownTopperKind)
+    ) {
+      setCrownTopper(saved.crownTopperKind as CrownTopperKind);
+    } else {
+      setCrownTopper('none');
+    }
+
+    if (typeof saved.candleNumber === 'number') {
+      setCandleNumber(Math.max(0, Math.min(99, saved.candleNumber)));
+    }
+    setEdiblePhotoUrl(saved.ediblePhotoUrl || '');
+    setEdiblePhotoPlacement(saved.ediblePhotoPlacement || 'none');
+
     setInscriptionText(saved.inscriptionText);
     setInscriptionStyle(saved.inscriptionStyle);
     setReferenceImageUrl(saved.referenceImageUrl || '');
@@ -356,17 +653,25 @@ export function CakeDesignStudio({
     if (availableMaterials.some((m) => m.id === saved.frostingMaterialId)) setFrostingId(saved.frostingMaterialId);
     if (saved.toppings3D && saved.toppings3D.length > 0) {
       setPlacedToppings(
-        saved.toppings3D.map((t, i) => ({
-          instanceId: `reloaded-${Date.now()}-${i}`,
-          kind: (t.id as ToppingKind) in TOPPING_MAP_3D ? (t.id as ToppingKind) : 'roses',
-          label: t.label,
-          tierIndex: Math.min(t.tierIndex, saved.tiers - 1),
-          angle: (i * 1.15) % (Math.PI * 2),
-          radiusFrac: 0.3 + (i % 3) * 0.16,
-          yaw: i * 0.7,
-          scale: 1,
-          addedAtMs: Date.now() + i,
-        }))
+        saved.toppings3D.map((t, i) => {
+          const preset: ToppingSizePreset =
+            t.sizePreset === 'S' || t.sizePreset === 'L' ? t.sizePreset : 'M';
+          return {
+            instanceId: `reloaded-${Date.now()}-${i}`,
+            kind: (t.id as ToppingKind) in TOPPING_MAP_3D ? (t.id as ToppingKind) : 'roses',
+            label: t.label,
+            tierIndex: Math.min(t.tierIndex, saved.tiers - 1),
+            angle: typeof t.angle === 'number' ? t.angle : (i * 1.15) % (Math.PI * 2),
+            radiusFrac: typeof t.radiusFrac === 'number' ? t.radiusFrac : 0.3 + (i % 3) * 0.16,
+            yaw: i * 0.7,
+            scale: TOPPING_SCALE_MAP[preset],
+            sizePreset: preset,
+            addedAtMs: Date.now() + i,
+            localPos: t.localPos,
+            normal: t.normal,
+            isSideWall: t.isSideWall,
+          };
+        })
       );
     }
     setShowSavedDrawer(false);
@@ -410,7 +715,6 @@ export function CakeDesignStudio({
   const selectedFillingMat = selectedMaterials.find((m) => m.category === 'filling');
 
   const toppingsAddonPrice = useMemo(() => {
-    // Charge once per topping type added so dropping 3 berries feels generous & game-like
     const seenKinds = new Set<ToppingKind>();
     let total = 0;
     placedToppings.forEach((t) => {
@@ -422,6 +726,13 @@ export function CakeDesignStudio({
     return total;
   }, [placedToppings]);
 
+  const crownTopperPrice = useMemo(
+    () => CROWN_TOPPER_OPTIONS.find((o) => o.id === crownTopper)?.price ?? 0,
+    [crownTopper]
+  );
+
+  const ediblePrintAddon = ediblePhotoUrl && ediblePhotoPlacement !== 'none' ? 180 : 0;
+
   const estimatedTotal = useMemo(() => {
     const baseWeightCharge = Math.round(weightKg * BASE_RATE_PER_KG);
     const tierCharge = tiers > 1 ? (tiers - 1) * EXTRA_TIER_FEE : 0;
@@ -429,8 +740,15 @@ export function CakeDesignStudio({
       if (m.category === 'decor' || m.category === 'topper') return sum + m.priceDelta;
       return sum + Math.round(m.priceDelta * Math.max(1, weightKg * 0.8));
     }, 0);
-    return baseWeightCharge + tierCharge + ingredientsAddon + toppingsAddonPrice;
-  }, [weightKg, tiers, selectedMaterials, toppingsAddonPrice]);
+    return (
+      baseWeightCharge +
+      tierCharge +
+      ingredientsAddon +
+      toppingsAddonPrice +
+      crownTopperPrice +
+      ediblePrintAddon
+    );
+  }, [weightKg, tiers, selectedMaterials, toppingsAddonPrice, crownTopperPrice, ediblePrintAddon]);
 
   // Memoized 3D stage config
   const cake3DConfig: Cake3DConfig = useMemo(
@@ -440,14 +758,17 @@ export function CakeDesignStudio({
       weightKg,
       frostingColorHex,
       accentColorHex,
-      topAccentColorHex,
-      bottomAccentColorHex,
+      pipingColorHex,
       dripPlacement,
       dripStyle,
       topBorderStyle,
       bottomBorderStyle,
-      sideTexture,
       surfaceFinish,
+      sideWrap,
+      crownTopper,
+      candleNumber,
+      ediblePhotoUrl,
+      ediblePhotoPlacement,
       inscriptionText,
       inscriptionStyle,
       spongeColorHex: inferSpongeColor(selectedBaseMat?.name),
@@ -456,6 +777,7 @@ export function CakeDesignStudio({
       fillingLabel: selectedFillingMat?.name || 'Velvet Cream',
       toppings: placedToppings,
       sliceOpen,
+      tapToPlaceActive,
     }),
     [
       shape,
@@ -463,38 +785,44 @@ export function CakeDesignStudio({
       weightKg,
       frostingColorHex,
       accentColorHex,
-      topAccentColorHex,
-      bottomAccentColorHex,
+      pipingColorHex,
       dripPlacement,
       dripStyle,
       topBorderStyle,
       bottomBorderStyle,
-      sideTexture,
       surfaceFinish,
+      sideWrap,
+      crownTopper,
+      candleNumber,
+      ediblePhotoUrl,
+      ediblePhotoPlacement,
       inscriptionText,
       inscriptionStyle,
       selectedBaseMat?.name,
       selectedFillingMat?.name,
       placedToppings,
       sliceOpen,
+      tapToPlaceActive,
     ]
   );
 
-  // Interactive Game Drop Action
+  // Interactive Game Drop (auto scatter on selected tier)
   const handleDropTopping = (kind: ToppingKind) => {
+    setSelectedBrush(kind);
+    if (tapToPlaceActive) {
+      // In Tap-to-Place mode, tapping a brush arms it without unexpectedly scattering
+      return;
+    }
     if (placedToppings.length >= MAX_TOPPINGS) {
-      onNotify?.(`Maximum ${MAX_TOPPINGS} toppings on one cake — tap Undo to adjust.`);
+      onNotify?.(`Maximum ${MAX_TOPPINGS} garnishes reached — tap Undo or Clear.`);
       return;
     }
     const meta = TOPPING_MAP_3D[kind];
     const safeTier = Math.min(targetToppingTier, tiers - 1);
     const sameTierCount = placedToppings.filter((t) => t.tierIndex === safeTier).length;
-    // Golden-angle spiral scatter keeps dropped garnishes balanced & never overlapping awkwardly
     const angle = (sameTierCount * 2.39996 + placedToppings.length * 0.45) % (Math.PI * 2);
     const isTop = safeTier === tiers - 1;
-    const radiusFrac = isTop
-      ? 0.24 + ((sameTierCount % 3) * 0.22)
-      : 0.78;
+    const radiusFrac = isTop ? 0.24 + (sameTierCount % 3) * 0.22 : 0.78;
     const newItem: PlacedTopping3D = {
       instanceId: `top-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       kind,
@@ -503,10 +831,88 @@ export function CakeDesignStudio({
       angle,
       radiusFrac,
       yaw: Math.random() * Math.PI * 2,
-      scale: 0.92 + Math.random() * 0.22,
+      scale: TOPPING_SCALE_MAP[brushSize],
+      sizePreset: brushSize,
       addedAtMs: Date.now(),
     };
     setPlacedToppings((prev) => [...prev, newItem]);
+  };
+
+  // Interactive 3D Raycast Surface Placement (Tap anywhere on top or side walls!)
+  const handlePlaceAtSurface = (hit: SurfacePlacementHit) => {
+    if (placedToppings.length >= MAX_TOPPINGS) {
+      onNotify?.(`Maximum ${MAX_TOPPINGS} garnishes reached — tap Undo or Clear.`);
+      return;
+    }
+    const meta = TOPPING_MAP_3D[selectedBrush];
+    const newItem: PlacedTopping3D = {
+      instanceId: `ray-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: selectedBrush,
+      label: meta.label,
+      tierIndex: Math.min(hit.tierIndex, tiers - 1),
+      angle: hit.angle,
+      radiusFrac: hit.isSideWall ? 1.0 : 0.5,
+      yaw: Math.random() * Math.PI * 2,
+      scale: TOPPING_SCALE_MAP[brushSize],
+      sizePreset: brushSize,
+      addedAtMs: Date.now(),
+      localPos: hit.localPos,
+      normal: hit.normal,
+      isSideWall: hit.isSideWall,
+    };
+    setPlacedToppings((prev) => [...prev, newItem]);
+  };
+
+  // Auto-Ring preset around outer rim of chosen tier
+  const handleAutoRing = () => {
+    const remaining = MAX_TOPPINGS - placedToppings.length;
+    if (remaining <= 0) {
+      onNotify?.(`Maximum ${MAX_TOPPINGS} garnishes reached — tap Undo or Clear.`);
+      return;
+    }
+    const count = Math.min(8, remaining);
+    const meta = TOPPING_MAP_3D[selectedBrush];
+    const safeTier = Math.min(targetToppingTier, tiers - 1);
+    const ringItems: PlacedTopping3D[] = Array.from({ length: count }).map((_, i) => ({
+      instanceId: `ring-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+      kind: selectedBrush,
+      label: meta.label,
+      tierIndex: safeTier,
+      angle: (i / count) * Math.PI * 2,
+      radiusFrac: safeTier === tiers - 1 ? 0.68 : 0.86,
+      yaw: (i / count) * Math.PI * 2,
+      scale: TOPPING_SCALE_MAP[brushSize],
+      sizePreset: brushSize,
+      addedAtMs: Date.now() + i,
+    }));
+    setPlacedToppings((prev) => [...prev, ...ringItems]);
+    onNotify?.(`Placed ${count} ${meta.shortLabel} in a balanced ring!`);
+  };
+
+  // Crown Scatter preset artfully across the top tier
+  const handleCrownScatter = () => {
+    const remaining = MAX_TOPPINGS - placedToppings.length;
+    if (remaining <= 0) {
+      onNotify?.(`Maximum ${MAX_TOPPINGS} garnishes reached — tap Undo or Clear.`);
+      return;
+    }
+    const count = Math.min(6, remaining);
+    const meta = TOPPING_MAP_3D[selectedBrush];
+    const topIdx = tiers - 1;
+    const scatterItems: PlacedTopping3D[] = Array.from({ length: count }).map((_, i) => ({
+      instanceId: `scat-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+      kind: selectedBrush,
+      label: meta.label,
+      tierIndex: topIdx,
+      angle: (i * 2.39996 + 0.3) % (Math.PI * 2),
+      radiusFrac: 0.16 + ((i % 3) * 0.2),
+      yaw: i * 1.1,
+      scale: TOPPING_SCALE_MAP[brushSize],
+      sizePreset: brushSize,
+      addedAtMs: Date.now() + i,
+    }));
+    setPlacedToppings((prev) => [...prev, ...scatterItems]);
+    onNotify?.(`Scattered ${count} ${meta.shortLabel} across the crown!`);
   };
 
   const handleUndoTopping = () => {
@@ -520,83 +926,91 @@ export function CakeDesignStudio({
   const handleApplyPalette = (pal: (typeof SIGNATURE_PALETTES_3D)[number]) => {
     setFrostingColorHex(pal.frost);
     setAccentColorHex(pal.accent);
-    setTopAccentColorHex(pal.piping);
-    setBottomAccentColorHex(pal.piping);
+    setPipingColorHex(pal.piping);
     setActivePaletteLabel(pal.label);
   };
 
-  // Existing smart cloud image upload flow (untouched backend route + dedupe cache)
-  const processReferenceFile = async (file: File) => {
+  // Shared smart cloud image upload flow (used by both Reference Photo & Edible Photo / Logo)
+  const uploadCakeImageToCloud = async (
+    file: File
+  ): Promise<{ url: string; name: string } | null> => {
     if (!file.type.startsWith('image/')) {
-      onNotify?.('Please select a valid PNG, JPG, or WEBP cake image.');
-      return;
+      onNotify?.('Please select a valid PNG, JPG, or WEBP image.');
+      return null;
     }
-    setUploadingImage(true);
+    const startMs = Date.now();
+    const existingCake = await findExistingCloudAsset(file, {
+      preferredProvider: 'cloudinary',
+    });
+    if (existingCake) {
+      await ensureSmoothUploadTiming(startMs, 300);
+      return { url: existingCake.url, name: file.name };
+    }
+    const optimized = await optimizeImageLightweight(file, {
+      maxWidth: 1080,
+      maxHeight: 1080,
+      maxTargetBytes: 240 * 1024,
+      quality: 0.9,
+      skipGoogleBucket: true,
+      skipDedupe: true,
+    });
+    let hostedUrl = optimized.dataUrl;
     try {
-      const startMs = Date.now();
-      const existingCake = await findExistingCloudAsset(file, {
-        preferredProvider: 'cloudinary',
+      const res = await fetch('/api/cake-designs/host-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataUrl: optimized.dataUrl,
+          filename: file.name,
+          preferredProvider: 'cloudinary',
+        }),
       });
-      if (existingCake) {
-        await ensureSmoothUploadTiming(startMs, 300);
-        setReferenceImageUrl(existingCake.url);
-        setReferenceImageName(file.name);
-        onNotify?.('Reference image uploaded to Cake Design Order folder.');
-        return;
-      }
-      const optimized = await optimizeImageLightweight(file, {
-        maxWidth: 1080,
-        maxHeight: 1080,
-        maxTargetBytes: 240 * 1024,
-        quality: 0.9,
-        skipGoogleBucket: true,
-        skipDedupe: true,
-      });
-      let hostedUrl = optimized.dataUrl;
-      try {
-        const res = await fetch('/api/cake-designs/host-image', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            dataUrl: optimized.dataUrl,
-            filename: file.name,
-            preferredProvider: 'cloudinary',
-          }),
-        });
-        if (res.ok) {
-          const json = (await res.json()) as {
-            ok?: boolean;
-            imageUrl?: string;
-            provider?: string;
-          };
-          if (json.ok && json.imageUrl) {
-            hostedUrl = json.imageUrl;
-            if (json.imageUrl.startsWith('https://')) {
-              const providerId =
-                json.provider === 'imagekit' || json.provider === 'cloudflare-r2'
-                  ? json.provider
-                  : 'cloudinary';
-              registerCloudUploadInCache({
-                fileName: file.name,
-                url: json.imageUrl,
-                provider: providerId,
-                providerFileId: json.imageUrl,
-                resourceType: 'image',
-                mimeType: file.type || 'image/jpeg',
-                fileKind: 'image',
-                sizeBytes: file.size,
-                width: optimized.width,
-                height: optimized.height,
-              });
-            }
+      if (res.ok) {
+        const json = (await res.json()) as {
+          ok?: boolean;
+          imageUrl?: string;
+          provider?: string;
+        };
+        if (json.ok && json.imageUrl) {
+          hostedUrl = json.imageUrl;
+          if (json.imageUrl.startsWith('https://')) {
+            const providerId =
+              json.provider === 'imagekit' || json.provider === 'cloudflare-r2'
+                ? json.provider
+                : 'cloudinary';
+            registerCloudUploadInCache({
+              fileName: file.name,
+              url: json.imageUrl,
+              provider: providerId,
+              providerFileId: json.imageUrl,
+              resourceType: 'image',
+              mimeType: file.type || 'image/jpeg',
+              fileKind: 'image',
+              sizeBytes: file.size,
+              width: optimized.width,
+              height: optimized.height,
+            });
           }
         }
-      } catch {
-        // Offline / local fallback keeps optimized data URL
       }
-      setReferenceImageUrl(hostedUrl);
-      setReferenceImageName(file.name);
-      onNotify?.('Reference cake photo attached to your 3D design.');
+    } catch {
+      // Offline / local fallback keeps optimized data URL
+    }
+    return { url: hostedUrl, name: file.name };
+  };
+
+  const handleUploadReferenceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingImage(true);
+    try {
+      const uploaded = await uploadCakeImageToCloud(file);
+      if (uploaded) {
+        setReferenceImageUrl(uploaded.url);
+        setReferenceImageName(uploaded.name);
+        onNotify?.('Reference cake photo attached to your 3D design.');
+      }
     } catch {
       onNotify?.('Could not upload image. Please try another PNG or JPG.');
     } finally {
@@ -604,11 +1018,26 @@ export function CakeDesignStudio({
     }
   };
 
-  const handleUploadReferenceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadEdibleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    await processReferenceFile(file);
+    setUploadingEdible(true);
+    try {
+      const uploaded = await uploadCakeImageToCloud(file);
+      if (uploaded) {
+        setEdiblePhotoUrl(uploaded.url);
+        setEdiblePhotoName(uploaded.name);
+        if (ediblePhotoPlacement === 'none') {
+          setEdiblePhotoPlacement(crownTopper === 'photo-frame' ? 'none' : 'top-circle');
+        }
+        onNotify?.('Edible photo sheet applied live onto the 3D cake!');
+      }
+    } catch {
+      onNotify?.('Could not upload edible photo. Please try PNG or JPG.');
+    } finally {
+      setUploadingEdible(false);
+    }
   };
 
   // Capture crisp 3D snapshot & lock / push to Cart or Admin Desk
@@ -616,8 +1045,8 @@ export function CakeDesignStudio({
     if (mode === 'admin') {
       const digits = guestPhone.replace(/\D/g, '');
       if (guestName.trim().length < 2 || digits.length < 10) {
-        setActiveTab('plaque');
-        onNotify?.('Please enter Customer Name & 10-digit Mobile under Plaque & Flavor.');
+        setActiveTab('toppers');
+        onNotify?.('Please enter Customer Name & 10-digit Mobile under Toppers & Plaque.');
         return;
       }
     }
@@ -629,6 +1058,25 @@ export function CakeDesignStudio({
     const fillMat = selectedMaterials.find((m) => m.category === 'filling');
     const frostMat = selectedMaterials.find((m) => m.category === 'frosting');
     const topperMat = selectedMaterials.find((m) => m.category === 'topper');
+
+    const proMetaNotes: string[] = [`Finish: ${surfaceFinish}`];
+    if (topBorderStyle !== 'None' || bottomBorderStyle !== 'None') {
+      proMetaNotes.push(`Piping: ${topBorderStyle} / ${bottomBorderStyle} (${pipingColorHex.toUpperCase()})`);
+    }
+    if (sideWrap !== 'clean') {
+      const wLabel = SIDE_WRAP_OPTIONS.find((w) => w.id === sideWrap)?.label || sideWrap;
+      proMetaNotes.push(`Wrap: ${wLabel}`);
+    }
+    if (crownTopper !== 'none') {
+      const tLabel = CROWN_TOPPER_OPTIONS.find((o) => o.id === crownTopper)?.label || crownTopper;
+      proMetaNotes.push(
+        crownTopper === 'number-candles' ? `Topper: Number Candles #${candleNumber}` : `Topper: ${tLabel}`
+      );
+    }
+    if (ediblePhotoUrl && ediblePhotoPlacement !== 'none') {
+      proMetaNotes.push(`Edible Print: ${ediblePhotoPlacement}`);
+    }
+    const mergedChefNotes = [chefNotes.trim(), proMetaNotes.join(' · ')].filter(Boolean).join(' | ');
 
     const saved: LockedCakeDesign = {
       id: `cake-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -646,14 +1094,23 @@ export function CakeDesignStudio({
       materialsSnapshot: selectedMaterials,
       frostingColorHex: frostingColorHex.toUpperCase(),
       accentColorHex: accentColorHex.toUpperCase(),
-      topAccentColorHex: topAccentColorHex.toUpperCase(),
-      bottomAccentColorHex: bottomAccentColorHex.toUpperCase(),
+      topAccentColorHex: pipingColorHex.toUpperCase(),
+      bottomAccentColorHex: pipingColorHex.toUpperCase(),
+      pipingColorHex: pipingColorHex.toUpperCase(),
       dripPlacement,
       dripStyle,
-      topBorderStyle,
-      bottomBorderStyle,
-      sideTexture,
-      surfaceFinish,
+      topBorderStyle: mapTopBorderLegacy(topBorderStyle),
+      bottomBorderStyle: mapBottomBorderLegacy(bottomBorderStyle),
+      sideTexture: mapSideTextureLegacy(sideWrap, surfaceFinish),
+      surfaceFinish: mapSurfaceFinishLegacy(surfaceFinish),
+      surfaceFinishPro: surfaceFinish,
+      topBorderPro: topBorderStyle,
+      bottomBorderPro: bottomBorderStyle,
+      sideWrapStyle: sideWrap,
+      crownTopperKind: crownTopper,
+      candleNumber: crownTopper === 'number-candles' ? candleNumber : undefined,
+      ediblePhotoUrl: ediblePhotoUrl || undefined,
+      ediblePhotoPlacement,
       garnishScatter: placedToppings.length > 0 ? 'Edible Petals' : 'None',
       inscriptionText: inscriptionText.trim() || 'Happy Birthday!',
       inscriptionStyle,
@@ -664,11 +1121,17 @@ export function CakeDesignStudio({
         id: t.kind,
         label: t.label,
         tierIndex: t.tierIndex,
+        sizePreset: t.sizePreset,
+        angle: t.angle,
+        radiusFrac: t.radiusFrac,
+        localPos: t.localPos,
+        normal: t.normal,
+        isSideWall: t.isSideWall,
       })),
       dietaryPreference,
       eventDate,
       eventSlot,
-      chefNotes: chefNotes.trim(),
+      chefNotes: mergedChefNotes,
       estimatedTotal,
       locked: true,
       lockedAtIso: new Date().toISOString(),
@@ -705,6 +1168,7 @@ export function CakeDesignStudio({
     return map;
   }, [placedToppings]);
 
+  const activeBrushMeta = TOPPING_MAP_3D[selectedBrush];
   const summaryLine = `${weightKg} kg · ${tiers} ${tiers === 1 ? 'Tier' : 'Tiers'} · ${activePaletteLabel}`;
 
   return (
@@ -715,7 +1179,7 @@ export function CakeDesignStudio({
           : 'h-[calc(100dvh-140px)] min-h-[640px] rounded-xl border border-[#DECBB8] shadow-sm'
       }`}
     >
-      {/* Hidden upload input */}
+      {/* Hidden upload inputs */}
       <input
         ref={fileInputRef}
         type="file"
@@ -723,15 +1187,22 @@ export function CakeDesignStudio({
         onChange={(e) => void handleUploadReferenceFile(e)}
         className="hidden"
       />
+      <input
+        ref={edibleInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+        onChange={(e) => void handleUploadEdibleFile(e)}
+        className="hidden"
+      />
 
       {/* SPLIT-SCREEN STUDIO WORKSPACE:
           Mobile (<768px): Top 42% sticky 3D stage + Bottom 58% game dock
           Desktop (>=768px): Left expansive 3D stage + Right 5-tab tool console */}
-      <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1.28fr)_minmax(390px,460px)] overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1.28fr)_minmax(390px,468px)] overflow-hidden">
         {/* === 360° LIVE 3D CAKE STAGE === */}
         <section
           aria-label="360 degree live 3D cake stage"
-          className="relative h-[42%] md:h-full w-full shrink-0 bg-[#f6ede1] border-b md:border-b-0 md:border-r border-[#DECBB8] overflow-hidden"
+          className="relative h-[42%] md:h-full w-full shrink-0 bg-[#F5EFE6] border-b md:border-b-0 md:border-r border-[#DECBB8] overflow-hidden"
         >
           <Cake3DStage
             ref={stageRef}
@@ -739,6 +1210,7 @@ export function CakeDesignStudio({
             autoRotate={autoRotate}
             onSpinChange={setAutoRotate}
             onInteract={() => setShowDragHint(false)}
+            onPlaceAtSurface={handlePlaceAtSurface}
           />
 
           {/* Top-Left Floating Price & Weight Readout (no backdrop-blur over WebGL) */}
@@ -799,17 +1271,26 @@ export function CakeDesignStudio({
             </button>
           </div>
 
-          {/* Bottom-Left 360° Drag Hint */}
-          {showDragHint && (
+          {/* Bottom-Left Tap-to-Place Active Indicator OR 360° Drag Hint */}
+          {tapToPlaceActive ? (
             <div className="absolute bottom-3 left-3 z-10 pointer-events-none">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2C150D]/85 text-[#F5D8A8] text-[11px] font-medium">
-                <RotateCcw className="w-3 h-3" />
-                360° Drag to Rotate
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#C98A1A] text-[#2C150D] text-[11px] font-bold shadow-md">
+                <MousePointerClick className="w-3.5 h-3.5 shrink-0" />
+                Tap cake to place {activeBrushMeta.shortLabel} ({brushSize})
               </span>
             </div>
+          ) : (
+            showDragHint && (
+              <div className="absolute bottom-3 left-3 z-10 pointer-events-none">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#2C150D]/85 text-[#F5D8A8] text-[11px] font-medium">
+                  <RotateCcw className="w-3 h-3" />
+                  360° Drag to Rotate
+                </span>
+              </div>
+            )
           )}
 
-          {/* Bottom-Right Slice View Toggle (reveals inner sponge & truffle layers!) */}
+          {/* Bottom-Right Slice View Toggle */}
           <div className="absolute bottom-3 right-3 z-10">
             <button
               type="button"
@@ -844,14 +1325,14 @@ export function CakeDesignStudio({
           aria-label="Cake customization studio tools"
           className="flex-1 min-h-0 flex flex-col bg-[#FFFDF9] overflow-hidden"
         >
-          {/* Compact Dock Header (Title + Inspiration Gallery / Saved) */}
+          {/* Compact Desktop Dock Header */}
           <div className="hidden md:flex items-center justify-between px-4 py-2.5 border-b border-[#EADDCB] bg-[#FAF5EE]">
             <div className="min-w-0">
               <h1 className="font-serif text-base font-bold text-[#2C150D] truncate">
                 3D Live Cake Studio
               </h1>
               <p className="text-[11px] text-[#7A6154] truncate">
-                100% eggless artisanal kitchen · Spin, slice &amp; drop toppings
+                100% eggless artisanal kitchen · Spin, slice &amp; decorate in 3D
               </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -892,7 +1373,12 @@ export function CakeDesignStudio({
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => setActiveTab(t.id)}
+                  onClick={() => {
+                    setActiveTab(t.id);
+                    if (t.id !== 'place' && tapToPlaceActive) {
+                      setTapToPlaceActive(false);
+                    }
+                  }}
                   className={`relative min-h-[52px] px-1 py-1.5 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
                     isActive
                       ? 'text-[#2C150D] bg-[#FFFDF9]'
@@ -944,7 +1430,7 @@ export function CakeDesignStudio({
               </div>
             )}
 
-            {/* TAB 1: SHAPE & TIERS */}
+            {/* TAB 1: SHAPE & SURFACE FINISH */}
             {activeTab === 'shape' && (
               <div className="space-y-4">
                 <div>
@@ -1041,10 +1527,60 @@ export function CakeDesignStudio({
                     })}
                   </div>
                 </div>
+
+                <div>
+                  <div className="flex items-baseline justify-between mb-2">
+                    <h2 className="text-xs font-bold text-[#2C150D]">Cake Surface Texture</h2>
+                    <span className="text-[11px] text-[#7A6154]">
+                      {SURFACE_FINISH_PRO_OPTIONS.find((f) => f.id === surfaceFinish)?.shortLabel}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {SURFACE_FINISH_PRO_OPTIONS.map((fin) => {
+                      const active = surfaceFinish === fin.id;
+                      return (
+                        <button
+                          key={fin.id}
+                          type="button"
+                          onClick={() => setSurfaceFinish(fin.id)}
+                          className={`min-h-[58px] px-2.5 py-2 rounded-xl border flex items-center gap-2.5 text-left transition-all cursor-pointer active:scale-[0.97] ${
+                            active
+                              ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
+                              : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`w-9 h-9 shrink-0 rounded-lg border shadow-inner ${
+                              active ? 'border-[#D4AF37]/80' : 'border-[#2C150D]/15'
+                            }`}
+                            style={getSurfaceTexturePreviewStyle(
+                              fin.id,
+                              frostingColorHex,
+                              accentColorHex
+                            )}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[11px] font-bold leading-tight">
+                              {fin.shortLabel}
+                            </span>
+                            <span
+                              className={`block text-[9.5px] leading-snug mt-0.5 ${
+                                active ? 'text-[#F5D8A8]/78' : 'text-[#7A6154]'
+                              }`}
+                            >
+                              {fin.desc}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 
-            {/* TAB 2: 3D COLORS */}
+            {/* TAB 2: COLORS & DRIP */}
             {activeTab === 'colors' && (
               <div className="space-y-4">
                 <div>
@@ -1129,7 +1665,7 @@ export function CakeDesignStudio({
 
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <h2 className="text-xs font-bold text-[#2C150D]">Drip &amp; Piping Color</h2>
+                    <h2 className="text-xs font-bold text-[#2C150D]">Drip &amp; Ribbon Color</h2>
                     <label className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#6E5447] cursor-pointer">
                       <span>{accentColorHex.toUpperCase()}</span>
                       <input
@@ -1137,12 +1673,10 @@ export function CakeDesignStudio({
                         value={accentColorHex}
                         onChange={(e) => {
                           setAccentColorHex(e.target.value);
-                          setTopAccentColorHex(e.target.value);
-                          setBottomAccentColorHex(e.target.value);
                           setActivePaletteLabel('Custom Palette');
                         }}
                         className="w-6 h-6 rounded border border-[#DECBB8] cursor-pointer bg-transparent p-0"
-                        aria-label="Pick custom drip and piping color"
+                        aria-label="Pick custom drip color"
                       />
                     </label>
                   </div>
@@ -1156,8 +1690,6 @@ export function CakeDesignStudio({
                           title={sw.name}
                           onClick={() => {
                             setAccentColorHex(sw.hex);
-                            setTopAccentColorHex(sw.hex);
-                            setBottomAccentColorHex(sw.hex);
                             setActivePaletteLabel('Custom Palette');
                           }}
                           className={`w-10 h-10 rounded-full border-2 transition-transform cursor-pointer active:scale-95 ${
@@ -1174,31 +1706,6 @@ export function CakeDesignStudio({
                 </div>
 
                 <div>
-                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">Frosting Surface Finish</h2>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {SURFACE_FINISH_OPTIONS.map((fin) => (
-                      <button
-                        key={fin}
-                        type="button"
-                        onClick={() => setSurfaceFinish(fin)}
-                        className={`min-h-[40px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                          surfaceFinish === fin
-                            ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
-                            : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8]'
-                        }`}
-                      >
-                        {fin}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 3: DRIP & CREAM */}
-            {activeTab === 'drip' && (
-              <div className="space-y-4">
-                <div>
                   <h2 className="text-xs font-bold text-[#2C150D] mb-2">Drip Placement</h2>
                   <div className="grid grid-cols-2 gap-2">
                     {DRIP_PLACEMENT_OPTIONS.map((opt) => (
@@ -1206,7 +1713,7 @@ export function CakeDesignStudio({
                         key={opt}
                         type="button"
                         onClick={() => setDripPlacement(opt)}
-                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all active:scale-[0.97] ${
+                        className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all active:scale-[0.97] ${
                           dripPlacement === opt
                             ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
                             : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
@@ -1219,7 +1726,7 @@ export function CakeDesignStudio({
                 </div>
 
                 <div>
-                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">Drip Texture &amp; Style</h2>
+                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">Drip Style</h2>
                   <div className="grid grid-cols-3 gap-2">
                     {DRIP_STYLE_OPTIONS.map((st) => {
                       const label = st === 'Metallic Ribbon' ? 'Gold Ribbon' : st;
@@ -1228,7 +1735,7 @@ export function CakeDesignStudio({
                           key={st}
                           type="button"
                           onClick={() => setDripStyle(st)}
-                          className={`min-h-[44px] px-2 py-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition-all active:scale-[0.97] ${
+                          className={`min-h-[42px] px-2 py-2 rounded-xl border text-[11px] font-semibold cursor-pointer transition-all active:scale-[0.97] ${
                             dripStyle === st
                               ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10]'
                               : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
@@ -1240,80 +1747,194 @@ export function CakeDesignStudio({
                     })}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* TAB 3: PIPING BORDERS & SIDE-WALL WRAPS */}
+            {activeTab === 'piping' && (
+              <div className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <h2 className="text-xs font-bold text-[#2C150D]">Independent Piping Color</h2>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#6E5447] cursor-pointer">
+                      <span>{pipingColorHex.toUpperCase()}</span>
+                      <input
+                        type="color"
+                        value={pipingColorHex}
+                        onChange={(e) => setPipingColorHex(e.target.value)}
+                        className="w-6 h-6 rounded border border-[#DECBB8] cursor-pointer bg-transparent p-0"
+                        aria-label="Pick custom piping color"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {PIPING_SWATCHES.map((sw) => {
+                      const active = pipingColorHex.toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={sw.name}
+                          onClick={() => setPipingColorHex(sw.hex)}
+                          className={`w-9 h-9 rounded-full border-2 transition-transform cursor-pointer active:scale-95 ${
+                            active
+                              ? 'border-[#C98A1A] ring-2 ring-[#2C150D] scale-105'
+                              : 'border-[#DECBB8]'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                          aria-label={sw.name}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
 
                 <div>
-                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">Top Piping Border</h2>
-                  <div className="flex flex-wrap gap-1.5">
-                    {TOP_BORDER_OPTIONS.map((b) => (
+                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">
+                    Top Piping Border (Every Tier)
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-2">
+                    {PIPING_BORDER_PRO_OPTIONS.map((opt) => (
                       <button
-                        key={b}
+                        key={opt.id}
                         type="button"
-                        onClick={() => setTopBorderStyle(b)}
-                        className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                          topBorderStyle === b
+                        onClick={() => setTopBorderStyle(opt.id)}
+                        className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all active:scale-[0.97] ${
+                          topBorderStyle === opt.id
                             ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
-                            : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8]'
+                            : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
                         }`}
                       >
-                        {b}
+                        {opt.label}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div>
-                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">Bottom Piping Border</h2>
-                  <div className="flex flex-wrap gap-1.5">
-                    {BOTTOM_BORDER_OPTIONS.map((b) => (
+                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">
+                    Bottom Piping Border (Every Tier)
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-2">
+                    {PIPING_BORDER_PRO_OPTIONS.map((opt) => (
                       <button
-                        key={b}
+                        key={opt.id}
                         type="button"
-                        onClick={() => setBottomBorderStyle(b)}
-                        className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                          bottomBorderStyle === b
+                        onClick={() => setBottomBorderStyle(opt.id)}
+                        className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all active:scale-[0.97] ${
+                          bottomBorderStyle === opt.id
                             ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
-                            : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8]'
+                            : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
                         }`}
                       >
-                        {b}
+                        {opt.label}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div>
-                  <h2 className="text-xs font-bold text-[#2C150D] mb-2">Buttercream Wall Texture</h2>
-                  <div className="flex flex-wrap gap-1.5">
-                    {SIDE_TEXTURE_OPTIONS.map((tex) => (
-                      <button
-                        key={tex}
-                        type="button"
-                        onClick={() => setSideTexture(tex)}
-                        className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                          sideTexture === tex
-                            ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
-                            : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8]'
-                        }`}
-                      >
-                        {tex}
-                      </button>
-                    ))}
+                  <div className="flex items-baseline justify-between mb-2">
+                    <h2 className="text-xs font-bold text-[#2C150D]">Side-Wall Luxury Wraps</h2>
+                    <span className="text-[11px] text-[#7A6154]">
+                      {SIDE_WRAP_OPTIONS.find((w) => w.id === sideWrap)?.label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {SIDE_WRAP_OPTIONS.map((wrap) => {
+                      const active = sideWrap === wrap.id;
+                      return (
+                        <button
+                          key={wrap.id}
+                          type="button"
+                          onClick={() => setSideWrap(wrap.id)}
+                          className={`min-h-[54px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer active:scale-[0.97] ${
+                            active
+                              ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10] shadow-sm'
+                              : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
+                          }`}
+                        >
+                          <span className="block text-xs font-bold leading-tight">
+                            {wrap.label}
+                          </span>
+                          <span
+                            className={`block text-[10px] mt-0.5 ${
+                              active ? 'text-[#2C150D]/80' : 'text-[#7A6154]'
+                            }`}
+                          >
+                            {wrap.shortDesc}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
             )}
 
-            {/* TAB 4: 3D TOPPINGS (INTERACTIVE GAME DROP TOOLS) */}
-            {activeTab === 'toppings' && (
+            {/* TAB 4: TAP-TO-PLACE ANYWHERE 3D GARNISHES */}
+            {activeTab === 'place' && (
               <div className="space-y-3.5">
+                {/* Tap-to-Place Master Toggle */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTapToPlaceActive((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setAutoRotate(false);
+                        onNotify?.(
+                          `Tap anywhere on the 3D cake walls or top to place ${activeBrushMeta.shortLabel}!`
+                        );
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 transition-all cursor-pointer active:scale-[0.98] ${
+                    tapToPlaceActive
+                      ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10] shadow-sm'
+                      : 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 text-xs font-bold">
+                    <MousePointerClick className="w-4 h-4 shrink-0" />
+                    <span>
+                      {tapToPlaceActive
+                        ? 'Tap-to-Place ON (Tap Cake Surface!)'
+                        : 'Enable Tap-to-Place Anywhere'}
+                    </span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      tapToPlaceActive
+                        ? 'bg-[#2C150D] text-[#FBE6B4]'
+                        : 'bg-[#FBE6B4]/15 text-[#FBE6B4]'
+                    }`}
+                  >
+                    {tapToPlaceActive ? 'ACTIVE' : 'OFF'}
+                  </span>
+                </button>
+
+                {/* Size Scale S / M / L + Quick Undo / Clear */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="text-xs font-bold text-[#2C150D]">
-                      Tap to Drop Garnish ({placedToppings.length}/{MAX_TOPPINGS})
-                    </h2>
-                    <p className="text-[11px] text-[#7A6154]">
-                      Each topping bounces onto the live 3D cake
-                    </p>
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#FAF5EE] border border-[#EADDCB]">
+                    <span className="text-[10.5px] font-semibold text-[#7A6154] px-1.5">
+                      Size:
+                    </span>
+                    {(['S', 'M', 'L'] as ToppingSizePreset[]).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => setBrushSize(sz)}
+                        className={`w-8 h-7 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          brushSize === sz
+                            ? 'bg-[#2C150D] text-[#FBE6B4]'
+                            : 'text-[#6E5447] hover:text-[#2C150D]'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -1337,7 +1958,25 @@ export function CakeDesignStudio({
                   </div>
                 </div>
 
-                {tiers > 1 && (
+                {/* Preset Actions: Auto-Ring & Crown Scatter */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAutoRing}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DECBB8] bg-white hover:border-[#C98A1A] text-[11px] font-bold text-[#2C150D] cursor-pointer active:scale-[0.97]"
+                  >
+                    Auto-Ring ({activeBrushMeta.shortLabel})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCrownScatter}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DECBB8] bg-white hover:border-[#C98A1A] text-[11px] font-bold text-[#2C150D] cursor-pointer active:scale-[0.97]"
+                  >
+                    Crown Scatter
+                  </button>
+                </div>
+
+                {tiers > 1 && !tapToPlaceActive && (
                   <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#FAF5EE] border border-[#EADDCB]">
                     <span className="text-[10.5px] font-semibold text-[#7A6154] px-2">
                       Drop on:
@@ -1364,15 +2003,29 @@ export function CakeDesignStudio({
                   </div>
                 )}
 
+                <div className="flex items-baseline justify-between">
+                  <span className="text-[11px] font-bold text-[#2C150D]">
+                    {tapToPlaceActive ? 'Select Brush Garnish:' : 'Tap Garnish to Drop:'}
+                  </span>
+                  <span className="text-[10.5px] text-[#7A6154] tabular-nums">
+                    {placedToppings.length}/{MAX_TOPPINGS} placed
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 gap-2">
                   {TOPPING_CATALOG_3D.map((item) => {
                     const count = toppingCounts[item.id] || 0;
+                    const isSelectedBrush = selectedBrush === item.id;
                     return (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => handleDropTopping(item.id)}
-                        className="relative min-h-[64px] px-3 py-2.5 rounded-xl border border-[#DECBB8] bg-[#FAF5EE] hover:border-[#C98A1A] hover:bg-[#FFF9F0] flex items-center gap-2.5 text-left active:scale-[0.96] transition-all cursor-pointer"
+                        className={`relative min-h-[64px] px-3 py-2.5 rounded-xl border flex items-center gap-2.5 text-left active:scale-[0.96] transition-all cursor-pointer ${
+                          isSelectedBrush
+                            ? 'border-[#C98A1A] bg-[#FFF6E5] ring-1 ring-[#C98A1A]/50'
+                            : 'border-[#DECBB8] bg-[#FAF5EE] hover:border-[#C98A1A]'
+                        }`}
                       >
                         <span
                           className="w-8 h-8 rounded-full border border-black/10 shrink-0 flex items-center justify-center shadow-inner"
@@ -1380,14 +2033,18 @@ export function CakeDesignStudio({
                             background: `radial-gradient(circle at 35% 35%, ${item.accent}, ${item.swatch})`,
                           }}
                         >
-                          <Plus className="w-3.5 h-3.5 text-white drop-shadow" />
+                          {tapToPlaceActive && isSelectedBrush ? (
+                            <Check className="w-3.5 h-3.5 text-white drop-shadow" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5 text-white drop-shadow" />
+                          )}
                         </span>
                         <div className="min-w-0 flex-1">
                           <span className="block text-xs font-bold text-[#2C150D] truncate">
                             {item.shortLabel}
                           </span>
                           <span className="block text-[10px] text-[#7A6154] tabular-nums">
-                            {count > 0 ? `${count} on cake · Added` : `+₹${item.price}`}
+                            {count > 0 ? `${count} on cake` : `+₹${item.price}`}
                           </span>
                         </div>
                       </button>
@@ -1397,9 +2054,156 @@ export function CakeDesignStudio({
               </div>
             )}
 
-            {/* TAB 5: PLAQUE & FLAVOR */}
-            {activeTab === 'plaque' && (
+            {/* TAB 5: GRAND TOPPERS, EDIBLE PHOTO & PLAQUE */}
+            {activeTab === 'toppers' && (
               <div className="space-y-4">
+                {/* Grand Crown Toppers */}
+                <div>
+                  <div className="flex items-baseline justify-between mb-2">
+                    <h2 className="text-xs font-bold text-[#2C150D]">
+                      Grand Crown Topper (Top Slot)
+                    </h2>
+                    <span className="text-[10.5px] text-[#7A6154] tabular-nums">
+                      {crownTopperPrice > 0 ? `+₹${crownTopperPrice}` : 'Optional'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {CROWN_TOPPER_OPTIONS.map((opt) => {
+                      const active = crownTopper === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setCrownTopper(opt.id)}
+                          className={`min-h-[46px] px-3 py-2 rounded-xl border text-left transition-all cursor-pointer active:scale-[0.97] ${
+                            active
+                              ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
+                              : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
+                          }`}
+                        >
+                          <span className="block text-[11.5px] font-bold leading-tight">
+                            {opt.label}
+                          </span>
+                          <span
+                            className={`block text-[10px] mt-0.5 tabular-nums ${
+                              active ? 'text-[#F5D8A8]/75' : 'text-[#7A6154]'
+                            }`}
+                          >
+                            {opt.price === 0 ? 'Free' : `+₹${opt.price}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {crownTopper === 'number-candles' && (
+                    <div className="mt-2.5 flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#FAF5EE] border border-[#DECBB8]">
+                      <span className="text-xs font-bold text-[#2C150D]">
+                        Candle Number (0–99)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCandleNumber((n) => Math.max(0, n - 1))}
+                          className="w-8 h-8 rounded-lg bg-white border border-[#DECBB8] flex items-center justify-center cursor-pointer"
+                          aria-label="Decrease candle number"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={99}
+                          value={candleNumber}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
+                            if (Number.isNaN(val)) setCandleNumber(0);
+                            else setCandleNumber(Math.max(0, Math.min(99, val)));
+                          }}
+                          className="w-14 text-center py-1 rounded-lg border border-[#DECBB8] bg-white text-sm font-bold font-mono tabular-nums text-[#2C150D]"
+                          aria-label="Candle number"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCandleNumber((n) => Math.min(99, n + 1))}
+                          className="w-8 h-8 rounded-lg bg-white border border-[#DECBB8] flex items-center justify-center cursor-pointer"
+                          aria-label="Increase candle number"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Edible Photo / Logo Print Upload */}
+                <div className="rounded-xl border border-[#DECBB8] bg-[#FAF5EE] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-xs font-bold text-[#2C150D] flex items-center gap-1.5">
+                        <ImagePlus className="w-3.5 h-3.5 text-[#C98A1A] shrink-0" />
+                        Edible Photo / Logo Print
+                      </h2>
+                      <p className="text-[10.5px] text-[#7A6154]">
+                        Rendered live on a wafer sheet or plaque (+₹180)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={uploadingEdible}
+                      onClick={() => edibleInputRef.current?.click()}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2C150D] text-[#FBE6B4] text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <UploadCloud className="w-3.5 h-3.5" />
+                      {uploadingEdible ? 'Uploading...' : ediblePhotoUrl ? 'Replace' : 'Upload Photo'}
+                    </button>
+                  </div>
+
+                  {ediblePhotoUrl && (
+                    <div className="flex items-center gap-2.5 bg-white rounded-lg p-1.5 border border-[#EADDCB]">
+                      <img
+                        src={ediblePhotoUrl}
+                        alt="Edible cake print"
+                        referrerPolicy="no-referrer"
+                        className="w-11 h-11 rounded object-cover shrink-0"
+                      />
+                      <span className="text-[11px] text-[#5B4236] truncate flex-1">
+                        {ediblePhotoName || 'Edible wafer print attached'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEdiblePhotoUrl('');
+                          setEdiblePhotoName('');
+                          setEdiblePhotoPlacement('none');
+                        }}
+                        className="p-1 text-[#A5374F] cursor-pointer"
+                        aria-label="Remove edible photo"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {EDIBLE_PLACEMENT_OPTIONS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setEdiblePhotoPlacement(p.id)}
+                        className={`py-1.5 px-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
+                          ediblePhotoPlacement === p.id
+                            ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10]'
+                            : 'bg-white text-[#6E5447] border-[#DECBB8]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Live 3D Royal Name Plaque */}
                 <div>
                   <div className="flex items-baseline justify-between mb-1.5">
                     <label htmlFor="plaque-msg" className="text-xs font-bold text-[#2C150D]">
@@ -1521,7 +2325,7 @@ export function CakeDesignStudio({
                   />
                 </div>
 
-                {/* Reference Photo Upload (optional — 3D snapshot auto-captured too!) */}
+                {/* Optional Reference Photo Upload */}
                 <div className="rounded-xl border border-dashed border-[#D1B89E] bg-[#FAF5EE] p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#2C150D]">
@@ -1628,7 +2432,7 @@ export function CakeDesignStudio({
                   ₹{estimatedTotal.toLocaleString('en-IN')}
                 </span>
                 <span className="text-[11px] text-[#E6D4C0] truncate">
-                  {placedToppings.length > 0 ? `${placedToppings.length} toppings` : '100% eggless'}
+                  {placedToppings.length > 0 ? `${placedToppings.length} garnishes` : '100% eggless'}
                 </span>
               </div>
               <p className="text-[11px] text-[#D8C2AE] truncate">{summaryLine}</p>

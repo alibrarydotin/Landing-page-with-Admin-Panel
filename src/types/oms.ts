@@ -1510,7 +1510,26 @@ export interface LockedCakeDesign {
   referenceImageUrl?: string;
   referenceImageName?: string;
   snapshotDataUrl?: string;
-  toppings3D?: Array<{ id: string; label: string; tierIndex: number }>;
+  toppings3D?: Array<{
+    id: string;
+    label: string;
+    tierIndex: number;
+    sizePreset?: 'S' | 'M' | 'L';
+    angle?: number;
+    radiusFrac?: number;
+    localPos?: [number, number, number];
+    normal?: [number, number, number];
+    isSideWall?: boolean;
+  }>;
+  pipingColorHex?: string;
+  surfaceFinishPro?: string;
+  topBorderPro?: string;
+  bottomBorderPro?: string;
+  sideWrapStyle?: string;
+  crownTopperKind?: string;
+  candleNumber?: number;
+  ediblePhotoUrl?: string;
+  ediblePhotoPlacement?: 'none' | 'top-circle' | 'top-rect' | 'front-plaque';
   dietaryPreference: string;
   eventDate: string;
   eventSlot: string;
