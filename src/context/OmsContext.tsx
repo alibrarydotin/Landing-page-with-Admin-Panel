@@ -88,7 +88,6 @@ import {
   INITIAL_ROLE_PERMISSIONS,
   INITIAL_SEO_SOCIAL,
   INITIAL_THEME,
-  INITIAL_TRUST_CREDENTIALS,
   LEGACY_FLAGSHIP_GOOGLE_MAPS_URL,
 } from '../data/extendedSeedData';
 import {
@@ -298,7 +297,7 @@ function buildDefaultData(): PersistedData {
     rolePermissions: INITIAL_ROLE_PERMISSIONS,
     seoSocial: INITIAL_SEO_SOCIAL,
     settings: INITIAL_SETTINGS,
-    trustCredentials: INITIAL_TRUST_CREDENTIALS,
+    trustCredentials: [],
     storefrontAccount: null,
     nextOrderSeq: 4822,
   };
@@ -505,10 +504,16 @@ function loadInitialData(): PersistedData {
           rolePermissions: mergedRolePerms,
           seoSocial: hydratedSeoSocial,
           settings: mergedSettings,
-          trustCredentials:
-            Array.isArray(parsed.trustCredentials) && parsed.trustCredentials.length > 0
-              ? parsed.trustCredentials
-              : defaults.trustCredentials,
+          trustCredentials: (() => {
+            if (!Array.isArray(parsed.trustCredentials)) return [];
+            try {
+              const delRaw = localStorage.getItem('oms_deleted_cred_ids_v1');
+              const delSet = delRaw ? new Set((JSON.parse(delRaw) as unknown[]).map(String)) : new Set<string>();
+              return parsed.trustCredentials.filter((c) => c && c.id && !delSet.has(c.id));
+            } catch {
+              return parsed.trustCredentials;
+            }
+          })(),
           storefrontAccount: parsed.storefrontAccount ?? null,
           nextOrderSeq: parsed.nextOrderSeq ?? 4822,
         };
@@ -1687,22 +1692,19 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   }, [authReady, firebaseUid, firebaseEmailVerified, isAuthorizedAdmin, lockedOutletId]);
 
   // 1b. One-Time Cloud Hydration for Food Licences, Certifications & Awards (/trustCredentials)
-  // Uses one-time getDocs (instead of continuous onSnapshot on large PDF docs) to conserve Firestore quota.
+  // Strict Firestore single source of truth: never seeds, merges, or appends mock/default credentials.
   useEffect(() => {
     if (!authReady || !firebaseUid || !isAuthorizedAdmin) return;
     let active = true;
 
-    const baselineIds = new Set(INITIAL_TRUST_CREDENTIALS.map((c) => c.id));
-    const baselineOrder = new Map(INITIAL_TRUST_CREDENTIALS.map((c, idx) => [c.id, idx]));
-
     const loadTrustCredentialsOnce = async () => {
-      // Reuse in-memory session cache to avoid re-reading heavy base64 PDF trustCredentials docs
+      // Reuse in-memory session cache briefly to avoid redundant reads of PDF metadata docs
       if (
         adminTrustCredsCache &&
         Date.now() - adminTrustCredsCache.fetchedAtMs < TRUST_CREDENTIALS_CACHE_TTL_MS
       ) {
         const cachedCreds = adminTrustCredsCache.creds;
-        if (!active || cachedCreds.length === 0) return;
+        if (!active) return;
         const deletedIds = getDeletedCredentialIds();
         setData((prev) => {
           const mergedMap = new Map<string, TrustCredential>();
@@ -1713,7 +1715,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
             if (
               !mergedMap.has(c.id) &&
               !deletedIds.has(c.id) &&
-              (pendingLocalCredIdsRef.current.has(c.id) || !baselineIds.has(c.id))
+              pendingLocalCredIdsRef.current.has(c.id)
             ) {
               mergedMap.set(c.id, c);
             }
@@ -1726,98 +1728,53 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       try {
-        const qCreds = query(collection(db, 'trustCredentials'), limit(25));
+        const qCreds = query(collection(db, 'trustCredentials'), limit(50));
         const snapshot = await getDocs(qCreds);
         if (!active) return;
 
-        const remoteCreds: TrustCredential[] = snapshot.docs.map((d) => {
-          const v = d.data() as Record<string, unknown>;
-          pendingLocalCredIdsRef.current.delete(d.id);
-          return {
-            id: d.id,
-            title: String(v.title ?? ''),
-            category: (v.category as TrustCredential['category']) ?? 'Food Licence',
-            registrationNo: String(v.registrationNo ?? ''),
-            issuingAuthority: String(v.issuingAuthority ?? ''),
-            issueDate: String(v.issueDate ?? ''),
-            validUntil: String(v.validUntil ?? 'Lifetime'),
-            description: String(v.description ?? ''),
-            verified: Boolean(v.verified),
-            showOnLandingPage: Boolean(v.showOnLandingPage),
-            featuredOnHome: typeof v.featuredOnHome === 'boolean' ? v.featuredOnHome : false,
-            pdfDataUrl: typeof v.pdfDataUrl === 'string' && v.pdfDataUrl ? v.pdfDataUrl : undefined,
-            pdfFileName: typeof v.pdfFileName === 'string' && v.pdfFileName ? v.pdfFileName : undefined,
-            pdfSizeKb: typeof v.pdfSizeKb === 'number' ? v.pdfSizeKb : undefined,
-            uploadedAt: typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
-          };
-        });
-        adminTrustCredsCache = { creds: remoteCreds, fetchedAtMs: Date.now() };
-
-        const remoteIds = new Set(remoteCreds.map((c) => c.id));
         const deletedIds = getDeletedCredentialIds();
-        const hasBaselineInRemote = remoteCreds.some((c) => baselineIds.has(c.id));
-        const alreadySeededLocally = (() => {
-          try {
-            return localStorage.getItem(CRED_SEEDED_KEY) === '1';
-          } catch {
-            return false;
-          }
-        })();
+        const remoteCreds: TrustCredential[] = snapshot.docs
+          .map((d) => {
+            const v = d.data() as Record<string, unknown>;
+            pendingLocalCredIdsRef.current.delete(d.id);
+            return {
+              id: d.id,
+              title: String(v.title ?? ''),
+              category: (v.category as TrustCredential['category']) ?? 'Food Licence',
+              registrationNo: String(v.registrationNo ?? ''),
+              issuingAuthority: String(v.issuingAuthority ?? ''),
+              issueDate: String(v.issueDate ?? ''),
+              validUntil: String(v.validUntil ?? 'Lifetime'),
+              description: String(v.description ?? ''),
+              verified: Boolean(v.verified),
+              showOnLandingPage: Boolean(v.showOnLandingPage),
+              featuredOnHome: typeof v.featuredOnHome === 'boolean' ? v.featuredOnHome : false,
+              pdfDataUrl: typeof v.pdfDataUrl === 'string' && v.pdfDataUrl ? v.pdfDataUrl : undefined,
+              pdfFileName: typeof v.pdfFileName === 'string' && v.pdfFileName ? v.pdfFileName : undefined,
+              pdfSizeKb: typeof v.pdfSizeKb === 'number' ? v.pdfSizeKb : undefined,
+              uploadedAt: typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
+            };
+          })
+          .filter((c) => !deletedIds.has(c.id));
 
-        const missingBaseline: TrustCredential[] =
-          !hasBaselineInRemote && !alreadySeededLocally && !quotaPausedRef.current
-            ? INITIAL_TRUST_CREDENTIALS.filter(
-                (b) => !remoteIds.has(b.id) && !deletedIds.has(b.id)
-              )
-            : [];
-
-        if (missingBaseline.length > 0) {
-          missingBaseline.forEach((b) => syncCredRef.current(b));
-        }
-        if (hasBaselineInRemote || missingBaseline.length > 0) {
-          try {
-            localStorage.setItem(CRED_SEEDED_KEY, '1');
-          } catch {
-            // ignore
-          }
-        }
-
-        if (snapshot.empty && missingBaseline.length === 0) {
-          return;
-        }
+        const sorted = remoteCreds.slice().sort((a, b) => b.id.localeCompare(a.id));
+        adminTrustCredsCache = { creds: sorted, fetchedAtMs: Date.now() };
 
         setData((prev) => {
           const mergedMap = new Map<string, TrustCredential>();
-          remoteCreds.forEach((c) => {
-            if (!deletedIds.has(c.id)) mergedMap.set(c.id, c);
-          });
-          missingBaseline.forEach((b) => {
-            if (!mergedMap.has(b.id)) mergedMap.set(b.id, b);
-          });
+          sorted.forEach((c) => mergedMap.set(c.id, c));
           prev.trustCredentials.forEach((c) => {
             if (
               !mergedMap.has(c.id) &&
               !deletedIds.has(c.id) &&
-              (pendingLocalCredIdsRef.current.has(c.id) || !baselineIds.has(c.id))
+              pendingLocalCredIdsRef.current.has(c.id)
             ) {
               mergedMap.set(c.id, c);
             }
           });
-
-          const sorted = Array.from(mergedMap.values()).sort((a, b) => {
-            const aIsBase = baselineOrder.has(a.id);
-            const bIsBase = baselineOrder.has(b.id);
-            if (!aIsBase && bIsBase) return -1;
-            if (aIsBase && !bIsBase) return 1;
-            if (aIsBase && bIsBase) {
-              return (baselineOrder.get(a.id) ?? 0) - (baselineOrder.get(b.id) ?? 0);
-            }
-            return b.id.localeCompare(a.id);
-          });
-
           return {
             ...prev,
-            trustCredentials: sorted,
+            trustCredentials: Array.from(mergedMap.values()),
           };
         });
       } catch (error) {
@@ -1993,9 +1950,9 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
             limit(50)
           )
         );
-        if (!credsSnap.empty) {
-          hasAnyUpdate = true;
-          const remoteCreds: TrustCredential[] = credsSnap.docs.map((d) => {
+        hasAnyUpdate = true;
+        const remoteCreds: TrustCredential[] = credsSnap.docs
+          .map((d) => {
             const v = d.data() as Record<string, unknown>;
             return {
               id: d.id,
@@ -2017,21 +1974,13 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
               uploadedAt:
                 typeof v.uploadedAt === 'string' && v.uploadedAt ? v.uploadedAt : undefined,
             };
-          });
-          const baselineIds = new Set(INITIAL_TRUST_CREDENTIALS.map((c) => c.id));
-          const hasBaseline = remoteCreds.some((c) => baselineIds.has(c.id));
-          if (!hasBaseline && remoteCreds.length <= 2) {
-            const remoteIds = new Set(remoteCreds.map((c) => c.id));
-            remoteUpdates.trustCredentials = [
-              ...remoteCreds,
-              ...INITIAL_TRUST_CREDENTIALS.filter((b) => !remoteIds.has(b.id)),
-            ];
-          } else {
-            remoteUpdates.trustCredentials = remoteCreds;
-          }
-        }
+          })
+          .sort((a, b) => b.id.localeCompare(a.id));
+
+        // Strict single source of truth: render ONLY real Firestore docs (even 0, 1, or 2)
+        remoteUpdates.trustCredentials = remoteCreds;
       } catch {
-        // Fallback to local seed credentials if offline or quota-limited
+        // Leave existing state untouched if offline or quota-limited (never inject mock docs)
       }
 
       if (hasAnyUpdate) {
@@ -5221,6 +5170,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     const id = `cred-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const created: TrustCredential = { ...cred, id };
     pendingLocalCredIdsRef.current.add(id);
+    invalidateTrustCredsCache();
     setData((prev) => ({
       ...prev,
       trustCredentials: [created, ...prev.trustCredentials],
@@ -5231,6 +5181,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
 
   const updateTrustCredential = (cred: TrustCredential) => {
     pendingLocalCredIdsRef.current.add(cred.id);
+    invalidateTrustCredsCache();
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.map((c) => (c.id === cred.id ? cred : c)),
@@ -5243,12 +5194,26 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     const found = data.trustCredentials.find((c) => c.id === id);
     pendingLocalCredIdsRef.current.delete(id);
     markCredentialDeleted(id);
+    invalidateTrustCredsCache();
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.filter((c) => c.id !== id),
     }));
-    if (firebaseUser && isStoreOwner && !quotaPausedRef.current) {
-      invalidateTrustCredsCache();
+    // Immediately purge deleted credential from persisted localStorage caches
+    try {
+      [STORAGE_KEY, LEGACY_STORAGE_KEY].forEach((key) => {
+        const raw = localStorage.getItem(key);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<PersistedData>;
+        if (Array.isArray(parsed.trustCredentials)) {
+          parsed.trustCredentials = parsed.trustCredentials.filter((c) => c?.id !== id);
+          localStorage.setItem(key, JSON.stringify(parsed));
+        }
+      });
+    } catch {
+      // ignore storage errors
+    }
+    if (firebaseUser && (isStoreOwner || isAuthorizedAdmin) && !quotaPausedRef.current) {
       void deleteDoc(doc(db, 'trustCredentials', id)).catch((err) => {
         if (isQuotaExceededError(err)) {
           quotaPausedRef.current = true;
@@ -5263,6 +5228,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const toggleTrustCredentialLanding = (id: string) => {
     let updatedItem: TrustCredential | null = null;
     pendingLocalCredIdsRef.current.add(id);
+    invalidateTrustCredsCache();
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.map((c) => {
@@ -5284,6 +5250,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
   const toggleTrustCredentialVerified = (id: string) => {
     let updatedItem: TrustCredential | null = null;
     pendingLocalCredIdsRef.current.add(id);
+    invalidateTrustCredsCache();
     setData((prev) => ({
       ...prev,
       trustCredentials: prev.trustCredentials.map((c) => {
