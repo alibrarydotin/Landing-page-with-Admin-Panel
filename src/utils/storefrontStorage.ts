@@ -293,6 +293,12 @@ export function mapOmsOrderToOrderRecord(
     ...(order.modifyDeadlineIso ? { modifyDeadlineIso: order.modifyDeadlineIso } : {}),
     ...(order.modifyLocked ? { modifyLocked: true } : {}),
     ...(order.modifyLockedAtIso ? { modifyLockedAtIso: order.modifyLockedAtIso } : {}),
+    ...(order.isMorningPreOrder ? { isMorningPreOrder: true } : {}),
+    ...(order.preOrderOpenAtIso ? { preOrderOpenAtIso: order.preOrderOpenAtIso } : {}),
+    ...(order.preOrderConfirmedAtIso
+      ? { preOrderConfirmedAtIso: order.preOrderConfirmedAtIso }
+      : {}),
+    ...(order.preOrderConfirmedBy ? { preOrderConfirmedBy: order.preOrderConfirmedBy } : {}),
     fulfillment: order.fulfillment,
     customerName: order.customerName,
     customerPhone: order.customerPhone || '',

@@ -1885,6 +1885,124 @@ async function startServer() {
     }
   );
 
+  // Public rate-limited career resume / photo upload signer (PDF/JPG/PNG/WEBP <= 5 MB)
+  const careerSignRateMap = new Map<string, { count: number; resetAt: number }>();
+  const CAREER_ALLOWED_MIMES: Record<string, { ext: string; kind: 'image' | 'document' }> = {
+    'application/pdf': { ext: '.pdf', kind: 'document' },
+    'image/jpeg': { ext: '.jpg', kind: 'image' },
+    'image/png': { ext: '.png', kind: 'image' },
+    'image/webp': { ext: '.webp', kind: 'image' },
+  };
+  app.post(
+    '/api/careers/sign-upload',
+    express.json({ limit: '16kb' }),
+    (req: Request, res: Response) => {
+      try {
+        const ip = String(req.ip || req.socket?.remoteAddress || 'anon').slice(0, 64);
+        const now = Date.now();
+        const bucket = careerSignRateMap.get(ip);
+        if (!bucket || now > bucket.resetAt) {
+          careerSignRateMap.set(ip, { count: 1, resetAt: now + 60 * 60 * 1000 });
+        } else {
+          if (bucket.count >= 12) {
+            res.status(429).json({
+              ok: false,
+              error: 'Too many resume uploads from this device. Please try again shortly.',
+            });
+            return;
+          }
+          bucket.count += 1;
+        }
+
+        const body = (req.body || {}) as {
+          fileName?: unknown;
+          mimeType?: unknown;
+          fileSizeBytes?: unknown;
+        };
+        const mime = String(body.mimeType || '').trim().toLowerCase();
+        const allowed = CAREER_ALLOWED_MIMES[mime];
+        if (!allowed) {
+          res.status(400).json({
+            ok: false,
+            error: 'Only PDF, JPG, PNG, or WEBP files are accepted for resumes.',
+          });
+          return;
+        }
+        const size = Number(body.fileSizeBytes || 0);
+        if (!Number.isFinite(size) || size <= 0 || size > 5 * 1024 * 1024) {
+          res.status(400).json({
+            ok: false,
+            error: 'Resume file must be between 1 byte and 5 MB.',
+          });
+          return;
+        }
+
+        const stem = sanitizeMediaSegment(body.fileName, 'candidate-resume', 64);
+        const uniqueId = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+        const finalFileName = `${stem}-${uniqueId}${allowed.ext}`;
+        const folder = 'one-more-scoop/company-profile-studio/resumes';
+
+        const ik = getImageKitEnv();
+        if (ik.configured) {
+          const token = crypto.randomUUID();
+          const expire = Math.floor(Date.now() / 1000) + 300;
+          const signature = crypto
+            .createHmac('sha1', ik.privateKey)
+            .update(`${token}${expire}`)
+            .digest('hex');
+          res.json({
+            ok: true,
+            provider: 'imagekit',
+            uploadUrl: 'https://upload.imagekit.io/api/v1/files/upload',
+            fileName: finalFileName,
+            fields: {
+              publicKey: ik.publicKey,
+              token,
+              expire: String(expire),
+              signature,
+              fileName: finalFileName,
+              folder: `/${folder}`,
+              useUniqueFileName: 'false',
+            },
+          });
+          return;
+        }
+
+        const cld = getCloudinaryEnv();
+        if (cld.configured) {
+          const resourceType = allowed.kind === 'document' ? 'raw' : 'image';
+          const timestamp = Math.floor(Date.now() / 1000);
+          const publicId =
+            resourceType === 'raw' ? `${stem}-${uniqueId}${allowed.ext}` : `${stem}-${uniqueId}`;
+          const signBase = `folder=${folder}&public_id=${publicId}&timestamp=${timestamp}${cld.apiSecret}`;
+          const signature = crypto.createHash('sha1').update(signBase).digest('hex');
+          res.json({
+            ok: true,
+            provider: 'cloudinary',
+            uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cld.cloudName)}/${resourceType}/upload`,
+            fileName: finalFileName,
+            fields: {
+              api_key: cld.apiKey,
+              timestamp: String(timestamp),
+              signature,
+              folder,
+              public_id: publicId,
+            },
+          });
+          return;
+        }
+
+        res.status(503).json({
+          ok: false,
+          error: 'No cloud provider (ImageKit or Cloudinary) is configured for resume uploads.',
+        });
+      } catch (err) {
+        console.error('Career sign-upload error:', err);
+        res.status(500).json({ ok: false, error: 'Could not initialize resume upload.' });
+      }
+    }
+  );
+
   app.post(
     '/api/media/verify-upload',
     express.json({ limit: '16kb' }),

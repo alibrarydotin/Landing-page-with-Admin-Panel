@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Building2,
   CakeSlice,
   CalendarHeart,
   CalendarPlus,
@@ -87,6 +88,7 @@ const DESKTOP_MORE_LINKS: Array<{
   { route: 'top-picks', label: 'Top Picks', icon: Sparkles },
   { route: 'offers', label: 'Offers', icon: Tag },
   { route: 'reviews', label: 'Reviews', icon: Star },
+  { route: 'about', label: 'About & Careers', icon: Building2 },
 ];
 
 const NAV_LINKS: Array<{ route: StorefrontRoute; label: string }> = [
@@ -411,9 +413,7 @@ export function StorefrontHeader({
           className="flex items-center gap-4 lg:gap-6 xl:gap-8 text-sm font-medium text-[#3B2318] whitespace-nowrap"
         >
           {DESKTOP_PRIMARY_LINKS.map((item) => {
-            const active =
-              activeRoute === item.route ||
-              (item.route === 'contact' && activeRoute === 'about');
+            const active = activeRoute === item.route;
             const svc = getServiceControlByRoute(services, item.route);
             return (
               <button
@@ -768,9 +768,7 @@ export function StorefrontHeader({
             {/* Structured Menu Items + Featured Showcase Cards */}
             <nav className="px-3.5 py-2 space-y-0.5">
               {NAV_LINKS.filter((l) => l.route !== 'catalogue-hub').map((item) => {
-                const active =
-                  activeRoute === item.route ||
-                  (item.route === 'contact' && activeRoute === 'about');
+                const active = activeRoute === item.route;
                 const meta =
                   MOBILE_DRAWER_META[
                     item.route as keyof typeof MOBILE_DRAWER_META
@@ -945,7 +943,7 @@ export function StorefrontHeader({
                   onClick={() => handleNav('about')}
                   className="text-xs font-medium text-center py-2 px-1 rounded-xl bg-white/80 hover:bg-white border border-[#E6D5C3] text-[#3B1D14] truncate cursor-pointer transition-colors"
                 >
-                  Our Story
+                  About &amp; Careers
                 </button>
                 <button
                   type="button"

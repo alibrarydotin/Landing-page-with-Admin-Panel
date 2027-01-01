@@ -176,6 +176,12 @@ export function hydrateOrderLockMetadata(order: Order, settings?: StoreSettings)
     snap?.modifyWindowMinutes ?? order.modifyWindowMinutes ?? fallbackWindow;
 
   let modifyDeadlineIso = snap?.modifyDeadlineIso ?? order.modifyDeadlineIso;
+  if (!modifyDeadlineIso && order.isMorningPreOrder && order.preOrderOpenAtIso) {
+    const openMs = Date.parse(order.preOrderOpenAtIso);
+    if (!Number.isNaN(openMs)) {
+      modifyDeadlineIso = new Date(openMs + modifyWindowMinutes * 60_000).toISOString();
+    }
+  }
   if (!modifyDeadlineIso) {
     const createdIso = normalizeLegacyOrderTimestamp(order.createdAt || '', order.id);
     const createdMs = Date.parse(createdIso);
@@ -184,7 +190,7 @@ export function hydrateOrderLockMetadata(order: Order, settings?: StoreSettings)
     }
   }
 
-  const modifyLocked = Boolean(snap?.modifyLocked || order.modifyLocked);
+  const modifyLocked = Boolean(snap?.modifyLocked || order.modifyLocked || order.preOrderConfirmedAtIso);
   const modifyLockedAtIso = snap?.modifyLockedAtIso ?? order.modifyLockedAtIso;
 
   return {
@@ -247,6 +253,12 @@ export function getOrderLockState(
     const parsed = Date.parse(isoCandidate);
     if (!Number.isNaN(parsed)) deadlineMs = parsed;
   }
+  if (!deadlineMs && order.isMorningPreOrder && order.preOrderOpenAtIso) {
+    const openMs = Date.parse(order.preOrderOpenAtIso);
+    if (!Number.isNaN(openMs)) {
+      deadlineMs = openMs + totalWindowMinutes * 60_000;
+    }
+  }
   if (!deadlineMs) {
     const createdIso = normalizeLegacyOrderTimestamp(order.createdAt || '', order.id);
     const createdMs = Date.parse(createdIso);
@@ -255,7 +267,7 @@ export function getOrderLockState(
     }
   }
 
-  if (snap?.modifyLocked || order.modifyLocked || !deadlineMs) {
+  if (snap?.modifyLocked || order.modifyLocked || order.preOrderConfirmedAtIso || !deadlineMs) {
     return {
       isLocked: true,
       remainingMs: 0,
@@ -292,4 +304,29 @@ export function getOrderLockState(
     formattedCountdown: formatCountdownMs(remainingMs),
     reason: 'open',
   };
+}
+
+export function formatEditWindowBadge(
+  lockState: OrderLockState,
+  preOrderOpenAtIso?: string
+): string {
+  if (lockState.isLocked) return 'Locked';
+  const totalSec = Math.max(0, Math.ceil(lockState.remainingMs / 1000));
+  if (totalSec > 3600 && preOrderOpenAtIso) {
+    const openMs = Date.parse(preOrderOpenAtIso);
+    if (!Number.isNaN(openMs)) {
+      const deadlineDate = new Date(openMs + lockState.totalWindowMinutes * 60_000);
+      const timeLabel = deadlineDate.toLocaleTimeString('en-IN', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+      return `Open until ${timeLabel}`;
+    }
+  }
+  if (totalSec >= 60) {
+    const minsLeft = Math.ceil(totalSec / 60);
+    return `${minsLeft}m left`;
+  }
+  return `${totalSec}s left`;
 }

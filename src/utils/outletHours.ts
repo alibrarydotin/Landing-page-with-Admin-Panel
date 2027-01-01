@@ -287,6 +287,7 @@ export function getOutletOperatingStatus(
       closureReason: 'Counter Currently Closed',
       closureMessage:
         'Our store counter has temporarily paused online orders. Please check back shortly or contact our parlour desk.',
+      ...(nextOpenDate ? { reopenAtIso: nextOpenDate.toISOString() } : {}),
       reopenDateTimeLabel,
     };
   }
@@ -333,6 +334,7 @@ export function getOutletOperatingStatus(
       closureTitle: 'Sorry for the inconvenience — Outlet Closed Today',
       closureReason: 'Weekly Closed Day',
       closureMessage: `We observe our weekly off today (${outlet.hours}). Online orders will resume as soon as we open.`,
+      reopenAtIso: reopenDate.toISOString(),
       reopenDateTimeLabel,
     };
   }
@@ -373,6 +375,7 @@ export function getOutletOperatingStatus(
     closureTitle: 'Sorry for the inconvenience — We Are Currently Closed',
     closureReason: `Outside Outlet Hours (${parsed.openLabel} – ${parsed.closeLabel})`,
     closureMessage: `Our kitchen is currently closed for the day (${parsed.openLabel} – ${parsed.closeLabel}). Please place your online order when we reopen.`,
+    reopenAtIso: reopenDate.toISOString(),
     reopenDateTimeLabel,
   };
 }

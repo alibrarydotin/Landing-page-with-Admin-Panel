@@ -2654,6 +2654,11 @@ export function PosBillingScreen() {
                           <span>₹{ord.total.toLocaleString('en-IN')}</span>
                           <span>·</span>
                           <span>{ord.channel}</span>
+                          {ord.isMorningPreOrder && !isCancelled && !ord.preOrderConfirmedAtIso && (
+                            <span className="ml-0.5 px-1 py-0.2 rounded bg-amber-200 border border-amber-400 text-amber-950 text-[9px] font-bold whitespace-nowrap">
+                              🌅 Pre-Order
+                            </span>
+                          )}
                           {isCancelled ? (
                             <span className="ml-0.5 px-1 py-0.2 rounded bg-red-700 text-white text-[9px] font-label uppercase">
                               Cancelled

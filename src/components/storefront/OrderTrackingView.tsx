@@ -9,6 +9,7 @@ import {
   Lock,
   MessageCircle,
   Package,
+  Pencil,
   Phone,
   ShoppingBag,
   Sparkles,
@@ -30,7 +31,11 @@ import {
 import { playOrderLockSound } from '../../utils/kitchenSounds';
 import { calculateEarnedPoints } from '../../utils/loyaltyRules';
 import { normalizeIndianPhoneForWhatsapp } from '../../utils/occasionCalendar';
-import { getEffectiveNowMs, getOrderLockState } from '../../utils/orderLockTimer';
+import {
+  formatEditWindowBadge,
+  getEffectiveNowMs,
+  getOrderLockState,
+} from '../../utils/orderLockTimer';
 import { OrderCakeSpecCard } from '../cake/OrderCakeSpecCard';
 import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
@@ -44,6 +49,7 @@ interface OrderTrackingViewProps {
   isAdminPreview?: boolean;
   onSelectOrder: (orderId: string) => void;
   onSimulateNextStage: (orderId: string) => void;
+  onEditOrder?: (order: OrderRecord) => void;
   onNavigate: (route: StorefrontRoute) => void;
 }
 
@@ -91,6 +97,10 @@ function buildSyntheticOmsOrder(order: OrderRecord): Order {
     modifyDeadlineIso: order.modifyDeadlineIso,
     modifyLocked: order.modifyLocked,
     modifyLockedAtIso: order.modifyLockedAtIso,
+    isMorningPreOrder: order.isMorningPreOrder,
+    preOrderOpenAtIso: order.preOrderOpenAtIso,
+    preOrderConfirmedAtIso: order.preOrderConfirmedAtIso,
+    preOrderConfirmedBy: order.preOrderConfirmedBy,
   };
 }
 
@@ -104,6 +114,7 @@ export function OrderTrackingView({
   isAdminPreview = false,
   onSelectOrder,
   onSimulateNextStage,
+  onEditOrder,
   onNavigate,
 }: OrderTrackingViewProps) {
   const flagship = outlets[0];
@@ -378,7 +389,38 @@ export function OrderTrackingView({
             </div>
           )}
 
-          {/* Customer Live Bill-Modify Timer & Auto-Lock Strip (POS Counter Only) */}
+          {/* Morning Pre-Order Banner */}
+          {activeOrder.isMorningPreOrder && activeOrder.status !== 'Cancelled' && (
+            !activeOrder.preOrderConfirmedAtIso ? (
+              <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                    <span>🌅 Morning Pre-Order • Call to Confirm</span>
+                  </p>
+                  <p className="text-xs text-amber-900/85 leading-relaxed">
+                    Your online payment is reserved! Our POS Cashier will call you when we open
+                    {activeOrder.preOrderOpenAtIso
+                      ? ` (${new Date(activeOrder.preOrderOpenAtIso).toLocaleTimeString('en-IN', {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                          hour12: true,
+                        })})`
+                      : ' tomorrow morning'}{' '}
+                    to confirm your delivery/pickup slot. You can edit this order until 25 minutes after opening.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-emerald-50 border border-emerald-300 px-4 py-3 flex items-center gap-2 text-xs font-semibold text-emerald-900">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+                <span>
+                  Morning Pre-Order confirmed by {activeOrder.preOrderConfirmedBy || 'POS Cashier'}.
+                </span>
+              </div>
+            )
+          )}
+
+          {/* Customer Live Bill-Modify Timer & Auto-Lock Strip */}
           {activeOrder.status !== 'Cancelled' && (
             !lockState.isLocked ? (
               <div
@@ -401,28 +443,44 @@ export function OrderTrackingView({
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-[#1D1B17]">
-                        Bill Modify Window Open ({lockState.totalWindowMinutes} min)
+                        {activeOrder.isMorningPreOrder
+                          ? `Edit Order Window Open (${formatEditWindowBadge(lockState, activeOrder.preOrderOpenAtIso)})`
+                          : `Edit Order Window Open (${lockState.totalWindowMinutes} min)`}
                       </p>
                       <p className="text-xs text-[#52443D] leading-relaxed mt-0.5">
-                        Need to add scoops or update items on{' '}
+                        Need to update quantities or notes on{' '}
                         <span className="font-mono font-semibold text-[#411902]">
                           #{activeOrder.id}
                         </span>
-                        ? Call our POS Cashier before this timer reaches 00:00.
+                        ? Edit right here or call our POS Cashier before this window locks.
                       </p>
                     </div>
                   </div>
 
-                  <div
-                    className={`px-4 py-2 rounded-xl font-mono text-sm sm:text-base font-bold tabular-nums inline-flex items-center gap-2 shrink-0 ${
-                      isUrgentWindow
-                        ? 'bg-[#9A3412] text-white'
-                        : 'bg-[#411902] text-white'
-                    }`}
-                    aria-live="polite"
-                  >
-                    <Clock className="w-4 h-4 shrink-0 text-[#FEB693]" />
-                    <span>{lockState.formattedCountdown} left</span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {onEditOrder && (
+                      <button
+                        type="button"
+                        onClick={() => onEditOrder(activeOrder)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Edit Order • {formatEditWindowBadge(lockState, activeOrder.preOrderOpenAtIso)}
+                        </span>
+                      </button>
+                    )}
+                    <div
+                      className={`px-3.5 py-2 rounded-xl font-mono text-sm font-bold tabular-nums inline-flex items-center gap-1.5 shrink-0 ${
+                        isUrgentWindow
+                          ? 'bg-[#9A3412] text-white'
+                          : 'bg-[#411902] text-white'
+                      }`}
+                      aria-live="polite"
+                    >
+                      <Clock className="w-4 h-4 shrink-0 text-[#FEB693]" />
+                      <span>{lockState.formattedCountdown} left</span>
+                    </div>
                   </div>
                 </div>
 
@@ -448,7 +506,9 @@ export function OrderTrackingView({
                     <p className="text-xs text-[#52443D] leading-relaxed mt-0.5">
                       {lockState.reason === 'completed'
                         ? 'Order completed — itemized receipt & history remain available below.'
-                        : `${lockState.totalWindowMinutes}-minute POS edit window ended. Bill total is sealed while live tracking & receipt view remain active.`}
+                        : activeOrder.preOrderConfirmedAtIso
+                          ? 'Confirmed by POS Cashier — order is now locked and queued for preparation.'
+                          : `${lockState.totalWindowMinutes}-minute edit window ended. Bill total is sealed while live tracking & receipt view remain active.`}
                     </p>
                   </div>
                 </div>

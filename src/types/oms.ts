@@ -24,6 +24,7 @@ export type ModuleId =
   | 'quotations-payments'
   | 'media-library'
   | 'brochures'
+  | 'company-profile'
   | 'attendance'
   | 'storefront-preview';
 
@@ -132,6 +133,10 @@ export interface Order {
   modifyDeadlineIso?: string;
   modifyLocked?: boolean;
   modifyLockedAtIso?: string;
+  isMorningPreOrder?: boolean;
+  preOrderOpenAtIso?: string;
+  preOrderConfirmedAtIso?: string;
+  preOrderConfirmedBy?: string;
 }
 
 export interface MenuItem {
@@ -1398,6 +1403,7 @@ export type StorefrontSection =
   | 'food-exhibition'
   | 'reviews'
   | 'certifications'
+  | 'about'
   | 'account';
 
 export type TrustCredentialCategory =

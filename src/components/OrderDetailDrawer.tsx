@@ -162,6 +162,7 @@ export function OrderDetailDrawer() {
     settings,
     activeRole,
     advanceOrderStatus,
+    confirmMorningPreOrder,
     cancelOrder,
     canCancelOrders,
     recordOrderReprint,
@@ -578,6 +579,55 @@ export function OrderDetailDrawer() {
 
         {/* SCROLLABLE BODY */}
         <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5 bg-[#FAF6F0]/55">
+          {order.isMorningPreOrder && order.status !== 'Cancelled' && (
+            !order.preOrderConfirmedAtIso ? (
+              <section className="rounded-2xl bg-amber-50 border border-amber-300 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-xs">
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-xs font-bold text-amber-950">
+                    🌅 Morning Pre-Order • Call to Confirm
+                  </p>
+                  <p className="text-[11.5px] text-amber-900/90 leading-relaxed">
+                    Placed after hours with online payment. Call the customer to confirm their delivery/pickup slot
+                    {order.preOrderOpenAtIso
+                      ? ` (outlet opens at ${new Date(order.preOrderOpenAtIso).toLocaleTimeString('en-IN', {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                          hour12: true,
+                        })})`
+                      : ''}
+                    . Marking confirmed locks the edit window and moves the order into preparation.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    confirmMorningPreOrder(
+                      order.id,
+                      userProfile?.displayName || activeRole || 'POS Cashier'
+                    );
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer shadow-xs transition-colors"
+                >
+                  Mark Confirmed (Called Customer)
+                </button>
+              </section>
+            ) : (
+              <section className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                <span className="font-bold">
+                  ✓ Morning Pre-Order Confirmed
+                </span>
+                <span className="text-[11px] text-emerald-800">
+                  By {order.preOrderConfirmedBy || 'POS Cashier'} ·{' '}
+                  {new Date(order.preOrderConfirmedAtIso).toLocaleTimeString('en-IN', {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                    hour12: true,
+                  })}
+                </span>
+              </section>
+            )
+          )}
+
           {/* CUSTOMER IDENTITY CARD WITH PROFILE PHOTO */}
           <section className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/85 p-4 flex flex-col gap-3 shadow-xs">
             <div className="flex items-start gap-3.5">

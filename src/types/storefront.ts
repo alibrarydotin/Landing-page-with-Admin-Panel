@@ -106,6 +106,10 @@ export interface OrderRecord {
   modifyDeadlineIso?: string;
   modifyLocked?: boolean;
   modifyLockedAtIso?: string;
+  isMorningPreOrder?: boolean;
+  preOrderOpenAtIso?: string;
+  preOrderConfirmedAtIso?: string;
+  preOrderConfirmedBy?: string;
 }
 
 export interface BulkPrefillState {

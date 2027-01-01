@@ -213,7 +213,7 @@ service cloud.firestore {
 
     function isValidOrderKeys(data) {
       return data.keys().hasAll(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'itemsSummary', 'items', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'createdByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'customerPhone', 'address', 'itemsSummary', 'items', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'cancelledAtIso', 'cancelledBy', 'cancelReason', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']);
+        data.keys().hasOnly(['orderId', 'outletId', 'channel', 'fulfillment', 'customerName', 'customerPhone', 'address', 'itemsSummary', 'items', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'status', 'paymentMethod', 'createdAtIso', 'prepMinutesElapsed', 'cancelledAtIso', 'cancelledBy', 'cancelReason', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'modifyWindowMinutes', 'modifyDeadlineIso', 'modifyLocked', 'modifyLockedAtIso', 'isMorningPreOrder', 'preOrderOpenAtIso', 'preOrderConfirmedAtIso', 'preOrderConfirmedBy', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt']);
     }
 
     function isValidOrderCore(data) {
@@ -229,6 +229,8 @@ service cloud.firestore {
         (isStr(data.createdAtIso, 10, 40) && isNum(data.prepMinutesElapsed, 0, 1440)) &&
         (isOptStr(data, 'cancelledAtIso', 40) && isOptStr(data, 'cancelledBy', 120) && isOptStr(data, 'cancelReason', 240)) &&
         (isOptStr(data, 'lastEditedAtIso', 40) && isOptStr(data, 'lastEditedBy', 120) && isOptNum(data, 'reprintCount', 10000) && isOptList(data, 'editHistory', 30)) &&
+        (isOptNum(data, 'modifyWindowMinutes', 180) && isOptStr(data, 'modifyDeadlineIso', 40) && isOptBool(data, 'modifyLocked') && isOptStr(data, 'modifyLockedAtIso', 40)) &&
+        (isOptBool(data, 'isMorningPreOrder') && isOptStr(data, 'preOrderOpenAtIso', 40) && isOptStr(data, 'preOrderConfirmedAtIso', 40) && isOptStr(data, 'preOrderConfirmedBy', 120)) &&
         (isStr(data.createdByUid, 1, 128) && (!('updatedByUid' in data) || (isStr(data.updatedByUid, 1, 128) && data.updatedByUid == request.auth.uid)) &&
           data.createdAt is timestamp && data.updatedAt is timestamp);
     }
@@ -446,7 +448,7 @@ service cloud.firestore {
             canAccessOutlet(existing().outletId) &&
             !(existing().status in ['Completed', 'Cancelled']) &&
             incoming().status != 'Cancelled' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'prepMinutesElapsed', 'itemsSummary', 'items', 'customerName', 'customerPhone', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'paymentMethod', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'updatedByUid', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'prepMinutesElapsed', 'itemsSummary', 'items', 'customerName', 'customerPhone', 'promoCode', 'pointsRedeemed', 'loyaltyDiscount', 'total', 'paymentMethod', 'lastEditedAtIso', 'lastEditedBy', 'reprintCount', 'editHistory', 'modifyLocked', 'modifyLockedAtIso', 'preOrderConfirmedAtIso', 'preOrderConfirmedBy', 'updatedByUid', 'updatedAt'])
           ) ||
           (
             canWriteUnderFirewall() &&
@@ -602,7 +604,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /workspaceModules/{moduleKey} {
       allow get: if isValidId(moduleKey) && (
-        moduleKey in ['menu', 'settings', 'catering', 'reviews', 'outlets'] || isStaff()
+        moduleKey in ['menu', 'settings', 'catering', 'reviews', 'outlets', 'companyProfile'] || isStaff()
       );
       allow list: if isStaff();
 
@@ -611,7 +613,7 @@ service cloud.firestore {
         incoming().payload is map &&
         (
           isAdmin() ||
-          (isStaff() && moduleKey in ['orders', 'menu', 'inventory', 'customers', 'catering', 'reviews', 'settings'])
+          (isStaff() && moduleKey in ['orders', 'menu', 'inventory', 'customers', 'catering', 'reviews', 'settings', 'companyProfile'])
         );
 
       allow delete: if isAdmin() && isValidId(moduleKey);
@@ -2381,6 +2383,47 @@ service cloud.firestore {
         allow get, list: if isVerifiedUser() && isStaff();
         allow delete: if isAdmin() && isValidId(rsvpId);
       }
+    }
+
+    // ---------------------------------------------------------
+    // Careers Portal — Candidate Job Applications (/jobApplications/{appId})
+    // Public visitors may submit applications (Zero-Base64 https resumeUrl only).
+    // Only verified Staff/Admins may read, update status, or delete PII.
+    // ---------------------------------------------------------
+    match /jobApplications/{appId} {
+      allow get, list: if isVerifiedUser() && isStaff();
+
+      allow create: if isValidId(appId)
+        && canWriteUnderFirewall()
+        && incoming().keys().hasAll(['id', 'fullName', 'phone', 'roleTitle', 'experience', 'city', 'status', 'createdAtIso', 'updatedAtIso'])
+        && incoming().keys().hasOnly(['id', 'fullName', 'phone', 'email', 'roleId', 'roleTitle', 'experience', 'city', 'coverNote', 'resumeUrl', 'resumeFileName', 'resumeMimeType', 'status', 'createdAtIso', 'updatedAtIso'])
+        && incoming().id == appId
+        && isStr(incoming().fullName, 2, 120)
+        && isStr(incoming().phone, 8, 24)
+        && isStr(incoming().roleTitle, 2, 120)
+        && isStr(incoming().experience, 1, 80)
+        && isStr(incoming().city, 1, 80)
+        && (!('email' in incoming()) || isStr(incoming().email, 0, 160))
+        && (!('roleId' in incoming()) || isStr(incoming().roleId, 0, 80))
+        && (!('coverNote' in incoming()) || isStr(incoming().coverNote, 0, 1000))
+        && (!('resumeFileName' in incoming()) || isStr(incoming().resumeFileName, 0, 160))
+        && (!('resumeMimeType' in incoming()) || isStr(incoming().resumeMimeType, 0, 120))
+        && (!('resumeUrl' in incoming()) || (incoming().resumeUrl is string && incoming().resumeUrl.size() <= 1024 && incoming().resumeUrl.matches('^https://.*')))
+        && incoming().status == 'New'
+        && isStr(incoming().createdAtIso, 10, 40)
+        && isStr(incoming().updatedAtIso, 10, 40);
+
+      allow update: if isVerifiedUser()
+        && isStaff()
+        && isValidId(appId)
+        && incoming().id == existing().id
+        && incoming().createdAtIso == existing().createdAtIso
+        && incoming().status in ['New', 'Shortlisted', 'Interview Scheduled', 'Hired', 'Rejected']
+        && (!('adminNotes' in incoming()) || isStr(incoming().adminNotes, 0, 1000))
+        && isStr(incoming().updatedAtIso, 10, 40)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAtIso']);
+
+      allow delete: if isVerifiedUser() && isAdmin() && isValidId(appId);
     }
   }
 }

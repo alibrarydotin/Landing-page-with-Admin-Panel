@@ -11,7 +11,11 @@ import {
   playNewOrderBell,
   playOrderLockSound,
 } from '../utils/kitchenSounds';
-import { getEffectiveNowMs, getOrderLockState } from '../utils/orderLockTimer';
+import {
+  formatEditWindowBadge,
+  getEffectiveNowMs,
+  getOrderLockState,
+} from '../utils/orderLockTimer';
 import { OrderCakeSpecCard } from '../components/cake/OrderCakeSpecCard';
 import {
   buildCatalogImageLookup,
@@ -508,6 +512,28 @@ export function OrdersKitchenScreen() {
               <OrderDateTimeBadge value={order.createdAt} recordId={order.id} />
             </div>
 
+            {order.isMorningPreOrder && (
+              !order.preOrderConfirmedAtIso ? (
+                <div className="px-2.5 py-1.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold flex items-center justify-between gap-2">
+                  <span className="truncate">🌅 Morning Pre-Order • Call to Confirm</span>
+                  {order.preOrderOpenAtIso && (
+                    <span className="font-mono text-[10px] font-semibold text-amber-900 shrink-0">
+                      Opens{' '}
+                      {new Date(order.preOrderOpenAtIso).toLocaleTimeString('en-IN', {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                        hour12: true,
+                      })}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10.5px] font-semibold">
+                  Morning Pre-Order Confirmed{order.preOrderConfirmedBy ? ` · ${order.preOrderConfirmedBy}` : ''}
+                </div>
+              )
+            )}
+
             {/* Live Bill Modify Countdown / Cute Security Lock Strip */}
             <div className="flex items-center justify-between gap-2 text-[11px]">
               {lockState.isLocked ? (
@@ -518,7 +544,7 @@ export function OrdersKitchenScreen() {
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF8EB] border border-[#C98A1A]/40 text-[#92400E] font-mono font-bold tabular-nums">
                   <Timer className="w-3 h-3 text-[#B45309] shrink-0" />
-                  <span>Modify {lockState.formattedCountdown}</span>
+                  <span>Edit Order • {formatEditWindowBadge(lockState, order.preOrderOpenAtIso)}</span>
                 </span>
               )}
               <span className="text-[10.5px] text-[#7A6961] truncate">
@@ -1275,6 +1301,11 @@ export function OrdersKitchenScreen() {
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="flex flex-col items-start gap-1">
                           <StatusBadge status={order.status} />
+                          {order.isMorningPreOrder && order.status !== 'Cancelled' && !order.preOrderConfirmedAtIso && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 text-[9.5px] font-bold">
+                              🌅 Pre-Order • Call
+                            </span>
+                          )}
                           {(() => {
                             const rowLock = getOrderLockState(order, settings, nowMs);
                             return rowLock.isLocked ? (
@@ -1285,7 +1316,7 @@ export function OrdersKitchenScreen() {
                             ) : (
                               <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-bold text-[#92400E] tabular-nums">
                                 <Timer className="w-3 h-3 shrink-0" />
-                                <span>{rowLock.formattedCountdown}</span>
+                                <span>{formatEditWindowBadge(rowLock, order.preOrderOpenAtIso)}</span>
                               </span>
                             );
                           })()}

@@ -18,6 +18,7 @@ import {
   MailCheck,
   MapPin,
   Package,
+  Pencil,
   Phone,
   QrCode,
   Receipt,
@@ -48,6 +49,7 @@ import {
   ExhibitionPassDoc,
   LockedCakeDesign,
   MenuItem,
+  Order,
   Outlet,
   PaymentLedgerEntryDoc,
   QuotationDoc,
@@ -95,6 +97,10 @@ import {
   TIER_THRESHOLDS,
 } from '../../utils/loyaltyRules';
 import { downloadCateringEstimatePdf } from '../../utils/cateringPdfEngine';
+import {
+  formatEditWindowBadge,
+  getOrderLockState,
+} from '../../utils/orderLockTimer';
 import { OrderDateTimeBadge } from '../OrderDateTimeBadge';
 
 interface AccountModalProps {
@@ -128,6 +134,7 @@ interface AccountModalProps {
   nowMs?: number;
   onOpenRetiredPage?: (slug: string) => void;
   onLoadSavedCake?: (design: LockedCakeDesign) => void;
+  onEditOrder?: (order: OrderRecord) => void;
   initialTab?: AccountTabId;
 }
 
@@ -169,6 +176,7 @@ export function AccountModal({
   nowMs = Date.now(),
   onOpenRetiredPage,
   onLoadSavedCake,
+  onEditOrder,
   initialTab,
 }: AccountModalProps) {
   const {
@@ -1039,7 +1047,55 @@ export function AccountModal({
                   </button>
                 </div>
               ) : (
-                orders.map((ord) => (
+                orders.map((ord) => {
+                  const syntheticOrd: Order = {
+                    id: ord.id.startsWith('#') ? ord.id : `#${ord.id}`,
+                    customerName: ord.customerName,
+                    customerPhone: ord.customerPhone,
+                    outletId: ord.outletId || 'outlet-01',
+                    channel: ord.channel || 'Website',
+                    fulfillment: ord.fulfillment,
+                    status:
+                      ord.status ??
+                      (ord.statusStep >= 4
+                        ? 'Completed'
+                        : ord.statusStep === 3
+                          ? ord.fulfillment === 'pickup'
+                            ? 'Ready'
+                            : 'Delivering'
+                          : ord.statusStep === 2
+                            ? 'Preparing'
+                            : 'Queued'),
+                    paymentMethod: ord.paymentMethod,
+                    total: ord.total,
+                    createdAt: ord.createdAt,
+                    items: [],
+                    itemsSummary: ord.items.map((i) => `${i.qty}× ${i.name}`).join(', '),
+                    prepMinutesElapsed: 0,
+                    modifyWindowMinutes: ord.modifyWindowMinutes,
+                    modifyDeadlineIso: ord.modifyDeadlineIso,
+                    modifyLocked: ord.modifyLocked,
+                    modifyLockedAtIso: ord.modifyLockedAtIso,
+                    isMorningPreOrder: ord.isMorningPreOrder,
+                    preOrderOpenAtIso: ord.preOrderOpenAtIso,
+                    preOrderConfirmedAtIso: ord.preOrderConfirmedAtIso,
+                    preOrderConfirmedBy: ord.preOrderConfirmedBy,
+                  };
+                  const ordLock = getOrderLockState(
+                    syntheticOrd,
+                    settings as StoreSettings | undefined,
+                    nowMs
+                  );
+                  const editBadgeLabel = formatEditWindowBadge(
+                    ordLock,
+                    ord.preOrderOpenAtIso
+                  );
+                  const canEditOrd =
+                    !ordLock.isLocked &&
+                    ord.status !== 'Cancelled' &&
+                    ord.status !== 'Completed';
+
+                  return (
                   <div
                     key={ord.id}
                     className="rounded-2xl bg-[#FFFDF9] border border-[#D7C2B9]/80 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:border-[#C98A1A]/55 transition-colors min-w-0 overflow-hidden"
@@ -1062,6 +1118,16 @@ export function AccountModal({
                           >
                             {ord.channel === 'Walk-in POS' ? 'POS Counter Bill' : 'Online Order'}
                           </span>
+                          {ord.isMorningPreOrder && ord.status !== 'Cancelled' && !ord.preOrderConfirmedAtIso && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold whitespace-nowrap">
+                              🌅 Morning Pre-Order • Call to Confirm
+                            </span>
+                          )}
+                          {ord.isMorningPreOrder && ord.status !== 'Cancelled' && ord.preOrderConfirmedAtIso && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-bold whitespace-nowrap">
+                              Confirmed
+                            </span>
+                          )}
                           {ord.status === 'Cancelled' && (
                             <span className="px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#991B1B] text-[10px] font-bold whitespace-nowrap">
                               Cancelled
@@ -1070,6 +1136,12 @@ export function AccountModal({
                           {ord.lastEditedAtIso && ord.status !== 'Cancelled' && (
                             <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-bold whitespace-nowrap">
                               Updated
+                            </span>
+                          )}
+                          {ord.status !== 'Cancelled' && !canEditOrd && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F5EFE6] border border-[#D7C2B9] text-[#6B5A52] text-[10px] font-semibold whitespace-nowrap">
+                              <Lock className="w-2.5 h-2.5" />
+                              Locked
                             </span>
                           )}
                         </div>
@@ -1121,7 +1193,17 @@ export function AccountModal({
                         </p>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 pt-2.5 sm:pt-0 border-t border-[#EFE2D8] sm:border-t-0 shrink-0 w-full sm:w-auto">
+                    <div className="grid grid-cols-2 sm:flex sm:items-center sm:flex-wrap sm:justify-end gap-2 pt-2.5 sm:pt-0 border-t border-[#EFE2D8] sm:border-t-0 shrink-0 w-full sm:w-auto">
+                      {canEditOrd && onEditOrder && (
+                        <button
+                          type="button"
+                          onClick={() => onEditOrder(ord)}
+                          className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 w-full sm:w-auto px-3 py-2 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-xs font-bold text-amber-900 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Pencil className="w-3 h-3 shrink-0" />
+                          <span>Edit Order • {editBadgeLabel}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={downloadingOrderId === ord.id}
@@ -1211,7 +1293,8 @@ export function AccountModal({
                       </button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

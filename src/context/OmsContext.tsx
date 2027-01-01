@@ -617,6 +617,8 @@ interface OmsContextValue {
     pointsRedeemed?: number;
     loyaltyDiscount?: number;
     startingGuestPoints?: number;
+    isMorningPreOrder?: boolean;
+    preOrderOpenAtIso?: string;
   }) => Order;
   updateExistingOrder: (payload: {
     orderId: string;
@@ -630,6 +632,7 @@ interface OmsContextValue {
     promoCode?: string;
     editedBy?: string;
   }) => Order | null;
+  confirmMorningPreOrder: (orderId: string, confirmedBy?: string) => boolean;
   cancelOrder: (orderId: string, reason?: string) => boolean;
   recordOrderReprint: (orderId: string) => void;
   upsertPosCustomer: (payload: {
@@ -1638,6 +1641,26 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
                 })),
             }
           : {}),
+        ...(typeof v.modifyWindowMinutes === 'number' && v.modifyWindowMinutes > 0
+          ? { modifyWindowMinutes: v.modifyWindowMinutes }
+          : {}),
+        ...(typeof v.modifyDeadlineIso === 'string' && v.modifyDeadlineIso
+          ? { modifyDeadlineIso: v.modifyDeadlineIso }
+          : {}),
+        ...(v.modifyLocked === true ? { modifyLocked: true } : {}),
+        ...(typeof v.modifyLockedAtIso === 'string' && v.modifyLockedAtIso
+          ? { modifyLockedAtIso: v.modifyLockedAtIso }
+          : {}),
+        ...(v.isMorningPreOrder === true ? { isMorningPreOrder: true } : {}),
+        ...(typeof v.preOrderOpenAtIso === 'string' && v.preOrderOpenAtIso
+          ? { preOrderOpenAtIso: v.preOrderOpenAtIso }
+          : {}),
+        ...(typeof v.preOrderConfirmedAtIso === 'string' && v.preOrderConfirmedAtIso
+          ? { preOrderConfirmedAtIso: v.preOrderConfirmedAtIso }
+          : {}),
+        ...(typeof v.preOrderConfirmedBy === 'string' && v.preOrderConfirmedBy
+          ? { preOrderConfirmedBy: v.preOrderConfirmedBy }
+          : {}),
       };
     };
 
@@ -2427,6 +2450,30 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         nextTotal: Math.max(0, Number(eh.nextTotal) || 0),
       }));
     }
+    if (typeof order.modifyWindowMinutes === 'number' && order.modifyWindowMinutes > 0) {
+      payload.modifyWindowMinutes = Math.min(180, Math.round(order.modifyWindowMinutes));
+    }
+    if (order.modifyDeadlineIso) {
+      payload.modifyDeadlineIso = order.modifyDeadlineIso.slice(0, 40);
+    }
+    if (order.modifyLocked === true) {
+      payload.modifyLocked = true;
+    }
+    if (order.modifyLockedAtIso) {
+      payload.modifyLockedAtIso = order.modifyLockedAtIso.slice(0, 40);
+    }
+    if (order.isMorningPreOrder === true) {
+      payload.isMorningPreOrder = true;
+    }
+    if (order.preOrderOpenAtIso) {
+      payload.preOrderOpenAtIso = order.preOrderOpenAtIso.slice(0, 40);
+    }
+    if (order.preOrderConfirmedAtIso) {
+      payload.preOrderConfirmedAtIso = order.preOrderConfirmedAtIso.slice(0, 40);
+    }
+    if (order.preOrderConfirmedBy) {
+      payload.preOrderConfirmedBy = order.preOrderConfirmedBy.slice(0, 120);
+    }
     return payload;
   };
 
@@ -2495,6 +2542,14 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         prevTotal: Math.max(0, Number(eh.prevTotal) || 0),
         nextTotal: Math.max(0, Number(eh.nextTotal) || 0),
       }));
+    }
+    if (order.modifyLocked === true) patch.modifyLocked = true;
+    if (order.modifyLockedAtIso) patch.modifyLockedAtIso = order.modifyLockedAtIso.slice(0, 40);
+    if (order.preOrderConfirmedAtIso) {
+      patch.preOrderConfirmedAtIso = order.preOrderConfirmedAtIso.slice(0, 40);
+    }
+    if (order.preOrderConfirmedBy) {
+      patch.preOrderConfirmedBy = order.preOrderConfirmedBy.slice(0, 120);
     }
     if (includeCancelFields && order.status === 'Cancelled') {
       if (order.cancelledAtIso) patch.cancelledAtIso = order.cancelledAtIso.slice(0, 40);
@@ -2659,8 +2714,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
     const safeLoyaltyDiscount = Math.max(0, Math.round(payload.loyaltyDiscount ?? 0));
     const createdNowMs = getEffectiveNowMs();
     const modifyWindowMinutes = getBillModifyFloorMinutes(data.settings.billModifyTimerMinutes);
+    const parsedPreOrderOpenMs =
+      payload.isMorningPreOrder && payload.preOrderOpenAtIso
+        ? Date.parse(payload.preOrderOpenAtIso)
+        : NaN;
+    const deadlineBaseMs =
+      payload.isMorningPreOrder && Number.isFinite(parsedPreOrderOpenMs) && parsedPreOrderOpenMs > createdNowMs
+        ? parsedPreOrderOpenMs
+        : createdNowMs;
     const modifyDeadlineIso = new Date(
-      createdNowMs + modifyWindowMinutes * 60_000
+      deadlineBaseMs + modifyWindowMinutes * 60_000
     ).toISOString();
 
     saveOrderLockSnapshot(newId, {
@@ -2683,12 +2746,16 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         ? { pointsRedeemed: safePointsRedeemed, loyaltyDiscount: safeLoyaltyDiscount }
         : {}),
       total: payload.total,
-      status: 'Preparing',
+      status: payload.isMorningPreOrder ? 'Queued' : 'Preparing',
       createdAt: new Date(createdNowMs).toISOString(),
       prepMinutesElapsed: 1,
       paymentMethod: payload.paymentMethod,
       modifyWindowMinutes,
       modifyDeadlineIso,
+      ...(payload.isMorningPreOrder ? { isMorningPreOrder: true } : {}),
+      ...(payload.isMorningPreOrder && Number.isFinite(parsedPreOrderOpenMs)
+        ? { preOrderOpenAtIso: new Date(parsedPreOrderOpenMs).toISOString() }
+        : {}),
     };
 
     // Write individual atomic order document to Firestore (/orders/{docId}) for zero-conflict multi-outlet live sync
@@ -2956,6 +3023,53 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
       `Updated ${updatedOrder.id} (₹${payload.total.toLocaleString('en-IN')}) — synced with zero duplicate`
     );
     return updatedOrder;
+  };
+
+  const confirmMorningPreOrder: OmsContextValue['confirmMorningPreOrder'] = (
+    orderId,
+    confirmedBy
+  ) => {
+    const cleanTargetId = orderId.startsWith('#') ? orderId : `#${orderId}`;
+    const target =
+      mergedOrders.find((o) => o.id === orderId || o.id === cleanTargetId) ?? null;
+    if (!target) {
+      showToast(`Order ${orderId} not found`);
+      return false;
+    }
+    const nowIso = new Date().toISOString();
+    const actor =
+      confirmedBy?.trim() ||
+      userProfile?.displayName ||
+      activeRole ||
+      'POS Cashier';
+    const updatedOrder: Order = {
+      ...target,
+      preOrderConfirmedAtIso: nowIso,
+      preOrderConfirmedBy: actor,
+      modifyLocked: true,
+      modifyLockedAtIso: nowIso,
+      status: target.status === 'Queued' ? 'Preparing' : target.status,
+    };
+    saveOrderLockSnapshot(updatedOrder.id, {
+      modifyWindowMinutes: updatedOrder.modifyWindowMinutes ?? DEFAULT_BILL_MODIFY_MINUTES,
+      modifyDeadlineIso: updatedOrder.modifyDeadlineIso ?? nowIso,
+      modifyLocked: true,
+      modifyLockedAtIso: nowIso,
+    });
+    setLiveCloudOrders((prev) => [
+      updatedOrder,
+      ...prev.filter((o) => o.id !== updatedOrder.id),
+    ]);
+    setData((prev) => ({
+      ...prev,
+      orders: prev.orders.some((o) => o.id === updatedOrder.id)
+        ? prev.orders.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+        : [updatedOrder, ...prev.orders],
+    }));
+    syncUpdatedOrderToFirestore(updatedOrder, false);
+    window.setTimeout(() => void syncDirtyRef.current(), 15);
+    showToast(`Confirmed Morning Pre-Order ${updatedOrder.id} — edit window locked.`);
+    return true;
   };
 
   const cancelOrder: OmsContextValue['cancelOrder'] = (orderId, reason) => {
@@ -5297,6 +5411,7 @@ export function OmsProvider({ children }: { children: React.ReactNode }) {
         advanceOrderStatus,
         createPosOrder,
         updateExistingOrder,
+        confirmMorningPreOrder,
         cancelOrder,
         recordOrderReprint,
         upsertPosCustomer,

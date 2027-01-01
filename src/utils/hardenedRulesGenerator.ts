@@ -281,7 +281,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /workspaceModules/{moduleKey} {
       allow get: if isValidId(moduleKey) && (
-        (moduleKey in ['menu', 'settings', 'catering', 'reviews', 'outlets'] && isFirewallOpenForPublicRead()) ||
+        (moduleKey in ['menu', 'settings', 'catering', 'reviews', 'outlets', 'companyProfile'] && isFirewallOpenForPublicRead()) ||
         isStaff()
       );
       allow list: if isStaff();
@@ -289,7 +289,7 @@ service cloud.firestore {
       allow create, update: if isVerifiedUser()
         && isValidId(moduleKey)
         && incoming().payload is map
-        && (isAdmin() || (isStaff() && moduleKey in ['orders', 'menu', 'inventory', 'customers', 'catering', 'reviews', 'settings']));
+        && (isAdmin() || (isStaff() && moduleKey in ['orders', 'menu', 'inventory', 'customers', 'catering', 'reviews', 'settings', 'companyProfile']));
 
       allow delete: if isAdmin() && isValidId(moduleKey);
     }
@@ -492,6 +492,47 @@ service cloud.firestore {
       allow get, list: if isStaff() || (isFirewallOpenForPublicRead() && resource.data.published == true);
       allow create, update: if isVerifiedUser() && isStaff() && isValidId(docId);
       allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    // ---------------------------------------------------------
+    // 13. Careers Portal — Candidate Job Applications (/jobApplications/{appId})
+    //     Public visitors may submit applications (Zero-Base64 https resumeUrl only).
+    //     Only verified Staff/Admins may read, update status, or delete PII.
+    // ---------------------------------------------------------
+    match /jobApplications/{appId} {
+      allow get, list: if isVerifiedUser() && isStaff();
+
+      allow create: if isValidId(appId)
+        && isFirewallOpenForPublicWrite()
+        && incoming().keys().hasAll(['id', 'fullName', 'phone', 'roleTitle', 'experience', 'city', 'status', 'createdAtIso', 'updatedAtIso'])
+        && incoming().keys().hasOnly(['id', 'fullName', 'phone', 'email', 'roleId', 'roleTitle', 'experience', 'city', 'coverNote', 'resumeUrl', 'resumeFileName', 'resumeMimeType', 'status', 'createdAtIso', 'updatedAtIso'])
+        && incoming().id == appId
+        && isStr(incoming().fullName, 2, 120)
+        && isStr(incoming().phone, 8, 24)
+        && isStr(incoming().roleTitle, 2, 120)
+        && isStr(incoming().experience, 1, 80)
+        && isStr(incoming().city, 1, 80)
+        && (!('email' in incoming()) || isStr(incoming().email, 0, 160))
+        && (!('roleId' in incoming()) || isStr(incoming().roleId, 0, 80))
+        && (!('coverNote' in incoming()) || isStr(incoming().coverNote, 0, 1000))
+        && (!('resumeFileName' in incoming()) || isStr(incoming().resumeFileName, 0, 160))
+        && (!('resumeMimeType' in incoming()) || isStr(incoming().resumeMimeType, 0, 120))
+        && (!('resumeUrl' in incoming()) || (incoming().resumeUrl is string && incoming().resumeUrl.size() <= 1024 && incoming().resumeUrl.matches('^https://.*')))
+        && incoming().status == 'New'
+        && isStr(incoming().createdAtIso, 10, 40)
+        && isStr(incoming().updatedAtIso, 10, 40);
+
+      allow update: if isVerifiedUser()
+        && isStaff()
+        && isValidId(appId)
+        && incoming().id == existing().id
+        && incoming().createdAtIso == existing().createdAtIso
+        && incoming().status in ['New', 'Shortlisted', 'Interview Scheduled', 'Hired', 'Rejected']
+        && (!('adminNotes' in incoming()) || isStr(incoming().adminNotes, 0, 1000))
+        && isStr(incoming().updatedAtIso, 10, 40)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAtIso']);
+
+      allow delete: if isVerifiedUser() && isAdmin() && isValidId(appId);
     }
   }
 }

@@ -1284,3 +1284,37 @@ textarea:focus-visible {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+@keyframes oms-icon-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes oms-icon-tilt {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(-5deg) scale(1.06);
+  }
+}
+
+.oms-micro-float {
+  animation: oms-icon-float 3.6s ease-in-out infinite;
+}
+
+.oms-micro-tilt {
+  animation: oms-icon-tilt 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oms-micro-float,
+  .oms-micro-tilt {
+    animation: none !important;
+  }
+}
+

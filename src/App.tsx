@@ -133,6 +133,11 @@ const MediaLibraryScreen = lazyWithRetry(() =>
 const BrochuresAdminScreen = lazyWithRetry(() =>
   import('./screens/BrochuresAdminScreen').then((m) => ({ default: m.BrochuresAdminScreen }))
 );
+const CompanyProfileStudioScreen = lazyWithRetry(() =>
+  import('./screens/CompanyProfileStudioScreen').then((m) => ({
+    default: m.CompanyProfileStudioScreen,
+  }))
+);
 const AttendanceScreen = lazyWithRetry(() =>
   import('./screens/AttendanceScreen').then((m) => ({ default: m.AttendanceScreen }))
 );
@@ -408,6 +413,8 @@ function ActiveScreenRouter() {
       return <MediaLibraryScreen />;
     case 'brochures':
       return <BrochuresAdminScreen />;
+    case 'company-profile':
+      return <CompanyProfileStudioScreen />;
     case 'attendance':
       return <AttendanceScreen />;
     case 'settings':

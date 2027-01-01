@@ -9,8 +9,10 @@ const PdfCredentialViewerModal = lazyWithRetry(() =>
 );
 import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
 import { AboutContactView } from '../components/storefront/AboutContactView';
+import { CompanyProfileView } from '../components/storefront/CompanyProfileView';
 import { AccountModal, AccountTabId } from '../components/storefront/AccountModal';
 import { CartDrawer } from '../components/storefront/CartDrawer';
+import { CustomerOrderEditModal } from '../components/storefront/CustomerOrderEditModal';
 import { CateringBookingView } from '../components/storefront/CateringBookingView';
 import { DecorGiftsHubView } from '../components/storefront/DecorGiftsHubView';
 import { EventsView } from '../components/storefront/EventsView';
@@ -160,6 +162,8 @@ function mapLegacySectionToRoute(section: StorefrontSection): StorefrontRoute {
       return 'reviews';
     case 'certifications':
       return 'certifications';
+    case 'about':
+      return 'about';
     case 'account':
       return 'home';
     default:
@@ -223,6 +227,7 @@ export function StorefrontPreviewScreen({
     registerStorefrontAccount,
     updateStorefrontAccount,
     createPosOrder,
+    updateExistingOrder,
     addBulkInquiry,
     addReview,
     setActiveModule,
@@ -297,6 +302,7 @@ export function StorefrontPreviewScreen({
   const [activeOrderId, setActiveOrderId] = useState<string | null>(
     () => storedOrders[0]?.id ?? null
   );
+  const [editingCustomerOrder, setEditingCustomerOrder] = useState<OrderRecord | null>(null);
   const [viewingCredential, setViewingCredential] = useState<TrustCredential | null>(null);
   const [localToast, setLocalToast] = useState<string | null>(null);
   const { nowMs } = useServerClock(30_000);
@@ -880,7 +886,9 @@ export function StorefrontPreviewScreen({
         existing.lastEditedAtIso !== mapped.lastEditedAtIso ||
         existing.paymentMethod !== mapped.paymentMethod ||
         existing.modifyDeadlineIso !== mapped.modifyDeadlineIso ||
-        Boolean(existing.modifyLocked) !== Boolean(mapped.modifyLocked) ||
+        existing.modifyLocked !== mapped.modifyLocked ||
+        Boolean(existing.isMorningPreOrder) !== Boolean(mapped.isMorningPreOrder) ||
+        existing.preOrderConfirmedAtIso !== mapped.preOrderConfirmedAtIso ||
         (existing.promoCode || '') !== (mapped.promoCode || '') ||
         existingSig !== mappedSig;
 
@@ -902,6 +910,10 @@ export function StorefrontPreviewScreen({
         modifyDeadlineIso: mapped.modifyDeadlineIso,
         modifyLocked: mapped.modifyLocked,
         modifyLockedAtIso: mapped.modifyLockedAtIso,
+        isMorningPreOrder: mapped.isMorningPreOrder,
+        preOrderOpenAtIso: mapped.preOrderOpenAtIso,
+        preOrderConfirmedAtIso: mapped.preOrderConfirmedAtIso,
+        preOrderConfirmedBy: mapped.preOrderConfirmedBy,
         paymentMethod: mapped.paymentMethod,
         items: mapped.items,
         subtotal: mapped.subtotal,
@@ -934,11 +946,6 @@ export function StorefrontPreviewScreen({
   };
 
   const handleAddConfiguredCartItem = (incoming: CartItem) => {
-    if (!storefrontOutletStatus.status.isOpen) {
-      const reopen = storefrontOutletStatus.status.reopenDateTimeLabel || storefrontOutletStatus.status.openLabel;
-      notify(`Sorry for the inconvenience — online orders are closed (${reopen}).`);
-      return;
-    }
     const itemRouteKey =
       incoming.kind === 'custom-cake'
         ? 'cake-studio'
@@ -966,12 +973,6 @@ export function StorefrontPreviewScreen({
   };
 
   const handleAddLockedCakeToCart = (design: LockedCakeDesign) => {
-    if (!storefrontOutletStatus.status.isOpen) {
-      const reopen =
-        storefrontOutletStatus.status.reopenDateTimeLabel || storefrontOutletStatus.status.openLabel;
-      notify(`Online ordering is currently closed (${reopen}). Use "Confirm Quote with Bakery Desk" instead.`);
-      return;
-    }
     const brandsSummary = design.materialsSnapshot
       .map((m) => `${m.name} (${m.brandName})`)
       .slice(0, 4)
@@ -1032,11 +1033,6 @@ export function StorefrontPreviewScreen({
   };
 
   const handleAddComboToCart = (items: MenuItem[], comboTitle: string) => {
-    if (!storefrontOutletStatus.status.isOpen) {
-      const reopen = storefrontOutletStatus.status.reopenDateTimeLabel || storefrontOutletStatus.status.openLabel;
-      notify(`Sorry for the inconvenience — online orders are closed (${reopen}).`);
-      return;
-    }
     items.forEach((item) => {
       const variant = {
         label: item.unitLabel.split('/')[0]?.trim() || 'Standard',
@@ -1098,12 +1094,15 @@ export function StorefrontPreviewScreen({
     packagingFee: number;
     subtotal: number;
     total: number;
+    isMorningPreOrder?: boolean;
+    preOrderOpenAtIso?: string;
   }) => {
-    if (!storefrontOutletStatus.status.isOpen) {
-      const reopen =
-        storefrontOutletStatus.status.reopenDateTimeLabel ||
-        storefrontOutletStatus.status.openLabel;
-      notify(`Online ordering is currently closed — reopens ${reopen}.`);
+    const isClosedPreOrder =
+      !storefrontOutletStatus.status.isOpen || Boolean(payload.isMorningPreOrder);
+    if (isClosedPreOrder && payload.paymentMethod === 'Cash') {
+      notify(
+        'Cash on Delivery is available during outlet hours — select UPI or Card to reserve for tomorrow morning.'
+      );
       return;
     }
     if (menuPausedService) {
@@ -1112,6 +1111,8 @@ export function StorefrontPreviewScreen({
       );
       return;
     }
+    const preOrderOpenAtIso =
+      payload.preOrderOpenAtIso || storefrontOutletStatus.status.reopenAtIso;
     const omsOrder = createPosOrder({
       outletId: outlets[0]?.id ?? 'outlet-01',
       channel: 'Website',
@@ -1149,6 +1150,12 @@ export function StorefrontPreviewScreen({
       total: payload.total,
       paymentMethod: payload.paymentMethod,
       startingGuestPoints: profile.scoopPoints,
+      ...(isClosedPreOrder
+        ? {
+            isMorningPreOrder: true,
+            ...(preOrderOpenAtIso ? { preOrderOpenAtIso } : {}),
+          }
+        : {}),
       ...(payload.pointsRedeemed > 0
         ? {
             pointsRedeemed: payload.pointsRedeemed,
@@ -1168,6 +1175,7 @@ export function StorefrontPreviewScreen({
       id: cleanId,
       createdAt: omsOrder.createdAt || new Date().toISOString(),
       statusStep: 1,
+      status: omsOrder.status,
       fulfillment: payload.fulfillment,
       pickupSlot: payload.pickupSlot,
       customerName: payload.customerName,
@@ -1197,11 +1205,18 @@ export function StorefrontPreviewScreen({
       ...(omsOrder.modifyLockedAtIso
         ? { modifyLockedAtIso: omsOrder.modifyLockedAtIso }
         : {}),
+      ...(omsOrder.isMorningPreOrder ? { isMorningPreOrder: true } : {}),
+      ...(omsOrder.preOrderOpenAtIso ? { preOrderOpenAtIso: omsOrder.preOrderOpenAtIso } : {}),
     };
 
     const earnedPoints = calculateEarnedPoints(payload.total, settings);
     const redeemedPts = Math.max(0, Math.floor(payload.pointsRedeemed || 0));
     setStoredOrders((prev) => [record, ...prev]);
+    if (isClosedPreOrder) {
+      notify(
+        `Morning Pre-Order #${cleanId} placed! Our POS Cashier will call you tomorrow at ${storefrontOutletStatus.status.openLabel || '10:30 AM'} to confirm.`
+      );
+    }
     setProfile((prev) => {
       const nextLocality = payload.locality || prev.locality;
       const nextAddress =
@@ -1558,7 +1573,6 @@ export function StorefrontPreviewScreen({
             customerPhone={profile.phone}
             defaultMediaProvider={settings.defaultMediaProvider}
             isStoreOpen={
-              storefrontOutletStatus.status.isOpen &&
               !menuPausedService &&
               !isRouteOrderingBlocked(storefrontServices, 'cake-studio')
             }
@@ -1591,7 +1605,6 @@ export function StorefrontPreviewScreen({
             cakeExamples={cakeExamples}
             initialSection={decorGiftsInitialTab}
             isStoreOpen={
-              storefrontOutletStatus.status.isOpen &&
               !menuPausedService &&
               !isRouteOrderingBlocked(storefrontServices, 'gifts-decor')
             }
@@ -1725,9 +1738,15 @@ export function StorefrontPreviewScreen({
           />
         )}
 
-        {(activeRoute === 'about' ||
-          activeRoute === 'contact' ||
-          activeRoute === 'certifications') && (
+        {activeRoute === 'about' && (
+          <CompanyProfileView
+            onNavigate={navigateRoute}
+            onOpenBrochures={onOpenBrochures}
+            whatsappOverride={outlets[0]?.phone || settings.posCashierPhone}
+          />
+        )}
+
+        {(activeRoute === 'contact' || activeRoute === 'certifications') && (
           <AboutContactView
             mode={activeRoute}
             outlets={outlets}
@@ -1750,6 +1769,7 @@ export function StorefrontPreviewScreen({
             isAdminPreview={!isPublic}
             onSelectOrder={setActiveOrderId}
             onSimulateNextStage={handleSimulateNextStage}
+            onEditOrder={(ord) => setEditingCustomerOrder(ord)}
             onNavigate={navigateRoute}
           />
         )}
@@ -2034,6 +2054,51 @@ export function StorefrontPreviewScreen({
         onBrowseMenu={() => navigateRoute('menu')}
       />
 
+      <CustomerOrderEditModal
+        open={Boolean(editingCustomerOrder)}
+        order={editingCustomerOrder}
+        settings={settings}
+        onClose={() => setEditingCustomerOrder(null)}
+        onSave={(ord, updatedItems, newSubtotal, newTotal) => {
+          const omsOrderId = ord.id.startsWith('#') ? ord.id : `#${ord.id}`;
+          const nowIso = new Date().toISOString();
+          updateExistingOrder({
+            orderId: omsOrderId,
+            customerName: ord.customerName,
+            customerPhone: ord.customerPhone,
+            items: updatedItems.map((it) => ({
+              menuItemId: it.menuItemId,
+              name: it.name,
+              qty: it.qty,
+              unitPrice: it.unitPrice,
+              notes: it.giftNote,
+              ...(it.customCakeLockCode ? { customCakeLockCode: it.customCakeLockCode } : {}),
+              ...(it.customCakeSpec ? { customCakeSpec: it.customCakeSpec } : {}),
+            })),
+            total: newTotal,
+            paymentMethod: ord.paymentMethod,
+            pointsRedeemed: ord.pointsRedeemed,
+            loyaltyDiscount: ord.loyaltyDiscount,
+            promoCode: ord.promoCode,
+            editedBy: ord.customerName || 'Customer',
+          });
+          setStoredOrders((prev) =>
+            prev.map((row) =>
+              row.id === ord.id
+                ? {
+                    ...row,
+                    items: updatedItems,
+                    subtotal: newSubtotal,
+                    total: newTotal,
+                    lastEditedAtIso: nowIso,
+                  }
+                : row
+            )
+          );
+          notify(`Updated Order #${ord.id} — saved live!`);
+        }}
+      />
+
       <AccountModal
         open={accountOpen}
         isPublic={isPublic}
@@ -2048,6 +2113,7 @@ export function StorefrontPreviewScreen({
         bulkInquiries={bulkInquiries}
         cateringPricing={cateringPricing}
         initialTab={accountInitialTab}
+        onEditOrder={(ord) => setEditingCustomerOrder(ord)}
         onClose={() => {
           setAccountOpen(false);
           setAccountInitialTab(undefined);

@@ -85,6 +85,8 @@ interface CartDrawerProps {
     packagingFee: number;
     subtotal: number;
     total: number;
+    isMorningPreOrder?: boolean;
+    preOrderOpenAtIso?: string;
   }) => void;
   onBrowseMenu: () => void;
 }
@@ -216,9 +218,16 @@ export function CartDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
-
   const isOutletOpenForOrders = outletStatus ? outletStatus.isOpen : true;
+
+  // When outlet is closed for the night, force Online Payment (UPI/Card) instead of COD
+  useEffect(() => {
+    if (!isOutletOpenForOrders && paymentMethod === 'Cash') {
+      setPaymentMethod('UPI');
+    }
+  }, [isOutletOpenForOrders, paymentMethod]);
+
+  if (!open) return null;
 
   const subtotal = items.reduce((sum, entry) => sum + entry.unitPrice * entry.qty, 0);
   const promoResult = validatePromoForCart(promoCode, items, campaigns);
@@ -275,9 +284,9 @@ export function CartDrawer({
   const handleCheckout = (e: React.FormEvent) => {
     e.preventDefault();
     setCheckoutError(null);
-    if (!isOutletOpenForOrders) {
+    if (!isOutletOpenForOrders && paymentMethod === 'Cash') {
       setCheckoutError(
-        `Sorry for the inconvenience — online orders are closed right now (${outletStatus?.reopenDateTimeLabel || `Opens at ${outletStatus?.openLabel || '10:30 AM'}`}).`
+        'Cash on Delivery (COD) is available during outlet hours. Please select UPI or Card (Online Payment) to reserve your order for tomorrow morning.'
       );
       return;
     }
@@ -310,6 +319,12 @@ export function CartDrawer({
       packagingFee,
       subtotal,
       total,
+      ...(isOutletOpenForOrders
+        ? {}
+        : {
+            isMorningPreOrder: true,
+            preOrderOpenAtIso: outletStatus?.reopenAtIso,
+          }),
     });
     setRedeemPointsEnabled(false);
     setRedeemPointsInput(0);
@@ -356,7 +371,19 @@ export function CartDrawer({
 
         {/* Scrollable Content */}
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
-          {!isOutletOpenForOrders && outletStatus && (
+          {!isOutletOpenForOrders && outletStatus && outletStatus.state !== 'paused' && (
+            <div className="rounded-2xl bg-gradient-to-br from-[#FFF8E8] to-[#FFEFD0] border border-[#D49B3D]/55 px-4 py-3 text-xs text-[#4B2908] leading-relaxed shadow-xs">
+              <p className="font-bold text-[#7A3F08] flex items-center gap-1.5 mb-1">
+                <span aria-hidden="true">🌅</span>
+                <span>Morning Pre-Order Mode Open (24×7 Cart)</span>
+              </p>
+              <p>
+                Opens tomorrow at <strong>{outletStatus.openLabel || '10:30 AM'}</strong>. Add items
+                freely and lock your order now via <strong>Online Payment</strong>.
+              </p>
+            </div>
+          )}
+          {!isOutletOpenForOrders && outletStatus && outletStatus.state === 'paused' && (
             <StoreClosedNoticeCard
               outlet={outlet}
               status={outletStatus}
@@ -814,26 +841,50 @@ export function CartDrawer({
                   </>
                 )}
 
+                {!isOutletOpenForOrders && outletStatus && (
+                  <div className="rounded-2xl bg-gradient-to-br from-[#FFF8EC] to-[#FFEFD2] border border-[#D49B3D]/60 px-3.5 py-3 text-[11.5px] leading-relaxed text-[#4E2A0B]">
+                    <p>
+                      We&apos;re currently closed for the night (Opens tomorrow at{' '}
+                      <strong>{outletStatus.openLabel || '10:30 AM'}</strong>). You can still place
+                      your order via <strong>Online Payment</strong> right now—our POS Cashier will
+                      call you tomorrow morning as soon as we open to confirm your delivery/pickup
+                      slot!
+                    </p>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-1.5 pt-1">
                   <span className="text-[11px] font-semibold text-[#52443D]">
                     Payment Mode
                   </span>
                   <div className="grid grid-cols-3 gap-2">
-                    {(['UPI', 'Card', 'Cash'] as const).map((method) => (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setPaymentMethod(method)}
-                        className={`py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                          paymentMethod === method
-                            ? 'bg-[#411902] text-white border-[#411902]'
-                            : 'bg-[#FFF8F0] text-[#411902] border-[#D7C2B9]'
-                        }`}
-                      >
-                        {method}
-                      </button>
-                    ))}
+                    {(['UPI', 'Card', 'Cash'] as const).map((method) => {
+                      const codDisabled = !isOutletOpenForOrders && method === 'Cash';
+                      return (
+                        <button
+                          key={method}
+                          type="button"
+                          disabled={codDisabled}
+                          onClick={() => !codDisabled && setPaymentMethod(method)}
+                          className={`py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                            codDisabled
+                              ? 'bg-[#EFE8E1] text-[#9A8980] border-[#D7C2B9]/60 cursor-not-allowed opacity-70'
+                              : paymentMethod === method
+                                ? 'bg-[#411902] text-white border-[#411902] cursor-pointer'
+                                : 'bg-[#FFF8F0] text-[#411902] border-[#D7C2B9] cursor-pointer hover:bg-[#F7ECDD]'
+                          }`}
+                        >
+                          {method === 'Cash' ? 'COD' : method}
+                        </button>
+                      );
+                    })}
                   </div>
+                  {!isOutletOpenForOrders && (
+                    <p className="text-[10.5px] text-[#8A5A1A] leading-snug">
+                      COD is available during outlet hours; use Online Payment to reserve for
+                      tomorrow morning.
+                    </p>
+                  )}
                 </div>
 
                 {checkoutError && (
@@ -894,11 +945,11 @@ export function CartDrawer({
 
             {!isOutletOpenForOrders && outletStatus ? (
               <button
-                type="button"
-                disabled
-                className="w-full py-3 px-4 rounded-full bg-[#D7C2B9]/55 text-[#52443D] text-xs font-semibold cursor-not-allowed text-center"
+                type="submit"
+                form="oms-cart-checkout-form"
+                className="w-full py-3 px-4 rounded-full bg-gradient-to-r from-[#8C4A0B] to-[#411902] hover:brightness-110 text-white text-sm font-semibold shadow-sm transition-all cursor-pointer text-center"
               >
-                Online Orders Closed · Reopens {outletStatus.reopenDateTimeLabel || outletStatus.openLabel}
+                Place Morning Pre-Order &amp; Pay Online →
               </button>
             ) : (
               <button
