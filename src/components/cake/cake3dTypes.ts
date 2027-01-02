@@ -1,5 +1,6 @@
 export type CakeShape3D = 'Round' | 'Heart' | 'Square' | 'Hexagon';
 export type CakeInscriptionStyle3D = 'Royal Script' | 'Classic Serif' | 'Modern Clean';
+export type CameraAnglePreset = 'front' | 'top' | 'hero';
 
 export type ToppingKind =
   | 'roses'
@@ -8,9 +9,15 @@ export type ToppingKind =
   | 'butterflies'
   | 'berries'
   | 'ferrero'
-  | 'sugar-pearls'
+  | 'oreo'
+  | 'kitkat'
   | 'choco-shards'
-  | 'lollipops';
+  | 'lollipops'
+  | 'sugar-pearls'
+  | 'orchids'
+  | 'golden-hearts'
+  | 'popcorn'
+  | 'sparkle-stars';
 
 export type ToppingSizePreset = 'S' | 'M' | 'L';
 
@@ -27,6 +34,9 @@ export type SurfaceFinishPro =
   | 'Glossy Mirror Glaze'
   | 'Velvet Matte Cocoa'
   | 'Artisanal Marble Ombre'
+  | 'Rustic Naked Crumb'
+  | 'Horizontal Comb Stripes'
+  | 'Crushed Pistachio Coat'
   | 'Pearlescent Shimmer';
 
 export type PipingBorderPro =
@@ -34,13 +44,21 @@ export type PipingBorderPro =
   | 'Pearl Beading'
   | 'Shell Border'
   | 'Twisted Gold Rope'
-  | 'Ruffle Trim';
+  | 'Ruffle Trim'
+  | 'Star Drop'
+  | 'Braided Crown';
 
 export type SideWrapStyle =
   | 'clean'
   | 'gold-leaf-wrap'
+  | 'quilted-gold-studs'
   | 'satin-ribbon-bow'
-  | 'quilted-gold-studs';
+  | 'floral-lace'
+  | 'choco-fence'
+  | 'brush-strokes'
+  | 'wafer-ruffles';
+
+export type SideWrapPlacement = 'All Tiers' | 'Bottom Only' | 'Middle Only' | 'Top Only';
 
 export type CrownTopperKind =
   | 'none'
@@ -60,13 +78,23 @@ export type EdiblePhotoPlacement =
 export type CakeDripPlacement3D =
   | 'None'
   | 'Top Tier Only'
+  | 'Middle Tier Only'
   | 'Bottom Tier Only'
+  | 'Alternating Tiers'
   | 'All Tiers';
 
 export type CakeDripStyle3D =
   | 'Classic Glossy'
   | 'Thick Ganache'
-  | 'Metallic Ribbon';
+  | 'Metallic Ribbon'
+  | 'Rose Gold Metallic'
+  | 'Salted Caramel'
+  | 'Strawberry Pink Glaze'
+  | 'White Chocolate Snow'
+  | 'Rainbow Pastel Drip';
+
+export type DripLengthPreset = 'Short' | 'Medium' | 'Long';
+export type DripThicknessPreset = 'Fine' | 'Medium' | 'Thick';
 
 export interface ToppingCatalogItem {
   id: ToppingKind;
@@ -119,12 +147,17 @@ export interface Cake3DConfig {
   frostingColorHex: string;
   accentColorHex: string;
   pipingColorHex: string;
+  topPipingColorHex?: string;
+  bottomPipingColorHex?: string;
   dripPlacement: CakeDripPlacement3D;
   dripStyle: CakeDripStyle3D;
+  dripLength?: DripLengthPreset;
+  dripThickness?: DripThicknessPreset;
   topBorderStyle: PipingBorderPro;
   bottomBorderStyle: PipingBorderPro;
   surfaceFinish: SurfaceFinishPro;
   sideWrap: SideWrapStyle;
+  sideWrapPlacement?: SideWrapPlacement;
   crownTopper: CrownTopperKind;
   candleNumber: number;
   ediblePhotoUrl: string;
@@ -136,8 +169,32 @@ export interface Cake3DConfig {
   spongeLabel: string;
   fillingLabel: string;
   toppings: PlacedTopping3D[];
+  selectedToppingId?: string | null;
   sliceOpen: boolean;
   tapToPlaceActive: boolean;
+}
+
+export interface SmartCakeTheme {
+  id: string;
+  name: string;
+  tiers: 1 | 2 | 3;
+  shape: CakeShape3D;
+  frostingColorHex: string;
+  accentColorHex: string;
+  topPipingColorHex: string;
+  bottomPipingColorHex: string;
+  surfaceFinish: SurfaceFinishPro;
+  dripPlacement: CakeDripPlacement3D;
+  dripStyle: CakeDripStyle3D;
+  dripLength: DripLengthPreset;
+  dripThickness: DripThicknessPreset;
+  topBorderStyle: PipingBorderPro;
+  bottomBorderStyle: PipingBorderPro;
+  sideWrap: SideWrapStyle;
+  sideWrapPlacement: SideWrapPlacement;
+  crownTopper: CrownTopperKind;
+  garnishes: Array<{ kind: ToppingKind; tierIndex: number; count: number; size: ToppingSizePreset }>;
+  inscriptionText: string;
 }
 
 export const SIGNATURE_PALETTES_3D: SignaturePalette3D[] = [
@@ -197,11 +254,15 @@ export const SURFACE_FINISH_PRO_OPTIONS: Array<{
   desc: string;
 }> = [
   { id: 'Smooth Royal Fondant', shortLabel: 'Royal Fondant', desc: 'Satin-matte sugar paste' },
-  { id: 'Rustic Buttercream Swirls', shortLabel: 'Whipped Buttercream', desc: 'Horizontal spatula ridges' },
-  { id: 'Cream Swirl Rosettes', shortLabel: 'Cream Swirl Rosette', desc: 'Sculpted piped cream waves' },
-  { id: 'Glossy Mirror Glaze', shortLabel: 'Mirror / Ganache Glaze', desc: 'Ultra-glossy wet studio shine' },
-  { id: 'Velvet Matte Cocoa', shortLabel: 'Velvet Cocoa / Suede', desc: 'Grainy matte airbrush spray' },
-  { id: 'Artisanal Marble Ombre', shortLabel: 'Marble / Ombre Blend', desc: 'Two-tone swirled gradient' },
+  { id: 'Rustic Buttercream Swirls', shortLabel: 'Whipped Buttercream', desc: 'Spatula cream ridges' },
+  { id: 'Cream Swirl Rosettes', shortLabel: 'Swirl Rosette', desc: 'Piped spiral cream waves' },
+  { id: 'Glossy Mirror Glaze', shortLabel: 'Mirror Glaze', desc: 'Wet reflective ganache' },
+  { id: 'Velvet Matte Cocoa', shortLabel: 'Velvet Suede', desc: 'Fine airbrush cocoa coat' },
+  { id: 'Artisanal Marble Ombre', shortLabel: 'Marble / Ombre', desc: 'Two-tone swirled blend' },
+  { id: 'Rustic Naked Crumb', shortLabel: 'Naked Crumb', desc: 'Semi-naked sponge peek' },
+  { id: 'Horizontal Comb Stripes', shortLabel: 'Comb Stripes', desc: 'Crisp ribbed horizontal' },
+  { id: 'Crushed Pistachio Coat', shortLabel: 'Pistachio Coat', desc: 'Roasted green nut crumb' },
+  { id: 'Pearlescent Shimmer', shortLabel: 'Champagne Shimmer', desc: 'Metallic mica lustre' },
 ];
 
 export const PIPING_BORDER_PRO_OPTIONS: Array<{
@@ -209,10 +270,12 @@ export const PIPING_BORDER_PRO_OPTIONS: Array<{
   label: string;
 }> = [
   { id: 'None', label: 'None' },
-  { id: 'Pearl Beading', label: 'Royal Pearls' },
-  { id: 'Shell Border', label: 'Classic Shells' },
+  { id: 'Pearl Beading', label: 'Pearl Beads' },
+  { id: 'Shell Border', label: 'Classic Shell' },
   { id: 'Twisted Gold Rope', label: 'Twisted Rope' },
-  { id: 'Ruffle Trim', label: 'Ruffled Cream' },
+  { id: 'Ruffle Trim', label: 'Ruffled Ribbon' },
+  { id: 'Star Drop', label: 'Star Drop' },
+  { id: 'Braided Crown', label: 'Braided Crown' },
 ];
 
 export const SIDE_WRAP_OPTIONS: Array<{
@@ -220,11 +283,56 @@ export const SIDE_WRAP_OPTIONS: Array<{
   label: string;
   shortDesc: string;
 }> = [
-  { id: 'clean', label: 'Clean Minimal', shortDesc: 'Pure frosting finish' },
-  { id: 'gold-leaf-wrap', label: '24K Gold Wrap', shortDesc: 'Shimmering foil bands' },
-  { id: 'satin-ribbon-bow', label: 'Ribbon & 3D Bow', shortDesc: 'Luxe sash with bow' },
-  { id: 'quilted-gold-studs', label: 'Quilted & Studs', shortDesc: 'Diamond tuck + gold pearls' },
+  { id: 'clean', label: 'None', shortDesc: 'Pure frosting wall' },
+  { id: 'gold-leaf-wrap', label: '24K Gold Foil', shortDesc: 'Hand-torn foil clusters' },
+  { id: 'quilted-gold-studs', label: 'Quilted & Pearls', shortDesc: 'Diamond tuck + studs' },
+  { id: 'satin-ribbon-bow', label: 'Ribbon & Bow', shortDesc: 'Satin sash with 3D bow' },
+  { id: 'floral-lace', label: 'Floral Lace', shortDesc: 'Edible filigree lace band' },
+  { id: 'choco-fence', label: 'Choco Fence', shortDesc: 'Couverture collar panels' },
+  { id: 'brush-strokes', label: 'Brush Strokes', shortDesc: 'Feathered buttercream arcs' },
+  { id: 'wafer-ruffles', label: 'Wafer Ruffles', shortDesc: 'Pleated wafer-paper tiers' },
 ];
+
+export const SIDE_WRAP_PLACEMENT_OPTIONS: Array<{
+  id: SideWrapPlacement;
+  label: string;
+}> = [
+  { id: 'All Tiers', label: 'All Tiers' },
+  { id: 'Bottom Only', label: 'Bottom' },
+  { id: 'Middle Only', label: 'Middle' },
+  { id: 'Top Only', label: 'Top' },
+];
+
+export const DRIP_PLACEMENT_PRO_OPTIONS: Array<{
+  id: CakeDripPlacement3D;
+  label: string;
+}> = [
+  { id: 'None', label: 'None' },
+  { id: 'Top Tier Only', label: 'Top Only' },
+  { id: 'Middle Tier Only', label: 'Middle' },
+  { id: 'Bottom Tier Only', label: 'Bottom' },
+  { id: 'Alternating Tiers', label: 'Alternating' },
+  { id: 'All Tiers', label: 'All Cascade' },
+];
+
+export const DRIP_STYLE_PRO_OPTIONS: Array<{
+  id: CakeDripStyle3D;
+  label: string;
+  swatch: string;
+  metallic?: boolean;
+}> = [
+  { id: 'Classic Glossy', label: 'Dark Ganache', swatch: '#2B140C' },
+  { id: 'Thick Ganache', label: 'Thick Choco', swatch: '#4B2412' },
+  { id: 'Metallic Ribbon', label: '24K Gold', swatch: '#D4AF37', metallic: true },
+  { id: 'Rose Gold Metallic', label: 'Rose Gold', swatch: '#E09F87', metallic: true },
+  { id: 'Salted Caramel', label: 'Salted Caramel', swatch: '#B86E2E' },
+  { id: 'Strawberry Pink Glaze', label: 'Strawberry Glaze', swatch: '#E86A8C' },
+  { id: 'White Chocolate Snow', label: 'White Choco', swatch: '#FAF3E6' },
+  { id: 'Rainbow Pastel Drip', label: 'Rainbow Pastel', swatch: 'conic-gradient(#F7A8B8,#FFD59E,#FFF1A8,#A8E6CF,#A0D2EB,#D5B3FF)' },
+];
+
+export const DRIP_LENGTH_OPTIONS: DripLengthPreset[] = ['Short', 'Medium', 'Long'];
+export const DRIP_THICKNESS_OPTIONS: DripThicknessPreset[] = ['Fine', 'Medium', 'Thick'];
 
 export const CROWN_TOPPER_OPTIONS: Array<{
   id: CrownTopperKind;
@@ -262,7 +370,7 @@ export const TOPPING_CATALOG_3D: ToppingCatalogItem[] = [
   {
     id: 'gold-leaf',
     label: '24K Gold Leaf',
-    shortLabel: 'Gold Leaf',
+    shortLabel: 'Gold',
     price: 120,
     swatch: '#D4AF37',
     accent: '#F7E08B',
@@ -271,7 +379,7 @@ export const TOPPING_CATALOG_3D: ToppingCatalogItem[] = [
   {
     id: 'butterflies',
     label: 'Wafer Butterflies',
-    shortLabel: 'Butterflies',
+    shortLabel: 'Butterfly',
     price: 85,
     swatch: '#F3D2D9',
     accent: '#C98A1A',
@@ -288,7 +396,7 @@ export const TOPPING_CATALOG_3D: ToppingCatalogItem[] = [
   },
   {
     id: 'ferrero',
-    label: 'Ferrero Chocolates',
+    label: 'Ferrero Truffles',
     shortLabel: 'Ferrero',
     price: 160,
     swatch: '#7B4A23',
@@ -296,18 +404,27 @@ export const TOPPING_CATALOG_3D: ToppingCatalogItem[] = [
     description: 'Gold-wrapped hazelnut truffles',
   },
   {
-    id: 'sugar-pearls',
-    label: 'Sugar Pearls',
-    shortLabel: 'Pearls',
-    price: 65,
-    swatch: '#F5EBDC',
-    accent: '#D4AF37',
-    description: 'Lustre champagne dragee clusters',
+    id: 'oreo',
+    label: 'Oreo Halves',
+    shortLabel: 'Oreo',
+    price: 75,
+    swatch: '#231F20',
+    accent: '#F5F2EC',
+    description: 'Embossed cocoa cookie halves with cream',
+  },
+  {
+    id: 'kitkat',
+    label: 'KitKat Bars',
+    shortLabel: 'KitKat',
+    price: 85,
+    swatch: '#6B3418',
+    accent: '#B82628',
+    description: 'Crisp wafer-layered chocolate fingers',
   },
   {
     id: 'choco-shards',
-    label: 'Chocolate Curls',
-    shortLabel: 'Choco Curls',
+    label: 'Choco Bark Curls',
+    shortLabel: 'Curls',
     price: 95,
     swatch: '#3B1E12',
     accent: '#8B5A3C',
@@ -322,6 +439,51 @@ export const TOPPING_CATALOG_3D: ToppingCatalogItem[] = [
     accent: '#FFF6E8',
     description: 'Glossy striped spiral candy pops',
   },
+  {
+    id: 'sugar-pearls',
+    label: 'Sugar Pearls',
+    shortLabel: 'Pearls',
+    price: 65,
+    swatch: '#F5EBDC',
+    accent: '#D4AF37',
+    description: 'Lustre champagne dragee clusters',
+  },
+  {
+    id: 'orchids',
+    label: 'Edible Orchids',
+    shortLabel: 'Orchids',
+    price: 135,
+    swatch: '#9B4B8B',
+    accent: '#F6E8F4',
+    description: 'Delicate violet-white sugar orchids',
+  },
+  {
+    id: 'golden-hearts',
+    label: 'Golden Hearts',
+    shortLabel: 'Hearts',
+    price: 90,
+    swatch: '#D4AF37',
+    accent: '#F7E08B',
+    description: 'Sculpted 24K brushed gold heart charms',
+  },
+  {
+    id: 'popcorn',
+    label: 'Caramel Popcorn',
+    shortLabel: 'Popcorn',
+    price: 80,
+    swatch: '#C98A32',
+    accent: '#F5D68E',
+    description: 'Golden glazed salted caramel popcorn puffs',
+  },
+  {
+    id: 'sparkle-stars',
+    label: 'Sparkle Stars',
+    shortLabel: 'Stars',
+    price: 70,
+    swatch: '#E3B958',
+    accent: '#FFF6DA',
+    description: 'Metallic gold & pearl celebration stars',
+  },
 ];
 
 export const TOPPING_MAP_3D: Record<ToppingKind, ToppingCatalogItem> =
@@ -332,6 +494,168 @@ export const TOPPING_MAP_3D: Record<ToppingKind, ToppingCatalogItem> =
     },
     {} as Record<ToppingKind, ToppingCatalogItem>
   );
+
+export const SMART_CAKE_THEMES: SmartCakeTheme[] = [
+  {
+    id: 'royal-mughal-gold',
+    name: 'Royal Mughal Gold',
+    tiers: 3,
+    shape: 'Round',
+    frostingColorHex: '#F8F2E6',
+    accentColorHex: '#D4AF37',
+    topPipingColorHex: '#D4AF37',
+    bottomPipingColorHex: '#F3E8D2',
+    surfaceFinish: 'Pearlescent Shimmer',
+    dripPlacement: 'Alternating Tiers',
+    dripStyle: 'Metallic Ribbon',
+    dripLength: 'Medium',
+    dripThickness: 'Medium',
+    topBorderStyle: 'Braided Crown',
+    bottomBorderStyle: 'Pearl Beading',
+    sideWrap: 'quilted-gold-studs',
+    sideWrapPlacement: 'All Tiers',
+    crownTopper: 'royal-crown',
+    garnishes: [
+      { kind: 'roses', tierIndex: 2, count: 3, size: 'M' },
+      { kind: 'gold-leaf', tierIndex: 1, count: 4, size: 'S' },
+      { kind: 'sugar-pearls', tierIndex: 0, count: 4, size: 'S' },
+    ],
+    inscriptionText: 'Royal Celebration',
+  },
+  {
+    id: 'berry-velvet-dream',
+    name: 'Berry Velvet Dream',
+    tiers: 2,
+    shape: 'Heart',
+    frostingColorHex: '#F7D4DC',
+    accentColorHex: '#A5374F',
+    topPipingColorHex: '#FFF4F6',
+    bottomPipingColorHex: '#E09F87',
+    surfaceFinish: 'Cream Swirl Rosettes',
+    dripPlacement: 'Top Tier Only',
+    dripStyle: 'Strawberry Pink Glaze',
+    dripLength: 'Long',
+    dripThickness: 'Medium',
+    topBorderStyle: 'Star Drop',
+    bottomBorderStyle: 'Ruffle Trim',
+    sideWrap: 'floral-lace',
+    sideWrapPlacement: 'Bottom Only',
+    crownTopper: 'rose-bouquet',
+    garnishes: [
+      { kind: 'berries', tierIndex: 1, count: 4, size: 'M' },
+      { kind: 'macarons', tierIndex: 0, count: 4, size: 'M' },
+      { kind: 'golden-hearts', tierIndex: 1, count: 2, size: 'S' },
+    ],
+    inscriptionText: 'Sweetest Love',
+  },
+  {
+    id: 'lotus-biscoff-crunch',
+    name: 'Lotus Biscoff Crunch',
+    tiers: 2,
+    shape: 'Round',
+    frostingColorHex: '#E8C696',
+    accentColorHex: '#5B2B14',
+    topPipingColorHex: '#FFF0D6',
+    bottomPipingColorHex: '#B86E2E',
+    surfaceFinish: 'Horizontal Comb Stripes',
+    dripPlacement: 'All Tiers',
+    dripStyle: 'Salted Caramel',
+    dripLength: 'Long',
+    dripThickness: 'Thick',
+    topBorderStyle: 'Shell Border',
+    bottomBorderStyle: 'Twisted Gold Rope',
+    sideWrap: 'choco-fence',
+    sideWrapPlacement: 'Bottom Only',
+    crownTopper: 'calligraphy-birthday',
+    garnishes: [
+      { kind: 'ferrero', tierIndex: 1, count: 4, size: 'M' },
+      { kind: 'popcorn', tierIndex: 1, count: 3, size: 'M' },
+      { kind: 'kitkat', tierIndex: 0, count: 3, size: 'M' },
+      { kind: 'choco-shards', tierIndex: 0, count: 2, size: 'S' },
+    ],
+    inscriptionText: 'Happy Birthday!',
+  },
+  {
+    id: 'pastel-butterfly-garden',
+    name: 'Pastel Butterfly Garden',
+    tiers: 3,
+    shape: 'Round',
+    frostingColorHex: '#F3ECF8',
+    accentColorHex: '#E09F87',
+    topPipingColorHex: '#FAF4FF',
+    bottomPipingColorHex: '#E09F87',
+    surfaceFinish: 'Artisanal Marble Ombre',
+    dripPlacement: 'Top Tier Only',
+    dripStyle: 'Rainbow Pastel Drip',
+    dripLength: 'Medium',
+    dripThickness: 'Fine',
+    topBorderStyle: 'Ruffle Trim',
+    bottomBorderStyle: 'Pearl Beading',
+    sideWrap: 'wafer-ruffles',
+    sideWrapPlacement: 'Bottom Only',
+    crownTopper: 'none',
+    garnishes: [
+      { kind: 'butterflies', tierIndex: 2, count: 3, size: 'M' },
+      { kind: 'orchids', tierIndex: 1, count: 4, size: 'M' },
+      { kind: 'macarons', tierIndex: 0, count: 3, size: 'M' },
+      { kind: 'sparkle-stars', tierIndex: 2, count: 3, size: 'S' },
+    ],
+    inscriptionText: 'Dream Big!',
+  },
+  {
+    id: 'midnight-ferrero-luxe',
+    name: 'Midnight Ferrero Luxe',
+    tiers: 2,
+    shape: 'Square',
+    frostingColorHex: '#331A12',
+    accentColorHex: '#2B140C',
+    topPipingColorHex: '#D4AF37',
+    bottomPipingColorHex: '#D4AF37',
+    surfaceFinish: 'Velvet Matte Cocoa',
+    dripPlacement: 'All Tiers',
+    dripStyle: 'Thick Ganache',
+    dripLength: 'Long',
+    dripThickness: 'Thick',
+    topBorderStyle: 'Twisted Gold Rope',
+    bottomBorderStyle: 'Braided Crown',
+    sideWrap: 'gold-leaf-wrap',
+    sideWrapPlacement: 'All Tiers',
+    crownTopper: 'calligraphy-birthday',
+    garnishes: [
+      { kind: 'ferrero', tierIndex: 1, count: 5, size: 'M' },
+      { kind: 'oreo', tierIndex: 0, count: 4, size: 'M' },
+      { kind: 'choco-shards', tierIndex: 1, count: 3, size: 'M' },
+      { kind: 'gold-leaf', tierIndex: 0, count: 3, size: 'S' },
+    ],
+    inscriptionText: 'Cheers to You!',
+  },
+  {
+    id: 'pistachio-orchid-royale',
+    name: 'Pistachio Orchid Royale',
+    tiers: 3,
+    shape: 'Hexagon',
+    frostingColorHex: '#DCE5C8',
+    accentColorHex: '#E09F87',
+    topPipingColorHex: '#FAF4E8',
+    bottomPipingColorHex: '#D4AF37',
+    surfaceFinish: 'Crushed Pistachio Coat',
+    dripPlacement: 'Middle Tier Only',
+    dripStyle: 'Rose Gold Metallic',
+    dripLength: 'Medium',
+    dripThickness: 'Medium',
+    topBorderStyle: 'Pearl Beading',
+    bottomBorderStyle: 'Shell Border',
+    sideWrap: 'brush-strokes',
+    sideWrapPlacement: 'Top Only',
+    crownTopper: 'calligraphy-anniversary',
+    garnishes: [
+      { kind: 'orchids', tierIndex: 2, count: 4, size: 'M' },
+      { kind: 'roses', tierIndex: 1, count: 3, size: 'M' },
+      { kind: 'sugar-pearls', tierIndex: 0, count: 3, size: 'S' },
+    ],
+    inscriptionText: 'Forever Yours',
+  },
+];
 
 export function inferSpongeColor(name = ''): string {
   const n = name.toLowerCase();

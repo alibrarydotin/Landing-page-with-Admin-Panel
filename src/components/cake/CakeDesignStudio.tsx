@@ -5,7 +5,12 @@ import {
   Bookmark,
   Camera,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Crown,
+  Dices,
   Expand,
   ImagePlus,
   Layers,
@@ -46,8 +51,6 @@ import {
 import { smartCloudUpload } from '../../utils/cloudMediaRouter';
 import { GARNISH_SPRITE_URLS } from './garnishSpriteLoader';
 import {
-  DRIP_PLACEMENT_OPTIONS,
-  DRIP_STYLE_OPTIONS,
   deleteSavedCustomerCakeDesign,
   readSavedCustomerCakeDesigns,
   upsertSavedCustomerCakeDesign,
@@ -61,9 +64,15 @@ import {
 import { Cake3DStage, type Cake3DStageHandle } from './Cake3DStage';
 import {
   CROWN_TOPPER_OPTIONS,
+  DRIP_LENGTH_OPTIONS,
+  DRIP_PLACEMENT_PRO_OPTIONS,
+  DRIP_STYLE_PRO_OPTIONS,
+  DRIP_THICKNESS_OPTIONS,
   PIPING_BORDER_PRO_OPTIONS,
   SIDE_WRAP_OPTIONS,
+  SIDE_WRAP_PLACEMENT_OPTIONS,
   SIGNATURE_PALETTES_3D,
+  SMART_CAKE_THEMES,
   SURFACE_FINISH_PRO_OPTIONS,
   TOPPING_CATALOG_3D,
   TOPPING_MAP_3D,
@@ -71,12 +80,18 @@ import {
   inferFillingColor,
   inferSpongeColor,
   type Cake3DConfig,
+  type CakeDripPlacement3D,
+  type CakeDripStyle3D,
   type CakeInscriptionStyle3D,
   type CakeShape3D,
+  type CameraAnglePreset,
   type CrownTopperKind,
+  type DripLengthPreset,
+  type DripThicknessPreset,
   type EdiblePhotoPlacement,
   type PipingBorderPro,
   type PlacedTopping3D,
+  type SideWrapPlacement,
   type SideWrapStyle,
   type SurfaceFinishPro,
   type SurfacePlacementHit,
@@ -193,6 +208,19 @@ function mapSurfaceFinishLegacy(fin: SurfaceFinishPro): CakeSurfaceFinish {
   return 'Matte Satin';
 }
 
+function mapDripPlacementLegacy(p: CakeDripPlacement3D): CakeDripPlacement {
+  if (p === 'None' || p === 'Top Tier Only' || p === 'Bottom Tier Only' || p === 'All Tiers') {
+    return p;
+  }
+  return 'All Tiers';
+}
+
+function mapDripStyleLegacy(s: CakeDripStyle3D): CakeDripStyle {
+  if (s === 'Metallic Ribbon' || s === 'Rose Gold Metallic') return 'Metallic Ribbon';
+  if (s === 'Thick Ganache' || s === 'Salted Caramel') return 'Thick Ganache';
+  return 'Classic Glossy';
+}
+
 function getSurfaceTexturePreviewStyle(
   id: SurfaceFinishPro,
   primaryHex: string,
@@ -229,6 +257,26 @@ function getSurfaceTexturePreviewStyle(
     case 'Artisanal Marble Ombre':
       return {
         backgroundImage: `linear-gradient(180deg, ${primaryHex} 0%, ${primaryHex} 32%, ${accentHex} 100%)`,
+      };
+    case 'Rustic Naked Crumb':
+      return {
+        backgroundImage: `linear-gradient(180deg, ${primaryHex} 0%, ${primaryHex} 22%, #C99655 26%, #C99655 42%, ${primaryHex} 46%, ${primaryHex} 62%, #B88346 66%, #B88346 80%, ${primaryHex} 86%)`,
+      };
+    case 'Horizontal Comb Stripes':
+      return {
+        backgroundImage: `repeating-linear-gradient(180deg, rgba(255,255,255,0.6) 0px, rgba(255,255,255,0.2) 2px, rgba(44,21,13,0.22) 3px, rgba(44,21,13,0.08) 4.5px)`,
+        backgroundColor: primaryHex,
+      };
+    case 'Crushed Pistachio Coat':
+      return {
+        backgroundImage: `radial-gradient(#5A7A38 1.3px, transparent 1.3px), radial-gradient(#99B86A 1.5px, transparent 1.5px), radial-gradient(#3B5422 1px, transparent 1px)`,
+        backgroundSize: '6px 6px, 5px 5px, 7px 7px',
+        backgroundPosition: '0 0, 3px 2px, 1px 4px',
+        backgroundColor: '#C5D89B',
+      };
+    case 'Pearlescent Shimmer':
+      return {
+        backgroundImage: `linear-gradient(125deg, #F8EDD6 0%, #FFFBF2 28%, #E6C97D 52%, #FFF7E8 76%, #D4AF37 100%)`,
       };
     default:
       return { backgroundColor: primaryHex };
@@ -286,7 +334,7 @@ function renderTierMiniIcon(tierVal: 1 | 2 | 3, active: boolean) {
 function renderToppingFallbackIcon(id: ToppingKind) {
   if (id === 'butterflies') {
     return (
-      <svg viewBox="0 0 48 48" className="w-11 h-11" aria-hidden="true">
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
         <defs>
           <linearGradient id="bfWingA" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#FFF5F7" />
@@ -311,9 +359,91 @@ function renderToppingFallbackIcon(id: ToppingKind) {
       </svg>
     );
   }
+  if (id === 'oreo') {
+    return (
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
+        <path d="M8 29 A16 16 0 0 1 40 29 Z" fill="#2A2220" stroke="#181210" strokeWidth="1.2" />
+        <path d="M10 31 H38 V35 H10 Z" fill="#F7F3EA" stroke="#DFD5C5" strokeWidth="0.9" />
+        <path d="M9 35 H39 V38 A2 2 0 0 1 37 40 H11 A2 2 0 0 1 9 38 Z" fill="#241C1A" />
+        <circle cx="24" cy="21" r="6" fill="none" stroke="#574742" strokeWidth="1.1" strokeDasharray="2 2" />
+        <circle cx="16" cy="24" r="1.2" fill="#574742" />
+        <circle cx="32" cy="24" r="1.2" fill="#574742" />
+        <circle cx="24" cy="21" r="2.2" fill="#574742" />
+      </svg>
+    );
+  }
+  if (id === 'kitkat') {
+    return (
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
+        <g transform="rotate(-18 24 24)">
+          <rect x="11" y="9" width="11" height="30" rx="2.2" fill="#6F381B" stroke="#3D1C0B" strokeWidth="1.2" />
+          <rect x="25" y="11" width="11" height="28" rx="2.2" fill="#5C2D14" stroke="#3D1C0B" strokeWidth="1.2" />
+          <rect x="13" y="12" width="7" height="24" rx="1" fill="#854524" opacity="0.55" />
+          <rect x="27" y="14" width="7" height="22" rx="1" fill="#783D1F" opacity="0.55" />
+          <rect x="10" y="29" width="27" height="9" rx="1" fill="#C62828" stroke="#8E1A1A" strokeWidth="0.9" />
+          <path d="M13 33.5 H34" stroke="#FFF4EA" strokeWidth="1.2" strokeLinecap="round" opacity="0.85" />
+        </g>
+      </svg>
+    );
+  }
+  if (id === 'orchids') {
+    return (
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
+        <ellipse cx="24" cy="14" rx="7" ry="10" fill="#B565A7" stroke="#7A2D6F" strokeWidth="0.9" />
+        <ellipse cx="14" cy="24" rx="10" ry="6.5" transform="rotate(-16 14 24)" fill="#F3E1F0" stroke="#A65A99" strokeWidth="0.9" />
+        <ellipse cx="34" cy="24" rx="10" ry="6.5" transform="rotate(16 34 24)" fill="#F3E1F0" stroke="#A65A99" strokeWidth="0.9" />
+        <ellipse cx="18" cy="34" rx="6" ry="8" transform="rotate(25 18 34)" fill="#CE88C2" stroke="#7A2D6F" strokeWidth="0.9" />
+        <ellipse cx="30" cy="34" rx="6" ry="8" transform="rotate(-25 30 34)" fill="#CE88C2" stroke="#7A2D6F" strokeWidth="0.9" />
+        <path d="M19 25 Q24 31 29 25 Q24 19 19 25 Z" fill="#7D1F5A" />
+        <circle cx="24" cy="24" r="2.6" fill="#F2C84B" />
+      </svg>
+    );
+  }
+  if (id === 'golden-hearts') {
+    return (
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
+        <defs>
+          <linearGradient id="ghGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FFF0B8" />
+            <stop offset="48%" stopColor="#D4AF37" />
+            <stop offset="100%" stopColor="#8E6507" />
+          </linearGradient>
+        </defs>
+        <path d="M24 39 C12 31, 6 23, 8 15 C10 9, 18 9, 24 16 C30 9, 38 9, 40 15 C42 23, 36 31, 24 39 Z" fill="url(#ghGrad)" stroke="#8E6507" strokeWidth="1.2" />
+        <path d="M14 16 C15 13, 19 12, 21 14" fill="none" stroke="#FFF9E0" strokeWidth="1.6" strokeLinecap="round" opacity="0.9" />
+      </svg>
+    );
+  }
+  if (id === 'popcorn') {
+    return (
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
+        <circle cx="19" cy="24" r="8" fill="#E6B255" stroke="#9B6718" strokeWidth="1" />
+        <circle cx="29" cy="23" r="8.5" fill="#D59635" stroke="#8C5912" strokeWidth="1" />
+        <circle cx="24" cy="17" r="7" fill="#F6D78F" stroke="#9B6718" strokeWidth="1" />
+        <circle cx="21" cy="31" r="7" fill="#C98328" stroke="#804E0D" strokeWidth="1" />
+        <circle cx="30" cy="31" r="6.5" fill="#E8B458" stroke="#8C5912" strokeWidth="1" />
+        <circle cx="24" cy="24" r="3" fill="#FFF3CC" opacity="0.7" />
+      </svg>
+    );
+  }
+  if (id === 'sparkle-stars') {
+    return (
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
+        <defs>
+          <linearGradient id="stGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FFF7D6" />
+            <stop offset="52%" stopColor="#E3B958" />
+            <stop offset="100%" stopColor="#A3720D" />
+          </linearGradient>
+        </defs>
+        <path d="M24 6 L28.5 18 L41 18.5 L31 26 L34.5 38.5 L24 31 L13.5 38.5 L17 26 L7 18.5 L19.5 18 Z" fill="url(#stGrad)" stroke="#9A6C0A" strokeWidth="1.1" strokeLinejoin="round" />
+        <path d="M24 11 L26.2 19 L21.8 19 Z" fill="#FFFFFF" opacity="0.7" />
+      </svg>
+    );
+  }
   if (id === 'sugar-pearls') {
     return (
-      <svg viewBox="0 0 48 48" className="w-11 h-11" aria-hidden="true">
+      <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
         <defs>
           <radialGradient id="spIvory" cx="35%" cy="30%" r="70%">
             <stop offset="0%" stopColor="#FFFFFF" />
@@ -338,7 +468,7 @@ function renderToppingFallbackIcon(id: ToppingKind) {
     );
   }
   return (
-    <svg viewBox="0 0 48 48" className="w-11 h-11" aria-hidden="true">
+    <svg viewBox="0 0 48 48" className="w-9 h-9" aria-hidden="true">
       <defs>
         <linearGradient id="chocoCurlA" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stopColor="#7B492D" />
@@ -445,13 +575,22 @@ export function CakeDesignStudio({
   const [frostingColorHex, setFrostingColorHex] = useState(SIGNATURE_PALETTES_3D[0].frost);
   const [accentColorHex, setAccentColorHex] = useState(SIGNATURE_PALETTES_3D[0].accent);
   const [pipingColorHex, setPipingColorHex] = useState(SIGNATURE_PALETTES_3D[0].piping);
+  const [topPipingColorHex, setTopPipingColorHex] = useState(SIGNATURE_PALETTES_3D[0].piping);
+  const [bottomPipingColorHex, setBottomPipingColorHex] = useState(SIGNATURE_PALETTES_3D[0].piping);
 
-  const [dripPlacement, setDripPlacement] = useState<CakeDripPlacement>('None');
-  const [dripStyle, setDripStyle] = useState<CakeDripStyle>('Classic Glossy');
+  const [dripPlacement, setDripPlacement] = useState<CakeDripPlacement3D>('None');
+  const [dripStyle, setDripStyle] = useState<CakeDripStyle3D>('Classic Glossy');
+  const [dripLength, setDripLength] = useState<DripLengthPreset>('Medium');
+  const [dripThickness, setDripThickness] = useState<DripThicknessPreset>('Medium');
   const [topBorderStyle, setTopBorderStyle] = useState<PipingBorderPro>('None');
   const [bottomBorderStyle, setBottomBorderStyle] = useState<PipingBorderPro>('Shell Border');
   const [surfaceFinish, setSurfaceFinish] = useState<SurfaceFinishPro>('Rustic Buttercream Swirls');
   const [sideWrap, setSideWrap] = useState<SideWrapStyle>('gold-leaf-wrap');
+  const [sideWrapPlacement, setSideWrapPlacement] = useState<SideWrapPlacement>('All Tiers');
+  const [selectedToppingId, setSelectedToppingId] = useState<string | null>(null);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [activeCamPreset, setActiveCamPreset] = useState<CameraAnglePreset>('hero');
+  const surpriseIdxRef = useRef(0);
 
   // Grand Crown Topper & Edible Photo State
   const [crownTopper, setCrownTopper] = useState<CrownTopperKind>('none');
@@ -680,6 +819,8 @@ export function CakeDesignStudio({
     setFrostingColorHex(ex.frostingColorHex);
     setAccentColorHex(ex.accentColorHex);
     setPipingColorHex(ex.accentColorHex);
+    setTopPipingColorHex(ex.accentColorHex);
+    setBottomPipingColorHex(ex.accentColorHex);
     setActivePaletteLabel('Custom Preset');
     if (ex.recommendedBaseId && availableMaterials.some((m) => m.id === ex.recommendedBaseId)) {
       setBaseId(ex.recommendedBaseId);
@@ -711,7 +852,10 @@ export function CakeDesignStudio({
     setTiers(saved.tiers);
     setFrostingColorHex(saved.frostingColorHex);
     setAccentColorHex(saved.accentColorHex);
-    setPipingColorHex(saved.pipingColorHex || saved.topAccentColorHex || saved.accentColorHex);
+    const basePipeHex = saved.pipingColorHex || saved.topAccentColorHex || saved.accentColorHex;
+    setPipingColorHex(basePipeHex);
+    setTopPipingColorHex(saved.topAccentColorHex || basePipeHex);
+    setBottomPipingColorHex(saved.bottomAccentColorHex || basePipeHex);
     setDripPlacement(saved.dripPlacement || 'All Tiers');
     setDripStyle(saved.dripStyle || 'Classic Glossy');
 
@@ -891,12 +1035,17 @@ export function CakeDesignStudio({
       frostingColorHex,
       accentColorHex,
       pipingColorHex,
+      topPipingColorHex,
+      bottomPipingColorHex,
       dripPlacement,
       dripStyle,
+      dripLength,
+      dripThickness,
       topBorderStyle,
       bottomBorderStyle,
       surfaceFinish,
       sideWrap,
+      sideWrapPlacement,
       crownTopper,
       candleNumber,
       ediblePhotoUrl,
@@ -908,6 +1057,7 @@ export function CakeDesignStudio({
       spongeLabel: selectedBaseMat?.name || 'Vanilla Sponge',
       fillingLabel: selectedFillingMat?.name || 'Velvet Cream',
       toppings: placedToppings,
+      selectedToppingId,
       sliceOpen,
       tapToPlaceActive,
     }),
@@ -918,12 +1068,17 @@ export function CakeDesignStudio({
       frostingColorHex,
       accentColorHex,
       pipingColorHex,
+      topPipingColorHex,
+      bottomPipingColorHex,
       dripPlacement,
       dripStyle,
+      dripLength,
+      dripThickness,
       topBorderStyle,
       bottomBorderStyle,
       surfaceFinish,
       sideWrap,
+      sideWrapPlacement,
       crownTopper,
       candleNumber,
       ediblePhotoUrl,
@@ -933,6 +1088,7 @@ export function CakeDesignStudio({
       selectedBaseMat?.name,
       selectedFillingMat?.name,
       placedToppings,
+      selectedToppingId,
       sliceOpen,
       tapToPlaceActive,
     ]
@@ -1047,9 +1203,32 @@ export function CakeDesignStudio({
     onNotify?.(`Scattered ${count} ${meta.shortLabel} across the crown!`);
   };
 
-  const handleRotateLastTopping = () => {
+  const handleSelectTopping = (id: string | null) => {
+    setSelectedToppingId(id);
+    setConfirmResetAll(false);
+  };
+
+  const handleUpdateSelectedScale = (preset: ToppingSizePreset) => {
+    if (!selectedToppingId) return;
+    setPlacedToppings((prev) =>
+      prev.map((item) =>
+        item.instanceId === selectedToppingId
+          ? { ...item, sizePreset: preset, scale: TOPPING_SCALE_MAP[preset] }
+          : item
+      )
+    );
+  };
+
+  const handleRotateSelectedOrLast = () => {
     setPlacedToppings((prev) => {
       if (prev.length === 0) return prev;
+      if (selectedToppingId) {
+        return prev.map((item) =>
+          item.instanceId === selectedToppingId
+            ? { ...item, yaw: (item.yaw + Math.PI / 4) % (Math.PI * 2) }
+            : item
+        );
+      }
       const next = prev.slice();
       const last = next[next.length - 1];
       next[next.length - 1] = {
@@ -1060,18 +1239,152 @@ export function CakeDesignStudio({
     });
   };
 
-  const handleUndoTopping = () => {
-    setPlacedToppings((prev) => prev.slice(0, -1));
+  const handleNudgeSelectedTopping = (dx: number, dy: number) => {
+    if (!selectedToppingId) return;
+    setPlacedToppings((prev) =>
+      prev.map((item) => {
+        if (item.instanceId !== selectedToppingId) return item;
+        if (item.localPos && item.normal) {
+          const [lx, ly, lz] = item.localPos;
+          if (item.isSideWall) {
+            const ang = Math.atan2(lz, lx) + dx * 0.14;
+            const horizR = Math.hypot(lx, lz);
+            return {
+              ...item,
+              angle: ang,
+              localPos: [Math.cos(ang) * horizR, Math.max(0.08, ly + dy * 0.1), Math.sin(ang) * horizR],
+              normal: [Math.cos(ang), item.normal[1], Math.sin(ang)],
+            };
+          }
+          return {
+            ...item,
+            localPos: [lx + dx * 0.1, ly, lz - dy * 0.1],
+          };
+        }
+        return {
+          ...item,
+          angle: item.angle + dx * 0.22,
+          radiusFrac: Math.max(0.12, Math.min(0.95, item.radiusFrac - dy * 0.12)),
+        };
+      })
+    );
   };
 
-  const handleClearToppings = () => {
+  const handleDeleteSelectedTopping = () => {
+    if (!selectedToppingId) return;
+    setPlacedToppings((prev) => prev.filter((item) => item.instanceId !== selectedToppingId));
+    setSelectedToppingId(null);
+  };
+
+  const handleUndoTopping = () => {
+    setPlacedToppings((prev) => {
+      if (prev.length === 0) return prev;
+      const removed = prev[prev.length - 1];
+      if (removed.instanceId === selectedToppingId) setSelectedToppingId(null);
+      return prev.slice(0, -1);
+    });
+    setConfirmResetAll(false);
+  };
+
+  const handleClearSelectedType = () => {
+    const typeLabel = TOPPING_MAP_3D[selectedBrush]?.shortLabel || selectedBrush;
+    setPlacedToppings((prev) => {
+      const removedCount = prev.filter((t) => t.kind === selectedBrush).length;
+      if (removedCount === 0) return prev;
+      const next = prev.filter((t) => t.kind !== selectedBrush);
+      if (selectedToppingId && !next.some((t) => t.instanceId === selectedToppingId)) {
+        setSelectedToppingId(null);
+      }
+      onNotify?.(`Cleared ${removedCount} ${typeLabel}`);
+      return next;
+    });
+    setConfirmResetAll(false);
+  };
+
+  const handleResetAllToppings = () => {
+    if (!confirmResetAll) {
+      setConfirmResetAll(true);
+      return;
+    }
     setPlacedToppings([]);
+    setSelectedToppingId(null);
+    setConfirmResetAll(false);
+    onNotify?.('Cleared all garnishes from cake');
+  };
+
+  const handleSurpriseMe = () => {
+    const theme = SMART_CAKE_THEMES[surpriseIdxRef.current % SMART_CAKE_THEMES.length];
+    surpriseIdxRef.current += 1;
+
+    setTitle(theme.name);
+    setTiers(theme.tiers);
+    setShape(theme.shape);
+    setFrostingColorHex(theme.frostingColorHex);
+    setAccentColorHex(theme.accentColorHex);
+    setPipingColorHex(theme.topPipingColorHex);
+    setTopPipingColorHex(theme.topPipingColorHex);
+    setBottomPipingColorHex(theme.bottomPipingColorHex);
+    setSurfaceFinish(theme.surfaceFinish);
+    setDripPlacement(theme.dripPlacement);
+    setDripStyle(theme.dripStyle);
+    setDripLength(theme.dripLength);
+    setDripThickness(theme.dripThickness);
+    setTopBorderStyle(theme.topBorderStyle);
+    setBottomBorderStyle(theme.bottomBorderStyle);
+    setSideWrap(theme.sideWrap);
+    setSideWrapPlacement(theme.sideWrapPlacement);
+    setCrownTopper(theme.crownTopper);
+    setInscriptionText(theme.inscriptionText);
+    setActivePaletteLabel(theme.name);
+    setSelectedToppingId(null);
+    setConfirmResetAll(false);
+    setStageViewMode('3d');
+
+    const now = Date.now();
+    const generated: PlacedTopping3D[] = [];
+    theme.garnishes.forEach((group, gIdx) => {
+      const safeTier = Math.min(group.tierIndex, theme.tiers - 1);
+      const isTopTier = safeTier === theme.tiers - 1;
+      const meta = TOPPING_MAP_3D[group.kind];
+      for (let i = 0; i < group.count; i++) {
+        if (generated.length >= MAX_TOPPINGS) break;
+        const angle = ((i / group.count) * Math.PI * 2 + gIdx * 0.85) % (Math.PI * 2);
+        const radiusFrac = isTopTier
+          ? 0.34 + ((i + gIdx) % 3) * 0.17
+          : 0.82 + (i % 2) * 0.06;
+        generated.push({
+          instanceId: `surp-${now}-${gIdx}-${i}`,
+          kind: group.kind,
+          label: meta?.label || group.kind,
+          tierIndex: safeTier,
+          angle,
+          radiusFrac,
+          yaw: angle + gIdx * 0.6,
+          scale: TOPPING_SCALE_MAP[group.size],
+          sizePreset: group.size,
+          addedAtMs: now + generated.length,
+        });
+      }
+    });
+    setPlacedToppings(generated);
+    onNotify?.(`Applied "${theme.name}" theme!`);
+  };
+
+  const handleSetCameraPreset = (preset: CameraAnglePreset) => {
+    setActiveCamPreset(preset);
+    if (preset === 'hero') {
+      stageRef.current?.resetCamera();
+    } else {
+      stageRef.current?.setCameraAngle(preset);
+    }
   };
 
   const handleApplyPalette = (pal: (typeof SIGNATURE_PALETTES_3D)[number]) => {
     setFrostingColorHex(pal.frost);
     setAccentColorHex(pal.accent);
     setPipingColorHex(pal.piping);
+    setTopPipingColorHex(pal.piping);
+    setBottomPipingColorHex(pal.piping);
     setActivePaletteLabel(pal.label);
   };
 
@@ -1348,12 +1661,17 @@ export function CakeDesignStudio({
     const topperMat = selectedMaterials.find((m) => m.category === 'topper');
 
     const proMetaNotes: string[] = [`Finish: ${surfaceFinish}`];
+    if (dripPlacement !== 'None') {
+      proMetaNotes.push(`Drip: ${dripStyle} (${dripPlacement}, ${dripLength}/${dripThickness})`);
+    }
     if (topBorderStyle !== 'None' || bottomBorderStyle !== 'None') {
-      proMetaNotes.push(`Piping: ${topBorderStyle} / ${bottomBorderStyle} (${pipingColorHex.toUpperCase()})`);
+      proMetaNotes.push(
+        `Piping: Top ${topBorderStyle} (${topPipingColorHex.toUpperCase()}) / Bottom ${bottomBorderStyle} (${bottomPipingColorHex.toUpperCase()})`
+      );
     }
     if (sideWrap !== 'clean') {
       const wLabel = SIDE_WRAP_OPTIONS.find((w) => w.id === sideWrap)?.label || sideWrap;
-      proMetaNotes.push(`Wrap: ${wLabel}`);
+      proMetaNotes.push(`Wrap: ${wLabel} (${sideWrapPlacement})`);
     }
     if (crownTopper !== 'none') {
       const tLabel = CROWN_TOPPER_OPTIONS.find((o) => o.id === crownTopper)?.label || crownTopper;
@@ -1382,11 +1700,11 @@ export function CakeDesignStudio({
       materialsSnapshot: selectedMaterials,
       frostingColorHex: frostingColorHex.toUpperCase(),
       accentColorHex: accentColorHex.toUpperCase(),
-      topAccentColorHex: pipingColorHex.toUpperCase(),
-      bottomAccentColorHex: pipingColorHex.toUpperCase(),
-      pipingColorHex: pipingColorHex.toUpperCase(),
-      dripPlacement,
-      dripStyle,
+      topAccentColorHex: topPipingColorHex.toUpperCase(),
+      bottomAccentColorHex: bottomPipingColorHex.toUpperCase(),
+      pipingColorHex: topPipingColorHex.toUpperCase(),
+      dripPlacement: mapDripPlacementLegacy(dripPlacement),
+      dripStyle: mapDripStyleLegacy(dripStyle),
       topBorderStyle: mapTopBorderLegacy(topBorderStyle),
       bottomBorderStyle: mapBottomBorderLegacy(bottomBorderStyle),
       sideTexture: mapSideTextureLegacy(sideWrap, surfaceFinish),
@@ -1458,7 +1776,13 @@ export function CakeDesignStudio({
     return map;
   }, [placedToppings]);
 
+  const selectedTopping = useMemo(
+    () => (selectedToppingId ? placedToppings.find((t) => t.instanceId === selectedToppingId) ?? null : null),
+    [selectedToppingId, placedToppings]
+  );
+
   const activeBrushMeta = TOPPING_MAP_3D[selectedBrush];
+  const activeBrushCount = toppingCounts[selectedBrush] || 0;
   const summaryLine = `${weightKg} kg · ${tiers} ${tiers === 1 ? 'Tier' : 'Tiers'} · ${activePaletteLabel}`;
 
   return (
@@ -1501,6 +1825,7 @@ export function CakeDesignStudio({
             onSpinChange={setAutoRotate}
             onInteract={() => setShowDragHint(false)}
             onPlaceAtSurface={handlePlaceAtSurface}
+            onSelectTopping={handleSelectTopping}
             className={stageViewMode === 'photo' ? 'opacity-0 pointer-events-none' : 'opacity-100 transition-opacity duration-300'}
           />
 
@@ -1736,6 +2061,44 @@ export function CakeDesignStudio({
             )
           )}
 
+          {/* Bottom-Center Desktop Camera Angle Pills (Front, Top Crown, 45° Hero, Spin) */}
+          {stageViewMode === '3d' && (
+            <div className="hidden sm:inline-flex absolute bottom-3 left-1/2 -translate-x-1/2 z-10 items-center gap-0.5 p-0.5 rounded-full bg-white/95 border border-[#DECBB8] shadow-md">
+              {([
+                { id: 'front' as const, label: 'Front' },
+                { id: 'top' as const, label: 'Top Crown' },
+                { id: 'hero' as const, label: '45° Hero' },
+              ]).map((cam) => (
+                <button
+                  key={cam.id}
+                  type="button"
+                  onClick={() => handleSetCameraPreset(cam.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    activeCamPreset === cam.id
+                      ? 'bg-[#2C150D] text-[#FBE6B4]'
+                      : 'text-[#5B4236] hover:text-[#2C150D]'
+                  }`}
+                >
+                  {cam.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setAutoRotate((prev) => !prev)}
+                title={autoRotate ? 'Pause auto-spin' : 'Start auto-spin'}
+                aria-label={autoRotate ? 'Pause auto-spin' : 'Start auto-spin'}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  autoRotate
+                    ? 'bg-[#C98A1A] text-[#2C150D]'
+                    : 'text-[#5B4236] hover:text-[#2C150D]'
+                }`}
+              >
+                {autoRotate ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                <span>Spin</span>
+              </button>
+            </div>
+          )}
+
           {/* Bottom-Right Slice View Toggle (when viewing 360° stage) */}
           {stageViewMode === '3d' && (
             <div className="absolute bottom-2.5 right-2.5 sm:bottom-3 sm:right-3 z-10">
@@ -1784,6 +2147,15 @@ export function CakeDesignStudio({
               </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleSurpriseMe}
+                title="Try a curated luxury cake theme"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#C98A1A]/70 bg-gradient-to-r from-[#FFF6E5] to-[#F6E1A8] text-[11px] font-bold text-[#2C150D] hover:brightness-95 cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
+              >
+                <Dices className="w-3.5 h-3.5 shrink-0 text-[#8E6507]" />
+                Surprise Me
+              </button>
               {activeExamples.length > 0 && (
                 <button
                   type="button"
@@ -1852,31 +2224,151 @@ export function CakeDesignStudio({
             })}
           </nav>
 
+          {/* Selected Garnish Inline Mini-Toolbar (Tap any placed garnish on the 3D cake) */}
+          {selectedTopping && (
+            <div className="shrink-0 px-3 py-2 bg-[#FFF6E5] border-b border-[#D4AF37]/60 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#C98A1A] shrink-0" aria-hidden="true" />
+                  <span className="text-[11px] font-bold text-[#2C150D] truncate">
+                    Selected: {selectedTopping.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelectedTopping}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[#A5374F] text-white text-[10.5px] font-bold cursor-pointer active:scale-95"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedToppingId(null)}
+                    aria-label="Close item editor"
+                    className="w-6 h-6 rounded-full border border-[#DECBB8] bg-white text-[#5B4236] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar">
+                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-white border border-[#DECBB8] shrink-0">
+                  {(['S', 'M', 'L'] as ToppingSizePreset[]).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => handleUpdateSelectedScale(sz)}
+                      className={`w-6 h-6 rounded-full text-[10.5px] font-bold cursor-pointer ${
+                        selectedTopping.sizePreset === sz
+                          ? 'bg-[#2C150D] text-[#FBE6B4]'
+                          : 'text-[#6E5447]'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRotateSelectedOrLast}
+                  className="px-2 py-1 rounded-full border border-[#DECBB8] bg-white text-[10.5px] font-semibold text-[#2C150D] inline-flex items-center gap-1 shrink-0 cursor-pointer active:scale-95"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  Rotate
+                </button>
+                <div className="inline-flex items-center gap-0.5 shrink-0" aria-label="Nudge position">
+                  <button
+                    type="button"
+                    onClick={() => handleNudgeSelectedTopping(-1, 0)}
+                    title="Nudge left"
+                    aria-label="Nudge left"
+                    className="w-6 h-6 rounded-full border border-[#DECBB8] bg-white text-[#2C150D] flex items-center justify-center cursor-pointer active:scale-90"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNudgeSelectedTopping(0, 1)}
+                    title="Nudge up / inward"
+                    aria-label="Nudge up"
+                    className="w-6 h-6 rounded-full border border-[#DECBB8] bg-white text-[#2C150D] flex items-center justify-center cursor-pointer active:scale-90"
+                  >
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNudgeSelectedTopping(0, -1)}
+                    title="Nudge down / outward"
+                    aria-label="Nudge down"
+                    className="w-6 h-6 rounded-full border border-[#DECBB8] bg-white text-[#2C150D] flex items-center justify-center cursor-pointer active:scale-90"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNudgeSelectedTopping(1, 0)}
+                    title="Nudge right"
+                    aria-label="Nudge right"
+                    className="w-6 h-6 rounded-full border border-[#DECBB8] bg-white text-[#2C150D] flex items-center justify-center cursor-pointer active:scale-90"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Scrollable Active Tab Content */}
           <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3 overscroll-contain">
-            {/* Quick Mobile Preset / Saved Bar */}
-            {(activeExamples.length > 0 || (mode === 'storefront' && mySubmittedDesigns.length > 0)) && (
-              <div className="flex md:hidden items-center gap-2">
-                {activeExamples.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowGalleryDrawer(true)}
-                    className="flex-1 py-1.5 px-2.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] cursor-pointer whitespace-nowrap"
-                  >
-                    Presets ({activeExamples.length})
-                  </button>
-                )}
-                {mode === 'storefront' && mySubmittedDesigns.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowSavedDrawer(true)}
-                    className="flex-1 py-1.5 px-2.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] cursor-pointer whitespace-nowrap"
-                  >
-                    Saved ({mySubmittedDesigns.length})
-                  </button>
-                )}
-              </div>
-            )}
+            {/* Quick Mobile Actions Bar: Surprise Me + Camera Angles + Presets / Saved */}
+            <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <button
+                type="button"
+                onClick={handleSurpriseMe}
+                className="inline-flex items-center gap-1 py-1.5 px-2.5 rounded-full border border-[#C98A1A]/70 bg-gradient-to-r from-[#FFF6E5] to-[#F6E1A8] text-[11px] font-bold text-[#2C150D] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Dices className="w-3 h-3 text-[#8E6507]" />
+                Surprise Me
+              </button>
+              {([
+                { id: 'front' as const, label: 'Front' },
+                { id: 'top' as const, label: 'Top' },
+                { id: 'hero' as const, label: '45°' },
+              ]).map((cam) => (
+                <button
+                  key={cam.id}
+                  type="button"
+                  onClick={() => handleSetCameraPreset(cam.id)}
+                  className={`py-1.5 px-2.5 rounded-full border text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeCamPreset === cam.id
+                      ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
+                      : 'bg-[#FAF5EE] text-[#5B4236] border-[#DECBB8]'
+                  }`}
+                >
+                  {cam.label}
+                </button>
+              ))}
+              {activeExamples.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowGalleryDrawer(true)}
+                  className="py-1.5 px-2.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Presets
+                </button>
+              )}
+              {mode === 'storefront' && mySubmittedDesigns.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowSavedDrawer(true)}
+                  className="py-1.5 px-2.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Saved ({mySubmittedDesigns.length})
+                </button>
+              )}
+            </div>
 
             {/* TAB 1: SHAPE & SURFACE FINISH */}
             {activeTab === 'shape' && (
@@ -2155,112 +2647,112 @@ export function CakeDesignStudio({
                 <div>
                   <h2 className="text-[11px] font-bold text-[#2C150D] mb-1.5">Drip Placement</h2>
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    {DRIP_PLACEMENT_OPTIONS.map((opt) => {
-                      const shortLabel =
-                        opt === 'Top Tier Only'
-                          ? 'Top Tier'
-                          : opt === 'Bottom Tier Only'
-                            ? 'Bottom'
-                            : opt;
+                    {DRIP_PLACEMENT_PRO_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDripPlacement(opt.id)}
+                        className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-[0.97] ${
+                          dripPlacement === opt.id
+                            ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
+                            : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="text-[11px] font-bold text-[#2C150D] mb-1.5">Drip Style (8 Options)</h2>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {DRIP_STYLE_PRO_OPTIONS.map((st) => {
+                      const active = dripStyle === st.id;
                       return (
                         <button
-                          key={opt}
+                          key={st.id}
                           type="button"
-                          onClick={() => setDripPlacement(opt)}
-                          className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-[0.97] ${
-                            dripPlacement === opt
-                              ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
+                          onClick={() => setDripStyle(st.id)}
+                          className={`px-2 py-1.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-2 text-left cursor-pointer transition-all active:scale-[0.97] ${
+                            active
+                              ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10] shadow-sm'
                               : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
                           }`}
                         >
-                          {shortLabel}
+                          <span
+                            aria-hidden="true"
+                            className="w-4 h-4 rounded-full shrink-0 border border-black/15 shadow-inner"
+                            style={{ background: st.swatch }}
+                          />
+                          <span className="truncate">{st.label}</span>
                         </button>
                       );
                     })}
                   </div>
                 </div>
 
-                <div>
-                  <h2 className="text-[11px] font-bold text-[#2C150D] mb-1.5">Drip Style</h2>
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    {DRIP_STYLE_OPTIONS.map((st) => {
-                      const label = st === 'Metallic Ribbon' ? 'Gold Ribbon' : st;
-                      return (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <h2 className="text-[11px] font-bold text-[#2C150D] mb-1.5">Drip Length</h2>
+                    <div className="grid grid-cols-3 gap-1">
+                      {DRIP_LENGTH_OPTIONS.map((len) => (
                         <button
-                          key={st}
+                          key={len}
                           type="button"
-                          onClick={() => setDripStyle(st)}
-                          className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-[0.97] ${
-                            dripStyle === st
-                              ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10] shadow-sm'
-                              : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
+                          onClick={() => setDripLength(len)}
+                          className={`py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                            dripLength === len
+                              ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
+                              : 'bg-[#FAF5EE] text-[#5B4236] border-[#DECBB8]'
                           }`}
                         >
-                          {label}
+                          {len}
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <h2 className="text-[11px] font-bold text-[#2C150D] mb-1.5">Drip Thickness</h2>
+                    <div className="grid grid-cols-3 gap-1">
+                      {DRIP_THICKNESS_OPTIONS.map((th) => (
+                        <button
+                          key={th}
+                          type="button"
+                          onClick={() => setDripThickness(th)}
+                          className={`py-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                            dripThickness === th
+                              ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
+                              : 'bg-[#FAF5EE] text-[#5B4236] border-[#DECBB8]'
+                          }`}
+                        >
+                          {th}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* TAB 3: PIPING BORDERS & SIDE-WALL WRAPS */}
+            {/* TAB 3: INDEPENDENT PIPING BORDERS & 8 SIDE-WALL WRAPS */}
             {activeTab === 'piping' && (
               <div className="space-y-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <h2 className="text-[11px] font-bold text-[#2C150D]">Piping Color</h2>
-                    <span className="text-[11px] font-mono text-[#7A6154]">
-                      {pipingColorHex.toUpperCase()}
+                {/* Top Piping Border + Color */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-[11px] font-bold text-[#2C150D]">Top Border</h2>
+                    <span className="text-[10.5px] font-mono text-[#7A6154]">
+                      {topPipingColorHex.toUpperCase()}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1 px-0.5">
-                    {PIPING_SWATCHES.map((sw) => {
-                      const active = pipingColorHex.toLowerCase() === sw.hex.toLowerCase();
-                      return (
-                        <button
-                          key={sw.hex}
-                          type="button"
-                          title={sw.name}
-                          onClick={() => setPipingColorHex(sw.hex)}
-                          className={`w-7 h-7 rounded-full shrink-0 border border-black/15 transition-transform cursor-pointer active:scale-95 ${
-                            active
-                              ? 'ring-2 ring-[#C98A1A] ring-offset-2 ring-offset-[#FFFDF9] scale-105'
-                              : 'hover:scale-105'
-                          }`}
-                          style={{ backgroundColor: sw.hex }}
-                          aria-label={sw.name}
-                        />
-                      );
-                    })}
-                    <label
-                      title="Custom piping color"
-                      className="relative w-7 h-7 rounded-full shrink-0 border border-dashed border-[#B09880] bg-white flex items-center justify-center cursor-pointer overflow-hidden"
-                    >
-                      <Palette className="w-3.5 h-3.5 text-[#7A6154] pointer-events-none" />
-                      <input
-                        type="color"
-                        value={pipingColorHex}
-                        onChange={(e) => setPipingColorHex(e.target.value)}
-                        className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
-                        aria-label="Pick custom piping color"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                <div>
-                  <h2 className="text-[11px] font-bold text-[#2C150D] mb-1.5">
-                    Top Piping Border
-                  </h2>
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                     {PIPING_BORDER_PRO_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
                         onClick={() => setTopBorderStyle(opt.id)}
-                        className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-[0.97] ${
+                        className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-[0.97] ${
                           topBorderStyle === opt.id
                             ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
                             : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
@@ -2270,19 +2762,62 @@ export function CakeDesignStudio({
                       </button>
                     ))}
                   </div>
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+                    {PIPING_SWATCHES.map((sw) => {
+                      const active = topPipingColorHex.toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={`top-${sw.hex}`}
+                          type="button"
+                          title={`Top border: ${sw.name}`}
+                          onClick={() => {
+                            setTopPipingColorHex(sw.hex);
+                            setPipingColorHex(sw.hex);
+                          }}
+                          className={`w-6 h-6 rounded-full shrink-0 border border-black/15 cursor-pointer ${
+                            active
+                              ? 'ring-2 ring-[#C98A1A] ring-offset-1 ring-offset-[#FFFDF9] scale-105'
+                              : 'hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                          aria-label={`Top border ${sw.name}`}
+                        />
+                      );
+                    })}
+                    <label
+                      title="Custom top border color"
+                      className="relative w-6 h-6 rounded-full shrink-0 border border-dashed border-[#B09880] bg-white flex items-center justify-center cursor-pointer overflow-hidden"
+                    >
+                      <Palette className="w-3 h-3 text-[#7A6154] pointer-events-none" />
+                      <input
+                        type="color"
+                        value={topPipingColorHex}
+                        onChange={(e) => {
+                          setTopPipingColorHex(e.target.value);
+                          setPipingColorHex(e.target.value);
+                        }}
+                        className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                        aria-label="Custom top border color"
+                      />
+                    </label>
+                  </div>
                 </div>
 
-                <div>
-                  <h2 className="text-[11px] font-bold text-[#2C150D] mb-1.5">
-                    Bottom Piping Border
-                  </h2>
+                {/* Bottom Piping Border + Color */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-[11px] font-bold text-[#2C150D]">Bottom Border</h2>
+                    <span className="text-[10.5px] font-mono text-[#7A6154]">
+                      {bottomPipingColorHex.toUpperCase()}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                     {PIPING_BORDER_PRO_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
                         onClick={() => setBottomBorderStyle(opt.id)}
-                        className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-[0.97] ${
+                        className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all active:scale-[0.97] ${
                           bottomBorderStyle === opt.id
                             ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
                             : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
@@ -2292,16 +2827,50 @@ export function CakeDesignStudio({
                       </button>
                     ))}
                   </div>
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+                    {PIPING_SWATCHES.map((sw) => {
+                      const active = bottomPipingColorHex.toLowerCase() === sw.hex.toLowerCase();
+                      return (
+                        <button
+                          key={`bot-${sw.hex}`}
+                          type="button"
+                          title={`Bottom border: ${sw.name}`}
+                          onClick={() => setBottomPipingColorHex(sw.hex)}
+                          className={`w-6 h-6 rounded-full shrink-0 border border-black/15 cursor-pointer ${
+                            active
+                              ? 'ring-2 ring-[#C98A1A] ring-offset-1 ring-offset-[#FFFDF9] scale-105'
+                              : 'hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: sw.hex }}
+                          aria-label={`Bottom border ${sw.name}`}
+                        />
+                      );
+                    })}
+                    <label
+                      title="Custom bottom border color"
+                      className="relative w-6 h-6 rounded-full shrink-0 border border-dashed border-[#B09880] bg-white flex items-center justify-center cursor-pointer overflow-hidden"
+                    >
+                      <Palette className="w-3 h-3 text-[#7A6154] pointer-events-none" />
+                      <input
+                        type="color"
+                        value={bottomPipingColorHex}
+                        onChange={(e) => setBottomPipingColorHex(e.target.value)}
+                        className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
+                        aria-label="Custom bottom border color"
+                      />
+                    </label>
+                  </div>
                 </div>
 
-                <div>
-                  <div className="flex items-baseline justify-between mb-1.5">
-                    <h2 className="text-[11px] font-bold text-[#2C150D]">Side Wraps</h2>
-                    <span className="text-[11px] text-[#7A6154] truncate">
+                {/* 8 Luxury Side Wraps + Per-Tier Placement */}
+                <div className="space-y-1.5">
+                  <div className="flex items-baseline justify-between">
+                    <h2 className="text-[11px] font-bold text-[#2C150D]">Side Wraps (8 Styles)</h2>
+                    <span className="text-[10.5px] text-[#7A6154] truncate">
                       {SIDE_WRAP_OPTIONS.find((w) => w.id === sideWrap)?.shortDesc}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {SIDE_WRAP_OPTIONS.map((wrap) => {
                       const active = sideWrap === wrap.id;
                       return (
@@ -2309,17 +2878,45 @@ export function CakeDesignStudio({
                           key={wrap.id}
                           type="button"
                           onClick={() => setSideWrap(wrap.id)}
-                          className={`px-2.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-[0.97] ${
+                          className={`px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer active:scale-[0.97] ${
                             active
                               ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10] shadow-sm'
                               : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
                           }`}
                         >
-                          {wrap.label}
+                          <span className="block text-[11px] font-bold leading-tight truncate">
+                            {wrap.label}
+                          </span>
+                          <span className={`block text-[9.5px] leading-tight truncate ${active ? 'text-[#2C150D]/75' : 'text-[#7A6154]'}`}>
+                            {wrap.shortDesc}
+                          </span>
                         </button>
                       );
                     })}
                   </div>
+                  {sideWrap !== 'clean' && (
+                    <div className="flex items-center gap-1 pt-0.5">
+                      <span className="text-[10.5px] font-semibold text-[#7A6154] mr-1 shrink-0">
+                        Apply to:
+                      </span>
+                      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                        {SIDE_WRAP_PLACEMENT_OPTIONS.map((pl) => (
+                          <button
+                            key={pl.id}
+                            type="button"
+                            onClick={() => setSideWrapPlacement(pl.id)}
+                            className={`px-2.5 py-1 rounded-full border text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                              sideWrapPlacement === pl.id
+                                ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D]'
+                                : 'bg-[#FAF5EE] text-[#5B4236] border-[#DECBB8]'
+                            }`}
+                          >
+                            {pl.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2338,7 +2935,7 @@ export function CakeDesignStudio({
                     </span>
                   </div>
 
-                  <div className="flex items-start gap-2 overflow-x-auto no-scrollbar pb-1 snap-x">
+                  <div className="grid grid-cols-5 gap-1.5 max-h-[214px] overflow-y-auto pr-0.5 pb-1">
                     {TOPPING_CATALOG_3D.map((item) => {
                       const count = toppingCounts[item.id] || 0;
                       const isSelectedBrush = selectedBrush === item.id;
@@ -2348,12 +2945,15 @@ export function CakeDesignStudio({
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => handleDropTopping(item.id)}
+                          onClick={() => {
+                            handleDropTopping(item.id);
+                            setConfirmResetAll(false);
+                          }}
                           title={`${item.label} (+₹${item.price})`}
-                          className="group shrink-0 snap-start flex flex-col items-center gap-1 w-16 cursor-pointer active:scale-95 transition-transform"
+                          className="group flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
                         >
                           <span
-                            className={`relative w-16 h-16 rounded-2xl border flex items-center justify-center overflow-hidden shadow-xs transition-all ${
+                            className={`relative w-full aspect-square max-w-[58px] rounded-xl border flex items-center justify-center overflow-hidden shadow-xs transition-all ${
                               isSelectedBrush
                                 ? 'bg-[#FFF6E5] border-[#C98A1A] ring-2 ring-[#C98A1A]/60'
                                 : 'bg-[#FAF5EE] border-[#DECBB8] group-hover:border-[#C98A1A]'
@@ -2364,24 +2964,24 @@ export function CakeDesignStudio({
                                 src={spriteThumbUrl}
                                 alt={item.label}
                                 referrerPolicy="no-referrer"
-                                className="w-12 h-12 object-contain select-none"
+                                className="w-10 h-10 object-contain select-none"
                               />
                             ) : (
                               renderToppingFallbackIcon(item.id)
                             )}
                             {count > 0 && (
-                              <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#2C150D] text-[#FBE6B4] text-[10px] font-bold flex items-center justify-center tabular-nums shadow">
+                              <span className="absolute top-0.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#2C150D] text-[#FBE6B4] text-[9.5px] font-bold flex items-center justify-center tabular-nums shadow">
                                 {count}
                               </span>
                             )}
                             {tapToPlaceActive && isSelectedBrush && count === 0 && (
-                              <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#C98A1A] text-white flex items-center justify-center shadow">
+                              <span className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-[#C98A1A] text-white flex items-center justify-center shadow">
                                 <Check className="w-2.5 h-2.5" />
                               </span>
                             )}
                           </span>
                           <span
-                            className={`text-[11px] font-semibold leading-tight text-center truncate w-full ${
+                            className={`text-[9.5px] font-semibold leading-tight text-center truncate w-full ${
                               isSelectedBrush ? 'text-[#2C150D]' : 'text-[#6E5447]'
                             }`}
                           >
@@ -2431,7 +3031,7 @@ export function CakeDesignStudio({
                   </span>
                 </button>
 
-                {/* Single-Row Size S / M / L + Rotate + Undo + Clear */}
+                {/* Brush Size S/M/L + Rotate + Smart Clear Controls (Undo / Clear Type / Reset All with Confirm) */}
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                   <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#FAF5EE] border border-[#EADDCB] shrink-0">
                     {(['S', 'M', 'L'] as ToppingSizePreset[]).map((sz) => (
@@ -2452,9 +3052,9 @@ export function CakeDesignStudio({
                   <button
                     type="button"
                     disabled={placedToppings.length === 0}
-                    onClick={handleRotateLastTopping}
-                    title="Rotate last placed topping by 45°"
-                    className="px-2.5 py-1.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-xs font-semibold text-[#2C150D] inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer active:scale-[0.96]"
+                    onClick={handleRotateSelectedOrLast}
+                    title="Rotate selected or last placed garnish by 45°"
+                    className="px-2.5 py-1.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer active:scale-[0.96]"
                   >
                     <RotateCw className="w-3 h-3" />
                     Rotate
@@ -2463,21 +3063,53 @@ export function CakeDesignStudio({
                     type="button"
                     disabled={placedToppings.length === 0}
                     onClick={handleUndoTopping}
-                    className="px-2.5 py-1.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-xs font-semibold text-[#2C150D] inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#2C150D] inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
                   >
                     <Undo2 className="w-3 h-3" />
-                    Undo
+                    Undo Last
                   </button>
                   <button
                     type="button"
-                    disabled={placedToppings.length === 0}
-                    onClick={handleClearToppings}
-                    className="px-2.5 py-1.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-xs font-semibold text-[#A5374F] inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
+                    disabled={activeBrushCount === 0}
+                    onClick={handleClearSelectedType}
+                    title={`Clear only ${activeBrushMeta.label}`}
+                    className="px-2.5 py-1.5 rounded-full border border-[#E5B6C1] bg-[#FFF5F7] text-[11px] font-semibold text-[#A5374F] inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
-                    Clear
+                    Clear {activeBrushMeta.shortLabel}
                   </button>
+                  {confirmResetAll ? (
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleResetAllToppings}
+                        className="px-2.5 py-1.5 rounded-full bg-[#A5374F] text-white text-[11px] font-bold whitespace-nowrap cursor-pointer active:scale-95"
+                      >
+                        Confirm Reset?
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmResetAll(false)}
+                        aria-label="Cancel reset"
+                        className="w-6 h-6 rounded-full border border-[#DECBB8] bg-white text-[#5B4236] flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={placedToppings.length === 0}
+                      onClick={handleResetAllToppings}
+                      className="px-2.5 py-1.5 rounded-full border border-[#DECBB8] bg-[#FAF5EE] text-[11px] font-semibold text-[#6E5447] hover:text-[#A5374F] whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
+                    >
+                      Reset All
+                    </button>
+                  )}
                 </div>
+                <p className="text-[10px] text-[#7A6154]">
+                  Tip: Tap any placed garnish directly on the 3D cake to select, resize, rotate, nudge, or delete it.
+                </p>
 
                 {/* Preset Actions & Drop Tier Strip */}
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">

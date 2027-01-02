@@ -4,6 +4,8 @@ import type {
   CakeInscriptionStyle3D,
   CakeShape3D,
   CrownTopperKind,
+  DripLengthPreset,
+  DripThicknessPreset,
   PipingBorderPro,
   SideWrapStyle,
   SurfaceFinishPro,
@@ -672,10 +674,16 @@ export function createFrostingPbrMaps(
           : surfaceFinish === 'Cream Swirl Rosettes'
             ? 107 // ~0.42 piped buttercream rosettes
             : surfaceFinish === 'Pearlescent Shimmer'
-              ? 72 // ~0.28 lustrous pearl mica
+              ? 62 // ~0.24 metallic champagne shimmer
               : surfaceFinish === 'Artisanal Marble Ombre'
                 ? 88 // ~0.34 satin marble glaze
-                : 112; // ~0.44 Smooth Royal Fondant
+                : surfaceFinish === 'Rustic Naked Crumb'
+                  ? 182 // ~0.71 matte crumb & scraped cream
+                  : surfaceFinish === 'Horizontal Comb Stripes'
+                    ? 98 // ~0.38 crisp ribbed buttercream
+                    : surfaceFinish === 'Crushed Pistachio Coat'
+                      ? 214 // ~0.84 toasted nut crumble
+                      : 112; // ~0.44 Smooth Royal Fondant
 
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
@@ -899,22 +907,175 @@ export function createFrostingPbrMaps(
       rCtx.fillStyle = `rgb(${rVal | 0},${rVal | 0},${rVal | 0})`;
       rCtx.fillRect(0, y, size, 3);
     }
-  } else if (surfaceFinish === 'Pearlescent Shimmer') {
-    // Legacy luminous pearl mica shimmer
+  } else if (surfaceFinish === 'Rustic Naked Crumb') {
+    // Semi-naked cake: warm golden baked sponge peeking through thin scraped buttercream bands
     repeatX = 2;
     repeatY = 1;
-    normalStrength = 0.85;
-    for (let y = 0; y < size; y += 4) {
-      const wave = 128 + Math.sin(y * 0.08) * 10;
-      bCtx.fillStyle = `rgb(${wave | 0},${wave | 0},${wave | 0})`;
-      bCtx.fillRect(0, y, size, 4);
-      const rWave = 64 + Math.sin(y * 0.08 + 0.6) * 20;
-      rCtx.fillStyle = `rgb(${rWave | 0},${rWave | 0},${rWave | 0})`;
-      rCtx.fillRect(0, y, size, 4);
+    normalStrength = 2.6;
+    const cCanvas = document.createElement('canvas');
+    cCanvas.width = size;
+    cCanvas.height = size;
+    const cCtx = cCanvas.getContext('2d')!;
+    cCtx.fillStyle = primaryHex;
+    cCtx.fillRect(0, 0, size, size);
+
+    // 3 horizontal golden sponge layers peeking through thin frosting scrape
+    const bandPositions = [0.22, 0.5, 0.78];
+    bandPositions.forEach((frac, bIdx) => {
+      const yMid = frac * size;
+      const bandH = 44 + (bIdx % 2) * 14;
+      const spongeGrad = cCtx.createLinearGradient(0, yMid - bandH, 0, yMid + bandH);
+      spongeGrad.addColorStop(0, 'rgba(196, 148, 92, 0)');
+      spongeGrad.addColorStop(0.28, 'rgba(196, 148, 92, 0.72)');
+      spongeGrad.addColorStop(0.5, 'rgba(176, 126, 72, 0.88)');
+      spongeGrad.addColorStop(0.72, 'rgba(196, 148, 92, 0.72)');
+      spongeGrad.addColorStop(1, 'rgba(196, 148, 92, 0)');
+      cCtx.fillStyle = spongeGrad;
+      cCtx.fillRect(0, yMid - bandH, size, bandH * 2);
+
+      // Coarse airy sponge pores
+      for (let i = 0; i < 650; i++) {
+        const px = rnd() * size;
+        const py = yMid + (rnd() - 0.5) * bandH * 1.45;
+        const rad = 1.2 + rnd() * 2.8;
+        cCtx.fillStyle = rnd() > 0.35 ? 'rgba(128, 82, 42, 0.42)' : 'rgba(222, 182, 126, 0.38)';
+        cCtx.beginPath();
+        cCtx.arc(px, py, rad, 0, Math.PI * 2);
+        cCtx.fill();
+
+        bCtx.fillStyle = rnd() > 0.4 ? 'rgba(38,38,38,0.58)' : 'rgba(182,182,182,0.45)';
+        bCtx.beginPath();
+        bCtx.arc(px, py, rad, 0, Math.PI * 2);
+        bCtx.fill();
+
+        rCtx.fillStyle = 'rgba(232,232,232,0.65)';
+        rCtx.beginPath();
+        rCtx.arc(px, py, rad + 0.5, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+    });
+
+    // Horizontal translucent buttercream scraper smears over sponge
+    for (let i = 0; i < 24; i++) {
+      const sy = rnd() * size;
+      const sh = 14 + rnd() * 34;
+      cCtx.fillStyle = 'rgba(255, 250, 240, 0.28)';
+      cCtx.fillRect(0, sy, size, sh);
+      bCtx.fillStyle = 'rgba(220,220,220,0.42)';
+      bCtx.fillRect(0, sy, size, sh * 0.6);
+      rCtx.fillStyle = 'rgba(110,110,110,0.4)';
+      rCtx.fillRect(0, sy, size, sh * 0.6);
     }
-    for (let i = 0; i < 900; i++) {
-      rCtx.fillStyle = 'rgba(28,28,28,0.6)';
+
+    albedoMap = new THREE.CanvasTexture(cCanvas);
+    albedoMap.colorSpace = THREE.SRGBColorSpace;
+    albedoMap.wrapS = THREE.RepeatWrapping;
+    albedoMap.wrapT = THREE.ClampToEdgeWrapping;
+    albedoMap.repeat.set(1, 1);
+    albedoMap.anisotropy = maxAnisotropy;
+    albedoMap.needsUpdate = true;
+    repeatX = 1;
+    repeatY = 1;
+  } else if (surfaceFinish === 'Horizontal Comb Stripes') {
+    // Machined bakery-comb fluted parallel horizontal buttercream ribs
+    repeatX = 2;
+    repeatY = 1;
+    normalStrength = 3.5;
+    const ribs = 18;
+    const ribH = size / ribs;
+    for (let i = 0; i < ribs; i++) {
+      const y0 = i * ribH;
+      const g = bCtx.createLinearGradient(0, y0, 0, y0 + ribH);
+      g.addColorStop(0.0, '#1e1e1e');
+      g.addColorStop(0.18, '#666666');
+      g.addColorStop(0.46, '#f6f6f6');
+      g.addColorStop(0.62, '#dcdcdc');
+      g.addColorStop(0.84, '#444444');
+      g.addColorStop(1.0, '#1e1e1e');
+      bCtx.fillStyle = g;
+      bCtx.fillRect(0, y0, size, ribH + 0.5);
+
+      const rg = rCtx.createLinearGradient(0, y0, 0, y0 + ribH);
+      rg.addColorStop(0.0, 'rgb(148,148,148)');
+      rg.addColorStop(0.48, 'rgb(74,74,74)');
+      rg.addColorStop(1.0, 'rgb(148,148,148)');
+      rCtx.fillStyle = rg;
+      rCtx.fillRect(0, y0, size, ribH + 0.5);
+    }
+    // Fine horizontal combing drag lines
+    for (let i = 0; i < 160; i++) {
+      const py = rnd() * size;
+      bCtx.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(20,20,20,0.14)';
+      bCtx.fillRect(0, py, size, 1.2);
+    }
+  } else if (surfaceFinish === 'Crushed Pistachio Coat') {
+    // Rich roasted crushed pistachio & golden almond crumble coat
+    repeatX = 3;
+    repeatY = 1;
+    normalStrength = 3.2;
+    const cCanvas = document.createElement('canvas');
+    cCanvas.width = size;
+    cCanvas.height = size;
+    const cCtx = cCanvas.getContext('2d')!;
+    cCtx.fillStyle = '#97AB6E';
+    cCtx.fillRect(0, 0, size, size);
+
+    const nutPalette = ['#6F8A3F', '#8FA858', '#B7C882', '#526A2B', '#C9B486', '#866C44'];
+    for (let i = 0; i < 2800; i++) {
+      const nx = rnd() * size;
+      const ny = rnd() * size;
+      const nw = 3 + rnd() * 7;
+      const nh = 2 + rnd() * 5;
+      const rot = rnd() * Math.PI;
+      cCtx.save();
+      cCtx.translate(nx, ny);
+      cCtx.rotate(rot);
+      cCtx.fillStyle = nutPalette[Math.floor(rnd() * nutPalette.length)];
+      cCtx.beginPath();
+      cCtx.ellipse(0, 0, nw * 0.5, nh * 0.5, 0, 0, Math.PI * 2);
+      cCtx.fill();
+      cCtx.restore();
+
+      const shade = 78 + Math.floor(rnd() * 170);
+      bCtx.save();
+      bCtx.translate(nx, ny);
+      bCtx.rotate(rot);
+      bCtx.fillStyle = `rgb(${shade},${shade},${shade})`;
+      bCtx.beginPath();
+      bCtx.ellipse(0, 0, nw * 0.55, nh * 0.55, 0, 0, Math.PI * 2);
+      bCtx.fill();
+      bCtx.restore();
+
+      const rg = 192 + Math.floor(rnd() * 52);
+      rCtx.fillStyle = `rgb(${rg},${rg},${rg})`;
+      rCtx.fillRect(nx - 2, ny - 2, 4, 4);
+    }
+
+    albedoMap = new THREE.CanvasTexture(cCanvas);
+    albedoMap.colorSpace = THREE.SRGBColorSpace;
+    albedoMap.wrapS = THREE.RepeatWrapping;
+    albedoMap.wrapT = THREE.RepeatWrapping;
+    albedoMap.repeat.set(3, 1);
+    albedoMap.anisotropy = maxAnisotropy;
+    albedoMap.needsUpdate = true;
+  } else if (surfaceFinish === 'Pearlescent Shimmer') {
+    // Metallic champagne mica shimmer with fine pearlescent sparkle micro-flakes
+    repeatX = 2;
+    repeatY = 1;
+    normalStrength = 0.92;
+    for (let y = 0; y < size; y += 3) {
+      const wave = 128 + Math.sin(y * 0.09) * 11 + Math.cos(y * 0.21) * 4;
+      bCtx.fillStyle = `rgb(${wave | 0},${wave | 0},${wave | 0})`;
+      bCtx.fillRect(0, y, size, 3);
+      const rWave = 58 + Math.sin(y * 0.09 + 0.6) * 18;
+      rCtx.fillStyle = `rgb(${rWave | 0},${rWave | 0},${rWave | 0})`;
+      rCtx.fillRect(0, y, size, 3);
+    }
+    for (let i = 0; i < 2400; i++) {
+      rCtx.fillStyle = rnd() > 0.45 ? 'rgba(20,20,20,0.72)' : 'rgba(92,92,92,0.5)';
       rCtx.fillRect(rnd() * size, rnd() * size, 2, 2);
+      bCtx.fillStyle = rnd() > 0.5 ? 'rgba(182,182,182,0.45)' : 'rgba(96,96,96,0.35)';
+      bCtx.fillRect(rnd() * size, rnd() * size, 1.5, 1.5);
     }
   } else {
     // Smooth Royal Fondant: porcelain sugar-paste micro-grain + ultra-faint bench-scraper pass
@@ -1743,12 +1904,34 @@ export function buildTierDripGroup(
   dripStyle: CakeDripStyle3D,
   dripMaterial: THREE.Material,
   skipStart?: number,
-  skipEnd?: number
+  skipEnd?: number,
+  dripLength: DripLengthPreset = 'Medium',
+  dripThickness: DripThicknessPreset = 'Medium'
 ): THREE.Group {
   const group = new THREE.Group();
-  const isMetallic = dripStyle === 'Metallic Ribbon';
-  const isThick = dripStyle === 'Thick Ganache';
+  const isMetallic = dripStyle === 'Metallic Ribbon' || dripStyle === 'Rose Gold Metallic';
+  const isThick = dripStyle === 'Thick Ganache' || dripThickness === 'Thick';
+  const isRainbow = dripStyle === 'Rainbow Pastel Drip';
   const isSliced = skipStart !== undefined && skipEnd !== undefined;
+
+  const lengthMin = dripLength === 'Short' ? 0.12 : dripLength === 'Long' ? 0.28 : 0.18;
+  const lengthSpan = dripLength === 'Short' ? 0.22 : dripLength === 'Long' ? 0.48 : 0.44;
+  const thickMult = dripThickness === 'Fine' ? 0.74 : dripThickness === 'Thick' ? 1.28 : 1.0;
+
+  const rainbowMats: THREE.MeshPhysicalMaterial[] = isRainbow
+    ? ['#F7A8B8', '#FFD59E', '#FFF1A8', '#A8E6CF', '#A0D2EB', '#D5B3FF'].map(
+        (hex) =>
+          new THREE.MeshPhysicalMaterial({
+            color: new THREE.Color(hex),
+            roughness: 0.11,
+            metalness: 0.02,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.04,
+            reflectivity: 1.0,
+            envMapIntensity: 1.3,
+          })
+      )
+    : [];
 
   const isInSkipZone = (theta: number, pad = 0.035): boolean => {
     if (!isSliced || skipStart === undefined || skipEnd === undefined) return false;
@@ -1903,7 +2086,7 @@ export function buildTierDripGroup(
   // === 2. SMOOTH VARIED-LENGTH TEARDROP RIVULETS (26–30 STREAMS) ===
   const count = isThick ? 30 : isMetallic ? 26 : 28;
   const radiusScale = Math.max(0.74, Math.min(1.18, radius / 1.15));
-  const baseStreamR = (isThick ? 0.035 : isMetallic ? 0.021 : 0.028) * radiusScale;
+  const baseStreamR = (isThick ? 0.034 : isMetallic ? 0.022 : 0.028) * radiusScale * thickMult;
 
   // Shared high-segment geometries for silky softbox specular reflections & low GC overhead
   const neckProfile = [
@@ -1927,11 +2110,14 @@ export function buildTierDripGroup(
     const theta = (i / count) * Math.PI * 2 + Math.sin(i * 2.31 + 0.7) * 0.028;
     if (isInSkipZone(theta, 0.055)) continue;
 
-    // Smooth harmonic variation between 18% and 62% of tier height
+    // Smooth harmonic variation scaled by Short / Medium / Long preset
     const w = sampleDripWave(theta);
     const localJitter = 0.06 * Math.sin(i * 3.7 + 1.1);
-    const dripRatio = Math.max(0.18, Math.min(0.62, 0.18 + w * 0.44 + localJitter));
-    const totalLen = Math.max(0.14, height * dripRatio);
+    const dripRatio = Math.max(
+      0.1,
+      Math.min(0.84, lengthMin + w * lengthSpan + localJitter)
+    );
+    const totalLen = Math.max(0.11, height * dripRatio);
 
     // Subtle organic thickness variance: longer drops pool slightly plumper at the tip
     const thickFactor = 0.86 + (i % 3) * 0.09 + w * 0.12;
@@ -1950,12 +2136,14 @@ export function buildTierDripGroup(
     const streamZ = p.z + p.nz * wallOffset;
     const yaw = -Math.atan2(p.nz, p.nx) + Math.PI / 2;
 
+    const streamMat = isRainbow ? rainbowMats[i % rainbowMats.length] : dripMaterial;
+
     const rivulet = new THREE.Group();
     rivulet.position.set(streamX, 0, streamZ);
     rivulet.rotation.y = yaw;
 
     // Concave flared pouring neck tucked cleanly into the top ganache lip
-    const neckMesh = new THREE.Mesh(neckGeo, dripMaterial);
+    const neckMesh = new THREE.Mesh(neckGeo, streamMat);
     neckMesh.scale.set(streamR, neckH, streamR * 0.88);
     neckMesh.position.set(0, streamStartY - neckH * 0.38, 0);
     neckMesh.castShadow = true;
@@ -1963,7 +2151,7 @@ export function buildTierDripGroup(
     rivulet.add(neckMesh);
 
     // Rounded vertical cylindrical drip column hugging the wall
-    const shaftMesh = new THREE.Mesh(shaftGeo, dripMaterial);
+    const shaftMesh = new THREE.Mesh(shaftGeo, streamMat);
     shaftMesh.scale.set(streamR, shaftLen, streamR * 0.88);
     shaftMesh.position.set(0, streamStartY - shaftLen * 0.5, 0);
     shaftMesh.castShadow = true;
@@ -1971,7 +2159,7 @@ export function buildTierDripGroup(
     rivulet.add(shaftMesh);
 
     // Plump, glossy spherical teardrop bulb catching softbox studio reflections
-    const bulbMesh = new THREE.Mesh(bulbGeo, dripMaterial);
+    const bulbMesh = new THREE.Mesh(bulbGeo, streamMat);
     bulbMesh.scale.set(bulbRx, bulbRy, bulbRz);
     bulbMesh.position.set(0, bulbY, streamR * 0.1);
     bulbMesh.castShadow = true;
@@ -2000,12 +2188,15 @@ export function buildPipingBorder(
 
   const isTop = yPos > 0.25;
 
-  if (style === 'Twisted Gold Rope') {
+  if (style === 'Twisted Gold Rope' || style === 'Braided Crown') {
     const grp = new THREE.Group();
+    const isBraid = style === 'Braided Crown';
     const rBase = isTop ? radius * 0.945 : radius * 1.015;
     const count = 96;
-    const twists = Math.max(16, Math.round(radius * 18));
-    [0, Math.PI].forEach((phase) => {
+    const twists = Math.max(16, Math.round(radius * (isBraid ? 14 : 18)));
+    const phases = isBraid ? [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3] : [0, Math.PI];
+    const tubeRadius = isBraid ? 0.025 : 0.028;
+    phases.forEach((phase) => {
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= count; i++) {
         const theta = (i / count) * Math.PI * 2;
@@ -2016,7 +2207,7 @@ export function buildPipingBorder(
             if (pts.length > 2) {
               grp.add(
                 new THREE.Mesh(
-                  new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length, 0.028, 8, false),
+                  new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length, tubeRadius, 8, false),
                   material
                 )
               );
@@ -2027,14 +2218,14 @@ export function buildPipingBorder(
         }
         const wave = Math.sin(theta * twists + phase);
         const waveY = Math.cos(theta * twists + phase);
-        const p = sampleCakePerimeter(shape, rBase + wave * 0.022, theta);
-        pts.push(new THREE.Vector3(p.x, yPos + 0.042 + waveY * 0.02, p.z));
+        const p = sampleCakePerimeter(shape, rBase + wave * (isBraid ? 0.028 : 0.022), theta);
+        pts.push(new THREE.Vector3(p.x, yPos + 0.044 + waveY * (isBraid ? 0.026 : 0.02), p.z));
       }
       if (pts.length > 2) {
         const isClosed = skipStart === undefined;
         grp.add(
           new THREE.Mesh(
-            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, isClosed), 112, 0.028, 8, isClosed),
+            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, isClosed), 112, tubeRadius, 8, isClosed),
             material
           )
         );
@@ -2048,9 +2239,11 @@ export function buildPipingBorder(
       ? Math.max(32, Math.round(radius * 30))
       : style === 'Shell Border'
         ? Math.max(24, Math.round(radius * 22))
-        : Math.max(20, Math.round(radius * 19));
+        : style === 'Star Drop'
+          ? Math.max(22, Math.round(radius * 20))
+          : Math.max(20, Math.round(radius * 19));
 
-  // Tapered teardrop shell profile so Shell Border looks genuinely hand-piped from a star tip!
+  // Tapered teardrop shell profile & fluted 6-point pastry star drop!
   let geo: THREE.BufferGeometry;
   if (style === 'Shell Border') {
     const shellPts = [
@@ -2064,6 +2257,27 @@ export function buildPipingBorder(
       new THREE.Vector2(0.002, 0.082),
     ];
     geo = new THREE.LatheGeometry(shellPts, 14);
+    geo.computeVertexNormals();
+  } else if (style === 'Star Drop') {
+    const starPts = [
+      new THREE.Vector2(0.002, -0.05),
+      new THREE.Vector2(0.072, -0.044),
+      new THREE.Vector2(0.064, 0.0),
+      new THREE.Vector2(0.036, 0.05),
+      new THREE.Vector2(0.01, 0.088),
+      new THREE.Vector2(0.002, 0.095),
+    ];
+    geo = new THREE.LatheGeometry(starPts, 18);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const pz = pos.getZ(i);
+      const ang = Math.atan2(pz, px);
+      const flute = 1 + Math.sin(ang * 6) * 0.24;
+      pos.setX(i, px * flute);
+      pos.setZ(i, pz * flute);
+    }
+    pos.needsUpdate = true;
     geo.computeVertexNormals();
   } else if (style === 'Pearl Beading') {
     geo = new THREE.SphereGeometry(0.054, 16, 12);
@@ -2092,13 +2306,16 @@ export function buildPipingBorder(
   validPoints.forEach((p, idx) => {
     dummy.position.set(
       p.x + (isTop ? 0 : p.nx * 0.018),
-      yPos + (isTop ? 0.036 : style === 'Shell Border' ? 0.052 : 0.044),
+      yPos + (isTop ? 0.036 : style === 'Shell Border' ? 0.052 : style === 'Star Drop' ? 0.048 : 0.044),
       p.z + (isTop ? 0 : p.nz * 0.018)
     );
     const tangentYaw = -Math.atan2(p.nz, p.nx);
     if (style === 'Shell Border') {
       dummy.rotation.set(Math.PI * 0.36, tangentYaw, Math.PI * 0.48);
       dummy.scale.set(0.95, 1.32, 0.92);
+    } else if (style === 'Star Drop') {
+      dummy.rotation.set(isTop ? 0 : Math.PI * 0.22, tangentYaw, 0);
+      dummy.scale.setScalar(1.0);
     } else if (style === 'Ruffle Trim') {
       dummy.rotation.set(isTop ? Math.PI / 2 : 0.25, tangentYaw, 0);
       dummy.scale.set(0.58, 1.48, 1.1);
@@ -2275,6 +2492,198 @@ export function buildSideWallWrapGroup(
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
     grp.add(inst);
+    return grp;
+  }
+
+  if (sideWrap === 'floral-lace') {
+    // Edible ivory floral lace filigree band wrapping around the tier wall
+    const w = 512;
+    const h = 192;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255, 250, 240, 0.95)';
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.9)';
+    ctx.lineWidth = 3;
+
+    const motifs = 8;
+    const step = w / motifs;
+    for (let i = 0; i < motifs; i++) {
+      const cx = (i + 0.5) * step;
+      // Scalloped arch
+      ctx.beginPath();
+      ctx.arc(cx, h * 0.62, step * 0.44, Math.PI, 0, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, h * 0.62, step * 0.3, Math.PI, 0, false);
+      ctx.stroke();
+      // Central 6-petal rosette filigree
+      for (let p = 0; p < 6; p++) {
+        const a = (p / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.ellipse(
+          cx + Math.cos(a) * 14,
+          h * 0.54 + Math.sin(a) * 14,
+          9,
+          4.5,
+          a,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+      // Eyelet dots along rim
+      for (let d = 0; d < 5; d++) {
+        const a = Math.PI + (d / 4) * Math.PI;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * step * 0.46, h * 0.62 + Math.sin(a) * step * 0.46, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Lower braided trim line
+    ctx.fillRect(0, h * 0.84, w, 6);
+    const laceTex = new THREE.CanvasTexture(canvas);
+    laceTex.colorSpace = THREE.SRGBColorSpace;
+    laceTex.wrapS = THREE.RepeatWrapping;
+    laceTex.wrapT = THREE.ClampToEdgeWrapping;
+    laceTex.repeat.set(Math.max(2, Math.round(radius * 2)), 1);
+    laceTex.needsUpdate = true;
+
+    const laceMat = new THREE.MeshPhysicalMaterial({
+      map: laceTex,
+      transparent: true,
+      alphaTest: 0.15,
+      roughness: 0.58,
+      sheen: 0.4,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const bandH = height * 0.44;
+    const bandGeo = new THREE.CylinderGeometry(radius * 1.014, radius * 1.014, bandH, 72, 1, true);
+    const mesh = new THREE.Mesh(bandGeo, laceMat);
+    mesh.position.y = bandH * 0.5 + 0.04;
+    if (shape !== 'Round') {
+      // Scale subtly for non-round shapes to hug perimeter
+      const pos = bandGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const theta = Math.atan2(z, x);
+        const p = sampleCakePerimeter(shape, radius * 1.018, theta);
+        pos.setX(i, p.x);
+        pos.setZ(i, p.z);
+      }
+      pos.needsUpdate = true;
+      bandGeo.computeVertexNormals();
+    }
+    grp.add(mesh);
+    return grp;
+  }
+
+  if (sideWrap === 'choco-fence') {
+    // Artisan vertical dark chocolate bark collar panels hugging the tier wall
+    const chocoMat = new THREE.MeshPhysicalMaterial({
+      color: 0x35190d,
+      roughness: 0.2,
+      metalness: 0.04,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.16,
+    });
+    const panels = Math.max(18, Math.round(radius * 16));
+    const rnd = makeRng(isBottomTier ? 314 : Math.round(radius * 91));
+    const panelW = (Math.PI * 2 * radius * 0.94) / panels;
+    const panelGeo = new THREE.BoxGeometry(panelW * 0.92, 1.0, 0.032);
+    for (let i = 0; i < panels; i++) {
+      const theta = (i / panels) * Math.PI * 2;
+      const p = sampleCakePerimeter(shape, radius * 1.022, theta);
+      const ph = height * (0.72 + rnd() * 0.34);
+      const mesh = new THREE.Mesh(panelGeo, chocoMat);
+      mesh.scale.y = ph;
+      mesh.position.set(p.x + p.nx * 0.012, ph * 0.5 + 0.01, p.z + p.nz * 0.012);
+      mesh.rotation.y = Math.atan2(p.nx, p.nz) + (rnd() - 0.5) * 0.05;
+      mesh.rotation.z = (rnd() - 0.5) * 0.06;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      grp.add(mesh);
+    }
+    return grp;
+  }
+
+  if (sideWrap === 'brush-strokes') {
+    // Layered upward feathered buttercream brush strokes hugging the lower half of the wall
+    const rnd = makeRng(isBottomTier ? 707 : Math.round(radius * 55));
+    const palette = [0xfff8ee, 0xf2dfc4, 0xd4af37];
+    const mats = palette.map(
+      (hex, i) =>
+        new THREE.MeshPhysicalMaterial({
+          color: hex,
+          metalness: i === 2 ? 0.85 : 0.0,
+          roughness: i === 2 ? 0.2 : 0.38,
+          clearcoat: i === 2 ? 0.45 : 0.14,
+          side: THREE.DoubleSide,
+        })
+    );
+    const strokeCount = Math.max(20, Math.round(radius * 18));
+    const strokeShape = new THREE.Shape();
+    strokeShape.moveTo(-0.06, 0);
+    strokeShape.quadraticCurveTo(-0.075, 0.22, -0.028, 0.42);
+    strokeShape.quadraticCurveTo(0, 0.48, 0.028, 0.42);
+    strokeShape.quadraticCurveTo(0.075, 0.22, 0.06, 0);
+    strokeShape.closePath();
+    const strokeGeo = new THREE.ExtrudeGeometry(strokeShape, {
+      depth: 0.014,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.004,
+      bevelSegments: 2,
+    });
+    for (let i = 0; i < strokeCount; i++) {
+      const theta = (i / strokeCount) * Math.PI * 2 + (rnd() - 0.5) * 0.08;
+      const p = sampleCakePerimeter(shape, radius * 1.012, theta);
+      const mesh = new THREE.Mesh(strokeGeo, mats[i % mats.length]);
+      const sy = height * (0.48 + rnd() * 0.62);
+      mesh.scale.set(0.85 + rnd() * 0.45, sy, 0.9);
+      mesh.position.set(p.x + p.nx * 0.006, 0.02, p.z + p.nz * 0.006);
+      mesh.rotation.y = Math.atan2(p.nx, p.nz);
+      mesh.rotation.z = (rnd() - 0.5) * 0.18;
+      grp.add(mesh);
+    }
+    return grp;
+  }
+
+  if (sideWrap === 'wafer-ruffles') {
+    // Tiered pleated translucent wafer-paper ruffles cascading softly down the tier wall
+    const ruffleMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfff6ea,
+      roughness: 0.52,
+      sheen: 0.55,
+      sheenColor: new THREE.Color(0xfffdf8),
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const rows = 3;
+    for (let r = 0; r < rows; r++) {
+      const rowY = height * (0.2 + r * 0.27);
+      const pts: THREE.Vector3[] = [];
+      const segs = 96;
+      for (let i = 0; i <= segs; i++) {
+        const theta = (i / segs) * Math.PI * 2;
+        const pleat = Math.sin(theta * (24 + r * 4)) * 0.028;
+        const p = sampleCakePerimeter(shape, radius * 1.032 + pleat, theta);
+        pts.push(new THREE.Vector3(p.x, rowY + Math.cos(theta * 18 + r) * 0.018, p.z));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts, true);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 112, 0.042, 8, true), ruffleMat);
+      tube.scale.y = 1.65;
+      tube.position.y = -rowY * 0.65;
+      tube.castShadow = true;
+      tube.receiveShadow = true;
+      grp.add(tube);
+    }
     return grp;
   }
 
@@ -2964,44 +3373,255 @@ export function buildToppingMesh(kind: ToppingKind, seedIndex = 0): THREE.Group 
   }
 
   if (kind === 'butterflies') {
+    // Modeled right at origin: +Y dorsal/normal outward, +Z head/forward, ±X wings open V at ±32°
     const tints = ['#F7CFD9', '#FCF0DA', '#E4D4F5'];
     const wingTex = createButterflyWingTexture(tints[seedIndex % tints.length]);
     const wingMat = new THREE.MeshPhysicalMaterial({
       map: wingTex,
-      roughness: 0.32,
-      clearcoat: 0.32,
+      roughness: 0.3,
+      clearcoat: 0.34,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.96,
     });
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.13, 8), goldLeafMat);
-    body.rotation.x = Math.PI / 2 - 0.3;
-    body.position.set(0, 0.16, 0);
+
+    // Slender gold body lying flat along Z axis at tiny +Y clearance above frosting
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.011, 0.145, 10), goldLeafMat);
+    body.rotation.x = Math.PI / 2;
+    body.position.set(0, 0.022, 0);
     group.add(body);
-    // Slender antennae
-    const antGeo = new THREE.CylinderGeometry(0.002, 0.002, 0.06, 6);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), goldLeafMat);
+    head.position.set(0, 0.026, 0.076);
+    group.add(head);
+
+    // Delicate forward antennae
+    const antGeo = new THREE.CylinderGeometry(0.0018, 0.0022, 0.068, 6);
     [-1, 1].forEach((dir) => {
       const ant = new THREE.Mesh(antGeo, goldLeafMat);
-      ant.position.set(dir * 0.016, 0.215, 0.055);
-      ant.rotation.set(0.55, 0, dir * -0.4);
+      ant.position.set(dir * 0.018, 0.042, 0.112);
+      ant.rotation.set(Math.PI * 0.32, 0, dir * -0.45);
       group.add(ant);
     });
+
+    // Sculpted wing silhouette in local +X / Z plane, lifted upward at ±32° open V-angle
     const wingShape = new THREE.Shape();
     wingShape.moveTo(0, 0);
-    wingShape.bezierCurveTo(0.08, 0.13, 0.2, 0.14, 0.18, 0.04);
+    wingShape.bezierCurveTo(0.08, 0.13, 0.21, 0.15, 0.19, 0.04);
     wingShape.bezierCurveTo(0.16, -0.02, 0.09, -0.02, 0.06, -0.03);
-    wingShape.bezierCurveTo(0.13, -0.08, 0.09, -0.14, 0.03, -0.11);
+    wingShape.bezierCurveTo(0.13, -0.09, 0.09, -0.15, 0.03, -0.11);
     wingShape.bezierCurveTo(0.01, -0.09, 0, -0.04, 0, 0);
-    const wingGeo = new THREE.ShapeGeometry(wingShape, 16);
+    const wingGeo = new THREE.ShapeGeometry(wingShape, 18);
+    // Lay flat into XZ plane with upper forewing pointing along +Z
+    wingGeo.rotateX(-Math.PI / 2);
+
+    const vAngle = THREE.MathUtils.degToRad(32); // ±32° graceful open V-wings
     [-1, 1].forEach((dir) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 0.024, 0);
+      pivot.rotation.z = dir * vAngle;
       const w = new THREE.Mesh(wingGeo, wingMat);
-      w.position.set(0, 0.16, 0);
-      w.rotation.y = dir * 0.62;
-      w.rotation.x = -0.34;
       w.scale.x = dir;
-      group.add(w);
+      pivot.add(w);
+      group.add(pivot);
     });
-    group.scale.setScalar(1.8);
+    group.scale.setScalar(1.55);
+    return group;
+  }
+
+  if (kind === 'oreo') {
+    // Embossed dark cocoa cookie half perched into a fluffy vanilla cream layer
+    const cookieMat = new THREE.MeshPhysicalMaterial({
+      color: 0x221b18,
+      roughness: 0.86,
+      metalness: 0.0,
+      sheen: 0.25,
+    });
+    const creamMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf8f3ea,
+      roughness: 0.42,
+      clearcoat: 0.12,
+    });
+    const r = 0.16;
+    const halfFront = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r, 0.026, 24, 1, false, 0, Math.PI),
+      cookieMat
+    );
+    halfFront.rotation.z = Math.PI / 2;
+    halfFront.position.set(0.028, 0.005, 0);
+    const halfBack = halfFront.clone();
+    halfBack.position.x = -0.028;
+    const cream = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.91, r * 0.91, 0.036, 24, 1, false, 0, Math.PI),
+      creamMat
+    );
+    cream.rotation.z = Math.PI / 2;
+    cream.position.set(0, 0.005, 0);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(r * 0.72, 0.009, 6, 20, Math.PI),
+      cookieMat
+    );
+    rim.rotation.y = Math.PI / 2;
+    rim.position.set(0.042, 0.005, 0);
+    group.add(halfFront, halfBack, cream, rim);
+    group.rotation.y = (seedIndex % 5) * 0.4;
+    group.scale.setScalar(1.35);
+    return group;
+  }
+
+  if (kind === 'kitkat') {
+    // Angled crispy wafer-layered milk chocolate snap fingers
+    const chocoMat = new THREE.MeshPhysicalMaterial({
+      color: 0x5d2d16,
+      roughness: 0.2,
+      metalness: 0.04,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.14,
+    });
+    const waferMat = new THREE.MeshStandardMaterial({
+      color: 0xc99c62,
+      roughness: 0.78,
+    });
+    const barGeo = new THREE.BoxGeometry(0.115, 0.36, 0.068);
+    [-0.064, 0.064].forEach((ox) => {
+      const bar = new THREE.Mesh(barGeo, chocoMat);
+      bar.position.set(ox, 0.15, 0);
+      group.add(bar);
+      const waferSlice = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.03, 0.048), waferMat);
+      waferSlice.position.set(ox, 0.015, 0);
+      group.add(waferSlice);
+    });
+    group.rotation.x = -0.35;
+    group.scale.setScalar(1.22);
+    return group;
+  }
+
+  if (kind === 'orchids') {
+    // Graceful 5-petal edible Phalaenopsis orchid with violet-gold throat
+    const orchidColors = ['#A24E92', '#E5B2DC', '#FAF5F9'];
+    const pMat = new THREE.MeshPhysicalMaterial({
+      color: orchidColors[seedIndex % orchidColors.length],
+      roughness: 0.38,
+      sheen: 0.65,
+      sheenColor: new THREE.Color(0xfff5fb),
+      side: THREE.DoubleSide,
+    });
+    const lipMat = new THREE.MeshPhysicalMaterial({
+      color: 0x7a1f56,
+      roughness: 0.32,
+      clearcoat: 0.3,
+    });
+    const petalShape = new THREE.Shape();
+    petalShape.moveTo(0, 0);
+    petalShape.bezierCurveTo(0.09, 0.06, 0.16, 0.18, 0, 0.24);
+    petalShape.bezierCurveTo(-0.16, 0.18, -0.09, 0.06, 0, 0);
+    const petalGeo = new THREE.ShapeGeometry(petalShape, 14);
+    petalGeo.rotateX(-Math.PI / 2);
+
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const petal = new THREE.Mesh(petalGeo, pMat);
+      petal.rotation.y = a;
+      petal.rotation.x = i % 2 === 0 ? -0.2 : -0.34;
+      petal.scale.set(i < 2 ? 1.12 : 0.92, 1, 1);
+      petal.position.y = 0.06 + (i % 2) * 0.015;
+      group.add(petal);
+    }
+    const center = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), lipMat);
+    center.scale.set(1, 0.72, 1.35);
+    center.position.y = 0.075;
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 8), goldLeafMat);
+    dot.position.set(0, 0.095, 0.015);
+    group.add(center, dot);
+    group.scale.setScalar(1.42);
+    return group;
+  }
+
+  if (kind === 'golden-hearts') {
+    const hs = new THREE.Shape();
+    hs.moveTo(0, -0.14);
+    hs.bezierCurveTo(0.18, -0.02, 0.22, 0.18, 0.09, 0.19);
+    hs.bezierCurveTo(0.03, 0.19, 0, 0.14, 0, 0.11);
+    hs.bezierCurveTo(0, 0.14, -0.03, 0.19, -0.09, 0.19);
+    hs.bezierCurveTo(-0.22, 0.18, -0.18, -0.02, 0, -0.14);
+    const hGeo = new THREE.ExtrudeGeometry(hs, {
+      depth: 0.055,
+      bevelEnabled: true,
+      bevelThickness: 0.026,
+      bevelSize: 0.022,
+      bevelSegments: 5,
+    });
+    hGeo.center();
+    const mesh = new THREE.Mesh(hGeo, goldLeafMat);
+    mesh.position.y = 0.15;
+    group.add(mesh);
+    group.scale.setScalar(1.25);
+    return group;
+  }
+
+  if (kind === 'popcorn') {
+    // Cluster of glossy golden-glazed salted caramel popcorn puffs
+    const popMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd49b46,
+      roughness: 0.28,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.2,
+    });
+    const kernelMat = new THREE.MeshStandardMaterial({
+      color: 0x6b3a16,
+      roughness: 0.6,
+    });
+    const puffGeo = new THREE.SphereGeometry(0.068, 12, 10);
+    const puffs: Array<[number, number, number, number]> = [
+      [0, 0.08, 0, 1.0],
+      [0.055, 0.11, 0.03, 0.85],
+      [-0.055, 0.1, 0.02, 0.88],
+      [0.01, 0.14, -0.045, 0.8],
+      [0.03, 0.06, -0.05, 0.72],
+    ];
+    puffs.forEach(([px, py, pz, s]) => {
+      const m = new THREE.Mesh(puffGeo, popMat);
+      m.position.set(px, py, pz);
+      m.scale.set(s * 1.12, s * 0.94, s);
+      group.add(m);
+    });
+    const k = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), kernelMat);
+    k.position.set(0, 0.055, 0.035);
+    group.add(k);
+    group.scale.setScalar(1.45);
+    return group;
+  }
+
+  if (kind === 'sparkle-stars') {
+    const starShape = new THREE.Shape();
+    const spikes = 5;
+    const outerR = 0.17;
+    const innerR = 0.072;
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const a = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
+      const sx = Math.cos(a) * r;
+      const sy = Math.sin(a) * r;
+      if (i === 0) starShape.moveTo(sx, sy);
+      else starShape.lineTo(sx, sy);
+    }
+    starShape.closePath();
+    const starGeo = new THREE.ExtrudeGeometry(starShape, {
+      depth: 0.032,
+      bevelEnabled: true,
+      bevelThickness: 0.018,
+      bevelSize: 0.014,
+      bevelSegments: 3,
+    });
+    starGeo.center();
+    const main = new THREE.Mesh(starGeo, goldLeafMat);
+    main.position.y = 0.16;
+    const side = new THREE.Mesh(starGeo, goldLeafMat);
+    side.scale.setScalar(0.56);
+    side.position.set(0.11, 0.09, 0.04);
+    side.rotation.z = -0.35;
+    group.add(main, side);
+    group.scale.setScalar(1.22);
     return group;
   }
 

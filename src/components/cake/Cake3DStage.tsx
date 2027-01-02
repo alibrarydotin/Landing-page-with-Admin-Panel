@@ -37,12 +37,15 @@ import {
 import {
   getTierMetrics,
   type Cake3DConfig,
+  type CameraAnglePreset,
   type SurfacePlacementHit,
+  type ToppingKind,
 } from './cake3dTypes';
 
 export interface Cake3DStageHandle {
   captureSnapshot: () => string | null;
   resetCamera: () => void;
+  setCameraAngle: (preset: CameraAnglePreset) => void;
   zoomBy: (delta: number) => void;
   toggleSpin: () => boolean;
 }
@@ -53,17 +56,70 @@ interface Cake3DStageProps {
   onSpinChange?: (spinning: boolean) => void;
   onInteract?: () => void;
   onPlaceAtSurface?: (hit: SurfacePlacementHit) => void;
+  onSelectTopping?: (id: string | null) => void;
   className?: string;
 }
 
 const _vTarget = new THREE.Vector3();
 const _vPos = new THREE.Vector3();
 const _upVec = new THREE.Vector3(0, 1, 0);
+const _fwdVec = new THREE.Vector3(0, 0, 1);
+const _tangentFwd = new THREE.Vector3();
+const _tangentRight = new THREE.Vector3();
+const _basisMat = new THREE.Matrix4();
 const _localHitPt = new THREE.Vector3();
 const _localHitNorm = new THREE.Vector3();
 const _normMatrix = new THREE.Matrix3();
 const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
+const _butterflyPitchRad = -THREE.MathUtils.degToRad(25);
+const _goldHexPattern = /d4af37|c98a1a|e3b958|d8a133|f5d8a8/i;
+
+function applyToppingOrientation(
+  group: THREE.Group,
+  kind: ToppingKind,
+  exactSurface: boolean,
+  isSideWall: boolean,
+  normal: THREE.Vector3,
+  yaw: number
+) {
+  if (group.userData.spriteBacked || group.userData.isStudioSprite) {
+    group.traverse((n) => {
+      const sp = n as THREE.Sprite;
+      if (sp.isSprite) {
+        const tilt = Math.sin(yaw) * 0.24;
+        sp.material.rotation = kind === 'lollipops' ? tilt : tilt * 0.65;
+      }
+    });
+    return;
+  }
+
+  if (kind === 'butterflies') {
+    // Build orthonormal tangent basis: local +Y = outward surface normal,
+    // local +Z = upward along cake wall (or world +Z on horizontal top deck)
+    const refUp = Math.abs(normal.y) < 0.9 ? _upVec : _fwdVec;
+    _tangentFwd.copy(refUp).addScaledVector(normal, -refUp.dot(normal));
+    if (_tangentFwd.lengthSq() < 1e-5) {
+      _tangentFwd.set(0, 0, 1);
+    } else {
+      _tangentFwd.normalize();
+    }
+    _tangentRight.crossVectors(normal, _tangentFwd).normalize();
+    _basisMat.makeBasis(_tangentRight, normal, _tangentFwd);
+    group.quaternion.setFromRotationMatrix(_basisMat);
+    group.rotateY(yaw);
+    // Graceful 25° upward tilt so wings hover cleanly away from the wall
+    group.rotateX(_butterflyPitchRad);
+    return;
+  }
+
+  if (exactSurface) {
+    group.quaternion.setFromUnitVectors(_upVec, normal);
+    if (!isSideWall) group.rotateY(yaw);
+  } else {
+    group.rotation.set(0, yaw, 0);
+  }
+}
 
 const SLICE_START_ANGLE = Math.PI * 0.22;
 const SLICE_SWEEP_ANGLE = Math.PI * 0.31; // ~56° cutaway revealing inner sponge/cream
@@ -73,6 +129,7 @@ const SLICE_DIR_Z = Math.sin(SLICE_MID_ANGLE);
 
 interface ToppingAnimState {
   group: THREE.Group;
+  kind: ToppingKind;
   yTarget: number;
   yCurrent: number;
   yVel: number;
@@ -86,6 +143,7 @@ interface ToppingAnimState {
   isSideWall: boolean;
   normal: THREE.Vector3;
   yaw: number;
+  posKey: string;
   dropDist: number;
   dropVel: number;
   sparkled: boolean;
@@ -121,6 +179,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       onSpinChange,
       onInteract,
       onPlaceAtSurface,
+      onSelectTopping,
       className = '',
     },
     ref
@@ -141,6 +200,9 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
     const onPlaceAtSurfaceRef = useRef(onPlaceAtSurface);
     onPlaceAtSurfaceRef.current = onPlaceAtSurface;
 
+    const onSelectToppingRef = useRef(onSelectTopping);
+    onSelectToppingRef.current = onSelectTopping;
+
     const [webglLost, setWebglLost] = useState(false);
 
     const engineRef = useRef<{
@@ -150,18 +212,21 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       updateColorsAndFinish: () => void;
       updateCrossSection: () => void;
       syncToppings: () => void;
+      syncSelectionRing: () => void;
       updateEdiblePhoto: () => void;
       updateCrownTopper: () => void;
       setSliceTarget: (open: boolean) => void;
       setSpin: (spin: boolean) => void;
       captureSnapshot: () => string | null;
       resetCamera: () => void;
+      setCameraAngle: (preset: CameraAnglePreset) => void;
       zoomBy: (delta: number) => void;
     } | null>(null);
 
     useImperativeHandle(ref, () => ({
       captureSnapshot: () => engineRef.current?.captureSnapshot() ?? null,
       resetCamera: () => engineRef.current?.resetCamera(),
+      setCameraAngle: (preset: CameraAnglePreset) => engineRef.current?.setCameraAngle(preset),
       zoomBy: (delta: number) => engineRef.current?.zoomBy(delta),
       toggleSpin: () => {
         const next = !autoRotateRef.current;
@@ -473,6 +538,23 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       const sparkleGroup = new THREE.Group();
       cakeRoot.add(mainCakeGroup, sliceWedgeGroup, toppingsGroup, crownGroup, edibleWaferGroup, sparkleGroup);
 
+      // Subtle gold highlight ring for tap-to-select placed garnish
+      const selectionRingMat = new THREE.MeshBasicMaterial({
+        color: 0xf0c24b,
+        transparent: true,
+        opacity: 0.92,
+        depthTest: false,
+      });
+      const selectionRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.28, 0.017, 12, 48),
+        selectionRingMat
+      );
+      selectionRing.rotation.x = Math.PI / 2;
+      selectionRing.visible = false;
+      selectionRing.renderOrder = 20;
+      selectionRing.userData.isSelectionRing = true;
+      toppingsGroup.add(selectionRing);
+
       const sparkleTex = createSparkleSpriteTexture();
       const activeBursts: SparkleBurst[] = [];
       let toppingsInitialized = false;
@@ -531,8 +613,17 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         envMapIntensity: 1.35,
       });
 
-      const pipingMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(configRef.current.pipingColorHex),
+      const topPipingMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(configRef.current.topPipingColorHex || configRef.current.pipingColorHex),
+        roughness: 0.44,
+        metalness: 0.08,
+        sheen: 0.35,
+        sheenRoughness: 0.58,
+        clearcoat: 0.18,
+      });
+
+      const bottomPipingMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(configRef.current.bottomPipingColorHex || configRef.current.pipingColorHex),
         roughness: 0.44,
         metalness: 0.08,
         sheen: 0.35,
@@ -562,7 +653,8 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       const sharedMats = new Set<THREE.Material>([
         frostingMat,
         dripMat,
-        pipingMat,
+        topPipingMat,
+        bottomPipingMat,
         ribbonMat,
         cutFaceMat,
         brassMat,
@@ -780,27 +872,110 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         cutFaceMat.roughnessMap = entry.roughnessMap;
       };
 
+      const applyPipingMaterial = (
+        mat: THREE.MeshPhysicalMaterial,
+        hex: string,
+        borderStyle: string
+      ) => {
+        const isGoldPipe =
+          borderStyle === 'Twisted Gold Rope' || _goldHexPattern.test(hex);
+        mat.color.set(hex);
+        mat.metalness = isGoldPipe ? 0.9 : 0.06;
+        mat.roughness = isGoldPipe ? 0.2 : 0.4;
+        mat.clearcoat = isGoldPipe ? 0.45 : 0.18;
+      };
+
+      const applyDripMaterial = (dripStyle: Cake3DConfig['dripStyle'], accentHex: string) => {
+        if (dripStyle === 'Metallic Ribbon') {
+          dripMat.color.set(0xd4af37);
+          dripMat.metalness = 0.94;
+          dripMat.roughness = 0.14;
+          dripMat.clearcoat = 0.6;
+          dripMat.clearcoatRoughness = 0.08;
+          dripMat.envMapIntensity = 1.45;
+        } else if (dripStyle === 'Rose Gold Metallic') {
+          dripMat.color.set(0xe09f87);
+          dripMat.metalness = 0.92;
+          dripMat.roughness = 0.16;
+          dripMat.clearcoat = 0.62;
+          dripMat.clearcoatRoughness = 0.09;
+          dripMat.envMapIntensity = 1.45;
+        } else if (dripStyle === 'Salted Caramel') {
+          dripMat.color.set(0xb86e2e);
+          dripMat.metalness = 0.04;
+          dripMat.roughness = 0.09;
+          dripMat.clearcoat = 1.0;
+          dripMat.clearcoatRoughness = 0.04;
+          dripMat.envMapIntensity = 1.38;
+        } else if (dripStyle === 'Strawberry Pink Glaze') {
+          dripMat.color.set(0xe86a8c);
+          dripMat.metalness = 0.02;
+          dripMat.roughness = 0.1;
+          dripMat.clearcoat = 1.0;
+          dripMat.clearcoatRoughness = 0.04;
+          dripMat.envMapIntensity = 1.35;
+        } else if (dripStyle === 'White Chocolate Snow') {
+          dripMat.color.set(0xfaf3e6);
+          dripMat.metalness = 0.02;
+          dripMat.roughness = 0.14;
+          dripMat.clearcoat = 0.92;
+          dripMat.clearcoatRoughness = 0.08;
+          dripMat.envMapIntensity = 1.2;
+        } else if (dripStyle === 'Rainbow Pastel Drip') {
+          dripMat.color.set(0xfff4fa);
+          dripMat.metalness = 0.02;
+          dripMat.roughness = 0.1;
+          dripMat.clearcoat = 1.0;
+          dripMat.clearcoatRoughness = 0.04;
+          dripMat.envMapIntensity = 1.32;
+        } else if (dripStyle === 'Thick Ganache') {
+          dripMat.color.set(accentHex || 0x4b2412);
+          dripMat.metalness = 0.04;
+          dripMat.roughness = 0.1;
+          dripMat.clearcoat = 1.0;
+          dripMat.clearcoatRoughness = 0.04;
+          dripMat.envMapIntensity = 1.35;
+        } else {
+          // Classic Glossy Dark Ganache
+          dripMat.color.set(accentHex || 0x2b140c);
+          dripMat.metalness = 0.04;
+          dripMat.roughness = 0.1;
+          dripMat.clearcoat = 1.0;
+          dripMat.clearcoatRoughness = 0.04;
+          dripMat.envMapIntensity = 1.35;
+        }
+      };
+
       // Ultra-fast <1ms color update path (zero canvas regeneration, zero shader recompile)
       const updateColorsInstant = () => {
         const cfg = configRef.current;
-        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd4af37 : cfg.accentColorHex);
+        applyDripMaterial(cfg.dripStyle, cfg.accentColorHex);
         ribbonMat.color.set(cfg.accentColorHex);
 
-        const isGoldPipe =
-          cfg.topBorderStyle === 'Twisted Gold Rope' ||
-          cfg.bottomBorderStyle === 'Twisted Gold Rope' ||
-          /d4af37|c98a1a|e3b958|d8a133|f5d8a8/i.test(cfg.pipingColorHex);
-        pipingMat.color.set(cfg.pipingColorHex || cfg.accentColorHex);
-        pipingMat.metalness = isGoldPipe ? 0.9 : 0.06;
-        pipingMat.roughness = isGoldPipe ? 0.2 : 0.4;
-        pipingMat.clearcoat = isGoldPipe ? 0.45 : 0.18;
+        applyPipingMaterial(
+          topPipingMat,
+          cfg.topPipingColorHex || cfg.pipingColorHex || cfg.accentColorHex,
+          cfg.topBorderStyle
+        );
+        applyPipingMaterial(
+          bottomPipingMat,
+          cfg.bottomPipingColorHex || cfg.pipingColorHex || cfg.accentColorHex,
+          cfg.bottomBorderStyle
+        );
 
-        if (cfg.surfaceFinish === 'Artisanal Marble Ombre') {
+        if (
+          cfg.surfaceFinish === 'Artisanal Marble Ombre' ||
+          cfg.surfaceFinish === 'Rustic Naked Crumb'
+        ) {
           updateMaterials();
           return;
         }
 
-        frostingMat.color.set(cfg.frostingColorHex);
+        if (cfg.surfaceFinish === 'Crushed Pistachio Coat') {
+          frostingMat.color.set(0xffffff);
+        } else {
+          frostingMat.color.set(cfg.frostingColorHex);
+        }
         if (cfg.surfaceFinish === 'Velvet Matte Cocoa') {
           frostingMat.sheenColor.set(cfg.frostingColorHex).lerp(_whiteColor, 0.26);
         }
@@ -812,21 +987,24 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
 
       const updateMaterials = () => {
         const cfg = configRef.current;
-        dripMat.color.set(cfg.dripStyle === 'Metallic Ribbon' ? 0xd4af37 : cfg.accentColorHex);
+        applyDripMaterial(cfg.dripStyle, cfg.accentColorHex);
         ribbonMat.color.set(cfg.accentColorHex);
 
-        const isGoldPipe =
-          cfg.topBorderStyle === 'Twisted Gold Rope' ||
-          cfg.bottomBorderStyle === 'Twisted Gold Rope' ||
-          /d4af37|c98a1a|e3b958|d8a133|f5d8a8/i.test(cfg.pipingColorHex);
-        pipingMat.color.set(cfg.pipingColorHex || cfg.accentColorHex);
-        pipingMat.metalness = isGoldPipe ? 0.9 : 0.06;
-        pipingMat.roughness = isGoldPipe ? 0.2 : 0.4;
-        pipingMat.clearcoat = isGoldPipe ? 0.45 : 0.18;
+        applyPipingMaterial(
+          topPipingMat,
+          cfg.topPipingColorHex || cfg.pipingColorHex || cfg.accentColorHex,
+          cfg.topBorderStyle
+        );
+        applyPipingMaterial(
+          bottomPipingMat,
+          cfg.bottomPipingColorHex || cfg.pipingColorHex || cfg.accentColorHex,
+          cfg.bottomBorderStyle
+        );
 
-        // Cache PBR maps per (surfaceFinish, sideWrap); only include colors for two-tone Marble Ombre
+        // Cache PBR maps per (surfaceFinish, sideWrap); include colors for Marble Ombre & Naked Crumb
         const frostKey =
-          cfg.surfaceFinish === 'Artisanal Marble Ombre'
+          cfg.surfaceFinish === 'Artisanal Marble Ombre' ||
+          cfg.surfaceFinish === 'Rustic Naked Crumb'
             ? `${cfg.surfaceFinish}::${cfg.sideWrap}::${cfg.frostingColorHex}::${cfg.accentColorHex}`
             : `${cfg.surfaceFinish}::${cfg.sideWrap}`;
 
@@ -871,6 +1049,35 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           frostingMat.sheenColor.set(0xfffaf0);
           frostingMat.bumpScale = 0.022;
           frostingMat.normalScale.set(0.55, 0.55);
+        } else if (cfg.surfaceFinish === 'Rustic Naked Crumb') {
+          frostingMat.color.set(0xffffff);
+          frostingMat.metalness = 0.0;
+          frostingMat.clearcoat = 0.08;
+          frostingMat.clearcoatRoughness = 0.42;
+          frostingMat.sheen = 0.25;
+          frostingMat.sheenRoughness = 0.65;
+          frostingMat.sheenColor.set(0xf5e6cf);
+          frostingMat.bumpScale = 0.055;
+          frostingMat.normalScale.set(1.15, 1.15);
+        } else if (cfg.surfaceFinish === 'Horizontal Comb Stripes') {
+          frostingMat.color.set(cfg.frostingColorHex);
+          frostingMat.metalness = 0.0;
+          frostingMat.clearcoat = 0.18;
+          frostingMat.clearcoatRoughness = 0.28;
+          frostingMat.sheen = 0.32;
+          frostingMat.sheenRoughness = 0.52;
+          frostingMat.sheenColor.set(0xfffaf0);
+          frostingMat.bumpScale = 0.078;
+          frostingMat.normalScale.set(1.45, 1.45);
+        } else if (cfg.surfaceFinish === 'Crushed Pistachio Coat') {
+          frostingMat.color.set(0xffffff);
+          frostingMat.metalness = 0.0;
+          frostingMat.clearcoat = 0.0;
+          frostingMat.sheen = 0.18;
+          frostingMat.sheenRoughness = 0.72;
+          frostingMat.sheenColor.set(0xd7e3be);
+          frostingMat.bumpScale = 0.085;
+          frostingMat.normalScale.set(1.4, 1.4);
         } else if (cfg.surfaceFinish === 'Glossy Mirror Glaze') {
           frostingMat.color.set(cfg.frostingColorHex);
           frostingMat.metalness = 0.04;
@@ -912,13 +1119,13 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           frostingMat.normalScale.set(0.95, 0.95);
         } else if (cfg.surfaceFinish === 'Pearlescent Shimmer') {
           frostingMat.color.set(cfg.frostingColorHex);
-          frostingMat.metalness = 0.16;
-          frostingMat.clearcoat = 0.58;
-          frostingMat.clearcoatRoughness = 0.18;
-          frostingMat.sheen = 0.45;
-          frostingMat.sheenColor.set(0xfffdf8);
-          frostingMat.bumpScale = 0.022;
-          frostingMat.normalScale.set(0.42, 0.42);
+          frostingMat.metalness = 0.34;
+          frostingMat.clearcoat = 0.72;
+          frostingMat.clearcoatRoughness = 0.14;
+          frostingMat.sheen = 0.55;
+          frostingMat.sheenColor.set(0xfff5e0);
+          frostingMat.bumpScale = 0.028;
+          frostingMat.normalScale.set(0.48, 0.48);
         } else {
           // Smooth Royal Fondant
           frostingMat.color.set(cfg.frostingColorHex);
@@ -935,30 +1142,6 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         if (cfg.sideWrap === 'quilted-gold-studs') {
           frostingMat.bumpScale = 0.072;
           frostingMat.normalScale.set(1.42, 1.42);
-        }
-
-        // Drip style PBR calibration: silky liquid ganache vs molten champagne gold
-        if (cfg.dripStyle === 'Metallic Ribbon') {
-          dripMat.color.set(0xd4af37);
-          dripMat.metalness = 0.94;
-          dripMat.roughness = 0.14;
-          dripMat.clearcoat = 0.6;
-          dripMat.clearcoatRoughness = 0.08;
-          dripMat.envMapIntensity = 1.45;
-        } else if (cfg.dripStyle === 'Thick Ganache') {
-          dripMat.color.set(cfg.accentColorHex);
-          dripMat.metalness = 0.04;
-          dripMat.roughness = 0.1;
-          dripMat.clearcoat = 1.0;
-          dripMat.clearcoatRoughness = 0.04;
-          dripMat.envMapIntensity = 1.35;
-        } else {
-          dripMat.color.set(cfg.accentColorHex);
-          dripMat.metalness = 0.04;
-          dripMat.roughness = 0.1;
-          dripMat.clearcoat = 1.0;
-          dripMat.clearcoatRoughness = 0.04;
-          dripMat.envMapIntensity = 1.35;
         }
 
         updateCrossSection();
@@ -1158,7 +1341,10 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         const cfg = configRef.current;
         const tiers = getTierMetrics(cfg.tiers, cfg.weightKg);
         const showCut = sliceTarget > 0.01 || sliceCurrent > 0.01;
-        const sig = `${cfg.shape}|${cfg.tiers}|${cfg.weightKg}|${cfg.dripPlacement}|${cfg.dripStyle}|${cfg.topBorderStyle}|${cfg.bottomBorderStyle}|${cfg.sideWrap}|${showCut ? 'cut' : 'full'}`;
+        const dripLen = cfg.dripLength ?? 'Medium';
+        const dripThick = cfg.dripThickness ?? 'Medium';
+        const wrapPlacement = cfg.sideWrapPlacement ?? 'All Tiers';
+        const sig = `${cfg.shape}|${cfg.tiers}|${cfg.weightKg}|${cfg.dripPlacement}|${cfg.dripStyle}|${dripLen}|${dripThick}|${cfg.topBorderStyle}|${cfg.bottomBorderStyle}|${cfg.sideWrap}|${wrapPlacement}|${showCut ? 'cut' : 'full'}`;
 
         updateMaterials();
         updatePlaque();
@@ -1230,10 +1416,20 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
             tierMain.add(creviceRing);
           }
 
+          const midIndex = Math.floor((tiers.length - 1) / 2);
           const wantsDrip =
             cfg.dripPlacement === 'All Tiers' ||
             (cfg.dripPlacement === 'Top Tier Only' && tier.index === tiers.length - 1) ||
-            (cfg.dripPlacement === 'Bottom Tier Only' && tier.index === 0);
+            (cfg.dripPlacement === 'Middle Tier Only' && tier.index === midIndex) ||
+            (cfg.dripPlacement === 'Bottom Tier Only' && tier.index === 0) ||
+            (cfg.dripPlacement === 'Alternating Tiers' &&
+              (tiers.length - 1 - tier.index) % 2 === 0);
+
+          const wantsWrap =
+            wrapPlacement === 'All Tiers' ||
+            (wrapPlacement === 'Bottom Only' && tier.index === 0) ||
+            (wrapPlacement === 'Middle Only' && tier.index === midIndex) ||
+            (wrapPlacement === 'Top Only' && tier.index === tiers.length - 1);
 
           if (showCut) {
             const mainSweep = Math.PI * 2 - SLICE_SWEEP_ANGLE;
@@ -1275,7 +1471,9 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
                   cfg.dripStyle,
                   dripMat,
                   SLICE_START_ANGLE,
-                  SLICE_START_ANGLE + SLICE_SWEEP_ANGLE
+                  SLICE_START_ANGLE + SLICE_SWEEP_ANGLE,
+                  dripLen,
+                  dripThick
                 )
               );
             }
@@ -1285,7 +1483,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               tier.radius,
               tier.height,
               cfg.topBorderStyle,
-              pipingMat,
+              topPipingMat,
               SLICE_START_ANGLE,
               SLICE_START_ANGLE + SLICE_SWEEP_ANGLE
             );
@@ -1296,7 +1494,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               tier.radius,
               0,
               cfg.bottomBorderStyle,
-              pipingMat,
+              bottomPipingMat,
               SLICE_START_ANGLE,
               SLICE_START_ANGLE + SLICE_SWEEP_ANGLE
             );
@@ -1312,20 +1510,32 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
             tierMain.add(fullMesh);
             cakeBodyMeshes.push(fullMesh);
 
-            const wrapGroup = buildSideWallWrapGroup(
-              cfg.shape,
-              tier.radius,
-              tier.height,
-              cfg.sideWrap,
-              brassMat,
-              ribbonMat,
-              tier.index === 0
-            );
-            if (wrapGroup) tierMain.add(wrapGroup);
+            if (wantsWrap) {
+              const wrapGroup = buildSideWallWrapGroup(
+                cfg.shape,
+                tier.radius,
+                tier.height,
+                cfg.sideWrap,
+                brassMat,
+                ribbonMat,
+                tier.index === 0 || wrapPlacement !== 'All Tiers'
+              );
+              if (wrapGroup) tierMain.add(wrapGroup);
+            }
 
             if (wantsDrip) {
               tierMain.add(
-                buildTierDripGroup(cfg.shape, tier.radius, tier.height, cfg.dripStyle, dripMat)
+                buildTierDripGroup(
+                  cfg.shape,
+                  tier.radius,
+                  tier.height,
+                  cfg.dripStyle,
+                  dripMat,
+                  undefined,
+                  undefined,
+                  dripLen,
+                  dripThick
+                )
               );
             }
 
@@ -1334,7 +1544,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               tier.radius,
               tier.height,
               cfg.topBorderStyle,
-              pipingMat
+              topPipingMat
             );
             if (topRim) tierMain.add(topRim);
 
@@ -1343,7 +1553,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               tier.radius,
               0,
               cfg.bottomBorderStyle,
-              pipingMat
+              bottomPipingMat
             );
             if (botRim) tierMain.add(botRim);
           }
@@ -1359,6 +1569,37 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         updateEdibleWaferSheet();
         updateCrownTopper();
         syncToppings(true);
+        requestRender();
+      };
+
+      const syncSelectionRing = () => {
+        const selId = configRef.current.selectedToppingId;
+        if (!selId) {
+          selectionRing.visible = false;
+          requestRender();
+          return;
+        }
+        const anim = toppingAnims.get(selId);
+        if (!anim) {
+          selectionRing.visible = false;
+          requestRender();
+          return;
+        }
+        selectionRing.visible = true;
+        if (anim.exactSurface) {
+          selectionRing.quaternion.setFromUnitVectors(_upVec, anim.normal);
+          // TorusGeometry defaults to XY plane; rotateX(+PI/2) aligns ring plane to XZ (normal = +Y)
+          selectionRing.rotateX(Math.PI / 2);
+          selectionRing.position.set(
+            anim.baseX + anim.normal.x * 0.025,
+            anim.baseY + anim.normal.y * 0.025,
+            anim.baseZ + anim.normal.z * 0.025
+          );
+        } else {
+          selectionRing.rotation.set(Math.PI / 2, 0, 0);
+          selectionRing.position.set(anim.baseX, anim.yTarget + 0.03, anim.baseZ);
+        }
+        selectionRing.scale.setScalar(anim.baseScale * 1.18);
         requestRender();
       };
 
@@ -1385,42 +1626,88 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
             (Math.PI * 2);
           const inWedge =
             !t.isSideWall && norm > 0.04 && norm < SLICE_SWEEP_ANGLE - 0.04;
+          const posKey = hasExactSurface && t.localPos
+            ? `${t.localPos[0].toFixed(3)}|${t.localPos[1].toFixed(3)}|${t.localPos[2].toFixed(3)}|${t.normal?.[0].toFixed(2)}|${t.normal?.[1].toFixed(2)}|${t.normal?.[2].toFixed(2)}`
+            : `${safeTierIdx}|${t.angle.toFixed(3)}|${t.radiusFrac.toFixed(3)}`;
 
           const existing = toppingAnims.get(t.instanceId);
           if (existing) {
+            const scaleChanged = Math.abs(existing.baseScale - t.scale) > 0.001;
+            const yawChanged = Math.abs(existing.yaw - t.yaw) > 0.001;
+            const posChanged = existing.posKey !== posKey;
             existing.baseScale = t.scale;
-            if (Math.abs(existing.yaw - t.yaw) > 0.001) {
-              existing.yaw = t.yaw;
-              if (existing.group.userData.isStudioSprite) {
-                existing.group.traverse((n) => {
-                  const sp = n as THREE.Sprite;
-                  if (sp.isSprite) {
-                    const tilt = Math.sin(t.yaw) * 0.24;
-                    sp.material.rotation = t.kind === 'lollipops' ? tilt : tilt * 0.65;
-                  }
-                });
-              } else if (existing.exactSurface) {
-                existing.group.quaternion.setFromUnitVectors(_upVec, existing.normal);
-                if (!existing.isSideWall) existing.group.rotateY(t.yaw);
+            existing.inWedge = inWedge;
+
+            if (posChanged || repositionAll) {
+              existing.posKey = posKey;
+              if (hasExactSurface && t.localPos && t.normal) {
+                const normalVec = new THREE.Vector3(t.normal[0], t.normal[1], t.normal[2]).normalize();
+                const extraOffset = t.kind === 'butterflies' ? 0.015 : 0;
+                const lx = t.localPos[0] + normalVec.x * extraOffset;
+                const ly = t.localPos[1] + normalVec.y * extraOffset;
+                const lz = t.localPos[2] + normalVec.z * extraOffset;
+                existing.exactSurface = true;
+                existing.isSideWall = Boolean(t.isSideWall);
+                existing.normal.copy(normalVec);
+                existing.baseX = lx;
+                existing.baseY = ly;
+                existing.baseZ = lz;
+                existing.yTarget = ly;
+                existing.yCurrent = ly;
+                existing.group.position.set(lx, ly, lz);
+                applyToppingOrientation(
+                  existing.group,
+                  t.kind,
+                  true,
+                  existing.isSideWall,
+                  existing.normal,
+                  t.yaw
+                );
               } else {
-                existing.group.rotation.y = t.yaw;
+                existing.exactSurface = false;
+                existing.isSideWall = false;
+                existing.normal.set(0, 1, 0);
+                existing.baseX = p.x;
+                existing.baseZ = p.z;
+                existing.yTarget = tier.yTop + (t.kind === 'butterflies' ? 0.022 : 0.008);
+                existing.yCurrent = existing.yTarget;
+                existing.baseY = existing.yTarget;
+                existing.group.position.set(p.x, existing.yTarget, p.z);
+                applyToppingOrientation(
+                  existing.group,
+                  t.kind,
+                  false,
+                  false,
+                  existing.normal,
+                  t.yaw
+                );
               }
-              if (!isSoftwareGl) existing.squash = 0.16;
+            } else if (yawChanged) {
+              applyToppingOrientation(
+                existing.group,
+                t.kind,
+                existing.exactSurface,
+                existing.isSideWall,
+                existing.normal,
+                t.yaw
+              );
             }
-            if (repositionAll && !hasExactSurface) {
-              existing.baseX = p.x;
-              existing.baseZ = p.z;
-              existing.yTarget = tier.yTop + 0.008;
-              existing.yCurrent = existing.yTarget;
-              existing.inWedge = inWedge;
-              existing.group.position.set(p.x, existing.yTarget, p.z);
+
+            if (yawChanged || scaleChanged) {
+              existing.yaw = t.yaw;
               existing.group.scale.setScalar(existing.baseScale);
+              if (!isSoftwareGl) existing.squash = 0.14;
             }
             return;
           }
 
           const spriteGroup = buildStudioSpriteTopping(t.kind, idx, Boolean(t.isSideWall));
           const meshGroup = spriteGroup ?? buildToppingMesh(t.kind, idx);
+          meshGroup.userData.toppingId = t.instanceId;
+          meshGroup.traverse((n) => {
+            n.userData.toppingId = t.instanceId;
+          });
+
           if (!spriteGroup) {
             meshGroup.traverse((n) => {
               const m = n as THREE.Mesh;
@@ -1431,22 +1718,24 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
             });
           } else {
             meshGroup.userData.spriteBacked = true;
-            meshGroup.traverse((n) => {
-              const sp = n as THREE.Sprite;
-              if (sp.isSprite && Math.abs(t.yaw) > 0.001) {
-                const tilt = Math.sin(t.yaw) * 0.24;
-                sp.material.rotation = t.kind === 'lollipops' ? tilt : tilt * 0.65;
-              }
-            });
           }
           meshGroup.scale.setScalar(t.scale);
 
           if (hasExactSurface && t.localPos && t.normal) {
             const normalVec = new THREE.Vector3(t.normal[0], t.normal[1], t.normal[2]).normalize();
-            // Orient garnish flush against curved wall or tilted bevel
-            meshGroup.quaternion.setFromUnitVectors(_upVec, normalVec);
-            if (!t.isSideWall) meshGroup.rotateY(t.yaw);
-            const [lx, ly, lz] = t.localPos;
+            applyToppingOrientation(
+              meshGroup,
+              t.kind,
+              true,
+              Boolean(t.isSideWall),
+              normalVec,
+              t.yaw
+            );
+            // Butterflies sit +0.015 proud along surface normal so wings never sink into frosting
+            const extraOffset = t.kind === 'butterflies' ? 0.015 : 0;
+            const lx = t.localPos[0] + normalVec.x * extraOffset;
+            const ly = t.localPos[1] + normalVec.y * extraOffset;
+            const lz = t.localPos[2] + normalVec.z * extraOffset;
             const startDrop = isSoftwareGl || !toppingsInitialized ? 0 : 0.56;
             meshGroup.position.set(
               lx + normalVec.x * startDrop,
@@ -1457,6 +1746,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
 
             toppingAnims.set(t.instanceId, {
               group: meshGroup,
+              kind: t.kind,
               yTarget: ly,
               yCurrent: ly,
               yVel: 0,
@@ -1470,19 +1760,22 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               isSideWall: Boolean(t.isSideWall),
               normal: normalVec,
               yaw: t.yaw,
+              posKey,
               dropDist: startDrop,
               dropVel: 0,
               sparkled: !toppingsInitialized,
             });
           } else {
-            meshGroup.rotation.y = t.yaw;
+            const normalVec = new THREE.Vector3(0, 1, 0);
+            applyToppingOrientation(meshGroup, t.kind, false, false, normalVec, t.yaw);
             const startOffset = isSoftwareGl || !toppingsInitialized ? 0 : 1.35;
-            const yTarget = tier.yTop + 0.008;
+            const yTarget = tier.yTop + (t.kind === 'butterflies' ? 0.022 : 0.008);
             meshGroup.position.set(p.x, yTarget + startOffset, p.z);
             toppingsGroup.add(meshGroup);
 
             toppingAnims.set(t.instanceId, {
               group: meshGroup,
+              kind: t.kind,
               yTarget,
               yCurrent: yTarget + startOffset,
               yVel: 0,
@@ -1494,8 +1787,9 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
               baseScale: t.scale,
               exactSurface: false,
               isSideWall: false,
-              normal: new THREE.Vector3(0, 1, 0),
+              normal: normalVec,
               yaw: t.yaw,
+              posKey,
               dropDist: 0,
               dropVel: 0,
               sparkled: !toppingsInitialized,
@@ -1504,10 +1798,11 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         });
 
         toppingsInitialized = true;
+        syncSelectionRing();
         requestRender();
       };
 
-      // Tap-vs-Drag 3D Surface Raycast Placement (allows full 360° drag rotation even while Tap-to-Place is active!)
+      // Tap-vs-Drag 3D Selection & Surface Raycast Placement
       let pointerDownX = 0;
       let pointerDownY = 0;
       const onPointerDown = (e: PointerEvent) => {
@@ -1515,7 +1810,6 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         pointerDownY = e.clientY;
       };
       const onPointerUp = (e: PointerEvent) => {
-        if (!configRef.current.tapToPlaceActive || !onPlaceAtSurfaceRef.current) return;
         const moveDist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
         if (moveDist >= 6) return; // User was rotating/dragging camera
 
@@ -1525,34 +1819,63 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         _ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         _raycaster.setFromCamera(_ndc, camera);
 
-        const hits = _raycaster.intersectObjects(cakeBodyMeshes, false);
-        if (hits.length === 0) return;
-        const hit = hits[0];
-        const hitMesh = hit.object as THREE.Mesh;
-        const tierIndex = typeof hitMesh.userData.tierIndex === 'number'
-          ? hitMesh.userData.tierIndex
-          : 0;
-
-        cakeRoot.updateMatrixWorld(true);
-        _localHitPt.copy(hit.point);
-        cakeRoot.worldToLocal(_localHitPt);
-
-        _localHitNorm.set(0, 1, 0);
-        if (hit.face) {
-          _normMatrix.getNormalMatrix(hitMesh.matrixWorld);
-          _localHitNorm.copy(hit.face.normal).applyMatrix3(_normMatrix).normalize();
+        // 1. Check placed garnishes first so users can tap ANY placed item to select/edit/delete it
+        const pickableToppings = toppingsGroup.children.filter(
+          (ch) => !ch.userData.isSelectionRing
+        );
+        if (pickableToppings.length > 0 && onSelectToppingRef.current) {
+          const tHits = _raycaster.intersectObjects(pickableToppings, true);
+          for (let i = 0; i < tHits.length; i++) {
+            let cur: THREE.Object3D | null = tHits[i].object;
+            while (cur && cur !== toppingsGroup) {
+              if (typeof cur.userData.toppingId === 'string') {
+                onSelectToppingRef.current(cur.userData.toppingId);
+                return;
+              }
+              cur = cur.parent;
+            }
+          }
         }
-        const isSideWall = Math.abs(_localHitNorm.y) < 0.55;
-        // Slight outward offset prevents z-fighting against curved wall
-        _localHitPt.addScaledVector(_localHitNorm, isSideWall ? 0.01 : 0.008);
 
-        onPlaceAtSurfaceRef.current({
-          localPos: [_localHitPt.x, _localHitPt.y, _localHitPt.z],
-          normal: [_localHitNorm.x, _localHitNorm.y, _localHitNorm.z],
-          tierIndex,
-          isSideWall,
-          angle: Math.atan2(_localHitPt.z, _localHitPt.x),
-        });
+        // 2. If Tap-to-Place is active, place a new garnish on the tapped cake surface
+        if (configRef.current.tapToPlaceActive && onPlaceAtSurfaceRef.current) {
+          const hits = _raycaster.intersectObjects(cakeBodyMeshes, false);
+          if (hits.length === 0) {
+            onSelectToppingRef.current?.(null);
+            return;
+          }
+          const hit = hits[0];
+          const hitMesh = hit.object as THREE.Mesh;
+          const tierIndex =
+            typeof hitMesh.userData.tierIndex === 'number'
+              ? hitMesh.userData.tierIndex
+              : 0;
+
+          cakeRoot.updateMatrixWorld(true);
+          _localHitPt.copy(hit.point);
+          cakeRoot.worldToLocal(_localHitPt);
+
+          _localHitNorm.set(0, 1, 0);
+          if (hit.face) {
+            _normMatrix.getNormalMatrix(hitMesh.matrixWorld);
+            _localHitNorm.copy(hit.face.normal).applyMatrix3(_normMatrix).normalize();
+          }
+          const isSideWall = Math.abs(_localHitNorm.y) < 0.55;
+          // Slight outward offset prevents z-fighting against curved wall
+          _localHitPt.addScaledVector(_localHitNorm, isSideWall ? 0.01 : 0.008);
+
+          onPlaceAtSurfaceRef.current({
+            localPos: [_localHitPt.x, _localHitPt.y, _localHitPt.z],
+            normal: [_localHitNorm.x, _localHitNorm.y, _localHitNorm.z],
+            tierIndex,
+            isSideWall,
+            angle: Math.atan2(_localHitPt.z, _localHitPt.x),
+          });
+          return;
+        }
+
+        // 3. Clicking empty area / cake wall deselects active garnish
+        onSelectToppingRef.current?.(null);
       };
 
       renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -1743,6 +2066,32 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           moving = true;
         }
 
+        // Subtle breathing pulse on selected garnish gold ring
+        if (selectionRing.visible) {
+          const selId = configRef.current.selectedToppingId;
+          const anim = selId ? toppingAnims.get(selId) : undefined;
+          if (anim) {
+            const wx = anim.inWedge ? SLICE_DIR_X * slideDist : 0;
+            const wz = anim.inWedge ? SLICE_DIR_Z * slideDist : 0;
+            const wy = anim.inWedge ? liftY : 0;
+            if (anim.exactSurface) {
+              selectionRing.position.set(
+                anim.baseX + anim.normal.x * 0.025 + wx,
+                anim.baseY + anim.normal.y * 0.025 + wy,
+                anim.baseZ + anim.normal.z * 0.025 + wz
+              );
+            } else {
+              selectionRing.position.set(anim.baseX + wx, anim.yCurrent + 0.03 + wy, anim.baseZ + wz);
+            }
+            if (!isSoftwareGl) {
+              const pulse = 1 + Math.sin(elapsedTime * 4.2) * 0.08;
+              selectionRing.scale.setScalar(anim.baseScale * 1.18 * pulse);
+              selectionRingMat.opacity = 0.72 + Math.sin(elapsedTime * 4.2) * 0.22;
+              moving = true;
+            }
+          }
+        }
+
         return moving || controls.autoRotate;
       }
 
@@ -1835,6 +2184,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           requestRender();
         },
         syncToppings: () => syncToppings(false),
+        syncSelectionRing,
         updateEdiblePhoto,
         updateCrownTopper,
         setSliceTarget: (open: boolean) => {
@@ -1874,6 +2224,35 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           } else {
             camGoalPos = defaultCamPos.clone();
             camGoalTarget = defaultTarget.clone();
+          }
+          requestRender();
+        },
+        setCameraAngle: (preset: CameraAnglePreset) => {
+          const tiers = getTierMetrics(configRef.current.tiers, configRef.current.weightKg);
+          const totalHeight = tiers[tiers.length - 1].yTop;
+          const isCompact =
+            container.clientWidth < 680 ||
+            container.clientWidth / Math.max(1, container.clientHeight) < 1.38;
+          const dist = isCompact ? 9.85 : 8.05;
+          const target = defaultTarget.clone();
+          let nextPos: THREE.Vector3;
+
+          if (preset === 'front') {
+            nextPos = new THREE.Vector3(0, target.y + 0.18, dist);
+          } else if (preset === 'top') {
+            target.set(0, Math.max(0.45, totalHeight * 0.68), 0);
+            nextPos = new THREE.Vector3(0.15, totalHeight + dist * 0.62, 2.25);
+          } else {
+            nextPos = defaultCamPos.clone();
+          }
+
+          if (isSoftwareGl) {
+            camera.position.copy(nextPos);
+            controls.target.copy(target);
+            controls.update();
+          } else {
+            camGoalPos = nextPos;
+            camGoalTarget = target;
           }
           requestRender();
         },
@@ -1931,7 +2310,10 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         shadowTex.dispose();
         frostingMat.dispose();
         dripMat.dispose();
-        pipingMat.dispose();
+        topPipingMat.dispose();
+        bottomPipingMat.dispose();
+        selectionRing.geometry.dispose();
+        selectionRingMat.dispose();
         ribbonMat.dispose();
         cutFaceMat.dispose();
         plaqueMat.dispose();
@@ -1953,9 +2335,12 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       config.weightKg,
       config.dripPlacement,
       config.dripStyle,
+      config.dripLength,
+      config.dripThickness,
       config.topBorderStyle,
       config.bottomBorderStyle,
       config.sideWrap,
+      config.sideWrapPlacement,
     ]);
 
     // Instant 0ms color changes via direct Three.js material.color.set(hex)
@@ -1965,6 +2350,8 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       config.frostingColorHex,
       config.accentColorHex,
       config.pipingColorHex,
+      config.topPipingColorHex,
+      config.bottomPipingColorHex,
     ]);
 
     // Finish / side-wrap / drip-style changes (cached once per surface finish + wrap)
@@ -1999,6 +2386,10 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
     useEffect(() => {
       engineRef.current?.syncToppings();
     }, [config.toppings]);
+
+    useEffect(() => {
+      engineRef.current?.syncSelectionRing();
+    }, [config.selectedToppingId]);
 
     useEffect(() => {
       engineRef.current?.setSliceTarget(config.sliceOpen);
