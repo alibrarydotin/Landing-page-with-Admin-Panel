@@ -1510,6 +1510,7 @@ export interface LockedCakeDesign {
   referenceImageUrl?: string;
   referenceImageName?: string;
   snapshotDataUrl?: string;
+  aiPhotoUrl?: string;
   toppings3D?: Array<{
     id: string;
     label: string;

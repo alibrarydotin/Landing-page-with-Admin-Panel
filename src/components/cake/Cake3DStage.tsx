@@ -44,6 +44,7 @@ import {
 
 export interface Cake3DStageHandle {
   captureSnapshot: () => string | null;
+  captureHeroSnapshot: () => Promise<string | null>;
   resetCamera: () => void;
   setCameraAngle: (preset: CameraAnglePreset) => void;
   zoomBy: (delta: number) => void;
@@ -218,6 +219,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       setSliceTarget: (open: boolean) => void;
       setSpin: (spin: boolean) => void;
       captureSnapshot: () => string | null;
+      captureHeroSnapshot: () => Promise<string | null>;
       resetCamera: () => void;
       setCameraAngle: (preset: CameraAnglePreset) => void;
       zoomBy: (delta: number) => void;
@@ -225,6 +227,8 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
 
     useImperativeHandle(ref, () => ({
       captureSnapshot: () => engineRef.current?.captureSnapshot() ?? null,
+      captureHeroSnapshot: async () =>
+        (await engineRef.current?.captureHeroSnapshot()) ?? null,
       resetCamera: () => engineRef.current?.resetCamera(),
       setCameraAngle: (preset: CameraAnglePreset) => engineRef.current?.setCameraAngle(preset),
       zoomBy: (delta: number) => engineRef.current?.zoomBy(delta),
@@ -247,6 +251,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
         alpha: false,
+        preserveDrawingBuffer: true,
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2209,11 +2214,143 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           requestRender();
         },
         captureSnapshot: () => {
+          const prevPos = camera.position.clone();
+          const prevTarget = controls.target.clone();
+          const prevAutoRotate = controls.autoRotate;
+          const prevDamping = controls.enableDamping;
+          const prevGoalPos = camGoalPos ? camGoalPos.clone() : null;
+          const prevGoalTarget = camGoalTarget ? camGoalTarget.clone() : null;
+          const prevRingVisible = selectionRing.visible;
+          const prevCakeScale = cakeRoot.scale.clone();
+
           try {
+            const cfg = configRef.current;
+            const tiers = getTierMetrics(cfg.tiers, cfg.weightKg);
+            const totalHeight = tiers[tiers.length - 1].yTop;
+            const minY = -1.2;
+            const maxY =
+              totalHeight +
+              (cfg.crownTopper && cfg.crownTopper !== 'none' ? 1.05 : 0.72);
+            const boxH = maxY - minY;
+            const boxW = Math.max(2.55, tiers[0].radius * 1.14) * 2;
+            const targetY = (minY + maxY) * 0.5;
+            const aspect = Math.max(0.5, camera.aspect || 1);
+            const vFov = THREE.MathUtils.degToRad(camera.fov);
+            const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+            const distV = (boxH * 0.62) / Math.tan(vFov / 2);
+            const distH = (boxW * 0.60) / Math.tan(hFov / 2);
+            const heroDist = Math.max(distV, distH);
+            const azim = THREE.MathUtils.degToRad(12);
+            const elev = THREE.MathUtils.degToRad(17);
+
+            controls.autoRotate = false;
+            controls.enableDamping = false;
+            camGoalPos = null;
+            camGoalTarget = null;
+            selectionRing.visible = false;
+            cakeRoot.scale.set(1, 1, 1);
+
+            controls.target.set(0, targetY, 0);
+            camera.position.set(
+              heroDist * Math.cos(elev) * Math.sin(azim),
+              targetY + heroDist * Math.sin(elev),
+              heroDist * Math.cos(elev) * Math.cos(azim)
+            );
+            controls.update();
+            camera.updateMatrixWorld(true);
             renderer.render(scene, camera);
-            return renderer.domElement.toDataURL('image/jpeg', 0.88);
+            return renderer.domElement.toDataURL('image/png', 1.0);
           } catch {
             return null;
+          } finally {
+            camera.position.copy(prevPos);
+            controls.target.copy(prevTarget);
+            controls.enableDamping = prevDamping;
+            controls.autoRotate = prevAutoRotate;
+            controls.update();
+            camGoalPos = prevGoalPos;
+            camGoalTarget = prevGoalTarget;
+            selectionRing.visible = prevRingVisible;
+            cakeRoot.scale.copy(prevCakeScale);
+            requestRender();
+          }
+        },
+        captureHeroSnapshot: async () => {
+          const prevPos = camera.position.clone();
+          const prevTarget = controls.target.clone();
+          const prevAutoRotate = controls.autoRotate;
+          const prevDamping = controls.enableDamping;
+          const prevGoalPos = camGoalPos ? camGoalPos.clone() : null;
+          const prevGoalTarget = camGoalTarget ? camGoalTarget.clone() : null;
+          const prevRingVisible = selectionRing.visible;
+          const prevCakeScale = cakeRoot.scale.clone();
+
+          try {
+            const cfg = configRef.current;
+            const tiers = getTierMetrics(cfg.tiers, cfg.weightKg);
+            const totalHeight = tiers[tiers.length - 1].yTop;
+            const minY = -1.2;
+            const maxY =
+              totalHeight +
+              (cfg.crownTopper && cfg.crownTopper !== 'none' ? 1.05 : 0.72);
+            const boxH = maxY - minY;
+            const boxW = Math.max(2.55, tiers[0].radius * 1.14) * 2;
+            const targetY = (minY + maxY) * 0.5;
+            const aspect = Math.max(0.5, camera.aspect || 1);
+            const vFov = THREE.MathUtils.degToRad(camera.fov);
+            const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+            const distV = (boxH * 0.62) / Math.tan(vFov / 2);
+            const distH = (boxW * 0.60) / Math.tan(hFov / 2);
+            const heroDist = Math.max(distV, distH);
+            const azim = THREE.MathUtils.degToRad(12);
+            const elev = THREE.MathUtils.degToRad(17);
+
+            controls.autoRotate = false;
+            controls.enableDamping = false;
+            camGoalPos = null;
+            camGoalTarget = null;
+            selectionRing.visible = false;
+            cakeRoot.scale.set(1, 1, 1);
+
+            controls.target.set(0, targetY, 0);
+            camera.position.set(
+              heroDist * Math.cos(elev) * Math.sin(azim),
+              targetY + heroDist * Math.sin(elev),
+              heroDist * Math.cos(elev) * Math.cos(azim)
+            );
+            controls.update();
+            camera.updateMatrixWorld(true);
+            renderer.render(scene, camera);
+
+            if (!isSoftwareGl && typeof requestAnimationFrame === 'function') {
+              await new Promise<void>((resolve) => {
+                requestAnimationFrame(() => {
+                  renderer.render(scene, camera);
+                  requestAnimationFrame(() => {
+                    renderer.render(scene, camera);
+                    resolve();
+                  });
+                });
+              });
+            }
+
+            if (disposed) return null;
+            return renderer.domElement.toDataURL('image/png', 1.0);
+          } catch {
+            return null;
+          } finally {
+            if (!disposed) {
+              camera.position.copy(prevPos);
+              controls.target.copy(prevTarget);
+              controls.enableDamping = prevDamping;
+              controls.autoRotate = prevAutoRotate;
+              controls.update();
+              camGoalPos = prevGoalPos;
+              camGoalTarget = prevGoalTarget;
+              selectionRing.visible = prevRingVisible;
+              cakeRoot.scale.copy(prevCakeScale);
+              requestRender();
+            }
           }
         },
         resetCamera: () => {

@@ -41,6 +41,17 @@ export function OrderCakeSpecCard({
   compact = false,
 }: OrderCakeSpecCardProps) {
   const [zoomOpen, setZoomOpen] = useState(false);
+  const blueprintSrc = spec.snapshotDataUrl || '';
+  const photoSrc =
+    (spec.aiPhotoUrl && spec.aiPhotoUrl !== blueprintSrc ? spec.aiPhotoUrl : '') ||
+    (spec.referenceImageUrl && spec.referenceImageUrl !== blueprintSrc ? spec.referenceImageUrl : '');
+  const hasDualViews = Boolean(blueprintSrc && photoSrc);
+  const [lightboxMode, setLightboxMode] = useState<'3d' | 'photo'>(photoSrc && spec.aiPhotoUrl ? 'photo' : '3d');
+  const activeThumbSrc = photoSrc && spec.aiPhotoUrl ? photoSrc : blueprintSrc || photoSrc;
+  const activeLightboxSrc =
+    hasDualViews
+      ? (lightboxMode === 'photo' ? photoSrc : blueprintSrc)
+      : (blueprintSrc || photoSrc);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfStatus, setPdfStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -98,20 +109,20 @@ export function OrderCakeSpecCard({
         } flex flex-col gap-2.5`}
       >
         <div className="flex items-start gap-2.5">
-          {(spec.snapshotDataUrl || spec.referenceImageUrl) ? (
+          {activeThumbSrc ? (
             <button
               type="button"
               onClick={() => setZoomOpen(true)}
               title="Click to inspect full cake preview"
-              className={`relative rounded-lg overflow-hidden border border-[#D7C2B9] bg-[#f6ede1] shrink-0 group cursor-pointer ${
+              className={`relative rounded-lg overflow-hidden border border-[#D7C2B9] bg-[#E2D6BF] shrink-0 group cursor-pointer ${
                 compact ? 'w-16 h-16' : 'w-20 h-20'
               }`}
             >
               <img
-                src={spec.snapshotDataUrl || spec.referenceImageUrl}
+                src={activeThumbSrc}
                 alt={spec.title}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className={`w-full h-full ${activeThumbSrc === blueprintSrc ? 'object-contain' : 'object-cover'}`}
               />
               <span className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors flex items-center justify-center">
                 <Expand className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -134,13 +145,13 @@ export function OrderCakeSpecCard({
                 <Sparkles className="w-2.5 h-2.5" />
                 {spec.lockCode}
               </span>
-              {(spec.snapshotDataUrl || spec.referenceImageUrl) && (
+              {activeThumbSrc && (
                 <button
                   type="button"
                   onClick={() => setZoomOpen(true)}
                   className="text-[10.5px] font-semibold text-[#A5374F] hover:underline cursor-pointer"
                 >
-                  View Preview
+                  {hasDualViews ? 'View 3D & Photo' : 'View Preview'}
                 </button>
               )}
             </div>
@@ -303,7 +314,7 @@ export function OrderCakeSpecCard({
 
       {/* Full-Resolution Photo Lightbox for Kitchen Chefs */}
       {zoomOpen &&
-        spec.referenceImageUrl &&
+        activeLightboxSrc &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -317,9 +328,9 @@ export function OrderCakeSpecCard({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-white overflow-hidden shadow-2xl border border-[#D7C2B9]"
             >
-              <div className="relative h-[52vh] max-h-[480px] bg-[#F9F3EB] shrink-0">
+              <div className="relative h-[52vh] max-h-[480px] bg-[#E2D6BF] shrink-0">
                 <img
-                  src={spec.snapshotDataUrl || spec.referenceImageUrl}
+                  src={activeLightboxSrc}
                   alt={spec.title}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain"
@@ -327,6 +338,32 @@ export function OrderCakeSpecCard({
                 <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-black/75 text-white font-mono text-xs font-bold">
                   {spec.lockCode}
                 </span>
+                {hasDualViews && (
+                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#2C150D]/90 border border-[#C98A1A]/50 shadow-md">
+                    <button
+                      type="button"
+                      onClick={() => setLightboxMode('3d')}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                        lightboxMode === '3d'
+                          ? 'bg-[#D4AF37] text-[#231207]'
+                          : 'text-[#F5E7CE] hover:text-white'
+                      }`}
+                    >
+                      45° 3D View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLightboxMode('photo')}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                        lightboxMode === 'photo'
+                          ? 'bg-[#D4AF37] text-[#231207]'
+                          : 'text-[#F5E7CE] hover:text-white'
+                      }`}
+                    >
+                      {spec.aiPhotoUrl ? 'Real Photo' : 'Ref Photo'}
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setZoomOpen(false)}

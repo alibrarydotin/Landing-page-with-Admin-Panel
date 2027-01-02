@@ -65,6 +65,7 @@ interface LoadedImageResult {
   dataUrl: string;
   width: number;
   height: number;
+  format: 'PNG' | 'JPEG';
 }
 
 async function loadCircularLogoForPdf(logoSrc: string): Promise<string | null> {
@@ -145,16 +146,18 @@ async function loadCircularLogoForPdf(logoSrc: string): Promise<string | null> {
   });
 }
 
-async function convertBlobToJpegDataUrl(blob: Blob): Promise<LoadedImageResult | null> {
+async function convertBlobToPdfImage(blob: Blob, preferPng: boolean): Promise<LoadedImageResult | null> {
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
       try {
-        const maxDim = 1500;
-        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-        const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-        const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+        const natW = img.naturalWidth || 1;
+        const natH = img.naturalHeight || 1;
+        const maxDim = preferPng ? 1800 : 1500;
+        const scale = Math.min(1, maxDim / Math.max(natW, natH));
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
@@ -167,9 +170,11 @@ async function convertBlobToJpegDataUrl(blob: Blob): Promise<LoadedImageResult |
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+        const dataUrl = preferPng
+          ? canvas.toDataURL('image/png')
+          : canvas.toDataURL('image/jpeg', 0.95);
         URL.revokeObjectURL(objectUrl);
-        resolve({ dataUrl, width: w, height: h });
+        resolve({ dataUrl, width: w, height: h, format: preferPng ? 'PNG' : 'JPEG' });
       } catch {
         URL.revokeObjectURL(objectUrl);
         resolve(null);
@@ -187,11 +192,49 @@ async function loadImageForPdf(url: string | undefined): Promise<LoadedImageResu
   const src = (url || '').trim();
   if (!src) return null;
 
+  const isDataPng = src.startsWith('data:image/png');
+
+  // Fast path: preserve data:image/png directly without re-encoding unless huge
+  if (isDataPng) {
+    const direct = await new Promise<LoadedImageResult | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const natW = img.naturalWidth || 1;
+        const natH = img.naturalHeight || 1;
+        if (Math.max(natW, natH) <= 1800) {
+          resolve({ dataUrl: src, width: natW, height: natH, format: 'PNG' });
+          return;
+        }
+        try {
+          const scale = 1800 / Math.max(natW, natH);
+          const w = Math.max(1, Math.round(natW * scale));
+          const h = Math.max(1, Math.round(natH * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve({ dataUrl: src, width: natW, height: natH, format: 'PNG' });
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve({ dataUrl: canvas.toDataURL('image/png'), width: w, height: h, format: 'PNG' });
+        } catch {
+          resolve({ dataUrl: src, width: natW, height: natH, format: 'PNG' });
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+    if (direct) return direct;
+  }
+
   try {
     const res = await fetch(src, { mode: src.startsWith('data:') ? 'same-origin' : 'cors' });
     if (res.ok) {
       const blob = await res.blob();
-      const converted = await convertBlobToJpegDataUrl(blob);
+      const preferPng = blob.type === 'image/png' || isDataPng;
+      const converted = await convertBlobToPdfImage(blob, preferPng);
       if (converted) return converted;
     }
   } catch {
@@ -203,10 +246,12 @@ async function loadImageForPdf(url: string | undefined): Promise<LoadedImageResu
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const maxDim = 1500;
-        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-        const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-        const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+        const natW = img.naturalWidth || 1;
+        const natH = img.naturalHeight || 1;
+        const maxDim = isDataPng ? 1800 : 1500;
+        const scale = Math.min(1, maxDim / Math.max(natW, natH));
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
@@ -218,7 +263,12 @@ async function loadImageForPdf(url: string | undefined): Promise<LoadedImageResu
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        resolve({ dataUrl: canvas.toDataURL('image/jpeg', 0.94), width: w, height: h });
+        resolve({
+          dataUrl: isDataPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.95),
+          width: w,
+          height: h,
+          format: isDataPng ? 'PNG' : 'JPEG',
+        });
       } catch {
         resolve(null);
       }
@@ -569,10 +619,24 @@ export async function downloadCakeSpecA4Pdf(
       .join('  |  ') || '100% Pure Veg Eggless Artisanal Patisserie';
 
   const logoSrc = resolveSlotLogoSrc(settings?.theme, 'pdfReports');
-  const [logoPng, loadedPhoto] = await Promise.all([
+  const blueprintSrc = (spec.snapshotDataUrl || '').trim();
+  const explicitAiPhotoSrc = (spec.aiPhotoUrl || '').trim();
+  const legacyRefSrc = (spec.referenceImageUrl || '').trim();
+  const secondarySrc =
+    explicitAiPhotoSrc && explicitAiPhotoSrc !== blueprintSrc
+      ? explicitAiPhotoSrc
+      : legacyRefSrc && legacyRefSrc !== blueprintSrc
+        ? legacyRefSrc
+        : '';
+
+  const [logoPng, loadedBlueprint, rawSecondary] = await Promise.all([
     loadCircularLogoForPdf(logoSrc),
-    loadImageForPdf(spec.referenceImageUrl),
+    loadImageForPdf(blueprintSrc),
+    loadImageForPdf(secondarySrc),
   ]);
+  const loadedSecondary =
+    rawSecondary && rawSecondary.dataUrl !== loadedBlueprint?.dataUrl ? rawSecondary : null;
+  const anyPhotoEmbedded = Boolean(loadedBlueprint || loadedSecondary);
 
   const orderIdLabel = order?.id ? (order.id.startsWith('#') ? order.id : `#${order.id}`) : spec.lockCode;
   const genStr = new Date().toLocaleString('en-IN', {
@@ -713,60 +777,131 @@ export async function downloadCakeSpecA4Pdf(
   const rightColW = contentW - photoColW - heroGap; // 81mm
   const rightColX = m + photoColW + heroGap;
 
-  // Left: LARGE Reference Photo
-  doc.setFillColor(...PALETTE.white);
-  doc.setDrawColor(...PALETTE.border);
-  doc.setLineWidth(0.35);
-  doc.roundedRect(m, y, photoColW, heroH, 2.8, 2.8, 'FD');
+  // Left: Crisp 45° Hero 3D Studio Blueprint AND/OR Real Bakery Photo (side-by-side when both exist)
+  const drawContainedImageCard = (
+    cardX: number,
+    cardY: number,
+    cardW: number,
+    cardH: number,
+    titleText: string,
+    badgeText: string,
+    imgData: LoadedImageResult | null,
+    bgRgb: Rgb,
+    fallbackLine1: string,
+    fallbackLine2?: string
+  ) => {
+    doc.setFillColor(...PALETTE.white);
+    doc.setDrawColor(...PALETTE.border);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(cardX, cardY, cardW, cardH, 2.8, 2.8, 'FD');
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.6);
-  doc.setTextColor(...PALETTE.chocolate);
-  doc.text('CUSTOMER REFERENCE PHOTO', m + 3.5, y + 4.8);
-  if (spec.referenceImageUrl) {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(5.9);
-    doc.setTextColor(...PALETTE.green);
-    doc.text(loadedPhoto ? 'HIGH-RES EMBEDDED' : 'URL ATTACHED', m + photoColW - 3.5, y + 4.8, {
-      align: 'right',
-    });
-  }
-
-  const imgBoxX = m + 2.5;
-  const imgBoxY = y + 6.5;
-  const imgBoxW = photoColW - 5;
-  const imgBoxH = heroH - 8.8;
-
-  doc.setFillColor(...PALETTE.cream);
-  doc.roundedRect(imgBoxX, imgBoxY, imgBoxW, imgBoxH, 2, 2, 'F');
-
-  if (loadedPhoto) {
-    const ratio = Math.min(imgBoxW / loadedPhoto.width, imgBoxH / loadedPhoto.height);
-    const drawW = loadedPhoto.width * ratio;
-    const drawH = loadedPhoto.height * ratio;
-    const dx = imgBoxX + (imgBoxW - drawW) / 2;
-    const dy = imgBoxY + (imgBoxH - drawH) / 2;
-    doc.addImage(loadedPhoto.dataUrl, 'JPEG', dx, dy, drawW, drawH);
-    doc.setDrawColor(...PALETTE.softBorder);
-    doc.setLineWidth(0.25);
-    doc.rect(dx, dy, drawW, drawH, 'S');
-  } else {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.2);
-    doc.setTextColor(...PALETTE.muted);
-    doc.text(
-      spec.referenceImageUrl ? 'External photo blocked by CORS' : 'No reference photo uploaded',
-      imgBoxX + imgBoxW / 2,
-      imgBoxY + imgBoxH / 2 - 2,
-      { align: 'center' }
-    );
-    if (spec.referenceImageUrl) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.2);
-      doc.text('Open OMS Order Details to inspect original image', imgBoxX + imgBoxW / 2, imgBoxY + imgBoxH / 2 + 3.2, {
-        align: 'center',
-      });
+    doc.setFontSize(cardW < 60 ? 5.6 : 6.6);
+    doc.setTextColor(...PALETTE.chocolate);
+    doc.text(titleText, cardX + 2.8, cardY + 4.7);
+    if (badgeText) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(cardW < 60 ? 5.0 : 5.9);
+      doc.setTextColor(...PALETTE.green);
+      doc.text(badgeText, cardX + cardW - 2.8, cardY + 4.7, { align: 'right' });
     }
+
+    const boxX = cardX + 2.2;
+    const boxY = cardY + 6.4;
+    const boxW = cardW - 4.4;
+    const boxH = cardH - 8.6;
+
+    doc.setFillColor(...bgRgb);
+    doc.roundedRect(boxX, boxY, boxW, boxH, 2, 2, 'F');
+
+    if (imgData) {
+      const ratio = Math.min(boxW / imgData.width, boxH / imgData.height);
+      const drawW = imgData.width * ratio;
+      const drawH = imgData.height * ratio;
+      const dx = boxX + (boxW - drawW) / 2;
+      const dy = boxY + (boxH - drawH) / 2;
+      doc.addImage(imgData.dataUrl, imgData.format, dx, dy, drawW, drawH);
+      doc.setDrawColor(...PALETTE.softBorder);
+      doc.setLineWidth(0.22);
+      doc.rect(dx, dy, drawW, drawH, 'S');
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(cardW < 60 ? 6.5 : 8.2);
+      doc.setTextColor(...PALETTE.muted);
+      doc.text(fallbackLine1, boxX + boxW / 2, boxY + boxH / 2 - 2, { align: 'center' });
+      if (fallbackLine2) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(cardW < 60 ? 5.2 : 6.2);
+        doc.text(fallbackLine2, boxX + boxW / 2, boxY + boxH / 2 + 3.2, { align: 'center' });
+      }
+    }
+  };
+
+  if (loadedBlueprint && loadedSecondary) {
+    const dualGap = 3;
+    const cardW = (photoColW - dualGap) / 2;
+    const isAi = Boolean(explicitAiPhotoSrc && explicitAiPhotoSrc !== blueprintSrc);
+    drawContainedImageCard(
+      m,
+      y,
+      cardW,
+      heroH,
+      '45° 3D BLUEPRINT',
+      'HERO',
+      loadedBlueprint,
+      [226, 214, 191] as Rgb,
+      '3D Blueprint unavailable'
+    );
+    drawContainedImageCard(
+      m + cardW + dualGap,
+      y,
+      cardW,
+      heroH,
+      isAi ? 'REAL BAKERY PHOTO' : 'REFERENCE PHOTO',
+      isAi ? 'AI PHOTO' : 'REF',
+      loadedSecondary,
+      PALETTE.cream,
+      'Photo blocked by CORS'
+    );
+  } else if (loadedBlueprint) {
+    drawContainedImageCard(
+      m,
+      y,
+      photoColW,
+      heroH,
+      '45° 3D STUDIO BLUEPRINT',
+      'HIGH-RES PNG',
+      loadedBlueprint,
+      [226, 214, 191] as Rgb,
+      '3D Blueprint unavailable'
+    );
+  } else if (loadedSecondary) {
+    const isAi = Boolean(explicitAiPhotoSrc && explicitAiPhotoSrc !== blueprintSrc);
+    drawContainedImageCard(
+      m,
+      y,
+      photoColW,
+      heroH,
+      isAi ? 'AI REAL BAKERY PHOTO' : 'CUSTOMER REFERENCE PHOTO',
+      'HIGH-RES EMBEDDED',
+      loadedSecondary,
+      PALETTE.cream,
+      'Photo unavailable'
+    );
+  } else {
+    const hasUnloadedUrl = Boolean(blueprintSrc || secondarySrc);
+    drawContainedImageCard(
+      m,
+      y,
+      photoColW,
+      heroH,
+      'CAKE DESIGN PREVIEW',
+      hasUnloadedUrl ? 'URL ATTACHED' : '',
+      null,
+      PALETTE.cream,
+      hasUnloadedUrl ? 'External photo blocked by CORS' : 'No reference photo uploaded',
+      hasUnloadedUrl ? 'Open OMS Order Details to inspect original image' : undefined
+    );
   }
 
   // Right Top: Vector Blueprint
@@ -1139,7 +1274,7 @@ export async function downloadCakeSpecA4Pdf(
       : `OneMoreScoop-Cake-${cleanCode || cleanOrder}-A4.pdf`;
 
   doc.save(fileName);
-  return { ok: true, photoEmbedded: Boolean(loadedPhoto), fileName, pages: totalPages };
+  return { ok: true, photoEmbedded: anyPhotoEmbedded, fileName, pages: totalPages };
 }
 
 /**

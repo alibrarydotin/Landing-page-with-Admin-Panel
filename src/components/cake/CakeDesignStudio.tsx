@@ -781,8 +781,10 @@ export function CakeDesignStudio({
   const [aiRenderError, setAiRenderError] = useState<string | null>(null);
   const [aiRenderDataUrl, setAiRenderDataUrl] = useState('');
   const [aiRenderCloudUrl, setAiRenderCloudUrl] = useState('');
+  const [aiRenderIsRealPhoto, setAiRenderIsRealPhoto] = useState(false);
   const [aiRenderSummary, setAiRenderSummary] = useState('');
   const [aiRenderLightbox, setAiRenderLightbox] = useState(false);
+  const [lockingBusy, setLockingBusy] = useState(false);
   const renderAbortRef = useRef<AbortController | null>(null);
 
   const [dietaryPreference, setDietaryPreference] = useState('100% Pure Veg · Eggless');
@@ -1603,6 +1605,7 @@ export function CakeDesignStudio({
       }
 
       setAiRenderDataUrl(json.imageDataUrl);
+      setAiRenderIsRealPhoto(true);
       setAiRenderSummary(json.summary || `${tiers}-Tier ${shape} · ${weightKg} kg`);
       setStageViewMode('photo');
       setShowDragHint(false);
@@ -1637,8 +1640,9 @@ export function CakeDesignStudio({
     }
   };
 
-  // Capture crisp 3D snapshot (or prefer rendered real studio photo!) & lock / push to Cart or Admin Desk
-  const handleAddToCartOrLock = () => {
+  // Always snap to centered 45° Hero View for crisp 3D PNG blueprint, plus preserve Real AI Bakery Photo separately
+  const handleAddToCartOrLock = async () => {
+    if (lockingBusy) return;
     if (mode === 'admin') {
       const digits = guestPhone.replace(/\D/g, '');
       if (guestName.trim().length < 2 || digits.length < 10) {
@@ -1648,11 +1652,19 @@ export function CakeDesignStudio({
       }
     }
 
-    const approvedStudioPhoto = aiRenderCloudUrl || aiRenderDataUrl || '';
-    const snapshot =
-      (stageViewMode === 'photo' && approvedStudioPhoto)
-        ? approvedStudioPhoto
-        : stageRef.current?.captureSnapshot() || approvedStudioPhoto || undefined;
+    setLockingBusy(true);
+    let hero3DSnapshot: string | undefined;
+    try {
+      hero3DSnapshot =
+        (await stageRef.current?.captureHeroSnapshot()) ||
+        stageRef.current?.captureSnapshot() ||
+        undefined;
+    } finally {
+      setLockingBusy(false);
+    }
+
+    const realAiPhoto = aiRenderIsRealPhoto ? (aiRenderCloudUrl || aiRenderDataUrl || '') : '';
+    const snapshot = hero3DSnapshot || realAiPhoto || undefined;
     const codeSuffix = String(Math.floor(1000 + Math.random() * 9000));
     const lockCode = `#OMS-CAKE-${codeSuffix}`;
     const baseMat = selectedMaterials.find((m) => m.category === 'base');
@@ -1720,11 +1732,12 @@ export function CakeDesignStudio({
       garnishScatter: placedToppings.length > 0 ? 'Edible Petals' : 'None',
       inscriptionText: inscriptionText.trim() || 'Happy Birthday!',
       inscriptionStyle,
-      referenceImageUrl: aiRenderCloudUrl || referenceImageUrl.trim() || aiRenderDataUrl || snapshot || '',
+      referenceImageUrl: realAiPhoto || referenceImageUrl.trim() || hero3DSnapshot || '',
       referenceImageName:
         referenceImageName ||
-        (approvedStudioPhoto ? `studio-cake-${codeSuffix}.jpg` : snapshot ? `3d-cake-${codeSuffix}.jpg` : undefined),
-      snapshotDataUrl: approvedStudioPhoto || snapshot,
+        (realAiPhoto ? `studio-cake-${codeSuffix}.jpg` : hero3DSnapshot ? `3d-cake-${codeSuffix}.png` : undefined),
+      snapshotDataUrl: snapshot,
+      aiPhotoUrl: realAiPhoto || undefined,
       toppings3D: placedToppings.map((t) => ({
         id: t.kind,
         label: t.label,
@@ -1988,16 +2001,21 @@ export function CakeDesignStudio({
                 <button
                   type="button"
                   onClick={() => {
-                    const snap = stageRef.current?.captureSnapshot();
-                    if (snap) {
-                      setAiRenderCloudUrl('');
-                      setAiRenderDataUrl(snap);
-                      setAiRenderSummary(`${tiers}-Tier ${shape} · ${weightKg} kg (3D Studio Capture)`);
-                      setReferenceImageUrl(snap);
-                      setStageViewMode('photo');
-                      setAiRenderError(null);
-                      onNotify?.('Captured 3D studio snapshot for your order preview!');
-                    }
+                    void (async () => {
+                      const snap =
+                        (await stageRef.current?.captureHeroSnapshot()) ||
+                        stageRef.current?.captureSnapshot();
+                      if (snap) {
+                        setAiRenderCloudUrl('');
+                        setAiRenderIsRealPhoto(false);
+                        setAiRenderDataUrl(snap);
+                        setAiRenderSummary(`${tiers}-Tier ${shape} · ${weightKg} kg (3D Studio Capture)`);
+                        setReferenceImageUrl(snap);
+                        setStageViewMode('photo');
+                        setAiRenderError(null);
+                        onNotify?.('Captured 45° Hero 3D studio snapshot for your order preview!');
+                      }
+                    })();
                   }}
                   className="px-2.5 py-1 rounded-full bg-gradient-to-r from-[#D4AF37] to-[#E8C868] text-[#231207] text-[10.5px] font-bold cursor-pointer whitespace-nowrap"
                 >
@@ -2134,7 +2152,7 @@ export function CakeDesignStudio({
         {/* === GAME-STYLE 5-TAB TOOL DOCK === */}
         <section
           aria-label="Cake customization studio tools"
-          className="flex-1 min-h-0 flex flex-col bg-[#FFFDF9] overflow-hidden"
+          className="w-full min-w-0 flex-1 min-h-0 flex flex-col bg-[#FFFDF9] overflow-hidden"
         >
           {/* Compact Desktop Dock Header */}
           <div className="hidden md:flex items-center justify-between px-4 py-2.5 border-b border-[#EADDCB] bg-[#FAF5EE]">
@@ -3523,31 +3541,32 @@ export function CakeDesignStudio({
           </div>
 
           {/* STICKY BOTTOM ACTION BAR (Always Visible) */}
-          <div className="shrink-0 px-3.5 py-2.5 border-t border-[#DECBB8] bg-[#2C150D] text-[#FAF5EE] flex items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <div className="flex items-baseline gap-2">
-                <span className="text-base sm:text-lg font-bold font-mono tabular-nums text-[#FBE6B4]">
+          <div className="w-full shrink-0 box-border px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-[#DECBB8]/40 bg-[#2C150D] text-[#FAF5EE] flex items-center justify-between gap-3">
+            <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5 leading-tight">
+              <div className="flex items-baseline gap-2 min-w-0">
+                <span className="text-base sm:text-lg font-bold font-mono tabular-nums text-[#FBE6B4] leading-tight shrink-0">
                   ₹{estimatedTotal.toLocaleString('en-IN')}
                 </span>
-                <span className="text-[11px] text-[#E6D4C0] truncate">
+                <span className="text-[11px] text-[#E6D4C0] leading-tight truncate">
                   {placedToppings.length > 0 ? `${placedToppings.length} garnishes` : '100% eggless'}
                 </span>
               </div>
-              <p className="text-[11px] text-[#D8C2AE] truncate">{summaryLine}</p>
+              <p className="text-[11px] text-[#D8C2AE] leading-tight truncate">{summaryLine}</p>
             </div>
             <button
               type="button"
-              onClick={handleAddToCartOrLock}
-              className="shrink-0 min-h-[42px] px-4 md:px-5 rounded-xl bg-gradient-to-r from-[#D8A133] to-[#C98A1A] text-[#2C150D] text-xs md:text-sm font-bold flex items-center gap-1.5 shadow-lg active:scale-[0.97] transition-transform cursor-pointer whitespace-nowrap"
+              disabled={lockingBusy}
+              onClick={() => void handleAddToCartOrLock()}
+              className="shrink-0 px-4 md:px-5 py-2.5 rounded-full bg-gradient-to-r from-[#D8A133] to-[#C98A1A] disabled:opacity-75 text-[#2C150D] text-xs md:text-sm font-bold leading-none inline-flex items-center justify-center gap-1.5 shadow-lg active:scale-[0.97] transition-transform cursor-pointer whitespace-nowrap"
             >
               {mode === 'admin' ? (
                 <>
                   <Lock className="w-4 h-4 shrink-0" />
-                  <span>Lock &amp; Send</span>
+                  <span>{lockingBusy ? 'Capturing...' : 'Lock & Send'}</span>
                 </>
               ) : (
                 <>
-                  <span>Add to Cart</span>
+                  <span>{lockingBusy ? 'Capturing...' : 'Add to Cart'}</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </>
               )}
