@@ -2277,11 +2277,6 @@ export function CakeDesignStudio({
               </div>
             )}
 
-            {!isStoreOpen && (
-              <span className="self-start px-2.5 py-0.5 rounded-full bg-[#2C150D] text-[#F5D8A8] text-[10px] font-medium">
-                Pre-order · Opens {storeClosedReopenLabel || 'tomorrow'}
-              </span>
-            )}
           </div>
 
           {/* Top-Right Compact Stage Controls + Prominent Gold "Render Real Photo" Button + Mobile Circular Cart Icon */}

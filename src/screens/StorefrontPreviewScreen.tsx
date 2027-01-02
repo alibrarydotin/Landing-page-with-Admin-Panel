@@ -1473,7 +1473,7 @@ export function StorefrontPreviewScreen({
 
       <main className={`flex-1 flex flex-col ${activeRoute === 'cake-studio' && isPublic ? 'min-h-0 overflow-hidden' : ''}`}>
         {!storefrontOutletStatus.status.isOpen &&
-          ['home', 'menu', 'cake-studio', 'gifts-decor', 'top-picks', 'offers'].includes(
+          ['home', 'menu', 'gifts-decor', 'top-picks', 'offers'].includes(
             activeRoute
           ) && (
             <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5">
