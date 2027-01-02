@@ -27,6 +27,7 @@ import {
   RotateCcw,
   RotateCw,
   Scissors,
+  ShoppingBag,
   Sparkles,
   Trash2,
   Undo2,
@@ -2121,13 +2122,13 @@ export function CakeDesignStudio({
       />
 
       {/* SPLIT-SCREEN STUDIO WORKSPACE:
-          Mobile (<768px): Top 42% sticky 3D stage + Bottom 58% game dock
+          Mobile (<768px): Top 48vh (min 340px) sticky 3D stage + Bottom game dock
           Desktop (>=768px): Left expansive 3D stage + Right 5-tab tool console */}
       <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,1.28fr)_minmax(390px,468px)] overflow-hidden">
         {/* === 360° LIVE 3D CAKE STAGE === */}
         <section
           aria-label="360 degree live 3D cake stage"
-          className="relative h-[42%] md:h-full w-full shrink-0 bg-[#E2D6BF] border-b md:border-b-0 md:border-r border-[#C9B79B] overflow-hidden"
+          className="relative h-[48vh] min-h-[340px] max-h-[54vh] md:h-full md:min-h-0 md:max-h-none w-full shrink-0 bg-[#E2D6BF] border-b md:border-b-0 md:border-r border-[#C9B79B] overflow-hidden"
         >
           <Cake3DStage
             ref={stageRef}
@@ -2274,27 +2275,6 @@ export function CakeDesignStudio({
               </div>
             )}
 
-            {activeLuxuryTheme && !activeSignatureBase && (
-              <div className="pointer-events-auto inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-full bg-[#2C150D]/95 border border-[#C98A1A]/75 shadow-md max-w-full">
-                <Sparkles className="w-3 h-3 text-[#F6D379] shrink-0" aria-hidden="true" />
-                <span className="text-[10.5px] font-bold text-[#FFF6E5] truncate">
-                  {activeLuxuryTheme.name}
-                </span>
-                <span className="text-[9.5px] font-mono font-semibold text-[#E8C574] bg-[#462417] px-1.5 py-0.5 rounded-full shrink-0 tabular-nums">
-                  {activeLuxuryTheme.position}/{activeLuxuryTheme.total}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleSurpriseMe}
-                  title="Shuffle next luxury theme"
-                  aria-label="Shuffle next luxury theme"
-                  className="p-1 rounded-full bg-[#C98A1A]/25 hover:bg-[#C98A1A]/45 text-[#F6D379] shrink-0 cursor-pointer active:scale-90 transition-transform"
-                >
-                  <Dices className="w-3 h-3" />
-                </button>
-              </div>
-            )}
-
             {!isStoreOpen && (
               <span className="self-start px-2.5 py-0.5 rounded-full bg-[#2C150D] text-[#F5D8A8] text-[10px] font-medium">
                 Pre-order · Opens {storeClosedReopenLabel || 'tomorrow'}
@@ -2302,70 +2282,103 @@ export function CakeDesignStudio({
             )}
           </div>
 
-          {/* Top-Right Compact Stage Controls + Prominent Gold "Render Real Photo" Button */}
-          <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={aiRenderBusy}
-              onClick={() => void handleRenderRealPhoto()}
-              title="Generate a real DSLR bakery studio photograph of your exact custom cake"
-              aria-label={aiRenderDataUrl ? 'Re-render Real Studio Photo' : 'Render Real Photo'}
-              className="h-9 px-3 sm:px-3.5 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#E8C868] to-[#B8860B] hover:brightness-105 disabled:opacity-65 text-[#231207] border border-[#8E6507]/50 shadow-md inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {aiRenderBusy ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              ) : aiRenderDataUrl ? (
-                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          {/* Top-Right Compact Stage Controls + Prominent Gold "Render Real Photo" Button + Mobile Circular Cart Icon */}
+          <div className="absolute top-3 right-3 z-10 flex flex-col items-end gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={aiRenderBusy}
+                onClick={() => void handleRenderRealPhoto()}
+                title="Generate a real DSLR bakery studio photograph of your exact custom cake"
+                aria-label={aiRenderDataUrl ? 'Re-render Real Studio Photo' : 'Render Real Photo'}
+                className="h-9 px-3 sm:px-3.5 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#E8C868] to-[#B8860B] hover:brightness-105 disabled:opacity-65 text-[#231207] border border-[#8E6507]/50 shadow-md inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {aiRenderBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : aiRenderDataUrl ? (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden xs:inline sm:inline">
+                  {aiRenderDataUrl ? 'Re-render Photo' : 'Render Real Photo'}
+                </span>
+                <span className="inline xs:hidden sm:hidden">
+                  {aiRenderDataUrl ? 'Re-render' : 'Real Photo'}
+                </span>
+              </button>
+              {stageViewMode === '3d' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => stageRef.current?.zoomBy(-0.75)}
+                    title="Zoom in"
+                    aria-label="Zoom in"
+                    className="hidden sm:flex w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stageRef.current?.zoomBy(0.75)}
+                    title="Zoom out"
+                    aria-label="Zoom out"
+                    className="hidden sm:flex w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutoRotate((prev) => !prev)}
+                    title={autoRotate ? 'Pause turntable' : 'Spin turntable'}
+                    aria-label={autoRotate ? 'Pause turntable' : 'Spin turntable'}
+                    className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                  >
+                    {autoRotate ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stageRef.current?.resetCamera()}
+                    title="Reset view"
+                    aria-label="Reset view"
+                    className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
-              <span className="hidden xs:inline sm:inline">
-                {aiRenderDataUrl ? 'Re-render Photo' : 'Render Real Photo'}
+            </div>
+
+            {/* Mobile-only compact circular Add to Cart / Lock & Send button directly below Reset View */}
+            <div className="flex md:hidden flex-col items-center gap-0.5">
+              <button
+                type="button"
+                disabled={lockingBusy}
+                onClick={() => void handleAddToCartOrLock()}
+                title={mode === 'admin' ? 'Lock & Send Design' : 'Add Custom Cake to Cart'}
+                aria-label={mode === 'admin' ? 'Lock and send custom cake design' : 'Add custom cake to cart'}
+                className="relative w-10 h-10 rounded-full bg-[#2C150D] text-[#F5D076] border border-[#D4AF37]/60 shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-65"
+              >
+                {lockingBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#F5D076]" />
+                ) : mode === 'admin' ? (
+                  <Lock className="w-4 h-4 text-[#F5D076]" />
+                ) : (
+                  <>
+                    <ShoppingBag className="w-[18px] h-[18px] text-[#F5D076]" strokeWidth={2.1} />
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#D4AF37] text-[#2C150D] border border-[#2C150D] flex items-center justify-center shadow-sm"
+                    >
+                      <Plus className="w-2.5 h-2.5" strokeWidth={3} />
+                    </span>
+                  </>
+                )}
+              </button>
+              <span className="text-[9px] font-bold tracking-wide text-[#2C150D] bg-white/90 px-1.5 py-0.5 rounded-full shadow-sm leading-none pointer-events-none">
+                {lockingBusy ? '...' : mode === 'admin' ? 'Lock' : 'Cart'}
               </span>
-              <span className="inline xs:hidden sm:hidden">
-                {aiRenderDataUrl ? 'Re-render' : 'Real Photo'}
-              </span>
-            </button>
-            {stageViewMode === '3d' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => stageRef.current?.zoomBy(-0.75)}
-                  title="Zoom in"
-                  aria-label="Zoom in"
-                  className="hidden sm:flex w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stageRef.current?.zoomBy(0.75)}
-                  title="Zoom out"
-                  aria-label="Zoom out"
-                  className="hidden sm:flex w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAutoRotate((prev) => !prev)}
-                  title={autoRotate ? 'Pause turntable' : 'Spin turntable'}
-                  aria-label={autoRotate ? 'Pause turntable' : 'Spin turntable'}
-                  className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
-                >
-                  {autoRotate ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stageRef.current?.resetCamera()}
-                  title="Reset view"
-                  aria-label="Reset view"
-                  className="w-9 h-9 rounded-full bg-white/95 border border-[#DECBB8] text-[#2C150D] flex items-center justify-center shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
+            </div>
           </div>
 
           {/* Inline Notice Banner if AI Render hits quota or fails */}
@@ -2443,10 +2456,29 @@ export function CakeDesignStudio({
                 Tap cake · {activeBrushMeta.shortLabel} ({brushSize})
               </span>
             </div>
+          ) : activeLuxuryTheme && !activeSignatureBase ? (
+            <div className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10 inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 rounded-full bg-[#2C150D]/95 border border-[#C98A1A]/75 shadow-md max-w-[calc(100%-128px)] sm:max-w-[235px] lg:max-w-[280px]">
+              <Sparkles className="w-3 h-3 text-[#F6D379] shrink-0" aria-hidden="true" />
+              <span className="text-[11px] font-bold text-[#FFF6E5] leading-none truncate">
+                {activeLuxuryTheme.name}
+              </span>
+              <span className="text-[10px] font-mono font-semibold text-[#E8C574] bg-[#462417] px-1.5 py-0.5 rounded-full shrink-0 leading-none tabular-nums">
+                {activeLuxuryTheme.position}/{activeLuxuryTheme.total}
+              </span>
+              <button
+                type="button"
+                onClick={handleSurpriseMe}
+                title="Shuffle next luxury theme"
+                aria-label="Shuffle next luxury theme"
+                className="p-0.5 rounded-full bg-[#C98A1A]/25 hover:bg-[#C98A1A]/45 text-[#F6D379] shrink-0 cursor-pointer active:scale-90 transition-transform"
+              >
+                <Dices className="w-3 h-3" />
+              </button>
+            </div>
           ) : (
             showDragHint && (
               <div className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10 pointer-events-none">
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2C150D]/85 text-[#F5D8A8] text-[11px] font-medium">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#2C150D]/85 text-[#F5D8A8] text-[11px] font-medium leading-none">
                   <RotateCcw className="w-3 h-3" />
                   360° Drag
                 </span>
@@ -2714,7 +2746,7 @@ export function CakeDesignStudio({
           )}
 
           {/* Scrollable Active Tab Content */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3 overscroll-contain">
+          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:pb-3 space-y-3 overscroll-contain">
             {/* Quick Mobile Actions Bar: Surprise Me + Camera Angles + Presets / Saved */}
             <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               <button
@@ -4001,8 +4033,8 @@ export function CakeDesignStudio({
             )}
           </div>
 
-          {/* STICKY BOTTOM ACTION BAR (Always Visible) */}
-          <div className="w-full shrink-0 box-border px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-[#DECBB8]/40 bg-[#2C150D] text-[#FAF5EE] flex items-center justify-between gap-3">
+          {/* STICKY BOTTOM ACTION BAR (Desktop only; mobile uses sleek circular Cart icon in top-right stage) */}
+          <div className="hidden md:flex w-full shrink-0 box-border px-4 py-3 border-t border-[#DECBB8]/40 bg-[#2C150D] text-[#FAF5EE] items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => setShowPriceBreakdown(true)}

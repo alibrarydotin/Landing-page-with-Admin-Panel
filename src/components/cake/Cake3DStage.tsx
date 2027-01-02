@@ -305,10 +305,10 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         container.clientWidth / Math.max(1, container.clientHeight) < 1.38;
       const defaultCamPos = new THREE.Vector3(
         isInitialCompact ? 0.45 : 0.55,
-        isInitialCompact ? 3.1 : 3.35,
-        isInitialCompact ? 9.85 : 8.05
+        isInitialCompact ? 3.25 : 3.35,
+        isInitialCompact ? 10.65 : 8.05
       );
-      const defaultTarget = new THREE.Vector3(0, isInitialCompact ? 0.88 : 0.96, 0);
+      const defaultTarget = new THREE.Vector3(0, isInitialCompact ? 1.12 : 1.08, 0);
       camera.position.copy(defaultCamPos);
 
       const controls = new OrbitControls(camera, renderer.domElement);
@@ -1429,8 +1429,8 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         }
 
         const totalHeight = tiers[tiers.length - 1].yTop;
-        // Center vertically between pedestal stand foot (-1.16) and top rose crown (+~0.68)
-        defaultTarget.set(0, Math.max(0.45, (totalHeight - 0.55) * 0.46), 0);
+        // Center vertically between pedestal stand foot (-1.16) and top crown topper / roses
+        defaultTarget.set(0, Math.max(0.48, totalHeight * 0.44), 0);
         if (camGoalTarget) camGoalTarget.copy(defaultTarget);
         if (!userHasInteracted) {
           controls.target.copy(defaultTarget);
@@ -2190,14 +2190,14 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         const aspect = w / h;
         const isCompact = w < 680 || aspect < 1.38;
         camera.aspect = aspect;
-        camera.fov = isCompact ? 41 : 33;
+        camera.fov = isCompact ? 40 : 33;
         camera.updateProjectionMatrix();
 
-        // Pull default camera back cleanly on mobile so the full 3-tier cake + antique-brass stand fit inside top 42% frame
+        // Pull default camera back cleanly on mobile so the full 3-tier cake crown + antique-brass stand have balanced top/bottom margin
         defaultCamPos.set(
           isCompact ? 0.45 : 0.55,
-          isCompact ? 3.1 : 3.35,
-          isCompact ? 9.85 : 8.05
+          isCompact ? 3.25 : 3.35,
+          isCompact ? 10.65 : 8.05
         );
         if (!userHasInteracted) {
           camera.position.copy(defaultCamPos);
