@@ -618,22 +618,70 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         envMapIntensity: 1.35,
       });
 
+      // Procedural subtle micro-bump map for plush whipped buttercream piping
+      const createPipingCreamBumpMap = (): THREE.CanvasTexture => {
+        const size = 256;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#808080';
+          ctx.fillRect(0, 0, size, size);
+          // Soft longitudinal piping striations
+          for (let y = 0; y < size; y += 3) {
+            const v = 128 + Math.round(Math.sin((y / size) * Math.PI * 22) * 18);
+            ctx.fillStyle = `rgb(${v},${v},${v})`;
+            ctx.fillRect(0, y, size, 2);
+          }
+          // Subtle aerated cream micro-pores
+          for (let i = 0; i < 650; i++) {
+            const px = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+            const py = (Math.sin(i * 78.233) * 43758.5453) % 1;
+            const x = Math.abs(px) * size;
+            const y = Math.abs(py) * size;
+            const r = 0.6 + (i % 3) * 0.45;
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(155,155,155,0.28)' : 'rgba(98,98,98,0.24)';
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 1);
+        tex.needsUpdate = true;
+        return tex;
+      };
+      const creamPipingBumpTex = createPipingCreamBumpMap();
+
       const topPipingMat = new THREE.MeshPhysicalMaterial({
         color: new THREE.Color(configRef.current.topPipingColorHex || configRef.current.pipingColorHex),
-        roughness: 0.44,
-        metalness: 0.08,
-        sheen: 0.35,
-        sheenRoughness: 0.58,
-        clearcoat: 0.18,
+        roughness: 0.34,
+        metalness: 0.03,
+        sheen: 0.45,
+        sheenRoughness: 0.42,
+        sheenColor: new THREE.Color(0xfff7ea),
+        clearcoat: 0.25,
+        clearcoatRoughness: 0.28,
+        bumpMap: creamPipingBumpTex,
+        bumpScale: 0.012,
+        envMapIntensity: 1.08,
       });
 
       const bottomPipingMat = new THREE.MeshPhysicalMaterial({
         color: new THREE.Color(configRef.current.bottomPipingColorHex || configRef.current.pipingColorHex),
-        roughness: 0.44,
-        metalness: 0.08,
-        sheen: 0.35,
-        sheenRoughness: 0.58,
-        clearcoat: 0.18,
+        roughness: 0.34,
+        metalness: 0.03,
+        sheen: 0.45,
+        sheenRoughness: 0.42,
+        sheenColor: new THREE.Color(0xfff7ea),
+        clearcoat: 0.25,
+        clearcoatRoughness: 0.28,
+        bumpMap: creamPipingBumpTex,
+        bumpScale: 0.012,
+        envMapIntensity: 1.08,
       });
 
       const ribbonMat = new THREE.MeshPhysicalMaterial({
@@ -801,7 +849,8 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
                   if (
                     std.bumpMap &&
                     std.bumpMap !== activeFrostMaps?.bumpMap &&
-                    std.bumpMap !== activeCrossMaps?.bumpMap
+                    std.bumpMap !== activeCrossMaps?.bumpMap &&
+                    std.bumpMap !== creamPipingBumpTex
                   ) {
                     std.bumpMap.dispose();
                   }
@@ -885,9 +934,14 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         const isGoldPipe =
           borderStyle === 'Twisted Gold Rope' || _goldHexPattern.test(hex);
         mat.color.set(hex);
-        mat.metalness = isGoldPipe ? 0.9 : 0.06;
-        mat.roughness = isGoldPipe ? 0.2 : 0.4;
-        mat.clearcoat = isGoldPipe ? 0.45 : 0.18;
+        mat.metalness = isGoldPipe ? 0.92 : 0.03;
+        mat.roughness = isGoldPipe ? 0.18 : 0.34;
+        mat.clearcoat = isGoldPipe ? 0.55 : 0.25;
+        mat.clearcoatRoughness = isGoldPipe ? 0.1 : 0.28;
+        mat.sheen = isGoldPipe ? 0.1 : 0.45;
+        mat.sheenRoughness = isGoldPipe ? 0.35 : 0.42;
+        mat.bumpScale = isGoldPipe ? 0.005 : 0.012;
+        mat.envMapIntensity = isGoldPipe ? 1.4 : 1.08;
       };
 
       const applyDripMaterial = (dripStyle: Cake3DConfig['dripStyle'], accentHex: string) => {
@@ -2447,6 +2501,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         shadowTex.dispose();
         frostingMat.dispose();
         dripMat.dispose();
+        creamPipingBumpTex.dispose();
         topPipingMat.dispose();
         bottomPipingMat.dispose();
         selectionRing.geometry.dispose();

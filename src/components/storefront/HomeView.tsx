@@ -67,6 +67,7 @@ import { AdvertisementVideoSection } from './AdvertisementVideoSection';
 import { ComingSoonPreBookPayload, ComingSoonShowcase } from './ComingSoonShowcase';
 import { PartnerVenuesShowcase } from './PartnerVenuesShowcase';
 import { OccasionalFestivalBanner } from './OccasionalFestivalBanner';
+import { isCakeStudioEligible } from '../../utils/signatureCakePresets';
 import { ProductCard } from './ProductCard';
 import { HomeAppDownloadSection } from '../pwa/HomeAppDownloadSection';
 
@@ -92,6 +93,7 @@ interface HomeViewProps {
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
+  onCustomizeIn3D?: (item: MenuItem) => void;
   onAddCombo?: (items: MenuItem[], comboTitle: string) => void;
   onPreBookService?: (payload: ComingSoonPreBookPayload) => string;
   onNavigate: (route: StorefrontRoute) => void;
@@ -126,6 +128,7 @@ export function HomeView({
   onToggleFavorite,
   onQuickAdd,
   onCustomize,
+  onCustomizeIn3D,
   onAddCombo,
   onPreBookService,
   onNavigate,
@@ -728,6 +731,9 @@ export function HomeView({
                 onToggleFavorite={onToggleFavorite}
                 onQuickAdd={onQuickAdd}
                 onCustomize={onCustomize}
+                onCustomizeIn3D={
+                  onCustomizeIn3D && isCakeStudioEligible(item) ? onCustomizeIn3D : undefined
+                }
                 onWatchPromo={(target) => {
                   setPromoDismissed(false);
                   setActivePromoId(target.id);
@@ -858,7 +864,7 @@ export function HomeView({
                               className="px-4 py-2 rounded-full text-xs font-semibold text-white cursor-pointer"
                               style={{ backgroundColor: theme.primaryColor }}
                             >
-                              Customize Design
+                              Customize in 3D Studio
                             </button>
                           </div>
                         </article>

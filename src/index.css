@@ -80,9 +80,9 @@
   --radius-xl: 24px;
 }
 
-/* iOS Standalone PWA Safe-Area Utilities (Dynamic Island + 12px Buffer, Status Bar & Home Indicator) */
+/* iOS Standalone PWA Safe-Area Utilities (applied strictly in standalone mode) */
 :root {
-  --sat: calc(env(safe-area-inset-top, 0px) + 12px);
+  --sat: 0px;
   --sab: env(safe-area-inset-bottom, 0px);
   --sal: env(safe-area-inset-left, 0px);
   --sar: env(safe-area-inset-right, 0px);
@@ -171,7 +171,17 @@ img[alt*="One More Scoop" i],
 }
 
 .oms-safe-top {
-  padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+  padding-top: 0;
+}
+
+@media all and (display-mode: standalone) {
+  :root {
+    --sat: max(0.625rem, env(safe-area-inset-top, 0px));
+  }
+
+  .oms-safe-top {
+    padding-top: max(0.625rem, env(safe-area-inset-top));
+  }
 }
 
 .oms-safe-bottom {
@@ -179,11 +189,11 @@ img[alt*="One More Scoop" i],
 }
 
 .oms-safe-top-offset-4 {
-  top: calc(4rem + env(safe-area-inset-top, 0px) + 12px);
+  top: calc(4rem + var(--sat, 0px));
 }
 
 .oms-safe-reader-stage {
-  padding-top: calc(4rem + env(safe-area-inset-top, 0px) + 12px);
+  padding-top: calc(4rem + var(--sat, 0px));
   padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
 }
 

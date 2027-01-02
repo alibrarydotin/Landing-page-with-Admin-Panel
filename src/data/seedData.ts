@@ -1,3 +1,4 @@
+import { DEFAULT_CAKE_PRICING_CONFIG } from '../utils/cakePricing';
 import {
   BulkInquiry,
   BulkPackage,
@@ -1869,5 +1870,10 @@ export const INITIAL_SETTINGS: StoreSettings = {
   feedbackQrUrl: '',
   storefrontServices: DEFAULT_STOREFRONT_SERVICES,
   customPages: DEFAULT_CUSTOM_PAGES,
+  cakeTierWeightRules: {
+    minWeight2TierKg: 1.5,
+    minWeight3TierKg: 3.0,
+  },
+  cakePricingConfig: DEFAULT_CAKE_PRICING_CONFIG,
   theme: INITIAL_THEME,
 };

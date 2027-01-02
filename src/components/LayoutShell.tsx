@@ -713,7 +713,7 @@ export function LayoutShell({
       <aside
         style={{
           ...sidebarTintStyle,
-          paddingTop: 'calc(1rem + env(safe-area-inset-top, 0px) + 12px)',
+          paddingTop: 'calc(1rem + var(--sat, 0px))',
           paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
         }}
         className="hidden lg:flex w-64 shrink-0 bg-light-primary text-light-on-primary min-h-screen flex-col justify-between p-gutter-lg sticky top-0 h-screen overflow-y-auto transition-colors"
@@ -731,7 +731,7 @@ export function LayoutShell({
           <aside
             style={{
               ...sidebarTintStyle,
-              paddingTop: 'calc(1rem + env(safe-area-inset-top, 0px) + 12px)',
+              paddingTop: 'calc(1rem + var(--sat, 0px))',
               paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
             }}
             className="relative w-72 max-w-[85vw] bg-light-primary text-light-on-primary min-h-screen flex flex-col justify-between p-gutter-lg z-10 overflow-y-auto shadow-xl"

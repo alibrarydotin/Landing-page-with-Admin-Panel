@@ -1009,7 +1009,7 @@ export async function downloadCakeSpecA4Pdf(
 
   const matrixRows: Array<[string, string, string, string]> = [
     ['Cake Title', sanitizeAscii(spec.title), 'Weight / Size', sanitizeAscii(`${spec.weightKg} kg`)],
-    ['Tier Structure', sanitizeAscii(`${spec.tiers} ${spec.tiers === 1 ? 'Tier' : 'Tiers'} (${spec.shape})`), 'Occasion', sanitizeAscii(spec.occasion || 'Celebration')],
+    ['Base Flavor', sanitizeAscii(spec.flavorName || 'Signature Artisanal'), 'Tier Structure', sanitizeAscii(`${spec.tiers} ${spec.tiers === 1 ? 'Tier' : 'Tiers'} (${spec.shape})`)],
     ['Drip Placement', sanitizeAscii(spec.dripPlacement || 'Top Tier Only'), 'Drip Style', sanitizeAscii(spec.dripStyle || 'Classic Glossy')],
     ['Top Crown Design', sanitizeAscii(spec.topBorderStyle || 'Pearls'), 'Bottom Border Trim', sanitizeAscii(spec.bottomBorderStyle || 'Pearl Beading')],
     ['Side Wall Texture', sanitizeAscii(spec.sideTexture || 'Smooth Velvet'), 'Surface Finish', sanitizeAscii(spec.surfaceFinish || 'Matte Satin')],
@@ -1048,7 +1048,64 @@ export async function downloadCakeSpecA4Pdf(
     doc.text(doc.splitTextToSize(row[3], valW - 3.5)[0] || row[3], rx + labelW + 1, ry + 3.5);
   });
 
-  y += matrixRows.length * rowH + 3.2;
+  y += matrixRows.length * rowH + 2.8;
+
+  // ---------- 5B. ITEMIZED CAKE PRICE BREAKDOWN ----------
+  if (Array.isArray(spec.priceBreakdown) && spec.priceBreakdown.length > 0) {
+    const isSigPricing = typeof spec.signatureBasePrice === 'number';
+    const pLines = spec.priceBreakdown.slice(0, 10);
+    const colItems = Math.ceil(pLines.length / 2);
+    const pbRowH = 4.1;
+    const sigBannerOffset = isSigPricing ? 3.8 : 0;
+    const pbBoxH = 5.4 + sigBannerOffset + colItems * pbRowH + 4.8;
+    doc.setFillColor(...PALETTE.cream);
+    doc.setDrawColor(...PALETTE.gold);
+    doc.setLineWidth(0.28);
+    doc.roundedRect(m, y, contentW, pbBoxH, 1.8, 1.8, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.0);
+    doc.setTextColor(...PALETTE.chocolate);
+    doc.text(
+      isSigPricing ? 'SIGNATURE CAKE PRICING (BASE + EXTRAS)' : 'ITEMIZED CAKE PRICE BREAKDOWN',
+      m + 3,
+      y + 3.7
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    doc.setTextColor(...PALETTE.green);
+    doc.text(`TOTAL: ${fmtRs(spec.estimatedTotal)}`, pageW - m - 3, y + 3.7, { align: 'right' });
+
+    if (isSigPricing && typeof spec.signatureBasePrice === 'number') {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.9);
+      doc.setTextColor(...PALETTE.amberInk);
+      const sigSummary = sanitizeAscii(
+        `Base Cake (${spec.signatureBaseTitle || spec.title}): ${fmtRs(spec.signatureBasePrice)}   +   Extra Toppings & Customizations: +${fmtRs(spec.signatureExtrasTotal ?? 0)}`
+      );
+      doc.text(doc.splitTextToSize(sigSummary, contentW - 6)[0] || sigSummary, m + 3, y + 7.2);
+    }
+
+    const halfW = (contentW - 8) / 2;
+    pLines.forEach((line, idx) => {
+      const col = idx < colItems ? 0 : 1;
+      const r = col === 0 ? idx : idx - colItems;
+      const lx = m + 3 + col * (halfW + 2);
+      const ly = y + 7.5 + sigBannerOffset + r * pbRowH;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5.9);
+      doc.setTextColor(...PALETTE.ink);
+      const labelStr = sanitizeAscii(line.label + (line.detail ? ` (${line.detail})` : ''));
+      doc.text(doc.splitTextToSize(labelStr, halfW - 18)[0] || labelStr, lx, ly);
+      doc.setFont('helvetica', 'bold');
+      const amtPrefix = isSigPricing && line.id !== 'signature-base' ? '+' : '';
+      doc.text(`${amtPrefix}${fmtRs(line.amount)}`, lx + halfW, ly, { align: 'right' });
+    });
+
+    y += pbBoxH + 2.6;
+  } else {
+    y += 0.4;
+  }
 
   // ---------- 6. INGREDIENT BRANDS & LAYER BUILD ----------
   const mats = Array.isArray(spec.materialsSnapshot) ? spec.materialsSnapshot : [];

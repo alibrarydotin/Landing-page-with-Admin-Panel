@@ -1147,7 +1147,41 @@ export interface StoreSettings {
   advertisementVideos?: AdvertisementVideoItem[];
   appBranding?: AppBrandingConfig;
   occasionalBanner?: OccasionalFestivalBannerConfig;
+  cakeTierWeightRules?: CakeTierWeightRules;
+  cakePricingConfig?: CakePricingConfig;
   theme: LandingThemeSettings;
+}
+
+export interface CakeTierWeightRules {
+  minWeight2TierKg: number;
+  minWeight3TierKg: number;
+}
+
+export interface CakeFlavorRate {
+  id: string;
+  name: string;
+  ratePerKg: number;
+  active?: boolean;
+}
+
+export interface CakePriceBreakdownLine {
+  id: string;
+  label: string;
+  detail?: string;
+  amount: number;
+}
+
+export interface CakePricingConfig {
+  flavors: CakeFlavorRate[];
+  tier2Fee: number;
+  tier3Fee: number;
+  customShapeFee: number;
+  finishFees: Record<string, number>;
+  dripFees: Record<string, number>;
+  toppingUnitRates: Record<string, number>;
+  crownTopperFees: Record<string, number>;
+  namePlaqueFee: number;
+  ediblePhotoFee: number;
 }
 
 export type OccasionalFestivalThemeId =
@@ -1535,6 +1569,13 @@ export interface LockedCakeDesign {
   eventDate: string;
   eventSlot: string;
   chefNotes: string;
+  flavorId?: string;
+  flavorName?: string;
+  signatureSourceMenuItemId?: string;
+  signatureBaseTitle?: string;
+  signatureBasePrice?: number;
+  signatureExtrasTotal?: number;
+  priceBreakdown?: CakePriceBreakdownLine[];
   estimatedTotal: number;
   locked: boolean;
   lockedAtIso: string;

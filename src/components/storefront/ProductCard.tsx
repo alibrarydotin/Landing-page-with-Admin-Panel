@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Heart, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Heart, Palette, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { LandingThemeSettings, MenuItem } from '../../types/oms';
 import { buildCleanYouTubeEmbedUrl, parseYouTubeVideo } from '../../utils/youtube';
 import {
@@ -347,6 +347,7 @@ interface ProductCardProps {
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
+  onCustomizeIn3D?: (item: MenuItem) => void;
   onWatchPromo?: (item: MenuItem) => void;
   onClosePromo?: () => void;
 }
@@ -360,6 +361,7 @@ export function ProductCard({
   onToggleFavorite,
   onQuickAdd,
   onCustomize,
+  onCustomizeIn3D,
   onWatchPromo,
   onClosePromo,
 }: ProductCardProps) {
@@ -545,50 +547,63 @@ export function ProductCard({
         </div>
       </div>
 
-      <div className="mx-5 pt-3 pb-4 border-t border-[#D7C2B9]/55 flex items-center justify-between gap-3">
-        <div className="flex flex-col">
-          <span className="font-mono text-base font-bold text-[#1D1B17] tabular-nums leading-tight">
-            ₹{item.price}
-          </span>
+      <div className="mx-5 pt-3 pb-4 border-t border-[#D7C2B9]/55 flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col">
+            <span className="font-mono text-base font-bold text-[#1D1B17] tabular-nums leading-tight">
+              ₹{item.price}
+            </span>
+            <button
+              type="button"
+              onClick={() => onCustomize(item)}
+              className="text-xs text-[#85746C] hover:text-[#411902] text-left cursor-pointer underline-offset-2 hover:underline mt-0.5 whitespace-nowrap"
+            >
+              Customise options
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => onCustomize(item)}
-            className="text-xs text-[#85746C] hover:text-[#411902] text-left cursor-pointer underline-offset-2 hover:underline mt-0.5 whitespace-nowrap"
+            onClick={() => onQuickAdd(item)}
+            className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              cartQty > 0
+                ? 'border border-[#1E6B43] bg-[#1E6B43] hover:bg-[#165234] text-white shadow-xs'
+                : btnStyle
+                  ? 'hover:opacity-95'
+                  : 'rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white hover:opacity-95'
+            }`}
+            style={
+              cartQty > 0
+                ? {
+                    backgroundColor: '#1E6B43',
+                    color: '#FFFFFF',
+                    borderColor: '#1E6B43',
+                    borderRadius: btnStyle?.borderRadius || '9999px',
+                  }
+                : btnStyle
+            }
           >
-            Customise options
+            {cartQty > 0 ? (
+              <>
+                <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                <span>{cartQty > 1 ? `Added (${cartQty})` : 'Added'}</span>
+              </>
+            ) : (
+              'Add to Cart'
+            )}
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onQuickAdd(item)}
-          className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-            cartQty > 0
-              ? 'border border-[#1E6B43] bg-[#1E6B43] hover:bg-[#165234] text-white shadow-xs'
-              : btnStyle
-                ? 'hover:opacity-95'
-                : 'rounded-full bg-[#411902] hover:bg-[#5C2E14] text-white hover:opacity-95'
-          }`}
-          style={
-            cartQty > 0
-              ? {
-                  backgroundColor: '#1E6B43',
-                  color: '#FFFFFF',
-                  borderColor: '#1E6B43',
-                  borderRadius: btnStyle?.borderRadius || '9999px',
-                }
-              : btnStyle
-          }
-        >
-          {cartQty > 0 ? (
-            <>
-              <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-              <span>{cartQty > 1 ? `Added (${cartQty})` : 'Added'}</span>
-            </>
-          ) : (
-            'Add to Cart'
-          )}
-        </button>
+        {onCustomizeIn3D && (
+          <button
+            type="button"
+            onClick={() => onCustomizeIn3D(item)}
+            className="w-full py-2 px-3 rounded-full bg-gradient-to-r from-[#FFF8EA] to-[#FAF0DC] hover:from-[#FBEFD2] hover:to-[#F4DFB0] border border-[#C98A1A]/55 text-[#411902] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs"
+          >
+            <Palette className="w-3.5 h-3.5 text-[#B87D14] shrink-0" />
+            <span>Customize in 3D Studio</span>
+          </button>
+        )}
       </div>
     </article>
   );

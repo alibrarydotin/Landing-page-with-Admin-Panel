@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
+import { CakePricingAdminCard } from '../components/cake/CakePricingAdminCard';
 import { ImageUrlInputBar } from '../components/common/ImageUrlInputBar';
 import { useOms } from '../context/OmsContext';
 import {
@@ -9,6 +10,11 @@ import {
   CakeMaterialItem,
   LockedCakeDesign,
 } from '../types/oms';
+import {
+  DEFAULT_CAKE_TIER_WEIGHT_RULES,
+  formatCakeKg,
+  normalizeCakeTierWeightRules,
+} from '../utils/cakeWeightRules';
 import { optimizeImageLightweight } from '../utils/imageUpload';
 
 const CATEGORY_LABELS: Record<CakeMaterialCategory, string> = {
@@ -66,14 +72,68 @@ export function CakeStudioAdminScreen() {
     deleteLockedCakeDesign,
     pushLockedCakeToOrder,
     refreshSubmittedCakeDesigns,
+    updateSettings,
     setActiveModule,
     showToast,
   } = useOms();
 
-  const [tab, setTab] = useState<'blueprints' | 'examples' | 'materials' | 'studio'>('blueprints');
+  const [tab, setTab] = useState<'blueprints' | 'examples' | 'materials' | 'pricing' | 'studio'>('blueprints');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [catFilter, setCatFilter] = useState<'all' | CakeMaterialCategory>('all');
   const [refreshing, setRefreshing] = useState(false);
+
+  // Multi-Tier Minimum Weight Rules (synced to Firestore workspaceModules/settings)
+  const activeWeightRules = useMemo(
+    () => normalizeCakeTierWeightRules(settings.cakeTierWeightRules),
+    [settings.cakeTierWeightRules]
+  );
+  const [draftMin2Tier, setDraftMin2Tier] = useState<string>(
+    String(activeWeightRules.minWeight2TierKg)
+  );
+  const [draftMin3Tier, setDraftMin3Tier] = useState<string>(
+    String(activeWeightRules.minWeight3TierKg)
+  );
+
+  useEffect(() => {
+    setDraftMin2Tier(String(activeWeightRules.minWeight2TierKg));
+    setDraftMin3Tier(String(activeWeightRules.minWeight3TierKg));
+  }, [activeWeightRules.minWeight2TierKg, activeWeightRules.minWeight3TierKg]);
+
+  const parsedDraft2 = Number(draftMin2Tier);
+  const parsedDraft3 = Number(draftMin3Tier);
+  const hasWeightRuleOrderWarning =
+    Number.isFinite(parsedDraft2) &&
+    Number.isFinite(parsedDraft3) &&
+    parsedDraft3 < parsedDraft2;
+  const weightRulesDirty =
+    parsedDraft2 !== activeWeightRules.minWeight2TierKg ||
+    parsedDraft3 !== activeWeightRules.minWeight3TierKg;
+
+  const handleSaveWeightRules = () => {
+    const normalized = normalizeCakeTierWeightRules({
+      minWeight2TierKg: Number(draftMin2Tier),
+      minWeight3TierKg: Number(draftMin3Tier),
+    });
+    updateSettings({
+      ...settings,
+      cakeTierWeightRules: normalized,
+    });
+    setDraftMin2Tier(String(normalized.minWeight2TierKg));
+    setDraftMin3Tier(String(normalized.minWeight3TierKg));
+    showToast(
+      `Saved tier weight rules: 2-Tier min ${formatCakeKg(normalized.minWeight2TierKg)} kg · 3-Tier min ${formatCakeKg(normalized.minWeight3TierKg)} kg`
+    );
+  };
+
+  const handleResetWeightRules = () => {
+    updateSettings({
+      ...settings,
+      cakeTierWeightRules: { ...DEFAULT_CAKE_TIER_WEIGHT_RULES },
+    });
+    setDraftMin2Tier(String(DEFAULT_CAKE_TIER_WEIGHT_RULES.minWeight2TierKg));
+    setDraftMin3Tier(String(DEFAULT_CAKE_TIER_WEIGHT_RULES.minWeight3TierKg));
+    showToast('Reset multi-tier minimum weights to defaults (1.5 kg / 3.0 kg)');
+  };
 
   const [specSheetDesign, setSpecSheetDesign] = useState<LockedCakeDesign | null>(null);
   const [zoomPhotoUrl, setZoomPhotoUrl] = useState<string | null>(null);
@@ -389,6 +449,79 @@ export function CakeStudioAdminScreen() {
         </div>
       </div>
 
+      {/* Multi-Tier Minimum Weight Rules (Synced to Firestore workspaceModules/settings) */}
+      <section
+        aria-label="Multi-Tier Minimum Weight Rules"
+        className="rounded-xl bg-light-surface-container-lowest border border-light-outline-variant/70 p-gutter-lg flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-xs"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-title text-title-md text-light-primary">
+              Multi-Tier Minimum Weight Rules
+            </h2>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-mono text-[11px] font-semibold">
+              1 Tier: 0.5 kg+ · 2 Tiers: Min {formatCakeKg(activeWeightRules.minWeight2TierKg)} kg · 3 Tiers: Min {formatCakeKg(activeWeightRules.minWeight3TierKg)} kg
+            </span>
+          </div>
+          <p className="font-body text-xs text-light-on-surface-variant mt-1">
+            Automatically adjusts customer cake weight and prevents unstable multi-tier builds in the 3D Cake Studio and Kitchen Order Summary.
+          </p>
+          {hasWeightRuleOrderWarning && (
+            <p className="font-label text-[11px] text-amber-800 mt-1">
+              Note: 3-Tier minimum should be greater than or equal to 2-Tier minimum (will auto-align on save).
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-end gap-3 shrink-0">
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-[11px] font-semibold text-light-on-surface-variant">
+              2-Tier Min Weight (kg)
+            </span>
+            <input
+              type="number"
+              min="1"
+              max="10"
+              step="0.5"
+              value={draftMin2Tier}
+              onChange={(e) => setDraftMin2Tier(e.target.value)}
+              className="w-28 px-3 py-2 rounded-lg border border-light-outline-variant bg-white font-mono text-sm font-bold text-light-primary tabular-nums"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-[11px] font-semibold text-light-on-surface-variant">
+              3-Tier Min Weight (kg)
+            </span>
+            <input
+              type="number"
+              min="1.5"
+              max="15"
+              step="0.5"
+              value={draftMin3Tier}
+              onChange={(e) => setDraftMin3Tier(e.target.value)}
+              className="w-28 px-3 py-2 rounded-lg border border-light-outline-variant bg-white font-mono text-sm font-bold text-light-primary tabular-nums"
+            />
+          </label>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetWeightRules}
+              className="px-3 py-2 rounded-lg border border-light-outline-variant font-label text-xs text-light-on-surface-variant hover:bg-light-surface-container-low cursor-pointer whitespace-nowrap"
+            >
+              Defaults
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveWeightRules}
+              disabled={!weightRulesDirty}
+              className="px-4 py-2 rounded-lg bg-light-primary text-light-on-primary disabled:opacity-50 font-label text-xs font-semibold hover:bg-light-primary-container cursor-pointer whitespace-nowrap"
+            >
+              Save Rules
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* Mode Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-light-outline-variant/50 pb-3">
         {[
@@ -403,6 +536,10 @@ export function CakeStudioAdminScreen() {
           {
             id: 'materials' as const,
             label: `Brands & Decoration Materials (${cakeMaterials.length})`,
+          },
+          {
+            id: 'pricing' as const,
+            label: 'Rate Card & Pricing',
           },
           {
             id: 'studio' as const,
@@ -920,7 +1057,22 @@ export function CakeStudioAdminScreen() {
         </div>
       )}
 
-      {/* TAB 4: ADMIN COUNTER BESPOKE CAKE DESIGNER */}
+      {/* TAB 4: CUSTOM CAKE PRICING & RATE CARD MANAGER */}
+      {tab === 'pricing' && (
+        <CakePricingAdminCard
+          config={settings.cakePricingConfig}
+          tierWeightRules={activeWeightRules}
+          onSave={(nextConfig) => {
+            updateSettings({
+              ...settings,
+              cakePricingConfig: nextConfig,
+            });
+            showToast('Custom Cake Rate Card saved & synced live!');
+          }}
+        />
+      )}
+
+      {/* TAB 5: ADMIN COUNTER BESPOKE CAKE DESIGNER */}
       {tab === 'studio' && (
         <CakeDesignStudio
           mode="admin"
@@ -928,6 +1080,8 @@ export function CakeStudioAdminScreen() {
           materials={cakeMaterials}
           examples={cakeExamples}
           defaultMediaProvider={settings.defaultMediaProvider}
+          tierWeightRules={settings.cakeTierWeightRules}
+          pricingConfig={settings.cakePricingConfig}
           isStoreOpen
           onLockDesign={(design) => {
             saveLockedCakeDesign(design);

@@ -39,9 +39,26 @@ import {
   CakeDesignExample,
   CakeMaterialCategory,
   CakeMaterialItem,
+  CakePricingConfig,
+  CakeTierWeightRules,
   LandingThemeSettings,
   LockedCakeDesign,
 } from '../../types/oms';
+import {
+  calculateCustomCakePricing,
+  normalizeCakePricingConfig,
+  type SignatureCakeBaseSpec,
+} from '../../utils/cakePricing';
+import {
+  mapExampleToSignaturePreset,
+  type SignatureCakePreset,
+} from '../../utils/signatureCakePresets';
+import {
+  formatCakeKg,
+  getMaxAllowedTiersForWeight,
+  getMinWeightForTiers,
+  normalizeCakeTierWeightRules,
+} from '../../utils/cakeWeightRules';
 import { optimizeImageLightweight } from '../../utils/imageUpload';
 import {
   ensureSmoothUploadTiming,
@@ -106,6 +123,8 @@ interface CakeDesignStudioProps {
   materials: CakeMaterialItem[];
   examples?: CakeDesignExample[];
   prefillExample?: CakeDesignExample | null;
+  prefillSignaturePreset?: SignatureCakePreset | null;
+  onClearSignaturePreset?: () => void;
   prefillDesign?: LockedCakeDesign | null;
   customerName?: string;
   customerPhone?: string;
@@ -119,6 +138,8 @@ interface CakeDesignStudioProps {
   onNotify?: (msg: string) => void;
   onSavedDesignsChange?: (designs: LockedCakeDesign[]) => void;
   defaultMediaProvider?: string;
+  tierWeightRules?: Partial<CakeTierWeightRules>;
+  pricingConfig?: Partial<CakePricingConfig>;
 }
 
 type StudioTabId = 'shape' | 'colors' | 'piping' | 'place' | 'toppers';
@@ -199,8 +220,6 @@ const EDIBLE_PLACEMENT_OPTIONS: Array<{ id: EdiblePhotoPlacement; label: string 
   { id: 'front-plaque', label: 'Front Plaque' },
 ];
 
-const BASE_RATE_PER_KG = 1150;
-const EXTRA_TIER_FEE = 320;
 const MAX_TOPPINGS = 32;
 
 function mapSurfaceFinishLegacy(fin: SurfaceFinishPro): CakeSurfaceFinish {
@@ -494,6 +513,8 @@ export function CakeDesignStudio({
   materials,
   examples = [],
   prefillExample = null,
+  prefillSignaturePreset = null,
+  onClearSignaturePreset,
   prefillDesign = null,
   customerName: defaultCustomerName = '',
   customerPhone: defaultCustomerPhone = '',
@@ -504,6 +525,8 @@ export function CakeDesignStudio({
   onPushToOrder,
   onNotify,
   onSavedDesignsChange,
+  tierWeightRules,
+  pricingConfig,
 }: CakeDesignStudioProps) {
   const stageRef = useRef<Cake3DStageHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -548,12 +571,52 @@ export function CakeDesignStudio({
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
   const [showDragHint, setShowDragHint] = useState(true);
 
+  const rules = useMemo(
+    () => normalizeCakeTierWeightRules(tierWeightRules),
+    [tierWeightRules]
+  );
+
+  const activePricing = useMemo(
+    () => normalizeCakePricingConfig(pricingConfig),
+    [pricingConfig]
+  );
+
+  const activeFlavors = useMemo(
+    () => activePricing.flavors.filter((f) => f.active !== false),
+    [activePricing.flavors]
+  );
+
+  const [selectedFlavorId, setSelectedFlavorId] = useState<string>(
+    () => activeFlavors[3]?.id || activeFlavors[0]?.id || 'belgian-choco-truffle'
+  );
+  const [activeSignatureBase, setActiveSignatureBase] = useState<
+    | (SignatureCakeBaseSpec & {
+        referenceImageUrl: string;
+        sourceMenuItemId?: string;
+        includedToppingIds: string[];
+      })
+    | null
+  >(null);
+  const [showPriceBreakdown, setShowPriceBreakdown] = useState(false);
+
+  const weightOptions = useMemo(() => {
+    const set = new Set<number>([
+      ...WEIGHT_OPTIONS,
+      rules.minWeight2TierKg,
+      rules.minWeight3TierKg,
+    ]);
+    return Array.from(set).sort((a, b) => a - b);
+  }, [rules.minWeight2TierKg, rules.minWeight3TierKg]);
+
   // Core Cake State — Royal Hero Preset ("Ivory & Gold 3-Tier Signature")
   const [title, setTitle] = useState('Ivory & Gold 3-Tier Signature');
   const [occasion, setOccasion] = useState(OCCASIONS[0]);
-  const [weightKg, setWeightKg] = useState<number>(1.5);
+  const [weightKg, setWeightKg] = useState<number>(() =>
+    Math.max(3.0, normalizeCakeTierWeightRules(tierWeightRules).minWeight3TierKg)
+  );
   const [shape, setShape] = useState<CakeShape3D>('Round');
   const [tiers, setTiers] = useState<1 | 2 | 3>(3);
+  const [tierWeightNotice, setTierWeightNotice] = useState<string | null>(null);
   const [activePaletteLabel, setActivePaletteLabel] = useState('Ivory & Gold');
 
   const [baseId, setBaseId] = useState<string>(
@@ -590,7 +653,14 @@ export function CakeDesignStudio({
   const [selectedToppingId, setSelectedToppingId] = useState<string | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [activeCamPreset, setActiveCamPreset] = useState<CameraAnglePreset>('hero');
-  const surpriseIdxRef = useRef(0);
+  const surpriseBagRef = useRef<number[]>([]);
+  const lastSurpriseIdxRef = useRef<number>(-1);
+  const [activeLuxuryTheme, setActiveLuxuryTheme] = useState<{
+    id: string;
+    name: string;
+    position: number;
+    total: number;
+  } | null>(null);
 
   // Grand Crown Topper & Edible Photo State
   const [crownTopper, setCrownTopper] = useState<CrownTopperKind>('none');
@@ -812,44 +882,166 @@ export function CakeDesignStudio({
     setTargetToppingTier((prev) => Math.min(prev, tiers - 1));
   }, [tiers]);
 
-  const applyExampleToStudio = (ex: CakeDesignExample) => {
-    setTitle(ex.title);
-    if (OCCASIONS.includes(ex.occasion)) setOccasion(ex.occasion);
-    setWeightKg(ex.weightKg);
-    setTiers(ex.tiers);
-    setShape(ex.shape);
-    setFrostingColorHex(ex.frostingColorHex);
-    setAccentColorHex(ex.accentColorHex);
-    setPipingColorHex(ex.accentColorHex);
-    setTopPipingColorHex(ex.accentColorHex);
-    setBottomPipingColorHex(ex.accentColorHex);
-    setActivePaletteLabel('Custom Preset');
-    if (ex.recommendedBaseId && availableMaterials.some((m) => m.id === ex.recommendedBaseId)) {
-      setBaseId(ex.recommendedBaseId);
+  // Auto-dismiss polite tier/weight adjustment note after 7s
+  useEffect(() => {
+    if (!tierWeightNotice) return;
+    const t = window.setTimeout(() => setTierWeightNotice(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [tierWeightNotice]);
+
+  // Re-validate if Admin updates minimum tier weight rules live
+  useEffect(() => {
+    const minReq = getMinWeightForTiers(tiers, rules);
+    if (tiers > 1 && weightKg < minReq) {
+      setWeightKg(minReq);
+      setTierWeightNotice(
+        `${tiers}-Tier cakes require at least ${formatCakeKg(minReq)} kg for stable structure — weight updated to ${formatCakeKg(minReq)} kg.`
+      );
     }
-    if (ex.recommendedFillingId && availableMaterials.some((m) => m.id === ex.recommendedFillingId)) {
-      setFillingId(ex.recommendedFillingId);
+  }, [rules, tiers, weightKg]);
+
+  const handleSelectTiers = (nextTier: 1 | 2 | 3) => {
+    const minKg = getMinWeightForTiers(nextTier, rules);
+    setTiers(nextTier);
+    if (nextTier > 1 && weightKg < minKg) {
+      setWeightKg(minKg);
+      const msg = `${nextTier}-Tier cakes require at least ${formatCakeKg(minKg)} kg for stable structure — weight updated to ${formatCakeKg(minKg)} kg.`;
+      setTierWeightNotice(msg);
+      onNotify?.(msg);
+    } else {
+      setTierWeightNotice(null);
     }
-    if (ex.recommendedFrostingId && availableMaterials.some((m) => m.id === ex.recommendedFrostingId)) {
-      setFrostingId(ex.recommendedFrostingId);
+  };
+
+  const handleSelectWeight = (nextKg: number) => {
+    setWeightKg(nextKg);
+    const minRequired = getMinWeightForTiers(tiers, rules);
+    if (tiers > 1 && nextKg < minRequired) {
+      const safeTier = getMaxAllowedTiersForWeight(nextKg, rules);
+      setTiers(safeTier);
+      const msg = `Switched to ${safeTier} ${safeTier === 1 ? 'Tier' : 'Tiers'} for ${formatCakeKg(nextKg)} kg weight (${tiers}-Tier cakes start at ${formatCakeKg(minRequired)} kg).`;
+      setTierWeightNotice(msg);
+      onNotify?.(msg);
+    } else {
+      setTierWeightNotice(null);
     }
-    if (ex.recommendedDecorIds && ex.recommendedDecorIds.length > 0) {
-      const validDecors = ex.recommendedDecorIds.filter((id) =>
+  };
+
+  const applySignaturePresetToStudio = (preset: SignatureCakePreset) => {
+    setTitle(preset.title);
+    if (OCCASIONS.includes(preset.occasion)) setOccasion(preset.occasion);
+    const minExWeight = getMinWeightForTiers(preset.tiers, rules);
+    const safeWeight = Math.max(preset.weightKg, minExWeight);
+    setTiers(preset.tiers);
+    setWeightKg(safeWeight);
+    setShape(preset.shape);
+    setSelectedFlavorId(
+      activeFlavors.some((f) => f.id === preset.flavorId)
+        ? preset.flavorId
+        : activeFlavors[0]?.id || preset.flavorId
+    );
+    setFrostingColorHex(preset.frostingColorHex);
+    setAccentColorHex(preset.accentColorHex);
+    setPipingColorHex(preset.pipingColorHex);
+    setTopPipingColorHex(preset.pipingColorHex);
+    setBottomPipingColorHex(preset.pipingColorHex);
+    setSurfaceFinish(preset.surfaceFinish);
+    setDripPlacement(preset.dripPlacement);
+    setDripStyle(preset.dripStyle);
+    setTopBorderStyle(preset.topBorderStyle);
+    setBottomBorderStyle(preset.bottomBorderStyle);
+    setSideWrap(preset.sideWrap);
+    setCrownTopper(preset.crownTopper);
+    setActivePaletteLabel(preset.paletteLabel || 'Signature Cake');
+    setActiveLuxuryTheme(null);
+    setEdiblePhotoUrl('');
+    setEdiblePhotoPlacement('none');
+    setSelectedToppingId(null);
+    if (preset.recommendedBaseId && availableMaterials.some((m) => m.id === preset.recommendedBaseId)) {
+      setBaseId(preset.recommendedBaseId);
+    }
+    if (preset.recommendedFillingId && availableMaterials.some((m) => m.id === preset.recommendedFillingId)) {
+      setFillingId(preset.recommendedFillingId);
+    }
+    if (preset.recommendedFrostingId && availableMaterials.some((m) => m.id === preset.recommendedFrostingId)) {
+      setFrostingId(preset.recommendedFrostingId);
+    }
+    if (preset.recommendedDecorIds && preset.recommendedDecorIds.length > 0) {
+      const validDecors = preset.recommendedDecorIds.filter((id) =>
         availableMaterials.some((m) => m.id === id)
       );
       if (validDecors.length > 0) setDecorIds(validDecors);
     }
-    setInscriptionText(ex.defaultInscription || 'Happy Birthday!');
-    setReferenceImageUrl(ex.imageUrl);
-    setReferenceImageName(`${ex.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.jpg`);
+
+    const nowTs = Date.now();
+    const includedToppingIds: string[] = [];
+    const starters: PlacedTopping3D[] = preset.starterGarnishes.map((g, i) => {
+      const instanceId = `sig-starter-${preset.id}-${i}-${nowTs}`;
+      includedToppingIds.push(instanceId);
+      return {
+        instanceId,
+        kind: g.kind,
+        label: TOPPING_MAP_3D[g.kind]?.label || g.kind,
+        tierIndex: Math.min(g.tierIndex, preset.tiers - 1),
+        angle: g.angle,
+        radiusFrac: g.radiusFrac,
+        yaw: i * 0.85,
+        scale: TOPPING_SCALE_MAP[g.sizePreset] * 0.82,
+        sizePreset: g.sizePreset,
+        addedAtMs: nowTs + i,
+        isSideWall: g.isSideWall,
+      };
+    });
+    setPlacedToppings(starters);
+
+    setInscriptionText(preset.defaultInscription || 'Happy Birthday!');
+    setReferenceImageUrl(preset.referenceImageUrl || '');
+    setReferenceImageName(
+      preset.referenceImageUrl
+        ? `${preset.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.jpg`
+        : ''
+    );
+    setStageViewMode('3d');
+    setAiRenderDataUrl('');
+    setAiRenderCloudUrl('');
+    setAiRenderIsRealPhoto(false);
+    setActiveSignatureBase({
+      id: preset.id,
+      title: preset.title,
+      basePriceInr: preset.basePriceInr,
+      baseWeightKg: safeWeight,
+      baseTiers: preset.tiers,
+      baseShape: preset.shape,
+      baseFlavorId: preset.flavorId,
+      baseSurfaceFinish: preset.surfaceFinish,
+      baseDripPlacement: preset.dripPlacement,
+      baseDripStyle: preset.dripStyle,
+      baseCrownTopper: preset.crownTopper,
+      defaultInscription: preset.defaultInscription || 'Happy Birthday!',
+      referenceImageUrl: preset.referenceImageUrl || '',
+      sourceMenuItemId: preset.sourceMenuItemId,
+      includedToppingIds,
+    });
     setShowGalleryDrawer(false);
-    onNotify?.(`Loaded "${ex.title}" onto the 3D turntable`);
+    setTierWeightNotice(
+      preset.tiers > 1 && preset.weightKg < minExWeight
+        ? `${preset.tiers}-Tier cakes require at least ${formatCakeKg(minExWeight)} kg — weight updated to ${formatCakeKg(minExWeight)} kg.`
+        : null
+    );
+    onNotify?.(
+      `Loaded "${preset.title}" (Base ₹${preset.basePriceInr.toLocaleString('en-IN')}) — add extra decor anytime!`
+    );
+  };
+
+  const applyExampleToStudio = (ex: CakeDesignExample) => {
+    applySignaturePresetToStudio(mapExampleToSignaturePreset(ex, rules));
   };
 
   const loadSubmittedIntoStudio = (saved: LockedCakeDesign) => {
     setTitle(saved.title);
     if (OCCASIONS.includes(saved.occasion)) setOccasion(saved.occasion);
-    setWeightKg(saved.weightKg);
+    const minSavedWeight = getMinWeightForTiers(saved.tiers, rules);
+    setWeightKg(Math.max(saved.weightKg, minSavedWeight));
     setShape(saved.shape);
     setTiers(saved.tiers);
     setFrostingColorHex(saved.frostingColorHex);
@@ -920,6 +1112,7 @@ export function CakeDesignStudio({
 
     setInscriptionText(saved.inscriptionText);
     setInscriptionStyle(saved.inscriptionStyle);
+    if (saved.flavorId) setSelectedFlavorId(saved.flavorId);
     setReferenceImageUrl(saved.referenceImageUrl || '');
     setReferenceImageName(saved.referenceImageName || '');
     if (saved.dietaryPreference) setDietaryPreference(saved.dietaryPreference);
@@ -957,12 +1150,20 @@ export function CakeDesignStudio({
   };
 
   useEffect(() => {
+    if (prefillSignaturePreset) applySignaturePresetToStudio(prefillSignaturePreset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillSignaturePreset?.id]);
+
+  useEffect(() => {
     if (prefillExample) applyExampleToStudio(prefillExample);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillExample?.id]);
 
   useEffect(() => {
-    if (prefillDesign) loadSubmittedIntoStudio(prefillDesign);
+    if (prefillDesign) {
+      setActiveSignatureBase(null);
+      loadSubmittedIntoStudio(prefillDesign);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillDesign?.id]);
 
@@ -992,41 +1193,54 @@ export function CakeDesignStudio({
   const selectedBaseMat = selectedMaterials.find((m) => m.category === 'base');
   const selectedFillingMat = selectedMaterials.find((m) => m.category === 'filling');
 
-  const toppingsAddonPrice = useMemo(() => {
-    const seenKinds = new Set<ToppingKind>();
-    let total = 0;
+  const pricingResult = useMemo(() => {
+    const includedIds = activeSignatureBase
+      ? new Set(activeSignatureBase.includedToppingIds)
+      : null;
+    const counts: Partial<Record<ToppingKind, number>> = {};
     placedToppings.forEach((t) => {
-      if (!seenKinds.has(t.kind)) {
-        seenKinds.add(t.kind);
-        total += TOPPING_MAP_3D[t.kind]?.price ?? 0;
-      }
+      if (includedIds && includedIds.has(t.instanceId)) return;
+      counts[t.kind] = (counts[t.kind] || 0) + 1;
     });
-    return total;
-  }, [placedToppings]);
+    const isInscriptionCustomized = activeSignatureBase
+      ? inscriptionText.trim() !== activeSignatureBase.defaultInscription.trim()
+      : true;
+    return calculateCustomCakePricing({
+      config: activePricing,
+      flavorId: selectedFlavorId,
+      weightKg,
+      tiers,
+      shape,
+      surfaceFinish,
+      dripPlacement,
+      dripStyle,
+      toppingCounts: counts,
+      crownTopper,
+      hasInscriptionText: Boolean(inscriptionText.trim()),
+      isInscriptionCustomized,
+      hasEdiblePhoto: Boolean(ediblePhotoUrl && ediblePhotoPlacement !== 'none'),
+      signatureBase: activeSignatureBase,
+    });
+  }, [
+    activePricing,
+    activeSignatureBase,
+    selectedFlavorId,
+    weightKg,
+    tiers,
+    shape,
+    surfaceFinish,
+    dripPlacement,
+    dripStyle,
+    placedToppings,
+    crownTopper,
+    inscriptionText,
+    ediblePhotoUrl,
+    ediblePhotoPlacement,
+  ]);
 
-  const crownTopperPrice = useMemo(
-    () => CROWN_TOPPER_OPTIONS.find((o) => o.id === crownTopper)?.price ?? 0,
-    [crownTopper]
-  );
-
-  const ediblePrintAddon = ediblePhotoUrl && ediblePhotoPlacement !== 'none' ? 180 : 0;
-
-  const estimatedTotal = useMemo(() => {
-    const baseWeightCharge = Math.round(weightKg * BASE_RATE_PER_KG);
-    const tierCharge = tiers > 1 ? (tiers - 1) * EXTRA_TIER_FEE : 0;
-    const ingredientsAddon = selectedMaterials.reduce((sum, m) => {
-      if (m.category === 'decor' || m.category === 'topper') return sum + m.priceDelta;
-      return sum + Math.round(m.priceDelta * Math.max(1, weightKg * 0.8));
-    }, 0);
-    return (
-      baseWeightCharge +
-      tierCharge +
-      ingredientsAddon +
-      toppingsAddonPrice +
-      crownTopperPrice +
-      ediblePrintAddon
-    );
-  }, [weightKg, tiers, selectedMaterials, toppingsAddonPrice, crownTopperPrice, ediblePrintAddon]);
+  const toppingsAddonPrice = pricingResult.toppingsFee;
+  const crownTopperPrice = pricingResult.crownFee;
+  const estimatedTotal = pricingResult.total;
 
   // Memoized 3D stage config
   const cake3DConfig: Cake3DConfig = useMemo(
@@ -1314,12 +1528,56 @@ export function CakeDesignStudio({
     onNotify?.('Cleared all garnishes from cake');
   };
 
-  const handleSurpriseMe = () => {
-    const theme = SMART_CAKE_THEMES[surpriseIdxRef.current % SMART_CAKE_THEMES.length];
-    surpriseIdxRef.current += 1;
+  const drawNextSurpriseThemeIndex = (): { themeIdx: number; position: number } => {
+    const total = SMART_CAKE_THEMES.length;
+    if (surpriseBagRef.current.length === 0) {
+      const bag = Array.from({ length: total }, (_, idx) => idx);
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = bag[i];
+        bag[i] = bag[j];
+        bag[j] = tmp;
+      }
+      // Guarantee no immediate repeat across reshuffle boundary
+      if (bag.length > 1 && bag[bag.length - 1] === lastSurpriseIdxRef.current) {
+        const swapWith = 0;
+        const tmp = bag[bag.length - 1];
+        bag[bag.length - 1] = bag[swapWith];
+        bag[swapWith] = tmp;
+      }
+      surpriseBagRef.current = bag;
+    }
+    const themeIdx = surpriseBagRef.current.pop() as number;
+    lastSurpriseIdxRef.current = themeIdx;
+    const position = total - surpriseBagRef.current.length;
+    return { themeIdx, position };
+  };
 
+  const handleSurpriseMe = () => {
+    const { themeIdx, position } = drawNextSurpriseThemeIndex();
+    const theme = SMART_CAKE_THEMES[themeIdx];
+
+    if (activeSignatureBase) {
+      setActiveSignatureBase(null);
+      onClearSignaturePreset?.();
+    }
+    setActiveLuxuryTheme({
+      id: theme.id,
+      name: theme.name,
+      position,
+      total: SMART_CAKE_THEMES.length,
+    });
     setTitle(theme.name);
     setTiers(theme.tiers);
+    const minThemeWeight = getMinWeightForTiers(theme.tiers, rules);
+    if (theme.tiers > 1 && weightKg < minThemeWeight) {
+      setWeightKg(minThemeWeight);
+      setTierWeightNotice(
+        `${theme.tiers}-Tier cakes require at least ${formatCakeKg(minThemeWeight)} kg for stable structure — weight updated to ${formatCakeKg(minThemeWeight)} kg.`
+      );
+    } else {
+      setTierWeightNotice(null);
+    }
     setShape(theme.shape);
     setFrostingColorHex(theme.frostingColorHex);
     setAccentColorHex(theme.accentColorHex);
@@ -1344,16 +1602,38 @@ export function CakeDesignStudio({
 
     const now = Date.now();
     const generated: PlacedTopping3D[] = [];
+    // Keep front plaque safe-zone clear: angle Math.PI/2 (+Z) ± 0.58 rad on plaque's tier
+    const plaqueCenter = Math.PI / 2;
+    const plaqueHalfArc = 0.58;
+    const plaqueTierIdx = theme.tiers >= 2 ? 1 : 0;
+    const normalizeAngle = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const avoidPlaqueSafeZone = (rawAngle: number, radiusFrac: number, isTopTier: boolean): number => {
+      const a = normalizeAngle(rawAngle);
+      const isNearOuterFront = !isTopTier || radiusFrac >= 0.62;
+      if (!isNearOuterFront) return a;
+      const diff = a - plaqueCenter;
+      if (Math.abs(diff) < plaqueHalfArc) {
+        return normalizeAngle(
+          diff >= 0 ? plaqueCenter + plaqueHalfArc + 0.08 : plaqueCenter - plaqueHalfArc - 0.08
+        );
+      }
+      return a;
+    };
+
     theme.garnishes.forEach((group, gIdx) => {
       const safeTier = Math.min(group.tierIndex, theme.tiers - 1);
       const isTopTier = safeTier === theme.tiers - 1;
+      const isPlaqueTier = safeTier === plaqueTierIdx;
       const meta = TOPPING_MAP_3D[group.kind];
       for (let i = 0; i < group.count; i++) {
         if (generated.length >= MAX_TOPPINGS) break;
-        const angle = ((i / group.count) * Math.PI * 2 + gIdx * 0.85) % (Math.PI * 2);
+        const rawAngle = ((i / group.count) * Math.PI * 2 + gIdx * 0.85) % (Math.PI * 2);
         const radiusFrac = isTopTier
           ? 0.34 + ((i + gIdx) % 3) * 0.17
           : 0.82 + (i % 2) * 0.06;
+        const angle = isPlaqueTier
+          ? avoidPlaqueSafeZone(rawAngle, radiusFrac, isTopTier)
+          : normalizeAngle(rawAngle);
         generated.push({
           instanceId: `surp-${now}-${gIdx}-${i}`,
           kind: group.kind,
@@ -1369,7 +1649,7 @@ export function CakeDesignStudio({
       }
     });
     setPlacedToppings(generated);
-    onNotify?.(`Applied "${theme.name}" theme!`);
+    onNotify?.(`✨ ${theme.name} (${position}/${SMART_CAKE_THEMES.length})`);
   };
 
   const handleSetCameraPreset = (preset: CameraAnglePreset) => {
@@ -1388,6 +1668,7 @@ export function CakeDesignStudio({
     setTopPipingColorHex(pal.piping);
     setBottomPipingColorHex(pal.piping);
     setActivePaletteLabel(pal.label);
+    setActiveLuxuryTheme(null);
   };
 
   // Shared smart cloud image upload flow (used by both Reference Photo & Edible Photo / Logo)
@@ -1652,6 +1933,16 @@ export function CakeDesignStudio({
       }
     }
 
+    const minRequired = getMinWeightForTiers(tiers, rules);
+    if (tiers > 1 && weightKg < minRequired) {
+      setWeightKg(minRequired);
+      const msg = `${tiers}-Tier cakes require at least ${formatCakeKg(minRequired)} kg — please confirm the updated weight before locking.`;
+      setTierWeightNotice(msg);
+      setActiveTab('shape');
+      onNotify?.(msg);
+      return;
+    }
+
     setLockingBusy(true);
     let hero3DSnapshot: string | undefined;
     try {
@@ -1753,6 +2044,13 @@ export function CakeDesignStudio({
       eventDate,
       eventSlot,
       chefNotes: mergedChefNotes,
+      flavorId: pricingResult.baseFlavor.id,
+      flavorName: pricingResult.baseFlavor.name,
+      signatureSourceMenuItemId: activeSignatureBase?.sourceMenuItemId,
+      signatureBaseTitle: pricingResult.isSignatureMode ? activeSignatureBase?.title : undefined,
+      signatureBasePrice: pricingResult.isSignatureMode ? pricingResult.signatureBasePrice : undefined,
+      signatureExtrasTotal: pricingResult.isSignatureMode ? pricingResult.signatureExtrasTotal : undefined,
+      priceBreakdown: pricingResult.lines,
       estimatedTotal,
       locked: true,
       lockedAtIso: new Date().toISOString(),
@@ -1909,17 +2207,94 @@ export function CakeDesignStudio({
             </div>
           )}
 
-          {/* Top-Left Floating Price & Weight Readout */}
-          <div className="absolute top-3 left-3 z-10 pointer-events-none flex flex-col gap-1">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 border border-[#DECBB8] shadow-sm">
+          {/* Top-Left Floating Clickable Price & Weight Breakdown Pill + Signature Cake Reference Badge */}
+          <div className="absolute top-3 left-3 z-10 flex flex-col gap-1.5 max-w-[calc(100%-145px)] sm:max-w-[280px]">
+            <button
+              type="button"
+              onClick={() => setShowPriceBreakdown(true)}
+              title="Tap to view itemized price breakdown"
+              className="pointer-events-auto self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 hover:bg-white border border-[#DECBB8] hover:border-[#C98A1A] shadow-sm cursor-pointer active:scale-95 transition-all"
+            >
               <span className="text-sm md:text-base font-bold font-mono tabular-nums text-[#2C150D]">
                 ₹{estimatedTotal.toLocaleString('en-IN')}
               </span>
-              <span className="text-[#C7B099]" aria-hidden="true">·</span>
-              <span className="text-xs font-semibold text-[#6E5447] tabular-nums">
-                {weightKg} kg
-              </span>
-            </div>
+              {pricingResult.isSignatureMode && pricingResult.signatureExtrasTotal > 0 ? (
+                <span className="hidden sm:inline text-[10px] font-mono font-bold text-[#8E5B08] bg-[#FFF2CE] px-1.5 py-0.5 rounded-full whitespace-nowrap">
+                  Base ₹{pricingResult.signatureBasePrice.toLocaleString('en-IN')} + ₹{pricingResult.signatureExtrasTotal.toLocaleString('en-IN')}
+                </span>
+              ) : (
+                <>
+                  <span className="text-[#C7B099]" aria-hidden="true">·</span>
+                  <span className="text-xs font-semibold text-[#6E5447] tabular-nums">
+                    {weightKg} kg
+                  </span>
+                </>
+              )}
+              <ChevronDown className="w-3.5 h-3.5 text-[#A36D10] shrink-0" aria-hidden="true" />
+            </button>
+
+            {activeSignatureBase && (
+              <div className="pointer-events-auto flex items-center gap-2 p-1.5 pr-2 rounded-xl bg-[#FFFDF8]/95 backdrop-blur-sm border border-[#C98A1A]/55 shadow-md max-w-full">
+                {activeSignatureBase.referenceImageUrl ? (
+                  <img
+                    src={activeSignatureBase.referenceImageUrl}
+                    alt={activeSignatureBase.title}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-lg object-cover border border-[#DECBB8] shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-lg bg-[#F5E8D2] text-[#6E4412] flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 leading-tight">
+                  <p className="text-[10.5px] font-bold text-[#2C150D] truncate">
+                    {activeSignatureBase.title}
+                  </p>
+                  <p className="text-[9.5px] font-mono font-semibold text-[#7A5312] truncate">
+                    Base ₹{activeSignatureBase.basePriceInr.toLocaleString('en-IN')}
+                    {pricingResult.signatureExtrasTotal > 0
+                      ? ` + ₹${pricingResult.signatureExtrasTotal.toLocaleString('en-IN')} extra`
+                      : ' · Add extra decor'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSignatureBase(null);
+                    onClearSignaturePreset?.();
+                    onNotify?.('Switched back to full custom cake rate card pricing.');
+                  }}
+                  title="Switch to custom cake pricing"
+                  aria-label="Clear signature cake reference"
+                  className="p-1 rounded-full hover:bg-[#F3E6D6] text-[#6E5447] hover:text-[#2C150D] shrink-0 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+
+            {activeLuxuryTheme && !activeSignatureBase && (
+              <div className="pointer-events-auto inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-full bg-[#2C150D]/95 border border-[#C98A1A]/75 shadow-md max-w-full">
+                <Sparkles className="w-3 h-3 text-[#F6D379] shrink-0" aria-hidden="true" />
+                <span className="text-[10.5px] font-bold text-[#FFF6E5] truncate">
+                  {activeLuxuryTheme.name}
+                </span>
+                <span className="text-[9.5px] font-mono font-semibold text-[#E8C574] bg-[#462417] px-1.5 py-0.5 rounded-full shrink-0 tabular-nums">
+                  {activeLuxuryTheme.position}/{activeLuxuryTheme.total}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSurpriseMe}
+                  title="Shuffle next luxury theme"
+                  aria-label="Shuffle next luxury theme"
+                  className="p-1 rounded-full bg-[#C98A1A]/25 hover:bg-[#C98A1A]/45 text-[#F6D379] shrink-0 cursor-pointer active:scale-90 transition-transform"
+                >
+                  <Dices className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+
             {!isStoreOpen && (
               <span className="self-start px-2.5 py-0.5 rounded-full bg-[#2C150D] text-[#F5D8A8] text-[10px] font-medium">
                 Pre-order · Opens {storeClosedReopenLabel || 'tomorrow'}
@@ -2168,7 +2543,7 @@ export function CakeDesignStudio({
               <button
                 type="button"
                 onClick={handleSurpriseMe}
-                title="Try a curated luxury cake theme"
+                title={`Try any of ${SMART_CAKE_THEMES.length} luxury cake themes`}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#C98A1A]/70 bg-gradient-to-r from-[#FFF6E5] to-[#F6E1A8] text-[11px] font-bold text-[#2C150D] hover:brightness-95 cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
               >
                 <Dices className="w-3.5 h-3.5 shrink-0 text-[#8E6507]" />
@@ -2345,6 +2720,7 @@ export function CakeDesignStudio({
               <button
                 type="button"
                 onClick={handleSurpriseMe}
+                title={`Try any of ${SMART_CAKE_THEMES.length} luxury cake themes`}
                 className="inline-flex items-center gap-1 py-1.5 px-2.5 rounded-full border border-[#C98A1A]/70 bg-gradient-to-r from-[#FFF6E5] to-[#F6E1A8] text-[11px] font-bold text-[#2C150D] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Dices className="w-3 h-3 text-[#8E6507]" />
@@ -2395,26 +2771,41 @@ export function CakeDesignStudio({
                   <div className="flex items-baseline justify-between mb-1.5">
                     <h2 className="text-[11px] font-bold text-[#2C150D]">Tiers</h2>
                     <span className="text-[11px] text-[#7A6154]">
-                      {tiers === 1 ? 'Single · Included' : `${tiers === 2 ? 'Classic' : 'Grand'} · +₹${(tiers - 1) * EXTRA_TIER_FEE}`}
+                      {tiers === 1
+                        ? 'Single · Included'
+                        : `${tiers === 2 ? 'Classic' : 'Grand'} · +₹${pricingResult.tierFee}`}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {([1, 2, 3] as const).map((tierVal) => {
                       const active = tiers === tierVal;
+                      const badgeText =
+                        tierVal === 1
+                          ? '0.5 kg+'
+                          : `Min ${formatCakeKg(getMinWeightForTiers(tierVal, rules))} kg`;
                       return (
                         <button
                           key={tierVal}
                           type="button"
-                          onClick={() => setTiers(tierVal)}
-                          className={`px-2.5 py-1.5 rounded-full border inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-[0.97] ${
+                          onClick={() => handleSelectTiers(tierVal)}
+                          className={`px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer active:scale-[0.97] ${
                             active
                               ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
                               : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
                           }`}
                         >
-                          {renderTierMiniIcon(tierVal, active)}
-                          <span>
-                            {tierVal} {tierVal === 1 ? 'Tier' : 'Tiers'}
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap">
+                            {renderTierMiniIcon(tierVal, active)}
+                            <span>
+                              {tierVal} {tierVal === 1 ? 'Tier' : 'Tiers'}
+                            </span>
+                          </span>
+                          <span
+                            className={`text-[10px] font-semibold tracking-tight leading-none whitespace-nowrap ${
+                              active ? 'text-[#F5D8A8]/90' : 'text-[#8C6A4E]'
+                            }`}
+                          >
+                            {badgeText}
                           </span>
                         </button>
                       );
@@ -2422,10 +2813,30 @@ export function CakeDesignStudio({
                   </div>
                 </div>
 
+                {tierWeightNotice && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl border border-[#D8A133]/55 bg-[#FEF7E6] text-[#5C3A0E] text-[11px] leading-snug"
+                  >
+                    <span className="min-w-0 flex-1">{tierWeightNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setTierWeightNotice(null)}
+                      aria-label="Dismiss weight notice"
+                      className="p-0.5 rounded-full hover:bg-[#EBD5A7]/50 text-[#7A5117] shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 <div>
                   <div className="flex items-baseline justify-between mb-1.5">
                     <h2 className="text-[11px] font-bold text-[#2C150D]">Shape</h2>
-                    <span className="text-[11px] text-[#7A6154]">{shape}</span>
+                    <span className="text-[11px] text-[#7A6154]">
+                      {shape === 'Round' ? 'Round · Included' : `${shape} · +₹${activePricing.customShapeFee}`}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                     {SHAPES.map((s) => {
@@ -2454,26 +2865,66 @@ export function CakeDesignStudio({
 
                 <div>
                   <div className="flex items-baseline justify-between mb-1.5">
+                    <h2 className="text-[11px] font-bold text-[#2C150D]">Base Flavor (Per KG)</h2>
+                    <span className="text-[11px] text-[#7A6154] tabular-nums">
+                      ₹{pricingResult.baseFlavor.ratePerKg.toLocaleString('en-IN')}/kg
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    {activeFlavors.map((fl) => {
+                      const active = pricingResult.baseFlavor.id === fl.id;
+                      return (
+                        <button
+                          key={fl.id}
+                          type="button"
+                          onClick={() => setSelectedFlavorId(fl.id)}
+                          className={`px-2.5 py-1.5 rounded-full border inline-flex items-center gap-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-[0.97] ${
+                            active
+                              ? 'bg-[#2C150D] text-[#FBE6B4] border-[#2C150D] shadow-sm'
+                              : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
+                          }`}
+                        >
+                          <span>{fl.name}</span>
+                          <span className={`font-mono text-[10px] ${active ? 'text-[#F5D8A8]/85' : 'text-[#8C6A4E]'}`}>
+                            ₹{fl.ratePerKg}/kg
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-baseline justify-between mb-1.5">
                     <h2 className="text-[11px] font-bold text-[#2C150D]">Weight</h2>
                     <span className="text-[11px] text-[#7A6154] tabular-nums">
+                      {tiers > 1 ? `Min ${formatCakeKg(getMinWeightForTiers(tiers, rules))} kg · ` : ''}
                       Serves ~{Math.max(4, Math.round(weightKg * 8))}–{Math.max(6, Math.round(weightKg * 10))} guests
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    {WEIGHT_OPTIONS.map((kg) => {
+                    {weightOptions.map((kg) => {
                       const active = weightKg === kg;
+                      const belowTierMin = tiers > 1 && kg < getMinWeightForTiers(tiers, rules);
                       return (
                         <button
                           key={kg}
                           type="button"
-                          onClick={() => setWeightKg(kg)}
+                          onClick={() => handleSelectWeight(kg)}
+                          title={
+                            belowTierMin
+                              ? `Switching to ${kg} kg will adjust tiers to ${getMaxAllowedTiersForWeight(kg, rules)}`
+                              : undefined
+                          }
                           className={`px-2.5 py-1.5 rounded-full border inline-flex items-center gap-1 text-xs font-bold tabular-nums whitespace-nowrap shrink-0 transition-all cursor-pointer active:scale-[0.97] ${
                             active
                               ? 'bg-[#C98A1A] text-[#2C150D] border-[#A36D10] shadow-sm'
-                              : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
+                              : belowTierMin
+                                ? 'bg-[#FAF5EE]/70 text-[#8A7466] border-dashed border-[#D8C5B2] hover:border-[#C98A1A]'
+                                : 'bg-[#FAF5EE] text-[#2C150D] border-[#DECBB8] hover:border-[#C98A1A]'
                           }`}
                         >
-                          {kg} kg
+                          {formatCakeKg(kg)} kg
                         </button>
                       );
                     })}
@@ -2513,8 +2964,17 @@ export function CakeDesignStudio({
                             )}
                           />
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[11px] font-bold leading-tight truncate">
-                              {fin.shortLabel}
+                            <span className="flex items-center justify-between gap-1 text-[11px] font-bold leading-tight">
+                              <span className="truncate">{fin.shortLabel}</span>
+                              <span
+                                className={`font-mono text-[9.5px] shrink-0 ${
+                                  active ? 'text-[#F5D8A8]' : 'text-[#8C6A4E]'
+                                }`}
+                              >
+                                {(activePricing.finishFees[fin.id] ?? 0) > 0
+                                  ? `+₹${activePricing.finishFees[fin.id]}`
+                                  : 'Free'}
+                              </span>
                             </span>
                             <span
                               className={`block text-[10px] leading-tight mt-0.5 truncate ${
@@ -2967,7 +3427,7 @@ export function CakeDesignStudio({
                             handleDropTopping(item.id);
                             setConfirmResetAll(false);
                           }}
-                          title={`${item.label} (+₹${item.price})`}
+                          title={`${item.label} (+₹${activePricing.toppingUnitRates[item.id] ?? item.price}/pc)`}
                           className="group flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
                         >
                           <span
@@ -3186,6 +3646,7 @@ export function CakeDesignStudio({
                   <div className="grid grid-cols-2 gap-2">
                     {CROWN_TOPPER_OPTIONS.map((opt) => {
                       const active = crownTopper === opt.id;
+                      const optPrice = opt.id === 'none' ? 0 : (activePricing.crownTopperFees[opt.id] ?? opt.price);
                       return (
                         <button
                           key={opt.id}
@@ -3205,7 +3666,7 @@ export function CakeDesignStudio({
                               active ? 'text-[#F5D8A8]/75' : 'text-[#7A6154]'
                             }`}
                           >
-                            {opt.price === 0 ? 'Free' : `+₹${opt.price}`}
+                            {optPrice === 0 ? 'Free' : `+₹${optPrice}`}
                           </span>
                         </button>
                       );
@@ -3542,17 +4003,32 @@ export function CakeDesignStudio({
 
           {/* STICKY BOTTOM ACTION BAR (Always Visible) */}
           <div className="w-full shrink-0 box-border px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-[#DECBB8]/40 bg-[#2C150D] text-[#FAF5EE] flex items-center justify-between gap-3">
-            <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5 leading-tight">
+            <button
+              type="button"
+              onClick={() => setShowPriceBreakdown(true)}
+              title="Tap to see itemized price breakdown"
+              className="flex-1 min-w-0 flex flex-col justify-center gap-0.5 leading-tight text-left cursor-pointer hover:opacity-90 transition-opacity"
+            >
               <div className="flex items-baseline gap-2 min-w-0">
-                <span className="text-base sm:text-lg font-bold font-mono tabular-nums text-[#FBE6B4] leading-tight shrink-0">
+                <span className="text-base sm:text-lg font-bold font-mono tabular-nums text-[#FBE6B4] leading-tight shrink-0 underline decoration-[#FBE6B4]/40 underline-offset-2">
                   ₹{estimatedTotal.toLocaleString('en-IN')}
                 </span>
                 <span className="text-[11px] text-[#E6D4C0] leading-tight truncate">
-                  {placedToppings.length > 0 ? `${placedToppings.length} garnishes` : '100% eggless'}
+                  {pricingResult.isSignatureMode
+                    ? pricingResult.signatureExtrasTotal > 0
+                      ? `Base ₹${pricingResult.signatureBasePrice.toLocaleString('en-IN')} + ₹${pricingResult.signatureExtrasTotal.toLocaleString('en-IN')}`
+                      : 'Base locked · Breakdown'
+                    : toppingsAddonPrice > 0
+                      ? `${placedToppings.length} garnishes · Breakdown`
+                      : 'View breakdown'}
                 </span>
               </div>
-              <p className="text-[11px] text-[#D8C2AE] leading-tight truncate">{summaryLine}</p>
-            </div>
+              <p className="text-[11px] text-[#D8C2AE] leading-tight truncate">
+                {pricingResult.isSignatureMode && activeSignatureBase
+                  ? `${activeSignatureBase.title} · ${weightKg} kg`
+                  : `${pricingResult.baseFlavor.name} · ${summaryLine}`}
+              </p>
+            </button>
             <button
               type="button"
               disabled={lockingBusy}
@@ -3574,6 +4050,111 @@ export function CakeDesignStudio({
           </div>
         </section>
       </div>
+
+      {/* TRANSPARENT ITEMIZED PRICE BREAKDOWN POPOVER */}
+      {showPriceBreakdown &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Custom Cake Price Breakdown"
+            onClick={() => setShowPriceBreakdown(false)}
+            className="fixed inset-0 z-[135] bg-black/60 flex items-end md:items-center justify-center p-0 md:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#FFFDF9] rounded-t-2xl md:rounded-2xl border border-[#DECBB8] shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+            >
+              <div className="px-4 py-3 bg-[#2C150D] text-[#FAF5EE] flex items-center justify-between">
+                <div>
+                  <h3 className="font-serif text-base font-bold text-[#FBE6B4]">
+                    Price Breakdown
+                  </h3>
+                  <p className="text-[11px] text-[#D8C2AE]">
+                    {weightKg} kg · {tiers} {tiers === 1 ? 'Tier' : 'Tiers'} · {shape} · {pricingResult.baseFlavor.name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPriceBreakdown(false)}
+                  aria-label="Close price breakdown"
+                  className="p-1.5 rounded-full hover:bg-white/10 text-[#FAF5EE] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-2.5 overflow-y-auto">
+                {pricingResult.isSignatureMode && activeSignatureBase && (
+                  <div className="rounded-xl bg-[#FFF6E2] border border-[#D4AF37]/60 p-3 space-y-1 text-xs">
+                    <div className="flex items-baseline justify-between gap-2 text-[#2C150D]">
+                      <span className="font-semibold">
+                        Signature Base Cake ({activeSignatureBase.title})
+                      </span>
+                      <span className="font-mono font-bold tabular-nums shrink-0">
+                        ₹{pricingResult.signatureBasePrice.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2 text-[#8E5B08]">
+                      <span className="font-semibold">+ Extra Toppings &amp; Customizations</span>
+                      <span className="font-mono font-bold tabular-nums shrink-0">
+                        +₹{pricingResult.signatureExtrasTotal.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="pt-1 border-t border-[#D4AF37]/40 flex items-baseline justify-between gap-2 text-[#2C150D] font-bold">
+                      <span>Total</span>
+                      <span className="font-mono tabular-nums">
+                        ₹{estimatedTotal.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {pricingResult.lines.map((line) => (
+                  <div
+                    key={line.id}
+                    className="flex items-start justify-between gap-3 py-1.5 border-b border-[#EFE3D3] last:border-b-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#2C150D]">{line.label}</p>
+                      {line.detail && (
+                        <p className="text-[11px] text-[#7A6154] leading-snug">{line.detail}</p>
+                      )}
+                    </div>
+                    <span className="font-mono text-xs font-bold text-[#2C150D] tabular-nums shrink-0">
+                      {pricingResult.isSignatureMode && line.id !== 'signature-base' ? '+' : ''}₹{line.amount.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                ))}
+
+                <div className="pt-3 mt-1 border-t-2 border-[#C98A1A]/50 flex items-baseline justify-between">
+                  <span className="text-sm font-bold text-[#2C150D]">
+                    {pricingResult.isSignatureMode ? 'Total' : 'Estimated Total'}
+                  </span>
+                  <span className="font-mono text-lg font-bold text-[#2C150D] tabular-nums">
+                    ₹{estimatedTotal.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <p className="text-[10.5px] text-[#7A6154]">
+                  {pricingResult.isSignatureMode
+                    ? 'Starting design price is locked to the signature cake. Extra decor & upgrades use your live store rate card.'
+                    : 'Live pricing synced with store rate card. Applicable GST calculated at checkout.'}
+                </p>
+              </div>
+
+              <div className="px-4 py-3 bg-[#FAF5EE] border-t border-[#DECBB8] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPriceBreakdown(false)}
+                  className="px-4 py-2 rounded-full bg-[#2C150D] text-[#FBE6B4] text-xs font-bold cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* INSPIRATION PRESETS MODAL */}
       {showGalleryDrawer &&

@@ -279,7 +279,7 @@ export function StorefrontHeader({
       {/* ============================================================
           MOBILE TOP HEADER (< 768px) — COMPACT NATIVE APP BAR
           ============================================================ */}
-      <div className="md:hidden w-full px-3.5 h-14 flex items-center justify-between gap-2">
+      <div className="md:hidden w-full px-4 py-2.5 min-h-14 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => handleNav('home')}

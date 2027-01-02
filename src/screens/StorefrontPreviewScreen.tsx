@@ -8,6 +8,10 @@ const PdfCredentialViewerModal = lazyWithRetry(() =>
   }))
 );
 import { CakeDesignStudio } from '../components/cake/CakeDesignStudio';
+import {
+  mapMenuItemToSignaturePreset,
+  type SignatureCakePreset,
+} from '../utils/signatureCakePresets';
 import { AboutContactView } from '../components/storefront/AboutContactView';
 import { CompanyProfileView } from '../components/storefront/CompanyProfileView';
 import { AccountModal, AccountTabId } from '../components/storefront/AccountModal';
@@ -293,6 +297,8 @@ export function StorefrontPreviewScreen({
     undefined
   );
   const [prefillCakeExample, setPrefillCakeExample] = useState<CakeDesignExample | null>(null);
+  const [prefillSignaturePreset, setPrefillSignaturePreset] =
+    useState<SignatureCakePreset | null>(null);
   const [prefillCakeDesign, setPrefillCakeDesign] = useState<LockedCakeDesign | null>(null);
   const [bulkPrefill, setBulkPrefill] = useState<BulkPrefillState | null>(null);
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
@@ -988,19 +994,27 @@ export function StorefrontPreviewScreen({
             .map(([label, count]) => `${count}× ${label}`)
             .join(', ')
         : '';
+    const priceSummary =
+      typeof design.signatureBasePrice === 'number' && design.signatureBaseTitle
+        ? `Signature Base Cake (${design.signatureBaseTitle}): ₹${design.signatureBasePrice.toLocaleString('en-IN')} + Extra Toppings & Customizations: +₹${(design.signatureExtrasTotal ?? 0).toLocaleString('en-IN')} = Total: ₹${design.estimatedTotal.toLocaleString('en-IN')}`
+        : design.priceBreakdown && design.priceBreakdown.length > 0
+          ? design.priceBreakdown.map((l) => `${l.label}: ₹${l.amount}`).join(' + ')
+          : '';
     handleAddConfiguredCartItem({
       cartItemId: `custom-cake::${design.lockCode}`,
-      menuItemId: `cake-${design.lockCode}`,
-      name: `Custom 3D Cake · ${design.title}`,
+      menuItemId: design.signatureSourceMenuItemId || `cake-${design.lockCode}`,
+      name: design.signatureBaseTitle
+        ? `Signature Cake · ${design.title}`
+        : `Custom 3D Cake · ${design.title}`,
       category: 'Bespoke Cakes',
       image: design.snapshotDataUrl || design.referenceImageUrl,
       basePrice: design.estimatedTotal,
       selectedVariant: {
-        label: `${design.weightKg}kg · ${design.tiers}-Tier · ${design.shape}`,
+        label: `${design.weightKg}kg · ${design.tiers}-Tier · ${design.shape}${design.flavorName ? ` · ${design.flavorName}` : ''}`,
         priceDelta: 0,
       },
       selectedAddons: [],
-      giftNote: `Name: "${design.inscriptionText}" (${design.inscriptionStyle}) · Frosting: ${design.frostingColorHex.toUpperCase()} · Top Accent: ${(design.topAccentColorHex || design.accentColorHex).toUpperCase()} · Bottom Pipe: ${(design.bottomAccentColorHex || design.accentColorHex).toUpperCase()} · Drip: ${design.dripPlacement || 'Top Tier Only'} (${design.dripStyle || 'Classic Glossy'}) · Top Crown: ${design.topBorderStyle || 'Pearls'} · Bottom Border: ${design.bottomBorderStyle || 'Pearl Beading'} · Texture: ${design.sideTexture || 'Smooth Velvet'} · Finish: ${design.surfaceFinish || 'Matte Satin'}${toppings3DSummary ? ` · 3D Toppings: ${toppings3DSummary}` : ''} · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
+      giftNote: `${design.flavorName ? `Flavor: ${design.flavorName} · ` : ''}Name: "${design.inscriptionText}" (${design.inscriptionStyle}) · Frosting: ${design.frostingColorHex.toUpperCase()} · Top Accent: ${(design.topAccentColorHex || design.accentColorHex).toUpperCase()} · Bottom Pipe: ${(design.bottomAccentColorHex || design.accentColorHex).toUpperCase()} · Drip: ${design.dripPlacement || 'Top Tier Only'} (${design.dripStyle || 'Classic Glossy'}) · Top Crown: ${design.topBorderStyle || 'Pearls'} · Bottom Border: ${design.bottomBorderStyle || 'Pearl Beading'} · Texture: ${design.sideTexture || 'Smooth Velvet'} · Finish: ${design.surfaceFinish || 'Matte Satin'}${toppings3DSummary ? ` · 3D Toppings: ${toppings3DSummary}` : ''}${priceSummary ? ` · Pricing: ${priceSummary}` : ''} · Event: ${design.eventDate} (${design.eventSlot}) · ${brandsSummary}`,
       qty: 1,
       unitPrice: design.estimatedTotal,
       kind: 'custom-cake',
@@ -1008,6 +1022,13 @@ export function StorefrontPreviewScreen({
       customCakeSpec: design,
     });
     setCartOpen(true);
+  };
+
+  const handleCustomizeCakeIn3D = (item: MenuItem) => {
+    setPrefillCakeExample(null);
+    setPrefillCakeDesign(null);
+    setPrefillSignaturePreset(mapMenuItemToSignaturePreset(item));
+    navigateRoute('cake-studio');
   };
 
   const handleQuickAddMenu = (item: MenuItem) => {
@@ -1508,6 +1529,7 @@ export function StorefrontPreviewScreen({
             onToggleFavorite={handleToggleFavorite}
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
+            onCustomizeIn3D={handleCustomizeCakeIn3D}
             onAddCombo={handleAddComboToCart}
             onPreBookService={handlePreBookComingSoonService}
             onNavigate={navigateRoute}
@@ -1516,6 +1538,8 @@ export function StorefrontPreviewScreen({
               navigateRoute('menu');
             }}
             onSelectCakeExample={(ex) => {
+              setPrefillSignaturePreset(null);
+              setPrefillCakeDesign(null);
               setPrefillCakeExample(ex);
               navigateRoute('cake-studio');
             }}
@@ -1563,8 +1587,13 @@ export function StorefrontPreviewScreen({
             onToggleFavorite={handleToggleFavorite}
             onQuickAdd={handleQuickAddMenu}
             onCustomize={(item) => setCustomizingItem(item)}
+            onCustomizeIn3D={handleCustomizeCakeIn3D}
             onQuickAddDecor={handleQuickAddDecor}
-            onOpenCakeStudio={() => navigateRoute('cake-studio')}
+            onOpenCakeStudio={() => {
+              setPrefillSignaturePreset(null);
+              setPrefillCakeExample(null);
+              navigateRoute('cake-studio');
+            }}
             onOpenDecorGifts={(tab) => {
               setDecorGiftsInitialTab(tab);
               navigateRoute('gifts-decor');
@@ -1579,10 +1608,14 @@ export function StorefrontPreviewScreen({
             materials={cakeMaterials}
             examples={cakeExamples}
             prefillExample={prefillCakeExample}
+            prefillSignaturePreset={prefillSignaturePreset}
+            onClearSignaturePreset={() => setPrefillSignaturePreset(null)}
             prefillDesign={prefillCakeDesign}
             customerName={profile.name}
             customerPhone={profile.phone}
             defaultMediaProvider={settings.defaultMediaProvider}
+            tierWeightRules={settings.cakeTierWeightRules}
+            pricingConfig={settings.cakePricingConfig}
             isStoreOpen={
               !menuPausedService &&
               !isRouteOrderingBlocked(storefrontServices, 'cake-studio')
@@ -1631,6 +1664,8 @@ export function StorefrontPreviewScreen({
             }
             onAddCartItem={handleAddConfiguredCartItem}
             onSelectCakeExample={(ex) => {
+              setPrefillSignaturePreset(null);
+              setPrefillCakeDesign(null);
               setPrefillCakeExample(ex);
               navigateRoute('cake-studio');
             }}
@@ -2151,6 +2186,7 @@ export function StorefrontPreviewScreen({
         onOpenRetiredPage={navigateCustomPage}
         onLoadSavedCake={(design) => {
           setPrefillCakeExample(null);
+          setPrefillSignaturePreset(null);
           setPrefillCakeDesign(design);
           setAccountOpen(false);
           navigateRoute('cake-studio');

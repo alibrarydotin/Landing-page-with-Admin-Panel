@@ -7,6 +7,7 @@ import {
   getCardEffectClasses,
   getCardInlineStyle,
 } from '../../utils/themeEffects';
+import { isCakeStudioEligible } from '../../utils/signatureCakePresets';
 import { ProductCard } from './ProductCard';
 
 interface MenuViewProps {
@@ -22,6 +23,7 @@ interface MenuViewProps {
   onToggleFavorite: (id: string) => void;
   onQuickAdd: (item: MenuItem) => void;
   onCustomize: (item: MenuItem) => void;
+  onCustomizeIn3D?: (item: MenuItem) => void;
   onQuickAddDecor: (item: EventDecorItem) => void;
   onOpenCakeStudio?: () => void;
   onOpenDecorGifts?: (tab?: 'decor' | 'gifts') => void;
@@ -40,6 +42,7 @@ export function MenuView({
   onToggleFavorite,
   onQuickAdd,
   onCustomize,
+  onCustomizeIn3D,
   onQuickAddDecor,
   onOpenCakeStudio,
   onOpenDecorGifts,
@@ -402,6 +405,9 @@ export function MenuView({
                 onToggleFavorite={onToggleFavorite}
                 onQuickAdd={onQuickAdd}
                 onCustomize={onCustomize}
+                onCustomizeIn3D={
+                  onCustomizeIn3D && isCakeStudioEligible(item) ? onCustomizeIn3D : undefined
+                }
                 onWatchPromo={(target) => {
                   setPromoDismissed(false);
                   setActivePromoId(target.id);

@@ -16,6 +16,11 @@ import {
   CakeSpecBillSummary,
   downloadCakeSpecA4Pdf,
 } from '../../utils/cakeSpecPdfEngine';
+import {
+  formatCakeKg,
+  getMinWeightForTiers,
+  normalizeCakeTierWeightRules,
+} from '../../utils/cakeWeightRules';
 
 interface OrderCakeSpecCardProps {
   spec: LockedCakeDesign;
@@ -159,6 +164,18 @@ export function OrderCakeSpecCard({
               {spec.title} · {spec.weightKg} kg · {spec.tiers}{' '}
               {spec.tiers === 1 ? 'Tier' : 'Tiers'} · {spec.shape}
             </p>
+            {(() => {
+              const weightRules = normalizeCakeTierWeightRules(settings?.cakeTierWeightRules);
+              const minReq = getMinWeightForTiers(spec.tiers, weightRules);
+              if (spec.tiers > 1 && spec.weightKg < minReq) {
+                return (
+                  <p className="text-[10.5px] font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#F59E0B]/40 rounded px-1.5 py-0.5 w-fit">
+                    Below {spec.tiers}-Tier min ({formatCakeKg(minReq)} kg) — verify structure
+                  </p>
+                );
+              }
+              return null;
+            })()}
             <p className="text-[11px] text-[#411902]">
               <strong>Plaque:</strong> &ldquo;{spec.inscriptionText || 'None'}&rdquo; (
               {spec.inscriptionStyle})
@@ -232,6 +249,59 @@ export function OrderCakeSpecCard({
             <strong className="text-[#411902]">Garnish:</strong> {spec.garnishScatter || 'None'}
           </p>
         </div>
+
+        {(spec.priceBreakdown && spec.priceBreakdown.length > 0) ||
+        typeof spec.signatureBasePrice === 'number' ? (
+          <div className="rounded-lg bg-[#FFFDF8] border border-[#E6D5C3] px-2.5 py-2 space-y-1 text-[10.5px] text-[#52443D]">
+            <p className="font-bold text-[#411902]">
+              {typeof spec.signatureBasePrice === 'number'
+                ? 'Signature Cake Additive Pricing'
+                : 'Itemized Price Breakdown'}
+            </p>
+            {typeof spec.signatureBasePrice === 'number' && spec.signatureBaseTitle && (
+              <div className="rounded bg-[#FFF5DF] border border-[#D4AF37]/40 px-2 py-1 space-y-0.5 text-[#411902]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="truncate font-semibold">
+                    Signature Base Cake ({spec.signatureBaseTitle})
+                  </span>
+                  <span className="font-mono font-bold tabular-nums shrink-0">
+                    ₹{spec.signatureBasePrice.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 text-[#8E5B08]">
+                  <span className="truncate font-semibold">
+                    + Extra Toppings &amp; Customizations
+                  </span>
+                  <span className="font-mono font-bold tabular-nums shrink-0">
+                    +₹{(spec.signatureExtrasTotal ?? 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+            )}
+            {spec.priceBreakdown?.map((line) => (
+              <div key={line.id} className="flex items-baseline justify-between gap-2">
+                <span className="truncate">
+                  {line.label}
+                  {line.detail ? ` (${line.detail})` : ''}
+                </span>
+                <span className="font-mono font-semibold text-[#1D1B17] tabular-nums shrink-0">
+                  {typeof spec.signatureBasePrice === 'number' && line.id !== 'signature-base'
+                    ? '+'
+                    : ''}
+                  ₹{line.amount.toLocaleString('en-IN')}
+                </span>
+              </div>
+            ))}
+            <div className="pt-1 border-t border-[#E6D5C3] flex items-baseline justify-between font-bold text-[#411902]">
+              <span>
+                {typeof spec.signatureBasePrice === 'number' ? 'Total' : 'Estimated Total'}
+              </span>
+              <span className="font-mono tabular-nums">
+                ₹{spec.estimatedTotal.toLocaleString('en-IN')}
+              </span>
+            </div>
+          </div>
+        ) : null}
 
         {spec.toppings3D && spec.toppings3D.length > 0 && (
           <div className="rounded-lg bg-white border border-[#E6D5C3] px-2.5 py-2 text-[10.5px] text-[#52443D]">

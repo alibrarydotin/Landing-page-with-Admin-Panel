@@ -1100,7 +1100,7 @@ export function DecorGiftsHubView({
                       className="px-3.5 py-1.5 rounded-full text-xs font-semibold text-white cursor-pointer"
                       style={{ backgroundColor: secondary }}
                     >
-                      Customize Cake →
+                      Customize in 3D Studio →
                     </button>
                   </div>
                 </div>

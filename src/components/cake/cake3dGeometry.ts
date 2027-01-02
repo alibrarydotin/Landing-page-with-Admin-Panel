@@ -2173,7 +2173,23 @@ export function buildTierDripGroup(
 }
 
 /**
- * 3D Piping Borders including braided Twisted Gold Rope, Royal Pearls, Classic Shells & Ruffles.
+ * Helper: test whether an angle falls inside the open slice cutout gap.
+ */
+function isAngleInSliceGap(theta: number, skipStart?: number, skipEnd?: number): boolean {
+  if (skipStart === undefined || skipEnd === undefined) return false;
+  const twoPi = Math.PI * 2;
+  const norm = (((theta - skipStart) % twoPi) + twoPi) % twoPi;
+  const span = (((skipEnd - skipStart) % twoPi) + twoPi) % twoPi;
+  return norm > 0.02 && norm < span - 0.02;
+}
+
+/**
+ * Ultra-Realistic Sculpted 3D Bakery Piping Borders:
+ * - Shell Border: Plump overlapping fluted teardrop shells tilted at a natural 35° piping-bag angle
+ * - Star Drop: Soft sculpted 8-point ribbed rosette cream puffs (never sharp cones)
+ * - Pearl Beading: Glossy plump spherical cream pearls sitting flush against the tier seam
+ * - Twisted Gold Rope / Braided Crown: Smooth intertwined helical TubeGeometry strands
+ * - Ruffle Trim: Continuous undulating sinusoidal petal-tip #104 cream ribbon hugging the tier edge
  */
 export function buildPipingBorder(
   shape: CakeShape3D,
@@ -2188,113 +2204,226 @@ export function buildPipingBorder(
 
   const isTop = yPos > 0.25;
 
+  // 1. Intertwined Helical Strands: Twisted Gold Rope (2-strand) & Braided Crown (3-strand)
   if (style === 'Twisted Gold Rope' || style === 'Braided Crown') {
     const grp = new THREE.Group();
     const isBraid = style === 'Braided Crown';
-    const rBase = isTop ? radius * 0.945 : radius * 1.015;
-    const count = 96;
-    const twists = Math.max(16, Math.round(radius * (isBraid ? 14 : 18)));
+    const rBase = isTop ? radius * 0.942 : radius * 1.018;
+    const sampleCount = 128;
+    const twists = Math.max(16, Math.round(radius * (isBraid ? 13 : 17)));
     const phases = isBraid ? [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3] : [0, Math.PI];
-    const tubeRadius = isBraid ? 0.025 : 0.028;
+    const tubeRadius = isBraid ? 0.028 : 0.032;
+    const waveR = isBraid ? 0.03 : 0.024;
+    const waveAmpY = isBraid ? 0.028 : 0.022;
+    const yCenter = yPos + (isTop ? 0.038 : 0.048);
+
+    const flushSegment = (pts: THREE.Vector3[], isClosed: boolean) => {
+      if (pts.length < 3) return;
+      const curve = new THREE.CatmullRomCurve3(pts, isClosed);
+      const tubularSegs = isClosed ? 148 : Math.max(24, pts.length * 2);
+      const geo = new THREE.TubeGeometry(curve, tubularSegs, tubeRadius, 12, isClosed);
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      grp.add(mesh);
+    };
+
     phases.forEach((phase) => {
       const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= count; i++) {
-        const theta = (i / count) * Math.PI * 2;
-        if (skipStart !== undefined && skipEnd !== undefined) {
-          const norm = (((theta - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-          const span = (((skipEnd - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-          if (norm > 0.025 && norm < span - 0.025) {
-            if (pts.length > 2) {
-              grp.add(
-                new THREE.Mesh(
-                  new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length, tubeRadius, 8, false),
-                  material
-                )
-              );
-            }
-            pts.length = 0;
-            continue;
-          }
+      for (let i = 0; i <= sampleCount; i++) {
+        const theta = (i / sampleCount) * Math.PI * 2;
+        if (isAngleInSliceGap(theta, skipStart, skipEnd)) {
+          flushSegment(pts, false);
+          pts.length = 0;
+          continue;
         }
         const wave = Math.sin(theta * twists + phase);
         const waveY = Math.cos(theta * twists + phase);
-        const p = sampleCakePerimeter(shape, rBase + wave * (isBraid ? 0.028 : 0.022), theta);
-        pts.push(new THREE.Vector3(p.x, yPos + 0.044 + waveY * (isBraid ? 0.026 : 0.02), p.z));
+        const p = sampleCakePerimeter(shape, rBase + wave * waveR, theta);
+        pts.push(new THREE.Vector3(p.x, yCenter + waveY * waveAmpY, p.z));
       }
-      if (pts.length > 2) {
-        const isClosed = skipStart === undefined;
-        grp.add(
-          new THREE.Mesh(
-            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, isClosed), 112, tubeRadius, 8, isClosed),
-            material
-          )
-        );
-      }
+      flushSegment(pts, skipStart === undefined);
     });
     return grp;
   }
 
+  // 2. Continuous Undulating Sinusoidal Cream Ribbon (Petal Tip #104 Ruffle Trim)
+  if (style === 'Ruffle Trim') {
+    const grp = new THREE.Group();
+    const angularSteps = 168;
+    const profileSteps = 8; // From attached inner edge (0) to billowing outer ruffled lip (1)
+    const ruffleCount = Math.max(22, Math.round(radius * 22));
+    const ribbonHeight = isTop ? 0.098 : 0.125;
+    const rAttach = isTop ? radius * 0.935 : radius * 1.008;
+    const yAttach = yPos + (isTop ? 0.012 : 0.016);
+
+    const buildRibbonSegment = (thetas: number[]) => {
+      if (thetas.length < 3) return;
+      const cols = thetas.length;
+      const rows = profileSteps + 1;
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+
+      for (let c = 0; c < cols; c++) {
+        const theta = thetas[c];
+        const basePt = sampleCakePerimeter(shape, rAttach, theta);
+        const u = c / Math.max(1, cols - 1);
+        const primaryWave = Math.sin(theta * ruffleCount);
+        const harmonicWave = Math.sin(theta * ruffleCount * 2 + 0.65) * 0.28;
+        const wave = primaryWave + harmonicWave;
+
+        for (let r = 0; r <= profileSteps; r++) {
+          const v = r / profileSteps; // 0 = attached edge, 1 = billowing ruffled lip
+          // Soft petal curve: billows smoothly outward and gently folds down/up with rich pleats
+          const billow = Math.pow(v, 1.15);
+          const radialFlare = isTop
+            ? v * 0.048 + billow * (0.042 + wave * 0.028)
+            : v * 0.056 + billow * (0.048 + wave * 0.032);
+          const verticalLift = isTop
+            ? v * ribbonHeight + Math.cos(theta * ruffleCount) * billow * 0.018
+            : v * ribbonHeight * 0.92 + Math.cos(theta * ruffleCount) * billow * 0.022;
+          // Gentle thickness pillowing so light wraps softly around every fold
+          const px = basePt.x + basePt.nx * radialFlare;
+          const pz = basePt.z + basePt.nz * radialFlare;
+          const py = yAttach + verticalLift;
+          positions.push(px, py, pz);
+          uvs.push(u * 6, v);
+        }
+      }
+
+      for (let c = 0; c < cols - 1; c++) {
+        for (let r = 0; r < profileSteps; r++) {
+          const a = c * rows + r;
+          const b = (c + 1) * rows + r;
+          const d = c * rows + (r + 1);
+          const e = (c + 1) * rows + (r + 1);
+          indices.push(a, b, e, a, e, d);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      const ribbonMat = material.clone();
+      ribbonMat.side = THREE.DoubleSide;
+      const mesh = new THREE.Mesh(geo, ribbonMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      grp.add(mesh);
+
+      // Soft inner piping bead hiding the ribbon attachment seam cleanly
+      const seamPts = thetas.map((theta) => {
+        const sp = sampleCakePerimeter(shape, rAttach + 0.008, theta);
+        return new THREE.Vector3(sp.x, yAttach + 0.016, sp.z);
+      });
+      const isClosed = skipStart === undefined;
+      const seamCurve = new THREE.CatmullRomCurve3(seamPts, isClosed);
+      const seamGeo = new THREE.TubeGeometry(seamCurve, Math.max(32, seamPts.length), 0.024, 10, isClosed);
+      const seamMesh = new THREE.Mesh(seamGeo, material);
+      seamMesh.castShadow = true;
+      seamMesh.receiveShadow = true;
+      grp.add(seamMesh);
+    };
+
+    const segThetas: number[] = [];
+    for (let i = 0; i <= angularSteps; i++) {
+      const theta = (i / angularSteps) * Math.PI * 2;
+      if (isAngleInSliceGap(theta, skipStart, skipEnd)) {
+        buildRibbonSegment(segThetas);
+        segThetas.length = 0;
+        continue;
+      }
+      segThetas.push(theta);
+    }
+    buildRibbonSegment(segThetas);
+    return grp;
+  }
+
+  // 3. Sculpted Instanced Piping: Classic Fluted Shells, Plump Star Rosette Drops & Royal Pearls
   const count =
     style === 'Pearl Beading'
-      ? Math.max(32, Math.round(radius * 30))
+      ? Math.max(34, Math.round(radius * 32))
       : style === 'Shell Border'
-        ? Math.max(24, Math.round(radius * 22))
-        : style === 'Star Drop'
-          ? Math.max(22, Math.round(radius * 20))
-          : Math.max(20, Math.round(radius * 19));
+        ? Math.max(26, Math.round(radius * 23))
+        : Math.max(24, Math.round(radius * 21));
 
-  // Tapered teardrop shell profile & fluted 6-point pastry star drop!
   let geo: THREE.BufferGeometry;
   if (style === 'Shell Border') {
+    // Plump teardrop shell with soft rounded 8-flute ridges (never sharp spiky cones)
     const shellPts = [
-      new THREE.Vector2(0.002, -0.078),
-      new THREE.Vector2(0.022, -0.062),
-      new THREE.Vector2(0.044, -0.025),
-      new THREE.Vector2(0.068, 0.015),
-      new THREE.Vector2(0.072, 0.046),
-      new THREE.Vector2(0.052, 0.068),
-      new THREE.Vector2(0.018, 0.078),
-      new THREE.Vector2(0.002, 0.082),
+      new THREE.Vector2(0.003, -0.098), // rounded tail tip
+      new THREE.Vector2(0.02, -0.082),
+      new THREE.Vector2(0.038, -0.052),
+      new THREE.Vector2(0.058, -0.014),
+      new THREE.Vector2(0.074, 0.022), // plump creamy belly
+      new THREE.Vector2(0.076, 0.048),
+      new THREE.Vector2(0.062, 0.072),
+      new THREE.Vector2(0.034, 0.088),
+      new THREE.Vector2(0.004, 0.094),
     ];
-    geo = new THREE.LatheGeometry(shellPts, 14);
-    geo.computeVertexNormals();
-  } else if (style === 'Star Drop') {
-    const starPts = [
-      new THREE.Vector2(0.002, -0.05),
-      new THREE.Vector2(0.072, -0.044),
-      new THREE.Vector2(0.064, 0.0),
-      new THREE.Vector2(0.036, 0.05),
-      new THREE.Vector2(0.01, 0.088),
-      new THREE.Vector2(0.002, 0.095),
-    ];
-    geo = new THREE.LatheGeometry(starPts, 18);
+    geo = new THREE.LatheGeometry(shellPts, 24);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       const px = pos.getX(i);
+      const py = pos.getY(i);
       const pz = pos.getZ(i);
       const ang = Math.atan2(pz, px);
-      const flute = 1 + Math.sin(ang * 6) * 0.24;
+      // Softly fade flute depth near tail & rounded nose so cream stays pillowy
+      const vNorm = THREE.MathUtils.clamp((py + 0.098) / 0.192, 0, 1);
+      const envelope = Math.sin(vNorm * Math.PI);
+      const flute = 1 + Math.sin(ang * 8) * 0.14 * envelope;
+      // Gentle arched shell profile hugging the curve
+      const archX = (1 - Math.abs(vNorm - 0.5) * 2) * 0.014;
+      pos.setX(i, px * flute + archX);
+      pos.setZ(i, pz * flute * 0.92);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+  } else if (style === 'Star Drop') {
+    // Plump sculpted 8-point rosette buttercream puff with rounded kiss peak
+    const starPts = [
+      new THREE.Vector2(0.004, -0.046),
+      new THREE.Vector2(0.068, -0.044), // cushioned base seating flush on cake
+      new THREE.Vector2(0.078, -0.018),
+      new THREE.Vector2(0.072, 0.016),
+      new THREE.Vector2(0.056, 0.046),
+      new THREE.Vector2(0.036, 0.068),
+      new THREE.Vector2(0.016, 0.082),
+      new THREE.Vector2(0.004, 0.088), // soft rounded swirl tip
+    ];
+    geo = new THREE.LatheGeometry(starPts, 24);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      const vNorm = THREE.MathUtils.clamp((py + 0.046) / 0.134, 0, 1);
+      // Slight gentle swirl twist around the vertical axis like a real #1M tip squeeze
+      const twist = vNorm * 0.62;
+      const ang = Math.atan2(pz, px) - twist;
+      const envelope = Math.sin(vNorm * Math.PI * 0.92);
+      const flute = 1 + Math.sin(ang * 8) * 0.16 * envelope;
       pos.setX(i, px * flute);
       pos.setZ(i, pz * flute);
     }
     pos.needsUpdate = true;
     geo.computeVertexNormals();
-  } else if (style === 'Pearl Beading') {
-    geo = new THREE.SphereGeometry(0.054, 16, 12);
   } else {
-    geo = new THREE.SphereGeometry(0.068, 12, 10);
+    // Royal Pearl Beading: smooth plump pearl slightly cushioned at bottom
+    geo = new THREE.SphereGeometry(0.056, 20, 16);
+    geo.computeVertexNormals();
   }
 
   const validPoints: Array<{ x: number; z: number; nx: number; nz: number }> = [];
   for (let i = 0; i < count; i++) {
     const theta = (i / count) * Math.PI * 2;
-    if (skipStart !== undefined && skipEnd !== undefined) {
-      const norm = (((theta - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      const span = (((skipEnd - skipStart) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      if (norm > 0.025 && norm < span - 0.025) continue;
-    }
+    if (isAngleInSliceGap(theta, skipStart, skipEnd)) continue;
     validPoints.push(
-      sampleCakePerimeter(shape, isTop ? radius * 0.925 : radius * 1.02, theta)
+      sampleCakePerimeter(shape, isTop ? radius * 0.93 : radius * 1.016, theta)
     );
   }
   if (validPoints.length === 0) return null;
@@ -2303,32 +2432,74 @@ export function buildPipingBorder(
   inst.castShadow = true;
   inst.receiveShadow = true;
   const dummy = new THREE.Object3D();
+  const groupOut = style === 'Pearl Beading' ? new THREE.Group() : null;
+
   validPoints.forEach((p, idx) => {
-    dummy.position.set(
-      p.x + (isTop ? 0 : p.nx * 0.018),
-      yPos + (isTop ? 0.036 : style === 'Shell Border' ? 0.052 : style === 'Star Drop' ? 0.048 : 0.044),
-      p.z + (isTop ? 0 : p.nz * 0.018)
-    );
+    const outward = isTop ? 0.0 : 0.018;
+    const baseY =
+      yPos +
+      (isTop
+        ? style === 'Shell Border'
+          ? 0.04
+          : style === 'Star Drop'
+            ? 0.042
+            : 0.038
+        : style === 'Shell Border'
+          ? 0.05
+          : style === 'Star Drop'
+            ? 0.048
+            : 0.044);
+    dummy.position.set(p.x + p.nx * outward, baseY, p.z + p.nz * outward);
     const tangentYaw = -Math.atan2(p.nz, p.nx);
+    const micro = 0.96 + Math.sin(idx * 2.3) * 0.045;
+
     if (style === 'Shell Border') {
-      dummy.rotation.set(Math.PI * 0.36, tangentYaw, Math.PI * 0.48);
-      dummy.scale.set(0.95, 1.32, 0.92);
+      // Natural 35° piping-bag angle overlapping snugly along the perimeter tangent
+      const bagTilt = (35 * Math.PI) / 180; // ~0.61 rad
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(bagTilt, tangentYaw + Math.PI * 0.5, isTop ? -0.18 : 0.16);
+      dummy.scale.set(1.04 * micro, 1.24 * micro, 0.96 * micro);
     } else if (style === 'Star Drop') {
-      dummy.rotation.set(isTop ? 0 : Math.PI * 0.22, tangentYaw, 0);
-      dummy.scale.setScalar(1.0);
-    } else if (style === 'Ruffle Trim') {
-      dummy.rotation.set(isTop ? Math.PI / 2 : 0.25, tangentYaw, 0);
-      dummy.scale.set(0.58, 1.48, 1.1);
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(isTop ? 0.08 : 0.34, tangentYaw + idx * 0.25, 0);
+      dummy.scale.set(1.06 * micro, 0.96 * micro, 1.06 * micro);
     } else {
+      dummy.rotation.order = 'XYZ';
       dummy.rotation.set(0, tangentYaw, 0);
-      const puff = 0.96 + Math.sin(idx * 2.1) * 0.06;
-      dummy.scale.set(puff, puff * 0.88, puff);
+      dummy.scale.set(1.02 * micro, 0.9 * micro, 1.02 * micro);
     }
     dummy.updateMatrix();
     inst.setMatrixAt(idx, dummy.matrix);
   });
   inst.instanceMatrix.needsUpdate = true;
   inst.computeBoundingSphere();
+
+  if (groupOut) {
+    groupOut.add(inst);
+    // Subtle dark crevice collar band nestled underneath pearls for authentic AO separation
+    const aoPts = validPoints.map((p) => {
+      const collarY = yPos + (isTop ? 0.008 : 0.012);
+      const collarOut = isTop ? -0.006 : 0.006;
+      return new THREE.Vector3(p.x + p.nx * collarOut, collarY, p.z + p.nz * collarOut);
+    });
+    if (aoPts.length > 3) {
+      const closed = skipStart === undefined;
+      const aoCurve = new THREE.CatmullRomCurve3(aoPts, closed);
+      const aoGeo = new THREE.TubeGeometry(aoCurve, closed ? 96 : Math.max(24, aoPts.length * 2), 0.016, 6, closed);
+      const aoMat = new THREE.MeshStandardMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.12,
+        roughness: 1,
+        metalness: 0,
+        depthWrite: false,
+      });
+      const aoMesh = new THREE.Mesh(aoGeo, aoMat);
+      groupOut.add(aoMesh);
+    }
+    return groupOut;
+  }
+
   return inst;
 }
 
