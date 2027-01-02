@@ -303,12 +303,26 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       const isInitialCompact =
         container.clientWidth < 680 ||
         container.clientWidth / Math.max(1, container.clientHeight) < 1.38;
-      const defaultCamPos = new THREE.Vector3(
-        isInitialCompact ? 0.45 : 0.55,
-        isInitialCompact ? 3.25 : 3.35,
-        isInitialCompact ? 10.65 : 8.05
-      );
-      const defaultTarget = new THREE.Vector3(0, isInitialCompact ? 1.12 : 1.08, 0);
+      const computeHeroCameraPose = (isCompact: boolean, totalHeight: number) => {
+        const targetY = Math.max(0.48, totalHeight * 0.44);
+        const heightScale = Math.max(0.78, (totalHeight + 1.85) / 4.55);
+        const heroDist = (isCompact ? 11.25 : 10.45) * heightScale;
+        const elev = THREE.MathUtils.degToRad(isCompact ? 27 : 25);
+        const azim = THREE.MathUtils.degToRad(13);
+        return {
+          target: new THREE.Vector3(0, targetY, 0),
+          pos: new THREE.Vector3(
+            heroDist * Math.cos(elev) * Math.sin(azim),
+            targetY + heroDist * Math.sin(elev),
+            heroDist * Math.cos(elev) * Math.cos(azim)
+          ),
+        };
+      };
+      const initialTiers = getTierMetrics(configRef.current.tiers, configRef.current.weightKg);
+      const initialTotalHeight = initialTiers[initialTiers.length - 1].yTop;
+      const initialPose = computeHeroCameraPose(isInitialCompact, initialTotalHeight);
+      const defaultCamPos = initialPose.pos.clone();
+      const defaultTarget = initialPose.target.clone();
       camera.position.copy(defaultCamPos);
 
       const controls = new OrbitControls(camera, renderer.domElement);
@@ -316,7 +330,7 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
       controls.enableDamping = !isSoftwareGl;
       controls.dampingFactor = 0.065;
       controls.minDistance = 2.6;
-      controls.maxDistance = 13.8;
+      controls.maxDistance = 15.5;
       controls.minPolarAngle = 0.16;
       controls.maxPolarAngle = Math.PI * 0.488;
       controls.autoRotate = !isSoftwareGl && autoRotateRef.current;
@@ -1429,10 +1443,16 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         }
 
         const totalHeight = tiers[tiers.length - 1].yTop;
-        // Center vertically between pedestal stand foot (-1.16) and top crown topper / roses
-        defaultTarget.set(0, Math.max(0.48, totalHeight * 0.44), 0);
+        const isCompactNow =
+          container.clientWidth < 680 ||
+          container.clientWidth / Math.max(1, container.clientHeight) < 1.38;
+        const heroPose = computeHeroCameraPose(isCompactNow, totalHeight);
+        // Center elevated 45° hero framing cleanly between stand foot and top crown topper / roses
+        defaultTarget.copy(heroPose.target);
+        defaultCamPos.copy(heroPose.pos);
         if (camGoalTarget) camGoalTarget.copy(defaultTarget);
         if (!userHasInteracted) {
+          camera.position.copy(defaultCamPos);
           controls.target.copy(defaultTarget);
           controls.update();
         }
@@ -2193,12 +2213,14 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
         camera.fov = isCompact ? 40 : 33;
         camera.updateProjectionMatrix();
 
-        // Pull default camera back cleanly on mobile so the full 3-tier cake crown + antique-brass stand have balanced top/bottom margin
-        defaultCamPos.set(
-          isCompact ? 0.45 : 0.55,
-          isCompact ? 3.25 : 3.35,
-          isCompact ? 10.65 : 8.05
+        // Maintain elevated 45° hero framing on resize so top roses, tiers, plaque, and brass stand stay balanced
+        const resizeTiers = getTierMetrics(configRef.current.tiers, configRef.current.weightKg);
+        const resizePose = computeHeroCameraPose(
+          isCompact,
+          resizeTiers[resizeTiers.length - 1].yTop
         );
+        defaultCamPos.copy(resizePose.pos);
+        defaultTarget.copy(resizePose.target);
         if (!userHasInteracted) {
           camera.position.copy(defaultCamPos);
           controls.target.copy(defaultTarget);
@@ -2424,17 +2446,20 @@ export const Cake3DStage = forwardRef<Cake3DStageHandle, Cake3DStageProps>(
           const isCompact =
             container.clientWidth < 680 ||
             container.clientWidth / Math.max(1, container.clientHeight) < 1.38;
-          const dist = isCompact ? 9.85 : 8.05;
-          const target = defaultTarget.clone();
+          const heroPose = computeHeroCameraPose(isCompact, totalHeight);
+          const dist = heroPose.pos.distanceTo(heroPose.target);
+          const target = heroPose.target.clone();
           let nextPos: THREE.Vector3;
 
           if (preset === 'front') {
-            nextPos = new THREE.Vector3(0, target.y + 0.18, dist);
+            nextPos = new THREE.Vector3(0, target.y + 0.18, dist * 0.92);
           } else if (preset === 'top') {
             target.set(0, Math.max(0.45, totalHeight * 0.68), 0);
-            nextPos = new THREE.Vector3(0.15, totalHeight + dist * 0.62, 2.25);
+            nextPos = new THREE.Vector3(0.15, totalHeight + dist * 0.58, 2.25);
           } else {
-            nextPos = defaultCamPos.clone();
+            defaultCamPos.copy(heroPose.pos);
+            defaultTarget.copy(heroPose.target);
+            nextPos = heroPose.pos.clone();
           }
 
           if (isSoftwareGl) {

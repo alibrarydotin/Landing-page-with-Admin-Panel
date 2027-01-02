@@ -1443,7 +1443,7 @@ export function StorefrontPreviewScreen({
     <div
       className={
         isPublic
-          ? `min-h-screen w-full overflow-x-clip flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
+          ? `${activeRoute === 'cake-studio' ? 'h-[100dvh] overflow-hidden' : 'min-h-screen overflow-x-clip'} w-full flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
           : `rounded-none md:rounded-2xl border-0 md:border md:border-[#D7C2B9]/80 shadow-none md:shadow-sm overflow-x-clip flex flex-col text-[#1D1B17] ${getBackdropClass(activeTheme)}`
       }
       style={rootStyle}
@@ -1471,7 +1471,7 @@ export function StorefrontPreviewScreen({
         onBackToThemeSettings={() => setActiveModule('settings')}
       />
 
-      <main className="flex-1 flex flex-col">
+      <main className={`flex-1 flex flex-col ${activeRoute === 'cake-studio' && isPublic ? 'min-h-0 overflow-hidden' : ''}`}>
         {!storefrontOutletStatus.status.isOpen &&
           ['home', 'menu', 'cake-studio', 'gifts-decor', 'top-picks', 'offers'].includes(
             activeRoute

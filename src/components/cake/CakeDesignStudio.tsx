@@ -27,7 +27,7 @@ import {
   RotateCcw,
   RotateCw,
   Scissors,
-  ShoppingBag,
+  ShoppingCart,
   Sparkles,
   Trash2,
   Undo2,
@@ -1650,6 +1650,8 @@ export function CakeDesignStudio({
       }
     });
     setPlacedToppings(generated);
+    setActiveCamPreset('hero');
+    stageRef.current?.resetCamera();
     onNotify?.(`✨ ${theme.name} (${position}/${SMART_CAKE_THEMES.length})`);
   };
 
@@ -2101,7 +2103,7 @@ export function CakeDesignStudio({
     <div
       className={`w-full bg-[#FAF5EE] text-[#2C150D] flex flex-col overflow-hidden ${
         mode === 'storefront'
-          ? 'h-[calc(100dvh-56px)] md:h-[calc(100dvh-72px)]'
+          ? 'flex-1 min-h-0 h-[calc(100dvh-58px)] md:h-[calc(100dvh-72px)]'
           : 'h-[calc(100dvh-140px)] min-h-[640px] rounded-xl border border-[#DECBB8] shadow-sm'
       }`}
     >
@@ -2209,7 +2211,7 @@ export function CakeDesignStudio({
           )}
 
           {/* Top-Left Floating Clickable Price & Weight Breakdown Pill + Signature Cake Reference Badge */}
-          <div className="absolute top-3 left-3 z-10 flex flex-col gap-1.5 max-w-[calc(100%-145px)] sm:max-w-[280px]">
+          <div className="absolute top-3.5 left-3 z-10 flex flex-col gap-1.5 max-w-[calc(100%-150px)] sm:max-w-[280px]">
             <button
               type="button"
               onClick={() => setShowPriceBreakdown(true)}
@@ -2283,7 +2285,7 @@ export function CakeDesignStudio({
           </div>
 
           {/* Top-Right Compact Stage Controls + Prominent Gold "Render Real Photo" Button + Mobile Circular Cart Icon */}
-          <div className="absolute top-3 right-3 z-10 flex flex-col items-end gap-2">
+          <div className="absolute top-3.5 right-3 z-10 flex flex-col items-end gap-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -2349,36 +2351,31 @@ export function CakeDesignStudio({
               )}
             </div>
 
-            {/* Mobile-only compact circular Add to Cart / Lock & Send button directly below Reset View */}
-            <div className="flex md:hidden flex-col items-center gap-0.5">
-              <button
-                type="button"
-                disabled={lockingBusy}
-                onClick={() => void handleAddToCartOrLock()}
-                title={mode === 'admin' ? 'Lock & Send Design' : 'Add Custom Cake to Cart'}
-                aria-label={mode === 'admin' ? 'Lock and send custom cake design' : 'Add custom cake to cart'}
-                className="relative w-10 h-10 rounded-full bg-[#2C150D] text-[#F5D076] border border-[#D4AF37]/60 shadow-lg flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-65"
-              >
-                {lockingBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#F5D076]" />
-                ) : mode === 'admin' ? (
-                  <Lock className="w-4 h-4 text-[#F5D076]" />
-                ) : (
-                  <>
-                    <ShoppingBag className="w-[18px] h-[18px] text-[#F5D076]" strokeWidth={2.1} />
-                    <span
-                      aria-hidden="true"
-                      className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#D4AF37] text-[#2C150D] border border-[#2C150D] flex items-center justify-center shadow-sm"
-                    >
-                      <Plus className="w-2.5 h-2.5" strokeWidth={3} />
-                    </span>
-                  </>
-                )}
-              </button>
-              <span className="text-[9px] font-bold tracking-wide text-[#2C150D] bg-white/90 px-1.5 py-0.5 rounded-full shadow-sm leading-none pointer-events-none">
-                {lockingBusy ? '...' : mode === 'admin' ? 'Lock' : 'Cart'}
-              </span>
-            </div>
+            {/* Mobile-only minimal circular Add to Cart / Lock button — exact w-9 h-9 match directly below Reset View */}
+            <button
+              type="button"
+              disabled={lockingBusy}
+              onClick={() => void handleAddToCartOrLock()}
+              title={mode === 'admin' ? 'Lock & Send Design' : 'Add to Cart'}
+              aria-label={mode === 'admin' ? 'Lock and send design' : 'Add to Cart'}
+              className="md:hidden relative w-9 h-9 rounded-full bg-[#2C150D] text-[#F5D076] border border-[#D4AF37]/65 shadow-md flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-65 shrink-0"
+            >
+              {lockingBusy ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#F5D076]" />
+              ) : mode === 'admin' ? (
+                <Lock className="w-4 h-4 text-[#F5D076]" />
+              ) : (
+                <>
+                  <ShoppingCart className="w-4 h-4 text-[#F5D076]" strokeWidth={2.1} />
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#D4AF37] text-[#2C150D] border border-[#2C150D] flex items-center justify-center shadow-sm"
+                  >
+                    <Plus className="w-2.5 h-2.5" strokeWidth={3} />
+                  </span>
+                </>
+              )}
+            </button>
           </div>
 
           {/* Inline Notice Banner if AI Render hits quota or fails */}
@@ -2457,7 +2454,7 @@ export function CakeDesignStudio({
               </span>
             </div>
           ) : activeLuxuryTheme && !activeSignatureBase ? (
-            <div className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10 inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 rounded-full bg-[#2C150D]/95 border border-[#C98A1A]/75 shadow-md max-w-[calc(100%-128px)] sm:max-w-[235px] lg:max-w-[280px]">
+            <div className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 rounded-full bg-[#2C150D]/95 border border-[#C98A1A]/75 shadow-md max-w-[calc(100%-132px)] sm:max-w-[235px] lg:max-w-[280px]">
               <Sparkles className="w-3 h-3 text-[#F6D379] shrink-0" aria-hidden="true" />
               <span className="text-[11px] font-bold text-[#FFF6E5] leading-none truncate">
                 {activeLuxuryTheme.name}
@@ -2477,7 +2474,7 @@ export function CakeDesignStudio({
             </div>
           ) : (
             showDragHint && (
-              <div className="absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10 pointer-events-none">
+              <div className="absolute bottom-3 left-3 z-10 pointer-events-none">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#2C150D]/85 text-[#F5D8A8] text-[11px] font-medium leading-none">
                   <RotateCcw className="w-3 h-3" />
                   360° Drag
@@ -2526,7 +2523,7 @@ export function CakeDesignStudio({
 
           {/* Bottom-Right Slice View Toggle (when viewing 360° stage) */}
           {stageViewMode === '3d' && (
-            <div className="absolute bottom-2.5 right-2.5 sm:bottom-3 sm:right-3 z-10">
+            <div className="absolute bottom-3 right-3 z-10">
               <button
                 type="button"
                 onClick={() => {
